@@ -140,7 +140,7 @@ export function IptvPlayer(props: {
       case "ready":
         return "已就绪";
       case "playing":
-        return "播放中";
+        return null;
       case "paused":
         return "已暂停";
       case "buffering":
@@ -156,7 +156,6 @@ export function IptvPlayer(props: {
     switch (status()) {
       case "error":
         return "danger";
-      case "playing":
       case "paused":
       case "unsupported":
       case "ended":
@@ -640,14 +639,18 @@ export function IptvPlayer(props: {
               <Badge label={channel().group} tone="secondary" pill />
             </If>
           </If>
-          <View accessibilityLiveRegion="polite" accessibilityLabel={`播放状态：${statusLabel()}`}>
-            <Badge
-              label={statusLabel()}
-              tone={statusTone()}
-              testID={playerTestID("status-badge")}
-              pill
-            />
-          </View>
+          <If when={statusLabel()}>
+            {(label) => (
+              <View accessibilityLiveRegion="polite" accessibilityLabel={`播放状态：${label()}`}>
+                <Badge
+                  label={label()}
+                  tone={statusTone()}
+                  testID={playerTestID("status-badge")}
+                  pill
+                />
+              </View>
+            )}
+          </If>
           <View class="min-w-0 flex-1" />
           <Icon name="iptv" size={16} tone="muted" />
         </View>

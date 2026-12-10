@@ -410,20 +410,25 @@ function Get-LiveStatus {
 
 function Wait-Room([switch] $Reopened) {
     (Find-Id 'live-player-stage').SetFocus()
-    $expected = if ($ExpectOffline) { '播放状态：未开播' } else { '播放状态：播放中' }
-    $terminal = @('播放状态：播放中', '播放状态：未开播', '播放状态：请求失败', '播放状态：播放失败', '播放状态：无可用流')
-    if ($WakeDisplay -and !$ExpectOffline) {
-        $ready = Wait-Control { $args[0].AutomationId -eq 'live-native-video' -or $args[0].Name -in $terminal } '原生播放器就绪'
-        if ($ready.Current.Name -notin $terminal) { Request-DisplayOn }
+    $terminal = @('播放状态：未开播', '播放状态：请求失败', '播放状态：播放失败', '播放状态：无可用流')
+    $room = Wait-Control {
+        $args[0].AutomationId -eq 'live-native-video' -or
+            ($args[0].AutomationId -eq 'live-playback-status' -and $args[0].Name -in $terminal)
+    } '原生播放器或房间状态'
+    if ($room.Current.AutomationId -eq 'live-native-video') {
+        if ($ExpectOffline -and !$Reopened) { throw "预期房间未开播，但已打开播放器。$(Get-LiveStatus)" }
+        if (!$ExpectOffline) { Request-DisplayOn }
+        $advance = Wait-MediaAdvance
+        if ($Site -eq 'douyin') {
+            Write-Host "${siteLabel}：真实媒体位置从 $($advance.First) 秒推进到 $($advance.Current) 秒。"
+        }
+        return
     }
-    $status = Wait-Control { $args[0].Name -in $terminal } "房间达到 $expected"
-    $actual = $status.Current.Name
-    if ($Reopened -and $ExpectOffline) {
-        if ($actual -eq '播放状态：播放中') { return }
-        if ($actual -eq '播放状态：请求失败' -and $Site -eq 'youtube' -and
-            (Get-LiveStatus) -match '该 YouTube 频道当前没有公开直播') { return }
-    }
-    if ($actual -ne $expected) { throw "房间未达到预期状态。$(Get-LiveStatus)" }
+    $actual = $room.Current.Name
+    if ($ExpectOffline -and $actual -eq '播放状态：未开播') { return }
+    if ($Reopened -and $ExpectOffline -and $actual -eq '播放状态：请求失败' -and $Site -eq 'youtube' -and
+        (Get-LiveStatus) -match '该 YouTube 频道当前没有公开直播') { return }
+    throw "房间未达到预期状态。$(Get-LiveStatus)"
 }
 
 function Wait-Relay([bool] $Open, [int] $PreviousPort = 0) {
@@ -475,10 +480,6 @@ function Wait-MediaAdvance {
 function Confirm-Playback([int] $PreviousPort = 0) {
     $port = Wait-Relay $true $PreviousPort
     if ($checkRemux) { Wait-Remux $true }
-    if ($Site -eq 'douyin') {
-        $advance = Wait-MediaAdvance
-        Write-Host "${siteLabel}：真实媒体位置从 $($advance.First) 秒推进到 $($advance.Current) 秒。"
-    }
     return $port
 }
 

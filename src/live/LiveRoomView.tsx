@@ -1059,7 +1059,7 @@ export function LiveRoomView(props: {
     if (playerError()) return "播放失败";
     if (paused()) return "已暂停";
     if (!playbackConfirmed()) return null;
-    return buffering() ? "正在缓冲" : "播放中";
+    return buffering() ? "正在缓冲" : null;
   };
   const settingsSession = () => {
     const current = session();
