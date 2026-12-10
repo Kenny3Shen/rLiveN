@@ -1,25 +1,25 @@
 import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
-import type { ContextMenuEvent, InputRef, ViewRef } from "nsh";
-import { Select } from "nsh/base";
+import type { ContextMenuEvent, InputRef, JSX, ViewRef } from "nsh";
 import type { SearchScope } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
-import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveSiteId } from "./types";
+import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveSiteId, LiveSubCategory } from "./types";
 import {
   LIVE_SITE_LABELS,
   coverKey,
   formatOnline,
   liveSiteCapabilities,
-  resolveCategorySelection,
   roomKey,
   searchInputPlaceholder,
   type BrowseSnapshot,
-  type CategorySnapshot,
+  type CategoryDirectory,
   type LiveBrowseView,
+  type LiveResultKind,
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
 import { Badge, Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from "../ui";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
+import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
 import {
@@ -28,21 +28,13 @@ import {
 } from "./liveRoomPreview";
 
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
-const SELECT_POPUP_CLASS =
-  "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 
 function roomGridColumns(): number {
   const { width } = windowSize();
   return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
 }
 
-function browseTitle(snapshot: BrowseSnapshot): string {
-  return snapshot.keyword ? `搜索“${snapshot.keyword}”` : "推荐直播";
-}
-
-function browseEmptyState(snapshot: BrowseSnapshot): {
+function browseEmptyState(snapshot: BrowseSnapshot, category: LiveSubCategory | null): {
   title: string;
   description: string;
   action: "clear" | "refresh";
@@ -60,6 +52,9 @@ function browseEmptyState(snapshot: BrowseSnapshot): {
       description: "试试更短的关键词或其他搜索范围。",
       action: "clear",
     };
+  }
+  if (category) {
+    return { title: "该分类暂无直播", description: "换一个分类，或稍后再刷新。", action: "refresh" };
   }
   return {
     title: "暂时没有推荐直播",
@@ -104,6 +99,8 @@ function LiveRoomResults(props: {
   preview?: LiveRoomPreviewApi;
   scrollTop?: number;
   onScroll?: (offset: number) => void;
+  onLoadMore?: () => void;
+  footer?: JSX.Element;
 }) {
   let lastScrollOffset = props.scrollTop ?? 0;
   let viewportRef: ViewRef | null = null;
@@ -205,6 +202,9 @@ function LiveRoomResults(props: {
         class="min-h-0 flex-1"
         contentStyle={{ columnGap: 12, rowGap: 16, paddingHorizontal: 1, paddingTop: 1, paddingBottom: 16 }}
         contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
+        loadMoreThreshold={0.25}
+        onLoadMore={props.onLoadMore}
+        footer={props.footer}
         onScroll={(event) => {
           const offset = event.offset.y;
           if (Math.abs(offset - lastScrollOffset) > 0.5) {
@@ -298,7 +298,7 @@ function LiveRoomResults(props: {
   );
 }
 
-function LivePager(props: {
+function LiveSearchPager(props: {
   page: number;
   hasMore: boolean;
   loading: boolean;
@@ -312,7 +312,7 @@ function LivePager(props: {
         size="sm"
         disabled={props.loading || props.page <= 1}
         accessibilityLabel="上一页直播结果"
-        testID="live-page-prev"
+        testID="live-search-page-prev"
         onPress={props.onPrevious}
       />
       <Text class="text-sm font-medium text-foreground">第 {props.page} 页</Text>
@@ -321,10 +321,25 @@ function LivePager(props: {
         size="sm"
         disabled={props.loading || !props.hasMore}
         accessibilityLabel="下一页直播结果"
-        testID="live-page-next"
+        testID="live-search-page-next"
         onPress={props.onNext}
       />
     </View>
+  );
+}
+
+function LiveFeedFooter(props: { snapshot: BrowseSnapshot; onRetry: () => void }) {
+  return (
+    <If when={props.snapshot.status === "loading-more" || props.snapshot.status === "more-error" || !props.snapshot.hasMore}>
+      <View class="min-h-10 flex-row items-center justify-center gap-2">
+        <Text testID="live-feed-status" accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
+          {props.snapshot.status === "loading-more" ? "正在加载更多直播" : props.snapshot.status === "more-error" ? "加载更多直播失败" : "没有更多直播"}
+        </Text>
+        <If when={props.snapshot.status === "more-error"}>
+          <Button label="重试" accessibilityLabel="重试加载更多直播" size="sm" variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
+        </If>
+      </View>
+    </If>
   );
 }
 
@@ -334,8 +349,10 @@ export function LiveBrowse(props: {
   search: () => LiveSearchForm;
   onOpenSearch: () => void;
   state: () => BrowseSnapshot;
-  category: () => CategorySnapshot;
-  scrollTop: (site: LiveSiteId, kind: "browse" | "search") => number;
+  kind: () => LiveResultKind;
+  directory: () => CategoryDirectory;
+  selectedCategory: () => LiveSubCategory | null;
+  scrollTop: (site: LiveSiteId, kind: LiveResultKind) => number;
   failedCovers: () => ReadonlySet<string>;
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
@@ -354,16 +371,14 @@ export function LiveBrowse(props: {
   onRefresh: () => void;
   onPreviousPage: () => void;
   onNextPage: () => void;
-  onOpenCategory: () => void;
-  onShowRecommend: () => void;
-  onCategoryParentChange: (parentId: string) => void;
-  onCategoryChildChange: (childId: string) => void;
-  onCategoryRefresh: () => void;
-  onCategoryPreviousPage: () => void;
-  onCategoryNextPage: () => void;
+  onLoadMore: (site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) => void;
+  onOpenCategoryCatalog: () => void;
+  onCloseOverlay: () => void;
+  onCategorySelect: (category: LiveSubCategory | null) => void;
+  onCategoryRetry: () => void;
   onOpenRoom: (room: LiveRoomItem) => void;
   onCoverError: (room: LiveRoomItem) => void;
-  onScroll: (site: LiveSiteId, kind: "browse" | "search", offset: number) => void;
+  onScroll: (site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) => void;
 }) {
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
   const capabilities = () => liveSiteCapabilities(props.siteId());
@@ -373,50 +388,28 @@ export function LiveBrowse(props: {
     props.sites().length > 0;
   const snapshot = () => props.state();
   const searchOpen = () => props.view() === "search";
+  const catalogOpen = () => props.view() === "catalog";
   const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
   const loading = () => snapshot().status === "loading";
-  const showingResults = () => !searchOpen() || (
+  const showingResults = () => !catalogOpen() && (!searchOpen() || (
     hasQuery() && snapshot().keyword === props.search().keyword && snapshot().scope === props.search().scope
-  );
-  const resultIdentity = () => ({ site: props.siteId(), kind: searchOpen() ? "search" as const : "browse" as const });
+  ));
+  const resultIdentity = () => ({ site: props.siteId(), kind: props.kind(), revision: snapshot().revision });
+  const resultTitle = () => searchOpen() && snapshot().keyword
+    ? `搜索“${snapshot().keyword}”`
+    : props.selectedCategory()?.name ?? "推荐直播";
   const showList = () => snapshot().rooms.length > 0;
   const paginateEmptyPage = () =>
     snapshot().status === "ready" &&
     !showList() &&
     (snapshot().hasMore || snapshot().page > 1);
-  const categorySnapshot = () => props.category();
-  const categoryLoading = () => categorySnapshot().status === "loading";
-  const categoriesLoading = () => categorySnapshot().categoriesStatus === "loading";
-  const categorySelection = () =>
-    resolveCategorySelection(
-      categorySnapshot().categories,
-      categorySnapshot().parentId,
-      categorySnapshot().childId,
-    );
-  const selectedChild = () => categorySelection().child;
-  const parentItems = () =>
-    categorySnapshot().categories.map((category) => ({
-      value: category.id,
-      title: category.name,
-    }));
-  const childItems = () =>
-    (categorySelection().parent?.children ?? []).map((child) => ({
-      value: child.id,
-      title: child.name,
-    }));
-  const parentTitle = () =>
-    categorySelection().parent?.name ?? (categoriesLoading() ? "正在加载分类" : "选择大类");
-  const childTitle = () =>
-    selectedChild()?.name ?? (categoriesLoading() ? "正在加载分类" : "选择子分类");
-  const categoryTitle = () =>
-    categorySnapshot().categoriesLoaded ? (selectedChild()?.name ?? "分类直播") : "分类直播";
   let searchInput: InputRef | null = null;
-  let restoreSearchFocus = false;
-  cleanup(() => { restoreSearchFocus = false; });
+  let restoreFocus: "search" | "catalog" | null = null;
+  cleanup(() => { restoreFocus = null; });
 
-  function closeSearch() {
-    restoreSearchFocus = true;
-    props.onShowRecommend();
+  function closeOverlay() {
+    restoreFocus = searchOpen() ? "search" : "catalog";
+    props.onCloseOverlay();
   }
 
   function clearResults() {
@@ -424,11 +417,11 @@ export function LiveBrowse(props: {
     searchInput?.focus();
   }
 
-  function attachSearchButton(node: ViewRef | null) {
-    if (!node || !restoreSearchFocus) return;
+  function attachEntry(node: ViewRef | null, entry: "search" | "catalog") {
+    if (!node || restoreFocus !== entry) return;
     void node.measure().then((layout) => {
-      if (!layout || !restoreSearchFocus || props.view() !== "browse") return;
-      restoreSearchFocus = false;
+      if (!layout || restoreFocus !== entry || props.view() !== "browse") return;
+      restoreFocus = null;
       node.focus();
     });
   }
@@ -439,12 +432,12 @@ export function LiveBrowse(props: {
         leading={props.view() !== "browse" ? (
           <IconButton
             icon="arrow-left"
-            label="返回推荐直播"
+            label="返回直播列表"
             size="iconSm"
             tone="foreground"
             class="rounded-(--radius)"
-            testID={searchOpen() ? "live-search-back" : "live-category-recommend"}
-            onPress={searchOpen() ? closeSearch : props.onShowRecommend}
+            testID={searchOpen() ? "live-search-back" : "live-category-back"}
+            onPress={closeOverlay}
           />
         ) : undefined}
         trailing={hasBrowsableSites() && props.view() === "browse" ? (
@@ -455,7 +448,7 @@ export function LiveBrowse(props: {
             tone="foreground"
             class="rounded-(--radius)"
             testID="live-search-open"
-            viewRef={attachSearchButton}
+            viewRef={(node) => attachEntry(node, "search")}
             onPress={props.onOpenSearch}
           />
         ) : undefined}
@@ -466,21 +459,33 @@ export function LiveBrowse(props: {
       </PageHeader>
 
       <If when={props.view() === "browse" && hasBrowsableSites() && capabilities().categories}>
-        <View class="mx-auto h-[49px] w-full max-w-[1600px] shrink-0 flex-row items-center justify-between border-b border-border-subtle px-5">
-          <View class="h-7 shrink-0 justify-center rounded-[9.6px] bg-primary px-2.5">
-            <Text class="text-[12.8px] font-medium leading-[19.2px] text-primary-foreground">推荐</Text>
-          </View>
-          <IconButton
-            icon="panels"
-            label="全部分类"
-            size="iconSm"
-            testID="live-category-open"
-            onPress={props.onOpenCategory}
-          />
-        </View>
+        <Each of={[props.siteId()]} key={(site) => site}>
+          {() => (
+            <LiveCategoryBar
+              directory={props.directory()}
+              selected={props.selectedCategory()}
+              onSelect={props.onCategorySelect}
+              onRetry={props.onCategoryRetry}
+              onOpenCatalog={props.onOpenCategoryCatalog}
+              catalogRef={(node) => attachEntry(node, "catalog")}
+            />
+          )}
+        </Each>
       </If>
 
-      <View class="mx-auto w-full max-w-[1600px] flex-col gap-4 pl-5 pr-[30px] pt-4">
+      <If when={catalogOpen() && hasBrowsableSites()}>
+        <LiveCategoryCatalog
+          directory={props.directory()}
+          selected={props.selectedCategory()}
+          onRetry={props.onCategoryRetry}
+          onSelect={(category) => {
+            restoreFocus = "catalog";
+            props.onCategorySelect(category);
+          }}
+        />
+      </If>
+
+      <View class="mx-auto w-full max-w-[1600px] flex-col gap-4 pl-5 pr-[30px] pt-4" classList={{ hidden: catalogOpen() }}>
         <If when={searchOpen() && hasBrowsableSites()}>
           <View class="mx-auto w-full max-w-3xl pt-1">
             <LiveSearchBar
@@ -519,7 +524,7 @@ export function LiveBrowse(props: {
           )}
         </If>
 
-        <If when={props.view() !== "category" && hasBrowsableSites()}>
+        <If when={hasBrowsableSites()}>
           <If when={showingResults() && snapshot().status === "ready" && snapshot().error}>
             {(message) => (
               <View
@@ -546,115 +551,9 @@ export function LiveBrowse(props: {
           </If>
         </If>
 
-        <If
-          when={
-            props.view() === "category" &&
-            capabilities().categories &&
-            hasBrowsableSites()
-          }
-        >
-          <View
-            testID="live-category-toolbar"
-            class="flex-row flex-wrap items-end gap-3"
-          >
-            <View class="w-48 flex-col gap-1">
-              <Text class="text-sm font-medium text-foreground">直播大类</Text>
-              <Select
-                items={parentItems()}
-                value={categorySnapshot().parentId}
-                onChange={({ value }) => {
-                  if (value !== null) props.onCategoryParentChange(value);
-                }}
-                disabled={
-                  categoriesLoading() ||
-                  categorySnapshot().categoriesStatus === "error" ||
-                  categorySnapshot().categories.length === 0
-                }
-                accessibilityLabel="直播大类"
-                testID="live-category-parent"
-                offset={4}
-                popupClass={SELECT_POPUP_CLASS}
-                backdropClass="bg-background/45"
-                itemClass={SELECT_ITEM_CLASS}
-                trigger={
-                  <View class="h-9 w-full flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                    <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                      {parentTitle()}
-                    </Text>
-                    <Icon name="chevron-down" size={14} />
-                  </View>
-                }
-              />
-            </View>
-            <View class="w-48 flex-col gap-1">
-              <Text class="text-sm font-medium text-foreground">直播子分类</Text>
-              <Select
-                items={childItems()}
-                value={categorySnapshot().childId}
-                onChange={({ value }) => {
-                  if (value !== null) props.onCategoryChildChange(value);
-                }}
-                disabled={
-                  categoriesLoading() ||
-                  categorySelection().parent === null ||
-                  childItems().length === 0
-                }
-                accessibilityLabel="直播子分类"
-                testID="live-category-child"
-                offset={4}
-                popupClass={SELECT_POPUP_CLASS}
-                backdropClass="bg-background/45"
-                itemClass={SELECT_ITEM_CLASS}
-                trigger={
-                  <View class="h-9 w-full flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                    <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                      {childTitle()}
-                    </Text>
-                    <Icon name="chevron-down" size={14} />
-                  </View>
-                }
-              />
-            </View>
-            <Button
-              label="刷新分类"
-              variant="ghost"
-              size="sm"
-              loading={
-                categoriesLoading() || (categoryLoading() && !categorySnapshot().rooms.length)
-              }
-              disabled={categoriesLoading() || categoryLoading()}
-              accessibilityLabel="刷新分类直播"
-              testID="live-category-refresh"
-              onPress={props.onCategoryRefresh}
-            />
-          </View>
-
-          <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            <Text class="text-base font-semibold text-foreground">{categoryTitle()}</Text>
-            <Text testID="live-page-status" class="text-sm text-muted-foreground">
-              第 {categorySnapshot().page} 页
-            </Text>
-            <If when={categorySnapshot().categoriesLoaded && categorySnapshot().rooms.length > 0}>
-              <Text class="text-sm text-muted-foreground">
-                本页 {categorySnapshot().rooms.length} 场直播
-              </Text>
-            </If>
-            <If
-              when={
-                categorySnapshot().categoriesLoaded &&
-                categoryLoading() &&
-                categorySnapshot().rooms.length > 0
-              }
-            >
-              <Text accessibilityLiveRegion="polite" class="text-sm text-primary">
-                正在更新
-              </Text>
-            </If>
-          </View>
-        </If>
       </View>
 
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px]">
+      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px]" classList={{ hidden: catalogOpen() && hasBrowsableSites() }}>
         <If when={hasBrowsableSites() && searchOpen() && !hasQuery()}>
           <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
             <View class="mb-2 size-8 items-center justify-center rounded-(--radius) bg-muted">
@@ -668,7 +567,7 @@ export function LiveBrowse(props: {
             </If>
           </View>
         </If>
-        <If when={hasBrowsableSites() && props.view() !== "category" && showingResults()}>
+        <If when={hasBrowsableSites() && showingResults()}>
           <If when={loading() && !showList()}>
             <LiveRoomSkeleton testID="live-browse-loading" accessibilityLabel="正在加载直播列表" />
           </If>
@@ -695,7 +594,7 @@ export function LiveBrowse(props: {
 
           <If when={snapshot().status === "ready" && !showList()}>
             {() => {
-              const empty = () => browseEmptyState(snapshot());
+              const empty = () => browseEmptyState(snapshot(), props.selectedCategory());
               return (
                 <EmptyState
                   testID="live-browse-empty"
@@ -707,7 +606,7 @@ export function LiveBrowse(props: {
                       label={empty().action === "clear" ? "清除搜索" : "刷新"}
                       size="sm"
                       accessibilityLabel={
-                        empty().action === "clear" ? "清除搜索结果" : "刷新推荐直播"
+                        empty().action === "clear" ? "清除搜索结果" : `刷新${resultTitle()}`
                       }
                       testID={
                         empty().action === "clear"
@@ -723,13 +622,13 @@ export function LiveBrowse(props: {
           </If>
 
           <If when={showList()}>
-            <Each of={[resultIdentity()]} key={({ site, kind }) => `${kind}:${site}`}>
+            <Each of={[resultIdentity()]} key={({ site, kind, revision }) => `${kind}:${site}:${revision}`}>
               {(identity) => {
-                const { site, kind } = identity();
+                const { site, kind, revision } = identity();
                 return (
                   <LiveRoomResults
                     siteId={site}
-                    label={`${browseTitle(snapshot())}，第 ${snapshot().page} 页`}
+                    label={kind === "search" ? `${resultTitle()}，第 ${snapshot().page} 页` : resultTitle()}
                     rooms={snapshot().rooms}
                     failedCovers={props.failedCovers}
                     lookupRoom={props.lookupRoom}
@@ -738,7 +637,11 @@ export function LiveBrowse(props: {
                     onCoverError={props.onCoverError}
                     onOpenRoom={props.onOpenRoom}
                     scrollTop={props.scrollTop(site, kind)}
-                    onScroll={(offset) => props.onScroll(site, kind, offset)}
+                    onScroll={(offset) => props.onScroll(site, kind, revision, offset)}
+                    onLoadMore={kind === "search" ? undefined : () => props.onLoadMore(site, kind, revision, false)}
+                    footer={kind === "search" ? undefined : (
+                      <LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />
+                    )}
                   />
                 );
               }}
@@ -747,13 +650,13 @@ export function LiveBrowse(props: {
 
           <If
             when={
-              capabilities().pagination &&
+              searchOpen() && capabilities().pagination &&
               (showList() ||
                 (snapshot().status === "loading" && snapshot().page > 1) ||
                 paginateEmptyPage())
             }
           >
-            <LivePager
+            <LiveSearchPager
               page={snapshot().page}
               hasMore={snapshot().hasMore}
               loading={loading()}
@@ -762,191 +665,6 @@ export function LiveBrowse(props: {
             />
           </If>
 
-          <If when={snapshot().status === "error" && showList()}>
-            {(message) => (
-              <View testID="live-browse-warning" class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 text-sm text-destructive">{message()}</Text>
-                <Button
-                  label="重试"
-                  size="sm"
-                  accessibilityLabel="重试加载直播列表"
-                  onPress={props.onRefresh}
-                />
-              </View>
-            )}
-          </If>
-        </If>
-
-        <If
-          when={
-            hasBrowsableSites() &&
-            capabilities().categories &&
-            props.view() === "category"
-          }
-        >
-          <If when={!categorySnapshot().categoriesLoaded && categoriesLoading()}>
-            <View
-              testID="live-category-loading"
-              accessibilityLabel="正在加载直播分类"
-              accessibilityLiveRegion="polite"
-              class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-3"
-            >
-              <Icon name="live" size={16} tone="muted" />
-              <Text class="text-sm text-muted-foreground">正在加载分类。</Text>
-            </View>
-          </If>
-
-          <If when={!categorySnapshot().categoriesLoaded && categorySnapshot().categoriesError}>
-            {(message) => (
-              <EmptyState
-                testID="live-category-error"
-                title="无法加载直播分类"
-                description={`${message()} 请检查网络或平台状态后重试。`}
-                icon="live"
-                action={
-                  <Button
-                    label="重试"
-                    size="sm"
-                    accessibilityLabel="重试加载直播分类"
-                    testID="live-category-retry"
-                    onPress={props.onCategoryRefresh}
-                  />
-                }
-              />
-            )}
-          </If>
-
-          <If when={categorySnapshot().categoriesLoaded && selectedChild() === null}>
-            {() => {
-              const noCategories = () => categorySnapshot().categories.length === 0;
-              const parentWithoutChildren = () => categorySelection().parent !== null;
-              return (
-                <EmptyState
-                  testID="live-category-empty"
-                  title={
-                    noCategories()
-                      ? "暂无可用分类"
-                      : parentWithoutChildren()
-                        ? "该分类暂无子分类"
-                        : "选择直播分类"
-                  }
-                  description={
-                    noCategories()
-                      ? "当前平台没有返回可浏览的分类。"
-                      : parentWithoutChildren()
-                        ? "换一个直播大类，查看它提供的子分类。"
-                        : "选择直播大类和子分类后查看直播。"
-                  }
-                  icon="live"
-                  action={
-                    <Button
-                      label="刷新分类"
-                      size="sm"
-                      accessibilityLabel="刷新直播分类"
-                      testID="live-category-empty-refresh"
-                      onPress={props.onCategoryRefresh}
-                    />
-                  }
-                />
-              );
-            }}
-          </If>
-
-          <If
-            when={
-              categorySnapshot().categoriesLoaded &&
-              selectedChild() !== null &&
-              categoryLoading() &&
-              categorySnapshot().rooms.length === 0
-            }
-          >
-            <LiveRoomSkeleton
-              testID="live-category-rooms-loading"
-              accessibilityLabel="正在加载分类直播"
-            />
-          </If>
-
-          <If
-            when={
-              categorySnapshot().categoriesLoaded &&
-              selectedChild() !== null &&
-              categorySnapshot().rooms.length === 0 &&
-              categorySnapshot().error
-            }
-          >
-            {(message) => (
-              <EmptyState
-                testID="live-category-rooms-error"
-                title="无法加载分类直播"
-                description={`${message()} 请重试。`}
-                icon="live"
-                action={
-                  <Button
-                    label="重试"
-                    size="sm"
-                    accessibilityLabel="重试加载分类直播"
-                    testID="live-category-rooms-retry"
-                    onPress={props.onCategoryRefresh}
-                  />
-                }
-              />
-            )}
-          </If>
-
-          <If
-            when={
-              categorySnapshot().categoriesLoaded &&
-              selectedChild() !== null &&
-              categorySnapshot().status === "ready" &&
-              categorySnapshot().rooms.length === 0
-            }
-          >
-            <EmptyState
-              testID="live-category-rooms-empty"
-              title="该分类暂无直播"
-              description="换一个子分类，或稍后再刷新。"
-              icon="live"
-              action={
-                <Button
-                  label="刷新"
-                  size="sm"
-                  accessibilityLabel="刷新分类直播"
-                  testID="live-category-rooms-refresh"
-                  onPress={props.onCategoryRefresh}
-                />
-              }
-            />
-          </If>
-
-          <If when={categorySnapshot().categoriesLoaded && categorySnapshot().rooms.length > 0}>
-            <LiveRoomResults
-              siteId={props.siteId()}
-              label={`${selectedChild()?.name ?? "分类直播"}，第 ${categorySnapshot().page} 页`}
-              rooms={categorySnapshot().rooms}
-              failedCovers={props.failedCovers}
-              lookupRoom={props.lookupRoom}
-              follows={props.follows}
-              preview={props.preview}
-              onCoverError={props.onCoverError}
-              onOpenRoom={props.onOpenRoom}
-            />
-          </If>
-
-          <If
-            when={
-              categorySnapshot().categoriesLoaded &&
-              (categorySnapshot().rooms.length > 0 ||
-                (categoryLoading() && categorySnapshot().page > 1))
-            }
-          >
-            <LivePager
-              page={categorySnapshot().page}
-              hasMore={categorySnapshot().hasMore}
-              loading={categoryLoading()}
-              onPrevious={props.onCategoryPreviousPage}
-              onNext={props.onCategoryNextPage}
-            />
-          </If>
         </If>
 
         <If when={props.sitesLoading()}>
@@ -1002,13 +720,14 @@ export function LiveBrowse(props: {
           />
         </If>
       </View>
-      <If when={hasBrowsableSites() && props.view() !== "category" && showingResults()}>
+      <If when={hasBrowsableSites() && showingResults()}>
         <View class="absolute bottom-5 right-5 z-10">
           <FloatingAction
             icon="refresh-cw"
-            label={`刷新${browseTitle(snapshot())}`}
+            label={`刷新${resultTitle()}`}
             testID="live-refresh"
             loading={loading()}
+            disabled={snapshot().status === "loading-more"}
             onPress={props.onRefresh}
           />
         </View>

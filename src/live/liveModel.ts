@@ -122,7 +122,8 @@ export function isLiveSiteEnabled(
 }
 
 export type BrowseStatus = "idle" | "loading" | "ready" | "error";
-export type LiveBrowseView = "browse" | "search" | "category";
+export type LiveBrowseView = "browse" | "search" | "catalog";
+export type LiveResultKind = "browse" | "search" | "category";
 
 export type LiveSearchForm = {
   draft: string;
@@ -135,57 +136,33 @@ export type BrowseSnapshot = {
   keyword: string | null;
   scope: SearchScope;
   page: number;
+  revision: number;
   rooms: LiveRoomItem[];
   hasMore: boolean;
-  status: BrowseStatus;
+  status: BrowseStatus | "loading-more" | "more-error";
   error: string | null;
 };
 
 export type BrowseBySite = Record<LiveSiteId, BrowseSnapshot>;
 
-export type CategorySnapshot = {
-  categories: LiveCategory[];
-  categoriesStatus: BrowseStatus;
-  categoriesError: string | null;
-  categoriesLoaded: boolean;
-  parentId: string | null;
-  childId: string | null;
-  page: number;
-  rooms: LiveRoomItem[];
-  hasMore: boolean;
+export type CategoryDirectory = {
+  items: LiveCategory[];
   status: BrowseStatus;
   error: string | null;
-  loaded: boolean;
 };
 
-export type CategoryBySite = Record<LiveSiteId, CategorySnapshot>;
+export const EMPTY_CATEGORY_DIRECTORY: CategoryDirectory = { items: [], status: "idle", error: null };
 
 function emptyBrowse(): BrowseSnapshot {
   return {
     keyword: null,
     scope: "all",
     page: 1,
+    revision: 0,
     rooms: [],
     hasMore: false,
     status: "idle",
     error: null,
-  };
-}
-
-function emptyCategory(): CategorySnapshot {
-  return {
-    categories: [],
-    categoriesStatus: "idle",
-    categoriesError: null,
-    categoriesLoaded: false,
-    parentId: null,
-    childId: null,
-    page: 1,
-    rooms: [],
-    hasMore: false,
-    status: "idle",
-    error: null,
-    loaded: false,
   };
 }
 
@@ -201,26 +178,39 @@ export function initialBrowseBySite(): BrowseBySite {
   };
 }
 
-export function initialCategoryBySite(): CategoryBySite {
-  return {
-    twitch: emptyCategory(),
-    youtube: emptyCategory(),
-    douyu: emptyCategory(),
-    huya: emptyCategory(),
-    douyin: emptyCategory(),
-    acfun: emptyCategory(),
-    bilibili: emptyCategory(),
-  };
+export function liveCategoryKey(category: LiveSubCategory): string {
+  return JSON.stringify([category.parentId, category.id]);
 }
 
-export function resolveCategorySelection(
+const CATEGORY_CHIP_LIMIT = 40;
+
+export function liveCategoryChips(
   categories: LiveCategory[],
-  parentId: string | null,
-  childId: string | null,
-): { parent: LiveCategory | null; child: LiveSubCategory | null } {
-  const parent = categories.find((category) => category.id === parentId) ?? null;
-  const child = parent?.children.find((item) => item.id === childId) ?? null;
-  return { parent, child };
+  selected: LiveSubCategory | null,
+): { chips: { category: LiveSubCategory; label: string }[]; hasCatalog: boolean } {
+  const entries = categories.flatMap((parent) => {
+    const all = parent.children.find((child) => child.id === "0");
+    if (categories.length > 1 && all) return [{ category: all, label: parent.name }];
+    return parent.children.map((child) => ({ category: child, label: child.name }));
+  });
+  const chips = entries.slice(0, CATEGORY_CHIP_LIMIT);
+  const hasCatalog = categories.reduce((count, item) => count + item.children.length, 0) > chips.length;
+  if (selected && !chips.some(({ category }) => liveCategoryKey(category) === liveCategoryKey(selected))) {
+    const parentIndex = chips.findIndex(({ category }) => category.parentId === selected.parentId);
+    chips.splice(parentIndex < 0 ? 0 : parentIndex + 1, 0, { category: selected, label: selected.name });
+  }
+  return { chips, hasCatalog };
+}
+
+export function appendLiveRooms(current: LiveRoomItem[], items: LiveRoomItem[]): LiveRoomItem[] {
+  const seen = new Set(current.map(roomKey));
+  const additions = items.filter((room) => {
+    const key = roomKey(room);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return additions.length ? [...current, ...additions] : current;
 }
 
 export function targetKey(target: LiveRoomTarget): string {

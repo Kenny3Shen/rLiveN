@@ -106,14 +106,18 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   );
 
   await app.press("id:live-search-back");
+  await app.waitFor("id:live-category-chip-game-0");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("right");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("category:bilibili:0:1"),
+  );
+  expect(app.accessibility("id:live-category-chip-game-0")?.selected).toBe(true);
   await app.press("id:live-category-open");
-  await app.waitUntil(() =>
-    app.texts().join("\n").includes("categories:bilibili"),
-  );
-  await app.waitUntil(() =>
-    app.texts().join("\n").includes("category:bilibili:all:1"),
-  );
-  expect(app.shows("id:live-category-toolbar")).toBe(true);
+  await app.waitFor("id:live-category-catalog");
+  await app.press("id:live-catalog-option-game-strategy");
+  await app.waitUntil(() => app.texts().join("\n").includes("category:bilibili:strategy:1"));
+  expect(app.accessibility("id:live-category-chip-game-strategy")?.selected).toBe(true);
 
   await app.press("id:live-category-recommend");
   await app.press("id:live-search-open");
@@ -142,6 +146,38 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   expect(calls).not.toContain("open:bilibili:https");
 }, 20_000);
 
+test("推荐滚到末尾自动追加，切分类后续载失败可重试，刷新从首屏开始", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
+  const calls = () => app.texts().join("\n");
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.shows("id:live-search-page-next")).toBe(false);
+  expect(calls()).not.toContain("browse:bilibili::2");
+  await app.scroll("id:live-room-list", 2500);
+  await app.waitUntil(() => calls().includes("browse:bilibili::2"));
+  await app.waitFor("id:live-room-card-bilibili-bilibili-61");
+  await app.scroll("id:live-room-list", 2500);
+  await app.waitFor("没有更多直播");
+  expect(calls().match(/browse:bilibili::2/g)).toHaveLength(1);
+  expect(calls()).not.toContain("browse:bilibili::3");
+  await app.scroll("id:live-room-list", -5000);
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+
+  await app.press("id:live-category-chip-game-0");
+  await app.waitUntil(() => calls().includes("category:bilibili:0:1"));
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.scroll("id:live-room-list", 2500);
+  await app.waitFor("id:live-feed-retry");
+  expect(calls().match(/category:bilibili:0:2/g)).toHaveLength(1);
+  await app.press("id:live-feed-retry");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-61");
+  expect(calls().match(/category:bilibili:0:2/g)).toHaveLength(2);
+
+  await app.press("id:live-refresh");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(calls().match(/category:bilibili:0:1/g)).toHaveLength(2);
+}, 20_000);
+
 test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async () => {
   const app = await openPage(
     settingsModule(async () =>
@@ -158,10 +194,9 @@ test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async
   await app.press("id:live-search-open");
   await app.waitFor("id:live-search-input");
   expect(app.shows("id:live-search-submit")).toBe(false);
-  expect(app.shows("id:live-category-open")).toBe(false);
-  expect(app.shows("id:live-page-status")).toBe(false);
-  expect(app.shows("id:live-page-prev")).toBe(false);
-  expect(app.shows("id:live-page-next")).toBe(false);
+  expect(app.shows("id:live-category-bar")).toBe(false);
+  expect(app.shows("id:live-search-page-prev")).toBe(false);
+  expect(app.shows("id:live-search-page-next")).toBe(false);
 
   await app.type("id:live-search-input", "123456");
   await app.press("id:live-direct-submit");

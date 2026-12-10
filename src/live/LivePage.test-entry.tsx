@@ -3,6 +3,7 @@ import { LivePage } from "./LivePage";
 import type {
   LiveApi,
   LiveRoomItem,
+  LiveRoomPage,
   LiveRoomSession,
   LiveRoomTarget,
   LiveSiteId,
@@ -48,20 +49,29 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 }
 
 function TestEntry() {
-  const params = host.params as { externalRoom?: boolean };
+  const params = host.params as { externalRoom?: boolean; infinite?: boolean };
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
   );
   const calls = signal<string[]>([]);
+  let nextPageFailed = false;
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
   }
 
+  function feedPage(siteId: LiveSiteId, page: number): LiveRoomPage {
+    if (!params.infinite) return { items: [roomFor(siteId, page)], hasMore: false };
+    return {
+      items: Array.from({ length: page === 1 ? 60 : 49 }, (_, index) => roomFor(siteId, index + (page === 1 ? 1 : 60))),
+      hasMore: page === 1,
+    };
+  }
+
   const api: LiveApi = {
     browse: async (siteId, keyword, page) => {
       record(`browse:${siteId}:${keyword ?? ""}:${page}`);
-      return { items: [roomFor(siteId, page)], hasMore: false };
+      return feedPage(siteId, page);
     },
     categories: async (siteId) => {
       record(`categories:${siteId}`);
@@ -69,13 +79,21 @@ function TestEntry() {
         {
           id: "game",
           name: "游戏",
-          children: [{ id: "all", name: "全部游戏", parentId: "game" }],
+          children: [
+            { id: "0", name: "全部游戏", parentId: "game" },
+            { id: "strategy", name: "策略游戏", parentId: "game" },
+          ],
         },
+        { id: "music", name: "音乐", children: [{ id: "0", name: "全部音乐", parentId: "music" }] },
       ];
     },
     categoryRooms: async (siteId, category, page) => {
       record(`category:${siteId}:${category.id}:${page}`);
-      return { items: [roomFor(siteId, page)], hasMore: false };
+      if (params.infinite && page === 2 && !nextPageFailed) {
+        nextPageFailed = true;
+        throw new Error("连接中断");
+      }
+      return feedPage(siteId, page);
     },
     openRoom: async (roomTarget) => {
       record(`open:${roomTarget.siteId}:${roomTarget.roomId}`);

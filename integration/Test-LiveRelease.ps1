@@ -7,7 +7,7 @@ param(
     [string] $CategoryParent,
     [string] $CategoryName,
     [switch] $DiscoverCategory,
-    [switch] $CheckNextPage,
+    [switch] $CheckLoadMore,
     [switch] $OpenCategoryRoom,
     [switch] $RecoverFromCategoryError,
     [string] $Python = 'python',
@@ -40,7 +40,7 @@ if ($searchMode) {
         if ($PSBoundParameters.ContainsKey('CategoryParent')) { '-CategoryParent' }
         if ($PSBoundParameters.ContainsKey('CategoryName')) { '-CategoryName' }
         if ($DiscoverCategory) { '-DiscoverCategory' }
-        if ($CheckNextPage) { '-CheckNextPage' }
+        if ($CheckLoadMore) { '-CheckLoadMore' }
         if ($OpenCategoryRoom) { '-OpenCategoryRoom' }
         if ($SwitchQuality) { '-SwitchQuality' }
         if ($SwitchSource) { '-SwitchSource' }
@@ -62,7 +62,7 @@ if ($QualityPreference -and ($ExpectOffline -or $searchMode -or $DiscoverCategor
 if ($CheckRoomLinkButton -and ($searchMode -or $DiscoverCategory -or $CategoryName)) { throw '复制房间链接验收需直接进入房间' }
 if ($RecoverFromCategoryError -and !$OpenCategoryRoom) { throw '-RecoverFromCategoryError 需要 -OpenCategoryRoom' }
 if ($DiscoverCategory -and $CategoryName) { throw '-DiscoverCategory 与 -CategoryName 不能同时使用' }
-if (($CategoryParent -or $CheckNextPage -or $OpenCategoryRoom) -and !($CategoryName -or $DiscoverCategory)) { throw '分类验收需指定 -DiscoverCategory 或 -CategoryName' }
+if (($CategoryParent -or $CheckLoadMore -or $OpenCategoryRoom) -and !($CategoryName -or $DiscoverCategory)) { throw '分类验收需指定 -DiscoverCategory 或 -CategoryName' }
 if (($CategoryName -or $DiscoverCategory) -and ($RoomId -or $SwitchQuality -or $SwitchSource -or $ExpectOffline)) { throw '分类验收不使用房间播放参数' }
 if ($AnchorFollows -and ($CategoryName -or $DiscoverCategory)) { throw '主播关注验收需要进入房间，不能与分类验收同时运行' }
 if ($ObserveSeconds -lt 0) { throw '-ObserveSeconds 必须为 0 或正数' }
@@ -342,25 +342,62 @@ function Get-Input {
     (Find-Id 'live-search-input').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
 
-function Select-CategoryOption([string] $Label, [string] $Option) {
-    $combo = Wait-Control { $args[0].Name -eq $Label -and $args[0].ControlType -eq [Windows.Automation.ControlType]::ComboBox } $Label
-    $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    $item = Wait-Control {
-        $args[0].ControlType -eq [Windows.Automation.ControlType]::ListItem -and
-            $args[0].Name -and
-            (!$Option -or $args[0].Name -eq $Option) -and
-            ($Option -or $args[0].Name -notlike '全部*')
-    } $(if ($Option) { $Option } else { '一项非聚合分类' })
-    $name = $item.Current.Name
-    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    return $name
+function Select-LiveCategory {
+    $entry = Wait-Control { $args[0].AutomationId -like 'live-category-chip-*' } '直播分类横栏'
+    $catalogButton = Get-Controls | Where-Object { $_.Current.AutomationId -eq 'live-category-open' } | Select-Object -First 1
+    if (!$catalogButton) {
+        if ($CategoryName) {
+            $entry = Wait-Control { $args[0].AutomationId -like 'live-category-chip-*' -and $args[0].Name -eq $CategoryName } $CategoryName
+        }
+        $name = $entry.Current.Name
+        Select-Tab $entry.Current.AutomationId
+        return $name
+    }
+
+    Invoke-Id 'live-category-open'
+    $catalog = Find-Id 'live-category-catalog-list'
+    $pattern = $null
+    $null = $catalog.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$pattern)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $container = $catalog
+        if ($CategoryParent) {
+            $container = Get-Controls | Where-Object {
+                $_.Current.AutomationId -like 'live-catalog-group-*' -and $_.Current.Name -eq $CategoryParent
+            } | Select-Object -First 1
+        }
+        if ($container) {
+            $options = $container.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            foreach ($option in $options) {
+                $item = $option.Current
+                if ($item.AutomationId -notlike 'live-catalog-option-*') { continue }
+                if ($CategoryName -and $item.Name -ne $CategoryName) { continue }
+                if (!$CategoryName -and $item.AutomationId -like '*-0') { continue }
+                $option.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return $item.Name
+            }
+        }
+        if (!$pattern -or !$pattern.Current.VerticallyScrollable -or $pattern.Current.VerticalScrollPercent -ge 100) { break }
+        $pattern.Scroll([Windows.Automation.ScrollAmount]::NoAmount, [Windows.Automation.ScrollAmount]::LargeIncrement)
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "未在分类目录中找到所需分类：$CategoryParent $CategoryName"
 }
 
-function Wait-BrowsePage([string] $Title, [int] $Page) {
-    $label = "$Title，第 $Page 页"
-    $null = Wait-Control { $args[0].Name -eq $label } $label
+function Wait-BrowseResults([string] $Title, [int] $Page = 0) {
+    $label = if ($Page -gt 0) { "$Title，第 $Page 页" } else { $Title }
+    $null = Wait-Control { $args[0].AutomationId -eq 'live-room-list' -and $args[0].Name -eq $label } $label
     $card = Wait-Control { $args[0].AutomationId -like "live-room-card-$Site-*" } "$label 的房间"
     Write-Output "${siteLabel}：$label，首张可访问房间卡片 $($card.Current.AutomationId)。"
+}
+
+function Confirm-FeedAppend {
+    $list = Find-Id 'live-room-list'
+    $pattern = $list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    $before = $pattern.Current.VerticalViewSize
+    $pattern.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, 100)
+    $null = Wait-Control { $args[0].AutomationId -eq 'live-room-list' -and $pattern.Current.VerticalViewSize -lt $before } '滚动到底后追加房间'
+    Write-Output "${siteLabel}：滚动到底后自动追加房间。"
 }
 
 function Get-LiveStatus {
@@ -510,7 +547,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         $searchTitle = '搜索“{0}”' -f $SearchKeyword
         (Get-Input).SetValue($SearchKeyword)
         Invoke-Id 'live-search-submit'
-        Wait-BrowsePage $searchTitle 1
+        Wait-BrowseResults $searchTitle 1
         Wait-Relay $false
         Write-Output ('{0}：搜索“{1}”返回第 1 页房间卡片，没有开启中继。' -f $siteLabel, $SearchKeyword)
 
@@ -521,32 +558,20 @@ with sqlite3.connect(sys.argv[1]) as db:
                 !$args[1].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
         } '切换到另一平台后的空搜索输入'
         Select-Tab "live-site-$Site"
-        Wait-BrowsePage $searchTitle 1
+        Wait-BrowseResults $searchTitle 1
         if ((Get-Input).Current.Value -ne $SearchKeyword) { throw '切站返回后未保留搜索关键词' }
         Wait-Relay $false
         Write-Output "${siteLabel}：切到另一平台再返回，保留搜索关键词、第 1 页结果模式和站点房间卡片，仍没有中继。"
         return
     }
     if ($DiscoverCategory -or $CategoryName) {
-        Invoke-Id 'live-category-open'
-        if ($CategoryParent) { $null = Select-CategoryOption '直播大类' $CategoryParent }
-        if ($DiscoverCategory) {
-            $categoryLabel = Select-CategoryOption '直播子分类' ''
-            Write-Output "${siteLabel}：发现并选择非聚合分类 $categoryLabel。"
-        } else {
-            $categoryLabel = Select-CategoryOption '直播子分类' $CategoryName
-        }
-        Wait-BrowsePage $categoryLabel 1
-        $page = 1
-        if ($CheckNextPage) {
-            Invoke-Id 'live-page-next'
-            $page = 2
-            Wait-BrowsePage $categoryLabel $page
-        }
+        $categoryLabel = Select-LiveCategory
+        Wait-BrowseResults $categoryLabel
+        if ($CheckLoadMore) { Confirm-FeedAppend }
         $otherSite = Get-OtherLiveSite
         Select-Tab "live-site-$otherSite"
         Select-Tab "live-site-$Site"
-        Wait-BrowsePage $categoryLabel $page
+        Wait-BrowseResults $categoryLabel
         if ($OpenCategoryRoom) {
             $card = Wait-Control { $args[0].AutomationId -like "live-room-card-$Site-*" } '当前分类房间卡片'
             $cardId = $card.Current.AutomationId
@@ -623,7 +648,7 @@ with sqlite3.connect(db_path, timeout=5) as db:
                     if ($LASTEXITCODE) { throw '写入临时 custom HTTP proxy 失败' }
                     Write-Output "${siteLabel}：隔离库已临时使用 $deadProxy，打开首张卡片 $cardId 验证失败。"
 
-                    Write-Output "${siteLabel}：从分类第 $page 页打开 $cardId。"
+                    Write-Output "${siteLabel}：从分类 $categoryLabel 打开 $cardId。"
                     $card.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                     $null = Wait-Control { $args[0].AutomationId -eq 'live-playback-status' -and $args[0].Name -eq '播放状态：请求失败' } '首个房间报告请求失败'
                     $null = Wait-Control { $args[0].Name -ceq $failedRoom } '失败房间的房号'
@@ -631,13 +656,13 @@ with sqlite3.connect(db_path, timeout=5) as db:
                     if ($checkRemux) { Wait-Remux $false }
                     Write-Output "${siteLabel}：$failedRoom 没有中继监听。$(Get-LiveStatus)"
                     Invoke-Id 'live-back'
-                    Wait-BrowsePage $categoryLabel $page
+                    Wait-BrowseResults $categoryLabel
                     $null = Find-Id $cardId
                     $other = Wait-Control {
                         $args[0].AutomationId -like "$prefix*" -and $args[0].AutomationId -cne $cardId
                     } '原分类页的另一个房间'
                     $otherId = $other.Current.AutomationId
-                    Write-Output "${siteLabel}：失败后返回原分类第 $page 页，原卡片仍在，准备恢复代理后打开 $otherId。"
+                    Write-Output "${siteLabel}：失败后返回原分类，原卡片仍在，准备恢复代理后打开 $otherId。"
                 } finally {
                     try {
                         if ($settingsSaved) {
@@ -680,20 +705,20 @@ with sqlite3.connect(db_path, timeout=5) as db:
                 Write-Output "${siteLabel}：代理恢复后打开另一张卡片 $cardId。"
                 (Find-Id $cardId).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             } else {
-                Write-Output "${siteLabel}：从分类第 $page 页打开 $cardId。"
+                Write-Output "${siteLabel}：从分类 $categoryLabel 打开 $cardId。"
                 $card.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             }
             Wait-Room
             $null = Confirm-Playback
             Invoke-Id 'live-back'
-            Wait-BrowsePage $categoryLabel $page
+            Wait-BrowseResults $categoryLabel
             $null = Find-Id $cardId
             Wait-Relay $false
             if ($checkRemux) { Wait-Remux $false }
             Write-Output "${siteLabel}：媒体时钟推进，离房后释放中继并返回原分类页，房间卡片 $cardId 仍在。"
         }
-        Invoke-Id 'live-category-recommend'
-        Wait-BrowsePage '推荐直播' 1
+        Select-Tab 'live-category-recommend'
+        Wait-BrowseResults '推荐直播'
         Wait-Relay $false
         return
     }

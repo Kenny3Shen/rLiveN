@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
 import { Settings, type LiveSitePreferences } from "rlive-native";
 import {
   isDirectRoomInput,
@@ -10,24 +10,24 @@ import type { AnchorFollowApi } from "../follow/types";
 import type { RecordingController } from "../recording/recordingController";
 import type { LiveApi, LiveRoomItem, LiveRoomTarget, LiveSiteId, LiveSubCategory } from "./types";
 import {
+  appendLiveRooms,
   coverKey,
   DEFAULT_LIVE_SITE_PREFERENCES,
+  EMPTY_CATEGORY_DIRECTORY,
   enabledLiveSiteOptions,
   errorMessage,
   firstEnabledLiveSiteId,
   initialBrowseBySite,
-  initialCategoryBySite,
   isHistoryDatabaseMissingError,
   isLiveSiteEnabled,
+  liveCategoryKey,
   liveSiteCapabilities,
   parseDirectTarget,
-  resolveCategorySelection,
   resolveInitialLiveSiteId,
-  type BrowseBySite,
   type BrowseSnapshot,
-  type CategoryBySite,
-  type CategorySnapshot,
+  type CategoryDirectory,
   type LiveBrowseView,
+  type LiveResultKind,
   type LiveSearchForm,
 } from "./liveModel";
 import { LiveBrowse } from "./LiveBrowse";
@@ -45,9 +45,8 @@ export type LivePageProps = {
   onBrowse?: () => void;
 };
 
-type LoadMode = "clear" | "keep";
-type BrowseMode = Exclude<LiveBrowseView, "category">;
-type BrowseKey = `${BrowseMode}:${LiveSiteId}`;
+type LoadMode = "clear" | "keep" | "append";
+type BrowseKey = `${LiveResultKind}:${LiveSiteId}`;
 
 const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", directError: null };
 
@@ -57,11 +56,16 @@ export function LivePage(props: LivePageProps) {
   const siteId = signal<LiveSiteId>(DEFAULT_SITE_ID as LiveSiteId);
   const view = signal<LiveBrowseView>("browse");
   const search = signal(EMPTY_SEARCH);
-  const recommendations = signal<BrowseBySite>(initialBrowseBySite());
-  const searchResults = signal<BrowseBySite>(initialBrowseBySite());
-  const browseMode = () => view() === "search" ? "search" : "browse";
-  const currentResults = () => (browseMode() === "search" ? searchResults() : recommendations())[siteId()];
-  const category = signal<CategoryBySite>(initialCategoryBySite());
+  const results = {
+    browse: signal(initialBrowseBySite()),
+    search: signal(initialBrowseBySite()),
+    category: signal(initialBrowseBySite()),
+  };
+  const directories = signal<Partial<Record<LiveSiteId, CategoryDirectory>>>({});
+  const selections = signal<Partial<Record<LiveSiteId, LiveSubCategory | null>>>({});
+  const selectedCategory = () => selections()[siteId()] ?? null;
+  const resultKind = (): LiveResultKind => view() === "search" ? "search" : selectedCategory() ? "category" : "browse";
+  const currentResults = () => results[resultKind()]()[siteId()];
   const failedCovers = signal<ReadonlySet<string>>(new Set());
   const defaultSaveFailed = signal(false);
   let canSaveDefault = false;
@@ -101,24 +105,6 @@ export function LivePage(props: LivePageProps) {
     settingsLoaded() ? enabledLiveSiteOptions(disabledSiteIds()) : [],
   );
   const requestIds = new Map<BrowseKey, number>();
-  const categoryRequestIds: Record<LiveSiteId, number> = {
-    twitch: 0,
-    youtube: 0,
-    douyu: 0,
-    huya: 0,
-    douyin: 0,
-    acfun: 0,
-    bilibili: 0,
-  };
-  const categoryRoomRequestIds: Record<LiveSiteId, number> = {
-    twitch: 0,
-    youtube: 0,
-    douyu: 0,
-    huya: 0,
-    douyin: 0,
-    acfun: 0,
-    bilibili: 0,
-  };
   const scrollOffsets = new Map<BrowseKey, number>();
   let disposed = false;
   let initialSiteApplied = false;
@@ -128,19 +114,9 @@ export function LivePage(props: LivePageProps) {
     dismissLiveRoomPreview();
   });
 
-  function updateCategory(
-    targetSite: LiveSiteId,
-    update: (current: CategorySnapshot) => CategorySnapshot,
-  ) {
-    category.update((current) => ({
-      ...current,
-      [targetSite]: update(current[targetSite]),
-    }));
-  }
-
   async function loadBrowse(
     targetSite: LiveSiteId,
-    kind: BrowseMode,
+    kind: LiveResultKind,
     page: number,
     mode: LoadMode,
   ) {
@@ -154,6 +130,8 @@ export function LivePage(props: LivePageProps) {
     const keyword = kind === "search" ? search().keyword : null;
     const scope = kind === "search" ? search().scope : "all";
     if (kind === "search" && (!keyword || !liveSiteCapabilities(targetSite).keywordSearch)) return;
+    const category = kind === "category" ? selections()[targetSite] : null;
+    if (kind === "category" && !category) return;
 
     dismissLiveRoomPreview();
     const key: BrowseKey = `${kind}:${targetSite}`;
@@ -161,19 +139,22 @@ export function LivePage(props: LivePageProps) {
     requestIds.set(key, request);
     if (mode === "clear") scrollOffsets.delete(key);
 
-    const collection = kind === "search" ? searchResults : recommendations;
+    const collection = results[kind];
     const update = (next: (current: BrowseSnapshot) => BrowseSnapshot) => {
       collection.update((current) => ({ ...current, [targetSite]: next(current[targetSite]) }));
     };
+    const previous = collection()[targetSite];
+    const previousRooms = mode === "append" ? previous.rooms : [];
+    const expired = () => disposed || request !== requestIds.get(key);
     update((current) => ({
       ...current,
       keyword,
       scope,
-      page,
-      status: "loading",
+      page: mode === "clear" ? page : current.page,
+      status: mode === "append" ? "loading-more" : "loading",
       error: null,
-      rooms: mode === "keep" ? current.rooms : [],
-      hasMore: mode === "keep" ? current.hasMore : false,
+      rooms: mode === "clear" ? [] : current.rooms,
+      hasMore: mode === "clear" ? false : current.hasMore,
     }));
 
     try {
@@ -182,32 +163,38 @@ export function LivePage(props: LivePageProps) {
           ? parseDirectTarget(targetSite, keyword).target
           : null;
       const room = target ? await props.api.lookupRoom?.(target).catch(() => null) : null;
-      if (disposed || request !== requestIds.get(key)) return;
-      const result = room
-        ? { items: [room], hasMore: false }
-        : await props.api.browse(targetSite, keyword, page);
-      if (disposed || request !== requestIds.get(key)) return;
+      if (expired()) return;
+      const readPage = (next: number) => category
+        ? props.api.categoryRooms(targetSite, category, next)
+        : props.api.browse(targetSite, keyword, next);
+      let result = room ? { items: [room], hasMore: false } : await readPage(page);
+      if (expired()) return;
+      let rooms = appendLiveRooms(previousRooms, keyword && !room
+        ? prepareSearchResults(result.items, keyword, scope, (item) => ({ ...item, siteId: targetSite }))
+        : result.items);
+      if (mode === "append" && result.hasMore && rooms === previousRooms) {
+        page += 1;
+        result = await readPage(page);
+        if (expired()) return;
+        rooms = appendLiveRooms(previousRooms, result.items);
+      }
+      const resetScroll = kind !== "search" && mode !== "append";
+      if (resetScroll) scrollOffsets.delete(key);
       update((current) => ({
-        ...current,
-        keyword,
-        scope,
-        page,
-        rooms:
-          keyword && !room
-            ? prepareSearchResults(result.items, keyword, scope, (item) => ({ ...item, siteId: targetSite }))
-            : result.items,
-        hasMore: result.hasMore,
-        status: "ready",
-        error: null,
+        ...current, page, rooms,
+        revision: current.revision + (resetScroll ? 1 : 0),
+        hasMore: result.hasMore && (kind === "search" || rooms.length > previousRooms.length),
+        status: "ready", error: null,
       }));
     } catch (error) {
-      if (disposed || request !== requestIds.get(key)) return;
+      if (expired()) return;
       const message = errorMessage(error, "直播列表加载失败。");
       update((current) => {
+        if (mode === "append") return { ...current, status: "more-error", error: message };
         if (mode === "keep" && (current.rooms.length > 0 || current.hasMore)) {
           return {
             ...current,
-            status: "ready",
+            status: previous.status === "more-error" ? "more-error" : "ready",
             error: message,
           };
         }
@@ -223,146 +210,16 @@ export function LivePage(props: LivePageProps) {
   }
 
   async function loadCategories(targetSite: LiveSiteId) {
-    if (
-      settingsFailed() ||
-      !settingsLoaded() ||
-      !isLiveSiteEnabled(targetSite, disabledSiteIds())
-    ) {
-      return;
-    }
-    const request = ++categoryRequestIds[targetSite];
-    categoryRoomRequestIds[targetSite] += 1;
-    updateCategory(targetSite, (current) => ({
-      ...current,
-      categoriesStatus: "loading",
-      categoriesError: null,
-      rooms: [],
-      hasMore: false,
-      status: "idle",
-      error: null,
-      loaded: false,
-    }));
-
+    const current = directories()[targetSite];
+    if (current?.status === "loading" || !liveSiteCapabilities(targetSite).categories) return;
+    const update = (next: CategoryDirectory) => {
+      if (!disposed) directories.update((previous) => ({ ...previous, [targetSite]: next }));
+    };
+    update({ items: [], status: "loading", error: null });
     try {
-      const result = await props.api.categories(targetSite);
-      if (disposed || request !== categoryRequestIds[targetSite]) return;
-      const current = category()[targetSite];
-      const parentId =
-        current.parentId !== null && result.some((item) => item.id === current.parentId)
-          ? current.parentId
-          : (result[0]?.id ?? null);
-      const parent = parentId ? (result.find((item) => item.id === parentId) ?? null) : null;
-      const childId =
-        parent &&
-        current.childId !== null &&
-        parent.children.some((item) => item.id === current.childId)
-          ? current.childId
-          : (parent?.children[0]?.id ?? null);
-      const selectionChanged = parentId !== current.parentId || childId !== current.childId;
-      if (selectionChanged) categoryRoomRequestIds[targetSite] += 1;
-
-      updateCategory(targetSite, (snapshot) => ({
-        ...snapshot,
-        categories: result,
-        categoriesStatus: "ready",
-        categoriesError: null,
-        categoriesLoaded: true,
-        parentId,
-        childId,
-        ...(selectionChanged
-          ? {
-              page: 1,
-              rooms: [],
-              hasMore: false,
-              status: "idle" as const,
-              error: null,
-              loaded: false,
-            }
-          : {}),
-      }));
-
-      const child = parent?.children.find((item) => item.id === childId) ?? null;
-      if (child && (selectionChanged || (!current.loaded && current.status !== "loading"))) {
-        void loadCategoryRooms(targetSite, child, 1, "clear");
-      }
+      update({ items: await props.api.categories(targetSite), status: "ready", error: null });
     } catch (error) {
-      if (disposed || request !== categoryRequestIds[targetSite]) return;
-      const message = errorMessage(error, "分类加载失败。");
-      updateCategory(targetSite, (current) => ({
-        ...current,
-        categoriesStatus: "error",
-        categoriesError: message,
-        categoriesLoaded: false,
-      }));
-    }
-  }
-
-  async function loadCategoryRooms(
-    targetSite: LiveSiteId,
-    child: LiveSubCategory,
-    page: number,
-    mode: LoadMode,
-  ) {
-    if (
-      settingsFailed() ||
-      !settingsLoaded() ||
-      !isLiveSiteEnabled(targetSite, disabledSiteIds())
-    ) {
-      return;
-    }
-    dismissLiveRoomPreview();
-    const request = ++categoryRoomRequestIds[targetSite];
-    updateCategory(targetSite, (current) => ({
-      ...current,
-      childId: child.id,
-      page,
-      status: "loading",
-      error: null,
-      rooms: mode === "keep" ? current.rooms : [],
-      hasMore: mode === "keep" ? current.hasMore : false,
-    }));
-
-    try {
-      const result = await props.api.categoryRooms(targetSite, child, page);
-      if (disposed || request !== categoryRoomRequestIds[targetSite]) return;
-      updateCategory(targetSite, (current) => ({
-        ...current,
-        childId: child.id,
-        page,
-        rooms: result.items,
-        hasMore: result.hasMore,
-        status: "ready",
-        error: null,
-        loaded: true,
-      }));
-    } catch (error) {
-      if (disposed || request !== categoryRoomRequestIds[targetSite]) return;
-      const message = errorMessage(error, "分类直播加载失败。");
-      updateCategory(targetSite, (current) => ({
-        ...current,
-        status: "error",
-        error: message,
-        rooms: mode === "keep" ? current.rooms : [],
-        hasMore: mode === "keep" ? current.hasMore : false,
-      }));
-    }
-  }
-
-  function ensureCategory(targetSite: LiveSiteId) {
-    const current = category()[targetSite];
-    if (!current.categoriesLoaded) {
-      if (current.categoriesStatus !== "loading") void loadCategories(targetSite);
-      return;
-    }
-    if (current.status === "idle" && current.childId) {
-      const selection = resolveCategorySelection(
-        current.categories,
-        current.parentId,
-        current.childId,
-      );
-      if (selection.child) {
-        void loadCategoryRooms(targetSite, selection.child, current.page, "clear");
-      }
+      update({ items: [], status: "error", error: errorMessage(error, "分类加载失败。") });
     }
   }
 
@@ -391,18 +248,24 @@ export function LivePage(props: LivePageProps) {
         return;
       }
     }
-    if (props.target !== null || view() === "category") return;
-    if (view() === "search") {
+    if (props.target !== null) return;
+    const activeView = view();
+    if (activeView !== "search" && !(currentSite in directories())) {
+      untracked(() => { void loadCategories(currentSite); });
+    }
+    if (activeView === "catalog") return;
+    const kind = resultKind();
+    if (kind === "search") {
       const query = search();
       if (!query.keyword || !liveSiteCapabilities(currentSite).keywordSearch) return;
-      const current = searchResults()[currentSite];
+      const current = results.search()[currentSite];
       if (current.keyword !== query.keyword || current.scope !== query.scope) {
         untracked(() => { void loadBrowse(currentSite, "search", 1, "clear"); });
       }
       return;
     }
-    if (recommendations()[currentSite].status === "idle") {
-      untracked(() => { void loadBrowse(currentSite, "browse", 1, "clear"); });
+    if (results[kind]()[currentSite].status === "idle") {
+      untracked(() => { void loadBrowse(currentSite, kind, 1, "clear"); });
     }
   });
 
@@ -411,7 +274,10 @@ export function LivePage(props: LivePageProps) {
     if (!enabledSites().some((option) => option.id === next)) return;
     dismissLiveRoomPreview();
     if (search().directError !== null) search.update((current) => ({ ...current, directError: null }));
-    siteId.set(next);
+    batch(() => {
+      siteId.set(next);
+      if (view() === "catalog" && !liveSiteCapabilities(next).categories) view.set("browse");
+    });
     defaultSaveFailed.set(false);
     if (canSaveDefault) {
       const selection = ++latestSelection;
@@ -420,10 +286,6 @@ export function LivePage(props: LivePageProps) {
         .catch(() => {
           if (!disposed && selection === latestSelection) defaultSaveFailed.set(true);
         });
-    }
-    if (view() === "category") {
-      if (liveSiteCapabilities(next).categories) ensureCategory(next);
-      else view.set("browse");
     }
   }
 
@@ -473,111 +335,51 @@ export function LivePage(props: LivePageProps) {
   }
 
   function refreshBrowse() {
-    void loadBrowse(siteId(), browseMode(), currentResults().page, "keep");
+    const kind = resultKind();
+    if (currentResults().status === "loading" || currentResults().status === "loading-more") return;
+    if (kind !== "search" && directories()[siteId()]?.status === "error") void loadCategories(siteId());
+    void loadBrowse(siteId(), kind, kind === "search" ? currentResults().page : 1, "keep");
   }
 
   function previousPage() {
     const current = currentResults();
     if (current.page <= 1) return;
-    void loadBrowse(siteId(), browseMode(), current.page - 1, "clear");
+    void loadBrowse(siteId(), "search", current.page - 1, "clear");
   }
 
   function nextPage() {
     const current = currentResults();
     if (!current.hasMore) return;
-    void loadBrowse(siteId(), browseMode(), current.page + 1, "clear");
+    void loadBrowse(siteId(), "search", current.page + 1, "clear");
   }
 
-  function openCategory() {
-    const currentSite = siteId();
+  function loadMore(site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) {
+    if (props.target !== null || view() !== "browse" || site !== siteId() || kind !== resultKind()) return;
+    const current = currentResults();
+    if (current.revision !== revision || !current.hasMore || current.status !== (retry ? "more-error" : "ready")) return;
+    void loadBrowse(site, kind, current.page + 1, "append");
+  }
+
+  function openCategoryCatalog() {
     dismissLiveRoomPreview();
-    view.set("category");
-    ensureCategory(currentSite);
+    view.set("catalog");
   }
 
-  function showRecommend() {
+  function closeBrowseOverlay() {
     dismissLiveRoomPreview();
     view.set("browse");
   }
 
-  function selectCategoryParent(parentId: string) {
+  function selectCategory(next: LiveSubCategory | null) {
     const currentSite = siteId();
-    const current = category()[currentSite];
-    const parent = current.categories.find((item) => item.id === parentId) ?? null;
-    if (!parent) return;
-    dismissLiveRoomPreview();
-    const child = parent.children[0] ?? null;
-    categoryRoomRequestIds[currentSite] += 1;
-    updateCategory(currentSite, (snapshot) => ({
-      ...snapshot,
-      parentId: parent.id,
-      childId: child?.id ?? null,
-      page: 1,
-      rooms: [],
-      hasMore: false,
-      status: "idle",
-      error: null,
-      loaded: false,
-    }));
-    if (child) void loadCategoryRooms(currentSite, child, 1, "clear");
-  }
-
-  function selectCategoryChild(childId: string) {
-    const currentSite = siteId();
-    const current = category()[currentSite];
-    const selection = resolveCategorySelection(current.categories, current.parentId, childId);
-    if (!selection.child) return;
-    dismissLiveRoomPreview();
-    void loadCategoryRooms(currentSite, selection.child, 1, "clear");
-  }
-
-  function refreshCategory() {
-    const currentSite = siteId();
-    const current = category()[currentSite];
-    if (!current.categoriesLoaded || current.categories.length === 0 || current.childId === null) {
-      if (current.categoriesStatus !== "loading") void loadCategories(currentSite);
-      return;
-    }
-    const selection = resolveCategorySelection(
-      current.categories,
-      current.parentId,
-      current.childId,
-    );
-    if (!selection.child) {
-      if (current.categoriesStatus !== "loading") void loadCategories(currentSite);
-      return;
-    }
-    if (current.status !== "loading") {
-      void loadCategoryRooms(currentSite, selection.child, current.page, "clear");
-    }
-  }
-
-  function previousCategoryPage() {
-    const currentSite = siteId();
-    const current = category()[currentSite];
-    if (current.page <= 1 || current.status === "loading") return;
-    const selection = resolveCategorySelection(
-      current.categories,
-      current.parentId,
-      current.childId,
-    );
-    if (selection.child) {
-      void loadCategoryRooms(currentSite, selection.child, current.page - 1, "clear");
-    }
-  }
-
-  function nextCategoryPage() {
-    const currentSite = siteId();
-    const current = category()[currentSite];
-    if (!current.hasMore || current.status === "loading") return;
-    const selection = resolveCategorySelection(
-      current.categories,
-      current.parentId,
-      current.childId,
-    );
-    if (selection.child) {
-      void loadCategoryRooms(currentSite, selection.child, current.page + 1, "clear");
-    }
+    const current = selectedCategory();
+    batch(() => {
+      if ((next ? liveCategoryKey(next) : null) !== (current ? liveCategoryKey(current) : null)) {
+        selections.update((previous) => ({ ...previous, [currentSite]: next }));
+        if (next) void loadBrowse(currentSite, "category", 1, "clear");
+      }
+      closeBrowseOverlay();
+    });
   }
 
   function openRoom(room: LiveRoomItem) {
@@ -595,8 +397,8 @@ export function LivePage(props: LivePageProps) {
     });
   }
 
-  function saveScroll(site: LiveSiteId, kind: BrowseMode, offset: number) {
-    scrollOffsets.set(`${kind}:${site}`, Math.max(0, offset));
+  function saveScroll(site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) {
+    if (results[kind]()[site].revision === revision) scrollOffsets.set(`${kind}:${site}`, Math.max(0, offset));
   }
 
   function reloadSites() {
@@ -617,7 +419,9 @@ export function LivePage(props: LivePageProps) {
           search={search}
           onOpenSearch={openSearch}
           state={currentResults}
-          category={() => category()[siteId()]}
+          kind={resultKind}
+          directory={() => directories()[siteId()] ?? EMPTY_CATEGORY_DIRECTORY}
+          selectedCategory={selectedCategory}
           scrollTop={(site, kind) => scrollOffsets.get(`${kind}:${site}`) ?? 0}
           failedCovers={failedCovers}
           lookupRoom={props.api.lookupRoom}
@@ -637,13 +441,11 @@ export function LivePage(props: LivePageProps) {
           onRefresh={refreshBrowse}
           onPreviousPage={previousPage}
           onNextPage={nextPage}
-          onOpenCategory={openCategory}
-          onShowRecommend={showRecommend}
-          onCategoryParentChange={selectCategoryParent}
-          onCategoryChildChange={selectCategoryChild}
-          onCategoryRefresh={refreshCategory}
-          onCategoryPreviousPage={previousCategoryPage}
-          onCategoryNextPage={nextCategoryPage}
+          onLoadMore={loadMore}
+          onOpenCategoryCatalog={openCategoryCatalog}
+          onCloseOverlay={closeBrowseOverlay}
+          onCategorySelect={selectCategory}
+          onCategoryRetry={() => void loadCategories(siteId())}
           onOpenRoom={openRoom}
           onCoverError={markCoverFailed}
           onScroll={saveScroll}

@@ -1,5 +1,6 @@
 export { Badge, type BadgeTone } from "./Badge";
 export { Button, type ButtonSize, type ButtonVariant } from "./Button";
+export { ChipTab, ChipTabs } from "./ChipTabs";
 export { CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
 export { FloatingAction } from "./FloatingAction";

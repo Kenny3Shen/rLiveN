@@ -4,9 +4,9 @@ import {
   LIVE_SITE_OPTIONS,
   enabledLiveSiteOptions,
   initialBrowseBySite,
-  initialCategoryBySite,
   isHistoryDatabaseMissingError,
   isLiveSiteEnabled,
+  liveCategoryChips,
   liveSiteCapabilities,
   livePlayerAccessibilityLabel,
   nextLiveMediaPosition,
@@ -45,46 +45,9 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
   });
 
   const browse = initialBrowseBySite();
-  const category = initialCategoryBySite();
-  expect(browse.acfun).toMatchObject({
-    keyword: null,
-    page: 1,
-    rooms: [],
-    status: "idle",
-  });
-  expect(category.acfun).toMatchObject({
-    categories: [],
-    categoriesStatus: "idle",
-    page: 1,
-    status: "idle",
-    loaded: false,
-  });
-  expect(browse.bilibili).toMatchObject({
-    keyword: null,
-    page: 1,
-    rooms: [],
-    status: "idle",
-  });
-  expect(category.bilibili).toMatchObject({
-    categories: [],
-    categoriesStatus: "idle",
-    page: 1,
-    status: "idle",
-    loaded: false,
-  });
-  expect(browse.douyin).toMatchObject({
-    keyword: null,
-    page: 1,
-    rooms: [],
-    status: "idle",
-  });
-  expect(category.douyin).toMatchObject({
-    categories: [],
-    categoriesStatus: "idle",
-    page: 1,
-    status: "idle",
-    loaded: false,
-  });
+  for (const site of ["acfun", "bilibili", "douyin"] as const) {
+    expect(browse[site]).toMatchObject({ keyword: null, page: 1, rooms: [], status: "idle" });
+  }
 
   browse.acfun.page = 2;
   expect(initialBrowseBySite().acfun.page).toBe(1);
@@ -93,6 +56,18 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
   expect(isNativeAnchorSite("acfun")).toBe(true);
   expect(isNativeAnchorSite("bilibili")).toBe(true);
   expect(isNativeAnchorSite("douyin")).toBe(true);
+});
+
+test("分类横栏显示聚合项并保留从目录选中的子分类", () => {
+  const strategy = { id: "1", name: "策略", parentId: "game" };
+  const games = { id: "game", name: "游戏", children: [{ id: "0", name: "全部游戏", parentId: "game" }, strategy] };
+  const music = { id: "music", name: "音乐", children: [{ id: "0", name: "全部音乐", parentId: "music" }] };
+  const multi = liveCategoryChips([games, music], strategy);
+  expect(multi.chips.map((chip) => chip.label)).toEqual(["游戏", "策略", "音乐"]);
+  expect(multi.hasCatalog).toBe(true);
+  expect(liveCategoryChips([{ ...games, children: [strategy] }], null)).toEqual({
+    chips: [{ category: strategy, label: "策略" }], hasCatalog: false,
+  });
 });
 
 test("停用列表按共享站点规则收窄原生平台", () => {
