@@ -6,6 +6,9 @@ const baseNativeModules = {
   "Settings.setProxySettings": async () => undefined,
   "Settings.getQualityLevel": async () => "high",
   "Settings.setQualityLevel": async (level: string) => level,
+  "Settings.getLiveSitePreferences": async () => ({ defaultSite: "bilibili", disabledSiteIds: [] }),
+  "Live.browse": async () => ({ items: [], hasMore: false }),
+  "Live.categories": async () => [],
   "History.historyList": async () => [],
   "History.historyRemove": async () => undefined,
   "History.historyClear": async () => undefined,
@@ -43,20 +46,19 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
     },
   });
 
-  await app.waitFor("text:暂无观看记录");
+  await app.waitFor("id:live-route");
   expect(app.layout("id:shell-titlebar")).toMatchObject({ height: 36 });
   expect(app.layout("id:app-sidebar")).toMatchObject({ width: 68 });
   expect(app.layout("id:shell-workspace")).toMatchObject({ height: 684 });
-  expect(app.layout("id:history-route")).toMatchObject({ width: 1212, height: 684 });
+  expect(app.layout("id:live-route")).toMatchObject({ width: 1212, height: 684 });
   expect(app.shows("text:rLiveN")).toBe(true);
-  expect(app.shows("id:history-page")).toBe(true);
-  expect(app.shows("id:history-route")).toBe(true);
-  expect(app.shows("text:去直播看看")).toBe(true);
+  expect(app.shows("id:live-page")).toBe(true);
+  expect(app.shows("id:history-page")).toBe(false);
 
   expect(app.enabled("id:nav-history")).toBe(true);
   expect(app.enabled("id:nav-live")).toBe(true);
   expect(app.enabled("id:nav-settings")).toBe(true);
-  expect(app.accessibility("id:nav-history")?.selected).toBe(true);
+  expect(app.accessibility("id:nav-live")?.selected).toBe(true);
   expect(app.shows("id:iptv-page")).toBe(false);
   expect(playlistRequests).toBe(0);
   expect(favoriteRequests).toBe(0);
@@ -83,7 +85,8 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
 
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
-  expect(app.shows("id:history-route")).toBe(true);
+  await app.waitFor("text:暂无观看记录");
+  expect(app.shows("text:去直播看看")).toBe(true);
   expect(app.shows("id:iptv-page")).toBe(false);
   expect(app.accessibility("id:nav-history")?.selected).toBe(true);
 
@@ -346,6 +349,7 @@ test("历史记录按原生直播能力标记 B站与抖音可进房", async () 
     },
   });
 
+  await app.press("id:nav-history");
   await app.waitFor("text:B站历史直播");
   expect(app.shows("text:抖音历史直播")).toBe(true);
   expect(app.shows("id:open-watch:bilibili:23058")).toBe(true);

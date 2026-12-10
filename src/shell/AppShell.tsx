@@ -42,7 +42,7 @@ export function AppShell(props: {
   ) => JSX.Element;
 }) {
   const liveWindow = currentWindow();
-  const destination = signal<ShellDestination>("history");
+  const destination = signal<ShellDestination>("live");
   const roomTarget = signal<LiveRoomTarget | null>(null);
   const followView = signal<FollowView>("iptv");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
