@@ -6,15 +6,18 @@ import {
   iptvFavoriteBelongsToGroup,
   iptvFavoriteGroupId,
   iptvFollowGroups,
+  iptvM3uGroupName,
 } from "../features/follow/iptvFollowGroups";
 import {
   iptvFavoriteSourceLabel,
   iptvUrlFingerprint,
 } from "../features/iptv/playlistSource";
 import { IptvPlayer } from "../iptv/IptvPlayer";
+import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
-import { Badge, Button, EmptyState, Icon } from "../ui";
+import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
 import { IptvFollowGroupDialog } from "./IptvFollowGroupDialog";
 import type { IptvFavorite, IptvFavoriteGroup, IptvFollowLibraryApi } from "./types";
@@ -22,7 +25,6 @@ import type { IptvFavorite, IptvFavoriteGroup, IptvFollowLibraryApi } from "./ty
 const EMPTY_FAVORITES: IptvFavorite[] = [];
 const EMPTY_GROUPS: IptvFavoriteGroup[] = [];
 const ALL_SOURCES = "__iptv_follow_all_sources__";
-const ALL_GROUPS = "__iptv_follow_all_groups__";
 const SELECT_POPUP_CLASS =
   "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
@@ -111,11 +113,6 @@ export function IptvFollowPage(props: {
     { value: ALL_SOURCES, title: "全部来源" },
     ...sourceOptions(),
   ]);
-  const groupFilterItems = computed(() => [
-    { value: ALL_GROUPS, title: "全部分组" },
-    ...groupRows().map((group) => ({ value: group.id, title: group.name })),
-  ]);
-
   const effectiveSource = computed(() => {
     const current = sourceFilter();
     if (current === null || !sourceOptions().some((option) => option.value === current)) {
@@ -137,20 +134,16 @@ export function IptvFollowPage(props: {
     return sourceOptions().find((option) => option.value === current)?.title ?? "全部来源";
   });
 
-  const selectedGroupTitle = computed(() => {
-    const current = effectiveGroup();
-    if (current === null) return "全部分组";
-    if (current === IPTV_FOLLOW_UNGROUPED_ID) return IPTV_FOLLOW_UNGROUPED_NAME;
-    return groups().find((group) => group.id === current)?.name ?? "全部分组";
+  const sourceFavorites = computed(() => {
+    const source = effectiveSource();
+    return source === null ? favorites() : favorites().filter((favorite) => favorite.source_id === source);
   });
+  const sourceGroups = computed(() => iptvFollowGroups(sourceFavorites(), groups()));
 
   const filteredFavorites = computed(() => {
-    const source = effectiveSource();
     const selectedGroup = effectiveGroup();
-    return favorites().filter(
-      (favorite) =>
-        (source === null || favorite.source_id === source) &&
-        iptvFavoriteBelongsToGroup(favorite, selectedGroup, groups()),
+    return sourceFavorites().filter((favorite) =>
+      iptvFavoriteBelongsToGroup(favorite, selectedGroup, groups()),
     );
   });
 
@@ -184,7 +177,7 @@ export function IptvFollowPage(props: {
         kind: "empty" as const,
         testID: "iptv-follow-empty",
         title: "还没有关注 IPTV 频道",
-        description: "在 IPTV 频道页关注频道后，会汇总到这里，并按来源和关注分组整理。",
+        description: "打开 IPTV 频道列表即可添加关注。",
         icon: "iptv" as const,
       };
     }
@@ -221,11 +214,10 @@ export function IptvFollowPage(props: {
     sourceFilter.set(next);
   }
 
-  function selectGroup(value: string) {
-    const next = value === ALL_GROUPS ? null : value;
-    if (next === groupFilter()) return;
+  function selectGroup(value: string | null) {
+    if (value === groupFilter()) return;
     resetFeedback();
-    groupFilter.set(next);
+    groupFilter.set(value);
   }
 
   function clearFilters() {
@@ -351,52 +343,11 @@ export function IptvFollowPage(props: {
       </If>
 
       <If when={!playing()}>
-        <View class="min-h-0 flex-1 flex-col">
-          <View class="mx-auto w-full max-w-6xl flex-col gap-3 px-5 pb-3 pt-4">
-            <View class="flex-row items-start justify-between gap-4">
-              <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
-                <Text
-                  role="header"
-                  accessibilityLevel={1}
-                  class="text-xl font-semibold text-foreground"
-                >
-                  IPTV 关注
-                </Text>
-                <If when={snapshot() !== undefined}>
-                  <Text class="text-sm text-muted-foreground">共 {favorites().length} 个频道</Text>
-                </If>
-              </View>
-
-              <View class="flex-row items-center gap-2">
-                <Button
-                  label="浏览频道源"
-                  size="sm"
-                  accessibilityLabel="浏览 IPTV 频道源以关注更多频道"
-                  testID="iptv-follow-browse"
-                  onPress={props.onBrowse}
-                />
-                <Button
-                  label="刷新"
-                  size="sm"
-                  loading={!loading() && loaded.loading()}
-                  disabled={busy()}
-                  accessibilityLabel="刷新 IPTV 关注列表"
-                  testID="iptv-follow-reload"
-                  onPress={refresh}
-                />
-                <Button
-                  label="管理分组"
-                  size="sm"
-                  disabled={snapshot() === undefined || busy()}
-                  accessibilityLabel="管理 IPTV 关注分组"
-                  testID="iptv-follow-manage-groups"
-                  onPress={() => groupDialogOpen.set(true)}
-                />
-              </View>
-            </View>
-
-            <View class="flex-row items-center gap-2">
-              <Text class="text-sm text-muted-foreground">筛选</Text>
+        <View class="relative min-h-0 flex-1 flex-col">
+          <CollectionLayout
+            sidebarLabel="IPTV 分组"
+            sidebarTestID="iptv-follow-group-filter"
+            sidebar={<>
               <FilterSelect
                 items={sourceFilterItems()}
                 value={effectiveSource() ?? ALL_SOURCES}
@@ -405,24 +356,39 @@ export function IptvFollowPage(props: {
                 testID="iptv-follow-source-filter"
                 onChange={selectSource}
               />
-              <FilterSelect
-                items={groupFilterItems()}
-                value={effectiveGroup() ?? ALL_GROUPS}
-                title={selectedGroupTitle()}
-                label="按关注分组筛选频道"
-                testID="iptv-follow-group-filter"
-                onChange={selectGroup}
+              <Separator class="my-1" />
+              <View class="mb-1 flex-row items-center justify-between px-2">
+                <Text class="text-xs font-medium text-muted-foreground">IPTV 分组</Text>
+                <IconButton icon="folder-cog" iconSize={14} label="管理 IPTV 关注分组" size="iconXs" disabled={snapshot() === undefined || busy()} testID="iptv-follow-manage-groups" onPress={() => groupDialogOpen.set(true)} />
+              </View>
+              <CollectionOption
+                label="全部频道"
+                selected={effectiveGroup() === null}
+                icon="layers-3"
+                count={sourceFavorites().length}
+                onPress={() => selectGroup(null)}
               />
-            </View>
-
-            <View class="flex-row items-center gap-x-3 gap-y-1">
-              <Text class="text-sm font-medium text-foreground">{selectedSourceTitle()}</Text>
-              <Text class="text-sm text-muted-foreground">
-                分组：{selectedGroupTitle()}，显示 {filteredFavorites().length} /{" "}
-                {favorites().length}
-              </Text>
-            </View>
-
+              <Each of={sourceGroups()} key={(group) => group.id}>
+                {(group) => <CollectionOption
+                  label={group().name}
+                  selected={effectiveGroup() === group().id}
+                  icon={group().id === IPTV_FOLLOW_UNGROUPED_ID ? "inbox" : "folder-open"}
+                  count={group().count}
+                  onPress={() => selectGroup(group().id)}
+                />}
+              </Each>
+              <If when={emptyState()?.kind !== "empty"}>
+                <Button
+                  label="浏览频道源"
+                  size="compact"
+                  variant="ghost"
+                  accessibilityLabel="浏览 IPTV 频道源以关注更多频道"
+                  testID="iptv-follow-browse"
+                  onPress={props.onBrowse}
+                />
+              </If>
+            </>}
+          >
             <If when={snapshot() !== undefined && loadError() !== null}>
               <View
                 testID="iptv-follow-load-warning"
@@ -450,14 +416,8 @@ export function IptvFollowPage(props: {
             <If when={feedback()}>
               {(current) => <IptvFollowFeedback kind={current().kind} text={current().text} />}
             </If>
-          </View>
-
-          <View class="mx-auto min-h-0 w-full max-w-6xl flex-1 flex-row gap-4 px-5 pb-5">
-            <View class="min-w-0 flex-1 flex-col gap-2">
               <If when={loading()}>
-                <View testID="iptv-follow-loading" class="items-center justify-center p-8">
-                  <Text class="text-sm text-muted-foreground">正在读取关注列表</Text>
-                </View>
+                <FollowSkeleton testID="iptv-follow-loading" label="正在读取关注列表" />
               </If>
 
               <If when={emptyState()}>
@@ -467,6 +427,7 @@ export function IptvFollowPage(props: {
                     title={state().title}
                     description={state().description}
                     icon={state().icon}
+                    collection
                     action={
                       <Button
                         label={
@@ -476,7 +437,7 @@ export function IptvFollowPage(props: {
                               ? "清除筛选"
                               : "浏览频道源"
                         }
-                        size="sm"
+                        size="compact"
                         accessibilityLabel={
                           state().kind === "error"
                             ? "重试读取 IPTV 关注列表"
@@ -509,10 +470,11 @@ export function IptvFollowPage(props: {
                   testID="iptv-follow-list"
                   accessibilityLabel="IPTV 关注频道列表"
                   each={filteredFavorites()}
-                  keyExtractor={(favorite) => favoriteKey(favorite)}
-                  estimatedItemSize={84}
+                  keyExtractor={favoriteKey}
+                  numColumns={collectionColumns()}
+                  estimatedItemSize={96}
                   class="min-h-0 flex-1"
-                  contentClass="gap-2 pb-4"
+                  contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
                 >
                   {(favorite) => (
                     <IptvFollowRow
@@ -527,7 +489,9 @@ export function IptvFollowPage(props: {
                   )}
                 </List>
               </If>
-            </View>
+          </CollectionLayout>
+          <View class="absolute bottom-5 right-5 z-10">
+            <FloatingAction icon="refresh-cw" label="刷新 IPTV 关注列表" loading={loaded.loading()} disabled={busy()} testID="iptv-follow-reload" onPress={refresh} />
           </View>
 
           <If when={groupDialogOpen()}>
@@ -570,8 +534,10 @@ function FilterSelect(props: {
       backdropClass="bg-background/45"
       itemClass={SELECT_ITEM_CLASS}
       trigger={
-        <View class="h-8 w-48 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-          <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.title}</Text>
+        <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+          <Icon name="iptv" size={16} tone="foreground" />
+          <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{props.title}</Text>
+          <Icon name="chevron-down" size={14} />
         </View>
       }
     />
@@ -604,36 +570,43 @@ function IptvFollowRow(props: {
     ["打开保存频道", name(), `来源 ${source()}`, `分组 ${groupName()}`].join("，");
 
   return (
-    <View class="flex-row items-stretch gap-2">
-      <Button
-        variant="ghost"
-        disabled={removing()}
-        accessibilityLabel={accessibilityLabel()}
-        testID={favoriteTestID("iptv-follow-open", favorite())}
-        class="min-w-0 flex-1 justify-start gap-3 rounded-(--radius) border border-border bg-card px-3 py-2.5 hover:bg-muted/40 active:bg-muted/70"
-        onPress={() => props.onOpen(favorite())}
-      >
-        <View class="size-9 shrink-0 items-center justify-center rounded-lg bg-muted ring-1 ring-border">
-          <Icon name="iptv" size={20} />
-        </View>
-
-        <View class="min-w-0 flex-1 gap-0.5">
-          <View class="flex-row items-center gap-2">
-            <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {name()}
-            </Text>
+    <View class="h-24 gap-2 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle hover:bg-muted/40">
+      <View class="h-10 flex-row items-center gap-1">
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={removing()}
+          accessibilityLabel={accessibilityLabel()}
+          testID={favoriteTestID("iptv-follow-open", favorite())}
+          class="h-10 min-w-0 flex-1 justify-start gap-2.5 px-0"
+          onPress={() => props.onOpen(favorite())}
+        >
+          <IptvChannelLogo
+            url={() => favorite().logo}
+            class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-border-subtle"
+            iconSize={20}
+            imageClass="size-full object-contain p-1"
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
+            <Text class="truncate text-xs leading-4 text-muted-foreground">{source()}</Text>
           </View>
-          <View class="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Text class="text-sm text-muted-foreground">{source()}</Text>
-            <Badge
-              label={`分组 ${groupName()}`}
-              tone={groupID() === IPTV_FOLLOW_UNGROUPED_ID ? "muted" : "primary"}
-            />
-          </View>
-        </View>
-      </Button>
+        </Button>
+        <IconButton
+          icon={removing() ? "loader-circle" : "trash"}
+          size="iconXs"
+          class="size-7 hover:bg-destructive/10"
+          disabled={busy()}
+          label={`取消关注 ${name()}`}
+          testID={favoriteTestID("iptv-follow-remove", favorite())}
+          onPress={() => props.onRemove(favorite())}
+        />
+      </View>
 
-      <View class="w-36 shrink-0 flex-col justify-center gap-1.5">
+      <View class="h-6 min-w-0 flex-row items-center gap-1.5">
+        <View class="h-5 min-w-0 max-w-[45%] shrink justify-center rounded-full border border-border px-2">
+          <Text class="truncate text-xs text-muted-foreground">{iptvM3uGroupName(favorite())}</Text>
+        </View>
         <Select
           items={moveItems()}
           value={groupID()}
@@ -649,23 +622,13 @@ function IptvFollowRow(props: {
           backdropClass="bg-background/45"
           itemClass={SELECT_ITEM_CLASS}
           trigger={
-            <View class="h-8 w-36 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-              <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                {moving() ? "正在移动" : `移至 ${groupName()}`}
+            <View class="h-6 max-w-32 flex-row items-center gap-1 rounded-md px-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
+                {moving() ? "正在移动" : groupName()}
               </Text>
+              <Icon name="chevron-down" size={14} />
             </View>
           }
-        />
-        <Button
-          label="取消关注"
-          variant="danger"
-          size="sm"
-          loading={removing()}
-          disabled={busy() && !removing()}
-          accessibilityLabel={`取消关注 ${name()}`}
-          testID={favoriteTestID("iptv-follow-remove", favorite())}
-          class="w-36 justify-center"
-          onPress={() => props.onRemove(favorite())}
         />
       </View>
     </View>

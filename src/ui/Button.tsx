@@ -1,10 +1,10 @@
-import type { ContextMenuEvent, JSX } from "nsh";
+import type { ContextMenuEvent, JSX, ViewRef } from "nsh";
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { controlMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger";
-export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media";
+export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "fab";
 
 function variantClass(variant: ButtonVariant) {
   switch (variant) {
@@ -39,6 +39,8 @@ function sizeClass(size: ButtonSize) {
       return "size-6 rounded-lg p-0";
     case "media":
       return "size-[32.4px] rounded-full p-0";
+    case "fab":
+      return "size-11 rounded-full p-0 shadow-md shadow-media-stage/30";
   }
 }
 
@@ -70,6 +72,7 @@ export function Button(props: {
   tooltip?: JSX.Element;
   class?: string;
   testID?: string;
+  viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
   onContextMenu?: (event: ContextMenuEvent) => void;
 }) {
@@ -77,6 +80,7 @@ export function Button(props: {
   const size = () => props.size ?? "md";
   return (
     <BaseButton
+      ref={(node) => props.viewRef?.(node)}
       class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${controlMotion} ${props.class ?? ""}`}
       selected={props.selected}
       disabled={!!props.disabled || !!props.loading}

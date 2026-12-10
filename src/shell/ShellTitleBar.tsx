@@ -13,7 +13,7 @@ export function ShellTitleBar() {
         style={{ height: layout.titleBarHeight - 1 }}
       >
         <Image src={brand} accessible={false} accessibilityElementsHidden style={{ width: 18, height: 18, objectFit: "contain" }} />
-        <Text class="text-sm font-medium text-foreground/85">rLiveN</Text>
+        <Text class="text-xs font-medium leading-4 tracking-[0.12px] text-foreground/85">rLiveN</Text>
       </View>
     </WindowTitleBar>
   );

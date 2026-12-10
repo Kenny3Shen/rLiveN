@@ -212,7 +212,7 @@ export function SettingsOverview(props: {
           >
             设置
           </Text>
-          <View class="h-11 w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm">
+          <View class="h-11 w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
             <Icon name="search" size={16} tone="muted" />
             <BaseInput
               testID="settings-search"

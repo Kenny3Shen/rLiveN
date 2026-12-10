@@ -64,7 +64,7 @@ export function Sidebar(props: {
     <View
       testID="app-sidebar"
       style={{ width: layout.sidebarWidth }}
-      class="h-full shrink-0 flex-col items-center border-r border-border/70 bg-sidebar/95 py-3"
+      class="h-full shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar/95 py-3"
     >
       <View
         role="navigation"

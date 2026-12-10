@@ -1,5 +1,5 @@
-import { effect, Overlay, signal, Text, View } from "nsh";
-import type { ViewRef } from "nsh";
+import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
 import { Input, Select } from "nsh/base";
 import {
   SEARCH_SCOPES,
@@ -13,12 +13,13 @@ import {
   removeLiveSearch,
 } from "./liveSearchHistory";
 import type { LiveSiteId } from "./types";
-import { Button, IconButton } from "../ui";
+import { Button, Icon, IconButton } from "../ui";
+import { Popover } from "../ui/Popover";
 
 const SELECT_POPUP_CLASS =
   "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  "rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+  "rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 
 function isSearchScope(value: string): value is SearchScope {
   return SEARCH_SCOPES.some((scope) => scope.value === value);
@@ -28,28 +29,50 @@ export function LiveSearchBar(props: {
   siteId: () => LiveSiteId;
   draft: () => string;
   scope: () => SearchScope;
+  hasQuery: () => boolean;
   siteLabel: () => string;
   placeholder: () => string;
   keywordSearch: () => boolean;
   onDraftChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
   onSearch: () => void;
-  onClearSearch: () => void;
   onDirectOpen: () => void;
   onReuseSearch: (keyword: string) => void;
+  inputRef: (node: InputRef | null) => void;
 }) {
   initializeLiveSearchHistory();
 
   const anchor = signal<ViewRef | null>(null);
+  const anchorWidth = signal(0);
   const historyOpen = signal(false);
+  const inputFocused = signal(false);
+  const composing = signal(false);
   const history = () => liveSearchHistoryEntries();
+  const showHistory = () => props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
   const scopeItems = () =>
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
+  const historyItems = new Map<string, ViewRef>();
+  let input: InputRef | null = null;
+  let suppressHistoryFocus = false;
 
   effect(() => {
     props.siteId();
     historyOpen.set(false);
   });
+
+  effect(() => {
+    if (!inputFocused() || composing() || !showHistory()) return;
+    return keymap.bind("down", () => historyItems.get(history()[0])?.focus(), {
+      when: "always",
+      forFocus: true,
+    });
+  });
+
+  function focusInput(keepHistoryClosed = false) {
+    if (inputFocused() || !input) return;
+    suppressHistoryFocus = keepHistoryClosed;
+    input.focus();
+  }
 
   function submitKeyword() {
     historyOpen.set(false);
@@ -61,6 +84,19 @@ export function LiveSearchBar(props: {
     props.onDirectOpen();
   }
 
+  function closeHistory(returnFocus: boolean) {
+    historyOpen.set(false);
+    if (returnFocus) focusInput(true);
+  }
+
+  function removeHistory(keyword: string) {
+    const index = history().indexOf(keyword);
+    removeLiveSearch(keyword);
+    const next = history()[index] ?? history()[index - 1];
+    if (next) historyItems.get(next)?.focus();
+    else closeHistory(true);
+  }
+
   return (
     <View
       role="search"
@@ -69,38 +105,122 @@ export function LiveSearchBar(props: {
     >
       <View
         ref={(node) => anchor.set(node)}
-        class="h-9 min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring"
+        onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
+        onFocusOut={() => closeHistory(false)}
+        class="h-8 min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring"
       >
         <Input
           testID="live-search-input"
+          ref={(node) => { input = node; props.inputRef(node); }}
           value={props.draft()}
           onChange={({ value }) => props.onDraftChange(value)}
-          onSubmit={props.keywordSearch() ? submitKeyword : submitDirect}
-          onFocus={() => {
-            if (props.keywordSearch()) historyOpen.set(true);
+          submitBehavior="submit"
+          onCompositionChange={({ composing: active }) => composing.set(active)}
+          onSubmit={() => {
+            if (composing()) return;
+            if (props.keywordSearch()) submitKeyword();
+            else submitDirect();
           }}
+          autoFocus={!props.hasQuery()}
+          onFocus={() => {
+            inputFocused.set(true);
+            if (!suppressHistoryFocus && props.keywordSearch()) historyOpen.set(true);
+            suppressHistoryFocus = false;
+          }}
+          onBlur={() => inputFocused.set(false)}
           placeholder={props.placeholder()}
           accessibilityLabel={
             props.keywordSearch()
               ? `在${props.siteLabel()}按${searchScopeLabel(props.scope())}搜索直播，或输入频道、主播、直播链接`
               : `输入${props.siteLabel()}数字房号或直播间链接`
           }
+          accessibilityState={props.keywordSearch() ? { expanded: showHistory(), hasPopup: true } : undefined}
           autoCorrect={false}
           class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
         />
         <If when={props.draft().length > 0}>
-          <Button
-            label="清除"
-            variant="ghost"
-            size="sm"
-            accessibilityLabel="清除直播搜索输入"
+          <IconButton
+            icon="x"
+            size="iconXs"
+            iconSize={14}
+            label="清除直播搜索输入"
             testID="live-search-clear"
-            onPress={props.onClearSearch}
+            onPress={() => { props.onDraftChange(""); focusInput(); }}
           />
         </If>
+        <If when={props.keywordSearch()}>
+          <IconButton
+            icon="search"
+            size="iconXs"
+            iconSize={16}
+            label={`按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播`}
+            testID="live-search-submit"
+            onPress={submitKeyword}
+          />
+        </If>
+        <Popover
+          class="absolute"
+          anchor={anchor()}
+          open={showHistory()}
+          placement="bottom"
+          align="start"
+          offset={6}
+          margin={12}
+          popupStyle={{ width: anchorWidth() || undefined }}
+          onOpenChange={({ open, reason }) => {
+            if (!open) closeHistory(reason === "cancel");
+          }}
+        >
+          <View testID="live-search-history" role="group" accessibilityLabel="最近搜索">
+            <View class="flex-row items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5">
+              <Text role="header" accessibilityLevel={2} class="text-xs text-muted-foreground">
+                最近搜索
+              </Text>
+              <Button
+                label="清空"
+                variant="ghost"
+                size="compact"
+                accessibilityLabel="清空最近搜索"
+                testID="live-search-history-clear"
+                onPress={() => { clearLiveSearchHistory(); closeHistory(true); }}
+              />
+            </View>
+            <Scroll class="max-h-60" contentClass="px-1 py-1">
+              <Each of={history()} key={(keyword) => keyword}>
+                {(keyword) => (
+                  <View class="flex-row items-center gap-1">
+                    <Button
+                      variant="row"
+                      size="sm"
+                      class="min-w-0 flex-1 justify-start px-2"
+                      accessibilityLabel={`复用最近搜索 ${keyword()}`}
+                      viewRef={(node) => {
+                        if (node) historyItems.set(keyword(), node);
+                        else historyItems.delete(keyword());
+                      }}
+                      onPress={() => { props.onReuseSearch(keyword()); closeHistory(true); }}
+                    >
+                      <Icon name="search" size={14} />
+                      <Text class="min-w-0 flex-1 truncate text-left text-sm text-foreground">
+                        {keyword()}
+                      </Text>
+                    </Button>
+                    <IconButton
+                      icon="trash"
+                      label={`删除最近搜索 ${keyword()}`}
+                      size="iconXs"
+                      class="mr-1"
+                      onPress={() => removeHistory(keyword())}
+                    />
+                  </View>
+                )}
+              </Each>
+            </Scroll>
+          </View>
+        </Popover>
       </View>
       <If when={props.keywordSearch()}>
-        <View class="w-40 shrink-0">
+        <View class="shrink-0">
           <Select
             items={scopeItems()}
             value={props.scope()}
@@ -114,92 +234,26 @@ export function LiveSearchBar(props: {
             backdropClass="bg-background/45"
             itemClass={SELECT_ITEM_CLASS}
             trigger={
-              <View class="h-9 w-full flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                <Text class="shrink-0 text-sm text-muted-foreground">范围</Text>
-                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
+              <View class="h-8 min-w-[92px] flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
+                <Icon name="list-filter" size={14} tone="foreground" />
+                <Text class="text-sm text-foreground">
                   {searchScopeLabel(props.scope())}
                 </Text>
-                <Text class="text-sm text-muted-foreground">▾</Text>
+                <Icon name="chevron-down" size={14} />
               </View>
             }
           />
         </View>
-        <Button
-          label="搜索"
-          variant="primary"
-          size="sm"
-          accessibilityLabel={`按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播`}
-          testID="live-search-submit"
-          onPress={submitKeyword}
-        />
       </If>
-      <Button
-        label="打开"
-        variant="secondary"
-        size="sm"
-        accessibilityLabel={`打开 ${props.siteLabel()} 直播间`}
-        testID="live-direct-submit"
-        onPress={submitDirect}
-      />
-
-      <If when={props.keywordSearch() && historyOpen() && history().length > 0}>
-        <Overlay
-          anchor={anchor()}
-          placement="bottom"
-          align="start"
-          offset={6}
-          margin={12}
-          onPressOutside={() => historyOpen.set(false)}
-          onCancel={() => historyOpen.set(false)}
-        >
-          <View
-            testID="live-search-history"
-            role="group"
-            accessibilityLabel="最近搜索"
-            class="w-[30rem] flex-col overflow-hidden rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-          >
-            <View class="flex-row items-center justify-between gap-2 px-2 py-1.5">
-              <Text role="header" accessibilityLevel={2} class="text-sm font-medium text-foreground">
-                最近搜索
-              </Text>
-              <Button
-                label="清空"
-                variant="ghost"
-                size="compact"
-                accessibilityLabel="清空最近搜索"
-                testID="live-search-history-clear"
-                onPress={clearLiveSearchHistory}
-              />
-            </View>
-            <Each of={history()} key={(keyword) => keyword}>
-              {(keyword) => (
-                <View class="flex-row items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="min-w-0 flex-1 justify-start px-2"
-                    accessibilityLabel={`复用最近搜索 ${keyword()}`}
-                    onPress={() => {
-                      historyOpen.set(false);
-                      props.onReuseSearch(keyword());
-                    }}
-                  >
-                    <Text class="min-w-0 flex-1 truncate text-left text-sm text-foreground">
-                      {keyword()}
-                    </Text>
-                  </Button>
-                  <IconButton
-                    icon="x"
-                    label={`删除最近搜索 ${keyword()}`}
-                    size="iconXs"
-                    class="mr-1"
-                    onPress={() => removeLiveSearch(keyword())}
-                  />
-                </View>
-              )}
-            </Each>
-          </View>
-        </Overlay>
+      <If when={props.draft().length > 0 || !props.keywordSearch()}>
+        <Button
+          label="打开"
+          variant="secondary"
+          size="sm"
+          accessibilityLabel={`打开 ${props.siteLabel()} 直播间`}
+          testID="live-direct-submit"
+          onPress={submitDirect}
+        />
       </If>
     </View>
   );

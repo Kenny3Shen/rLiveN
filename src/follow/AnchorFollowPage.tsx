@@ -22,7 +22,7 @@ import {
 import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
-import { Badge, Button, EmptyState, Icon } from "../ui";
+import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
 import {
   anchorDisplayName,
   anchorFollowBelongsToGroup,
@@ -39,6 +39,7 @@ import {
   type AnchorFollowStatusFilter,
 } from "./anchorFollowModel";
 import { AnchorAvatar } from "./AnchorAvatar";
+import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
 import type { AnchorFollowApi, AnchorFollowItem } from "./types";
 
@@ -67,6 +68,7 @@ export function AnchorFollowPage(props: {
   api: AnchorFollowApi;
   recording?: RecordingController;
   onOpenRoom: (target: LiveRoomTarget) => void;
+  onBrowse?: () => void;
 }) {
   const items = signal<AnchorFollowItem[] | null>(null);
   const groups = signal<FollowGroup[]>([]);
@@ -392,7 +394,7 @@ export function AnchorFollowPage(props: {
   const canCheckStatuses = () =>
     contentReady() && !interactionBlocked() && !refreshing() && !managerOpen();
   const filterItems = computed(() => [
-    { value: ALL_FOLLOW_GROUP_ID, title: "全部分组" },
+    { value: ALL_FOLLOW_GROUP_ID, title: "全部关注" },
     ...visibleGroups().map((group) => ({ value: group.id, title: group.name })),
     { value: UNGROUPED_FOLLOW_GROUP_ID, title: "未分组" },
   ]);
@@ -422,84 +424,41 @@ export function AnchorFollowPage(props: {
       ? current
       : ALL_FOLLOW_GROUP_ID;
   });
-  const filterTitle = computed(
-    () => filterItems().find((item) => item.value === effectiveFilter())?.title ?? "全部分组",
-  );
-  const filteredFollows = computed(() =>
+  const matchingFollows = computed(() =>
     visibleFollows().filter(
       (item) =>
         (effectivePlatform() === ALL_PLATFORMS_FILTER ||
           item.siteId === effectivePlatform()) &&
-        anchorFollowMatchesStatus(item, statusFilter()) &&
-        anchorFollowBelongsToGroup(item, effectiveFilter(), visibleGroups()),
+        anchorFollowMatchesStatus(item, statusFilter()),
     ),
   );
+  const filteredFollows = computed(() => matchingFollows().filter((item) =>
+    anchorFollowBelongsToGroup(item, effectiveFilter(), visibleGroups()),
+  ));
   const hasActiveFilters = computed(
     () =>
       effectivePlatform() !== ALL_PLATFORMS_FILTER ||
       statusFilter() !== "all" ||
       effectiveFilter() !== ALL_FOLLOW_GROUP_ID,
   );
-  const allGroupCounts = computed(() => {
-    const counts = new Map<string, number>([[ALL_FOLLOW_GROUP_ID, follows().length]]);
-    for (const group of visibleGroups()) counts.set(group.id, 0);
-    counts.set(UNGROUPED_FOLLOW_GROUP_ID, 0);
-    for (const item of follows()) {
+  function countGroups(entries: readonly AnchorFollowItem[]) {
+    const counts = new Map<string, number>([[ALL_FOLLOW_GROUP_ID, entries.length]]);
+    for (const item of entries) {
       const id = anchorFollowGroupId(item, visibleGroups());
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     return counts;
-  });
+  }
+  const allGroupCounts = computed(() => countGroups(follows()));
+  const visibleGroupCounts = computed(() => countGroups(matchingFollows()));
 
   return (
-    <View testID="anchor-follow-page" class="min-h-0 flex-1 bg-background">
-      <View class="mx-auto w-full max-w-6xl flex-col gap-3 px-5 pb-3 pt-4">
-        <View class="flex-row items-start justify-between gap-4">
-          <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
-            <Text
-              role="header"
-              accessibilityLevel={1}
-              class="text-xl font-semibold text-foreground"
-            >
-              主播关注
-            </Text>
-            <If when={contentReady()}>
-              <Text class="text-sm text-muted-foreground">共 {visibleFollows().length} 位主播</Text>
-            </If>
-          </View>
-          <View class="flex-row items-center gap-2">
-            <Button
-              label="管理分组"
-              size="sm"
-              disabled={items() === null || interactionBlocked()}
-              accessibilityLabel="管理主播关注分组"
-              testID="anchor-follow-manage-groups"
-              onPress={openGroupManager}
-            />
-            <Button
-              label="检查开播"
-              size="sm"
-              loading={checkingStatuses()}
-              disabled={!canCheckStatuses()}
-              accessibilityLabel="联网检查全部启用平台主播的开播状态"
-              testID="anchor-follow-refresh-statuses"
-              onPress={() => void checkStatuses()}
-            />
-            <Button
-              label="刷新"
-              size="sm"
-              loading={refreshing()}
-              disabled={interactionBlocked()}
-              accessibilityLabel="刷新主播关注列表"
-              testID="anchor-follow-reload"
-              onPress={refresh}
-            />
-          </View>
-        </View>
-
-        <View class="flex-col gap-1">
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-sm text-muted-foreground">筛选</Text>
+    <View testID="anchor-follow-page" class="relative min-h-0 flex-1 bg-background">
+      <CollectionLayout
+        sidebarLabel="直播分组"
+        sidebarTestID="anchor-follow-group-filter"
+        sidebar={<>
+          <View class="gap-2">
             <Select
               items={platformItems()}
               value={effectivePlatform()}
@@ -520,10 +479,10 @@ export function AnchorFollowPage(props: {
                 </View>
               )}
               trigger={
-                <View class="h-8 w-36 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                  <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                    {platformTitle()}
-                  </Text>
+                <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+                  <Icon name="list-filter" size={16} tone="foreground" />
+                  <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{platformTitle()}</Text>
+                  <Icon name="chevron-down" size={14} />
                 </View>
               }
             />
@@ -549,56 +508,34 @@ export function AnchorFollowPage(props: {
                 </View>
               )}
               trigger={
-                <View class="h-8 w-44 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                  <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                    {statusTitle()}
-                  </Text>
+                <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+                  <Icon name="activity" size={16} tone="foreground" />
+                  <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{statusTitle()}</Text>
+                  <Icon name="chevron-down" size={14} />
                 </View>
               }
             />
-            <Select
-              items={filterItems()}
-              value={effectiveFilter()}
-              onChange={({ value }) => {
-                if (value !== null) filter.set(value);
-              }}
-              accessibilityLabel="按分组筛选主播关注"
-              testID="anchor-follow-group-filter"
-              offset={4}
-              popupClass={SELECT_POPUP_CLASS}
-              backdropClass="bg-background/45"
-              itemClass={SELECT_ITEM_CLASS}
-              renderItem={(entry) => (
-                <View testID={`anchor-follow-group-filter-option:${entry.value}`}>
-                  <Text class="text-sm text-popover-foreground">{entry.title}</Text>
-                </View>
-              )}
-              trigger={
-                <View class="h-8 w-48 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                  <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                    {filterTitle()}
-                  </Text>
-                </View>
-              }
-            />
-            <Text class="text-sm text-muted-foreground">
-              显示 {filteredFollows().length} / {visibleFollows().length} 位主播
-            </Text>
-            <If when={hasActiveFilters()}>
-              <Button
-                label="重置筛选"
-                size="sm"
-                accessibilityLabel="重置主播关注筛选"
-                testID="anchor-follow-filter-reset"
-                onPress={resetFilters}
-              />
-            </If>
           </View>
-          <Text class="text-sm text-muted-foreground">
-            状态来自上次检查或共享记录；检查开播会联网确认全部启用平台的主播，不受筛选影响。
-          </Text>
-        </View>
-
+          <Separator class="my-1" />
+          <View class="mb-1 flex-row items-center justify-between px-2">
+            <Text class="text-xs font-medium text-muted-foreground">直播分组</Text>
+            <IconButton icon="folder-cog" iconSize={14} label="管理主播关注分组" size="iconXs" disabled={items() === null || interactionBlocked()} testID="anchor-follow-manage-groups" onPress={openGroupManager} />
+          </View>
+          <Each of={filterItems()} key={(entry) => entry.value}>
+            {(entry) => <CollectionOption
+              label={entry().title}
+              selected={effectiveFilter() === entry().value}
+              icon={entry().value === ALL_FOLLOW_GROUP_ID ? "layers-3" : entry().value === UNGROUPED_FOLLOW_GROUP_ID ? "inbox" : "folder-open"}
+              count={visibleGroupCounts().get(entry().value) ?? 0}
+              testID={`anchor-follow-group-filter-option:${entry().value}`}
+              onPress={() => filter.set(entry().value)}
+            />}
+          </Each>
+          <If when={hasActiveFilters()}>
+            <Button label="重置筛选" variant="ghost" size="compact" testID="anchor-follow-filter-reset" onPress={resetFilters} />
+          </If>
+        </>}
+      >
         <If when={notice()}>
           {(current) => (
             <View
@@ -643,17 +580,8 @@ export function AnchorFollowPage(props: {
             />
           </View>
         </If>
-      </View>
-
-      <View class="mx-auto min-h-0 w-full max-w-6xl flex-1 px-5 pb-5">
         <If when={contentLoading()}>
-          <View
-            testID="anchor-follow-loading"
-            accessibilityLabel="正在读取主播关注列表"
-            class="items-center justify-center p-8"
-          >
-            <Text class="text-sm text-muted-foreground">正在读取主播关注列表</Text>
-          </View>
+          <FollowSkeleton testID="anchor-follow-loading" label="正在读取主播关注列表" roundAvatar />
         </If>
 
         <If when={status() === "error"}>
@@ -679,9 +607,11 @@ export function AnchorFollowPage(props: {
         <If when={contentReady() && follows().length === 0}>
           <EmptyState
             testID="anchor-follow-empty"
-            title="还没有关注主播"
-            description="在旧版或原生直播间关注主播后，会汇总到这里。"
-            icon="follow"
+            title="还没有关注任何主播"
+            description="打开直播间后即可添加关注。"
+            icon="star"
+            collection
+            action={props.onBrowse ? <Button label="去直播看看" size="compact" onPress={props.onBrowse} /> : undefined}
           />
         </If>
 
@@ -730,9 +660,10 @@ export function AnchorFollowPage(props: {
             accessibilityLabel="主播关注列表"
             each={filteredFollows()}
             keyExtractor={anchorFollowKey}
+            numColumns={collectionColumns()}
             estimatedItemSize={96}
             class="min-h-0 flex-1"
-            contentClass="gap-2 pb-4"
+            contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
           >
             {(item) => (
               <AnchorFollowRow
@@ -750,6 +681,25 @@ export function AnchorFollowPage(props: {
             )}
           </List>
         </If>
+      </CollectionLayout>
+
+      <View class="absolute bottom-5 right-5 z-10 gap-1">
+        <FloatingAction
+          icon="activity"
+          label="联网检查全部启用平台主播的开播状态"
+          disabled={!canCheckStatuses()}
+          loading={checkingStatuses()}
+          testID="anchor-follow-refresh-statuses"
+          onPress={() => void checkStatuses()}
+        />
+        <FloatingAction
+          icon="refresh-cw"
+          label="刷新主播关注列表"
+          disabled={interactionBlocked()}
+          loading={refreshing() || contentLoading()}
+          testID="anchor-follow-reload"
+          onPress={refresh}
+        />
       </View>
 
       <If when={managerOpen()}>
@@ -804,58 +754,58 @@ function AnchorFollowRow(props: {
       : `${site()} 直播间 ${name()} 暂不可进入`;
 
   return (
-    <View class="flex-row items-stretch gap-2">
-      <Button
-        variant="ghost"
-        disabled={!supported() || props.busy()}
-        accessibilityLabel={openLabel()}
-        accessibilityHint={
-          supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"
-        }
-        testID={`anchor-follow-open:${item().siteId}:${item().roomId}`}
-        class="min-w-0 flex-1 justify-start gap-2.5 rounded-(--radius) border border-border bg-card px-3 py-2.5 hover:bg-muted/40 active:bg-muted/70"
-        onPress={() => props.onOpen(item())}
-        onContextMenu={(event) => {
-          const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
-          if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
-        }}
-      >
-        <AnchorAvatar
-          testID={`anchor-follow-avatar:${item().siteId}:${item().roomId}`}
-          imageTestID={`anchor-follow-avatar-image:${item().siteId}:${item().roomId}`}
-          name={() => name()}
-          face={() => item().face ?? ""}
-          class="size-10"
-        />
-
-        <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="min-w-0 truncate text-sm font-medium text-foreground">
-            {name()}
-          </Text>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Badge label={site()} tone="default" />
-            <Text class="text-sm text-muted-foreground">房间 {item().roomId}</Text>
-            <Badge
-              testID={`anchor-follow-live-status:${item().siteId}:${item().roomId}`}
-              label={anchorFollowStatusLabel(liveStatus())}
-              tone={liveStatus() === true ? "primary" : "muted"}
-            />
-            <If when={!supported()}>
-              <Badge label="暂不能进房" tone="muted" />
-            </If>
-            <If when={props.recording && item().autoRecord}>
-              <Badge label="自动录制已开启" tone="muted" />
-            </If>
-          </View>
-          <Badge
-            testID={`anchor-follow-group-badge:${item().siteId}:${item().roomId}`}
-            label={groupName()}
-            tone={ungrouped() ? "muted" : "primary"}
+    <View class="h-24 gap-2 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle hover:bg-muted/40">
+      <View class="h-10 flex-row items-center gap-1">
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={!supported() || props.busy()}
+          accessibilityLabel={openLabel()}
+          accessibilityHint={supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"}
+          testID={`anchor-follow-open:${item().siteId}:${item().roomId}`}
+          class="h-10 min-w-0 flex-1 justify-start gap-2.5 px-0"
+          onPress={() => props.onOpen(item())}
+          onContextMenu={(event) => {
+            const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
+            if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
+          }}
+        >
+          <AnchorAvatar
+            testID={`anchor-follow-avatar:${item().siteId}:${item().roomId}`}
+            imageTestID={`anchor-follow-avatar-image:${item().siteId}:${item().roomId}`}
+            name={name}
+            face={() => item().face ?? ""}
+            class="size-10"
           />
-        </View>
-      </Button>
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
+            <Text class="truncate text-xs leading-4 text-muted-foreground">{site()} {item().roomId}</Text>
+          </View>
+        </Button>
+        <IconButton
+          icon={removing() ? "loader-circle" : "trash"}
+          size="iconXs"
+          class="size-7 hover:bg-destructive/10"
+          disabled={props.busy() || props.checking()}
+          label={`取消关注 ${anchorDisplayName(item().userName, item().roomId)}`}
+          testID={`anchor-follow-remove:${item().siteId}:${item().roomId}`}
+          onPress={() => props.onRemove(item())}
+        />
+      </View>
 
-      <View class="w-32 shrink-0 flex-col gap-1.5 self-center">
+      <View class="h-6 min-w-0 flex-row items-center gap-1">
+        <Badge
+          testID={`anchor-follow-live-status:${item().siteId}:${item().roomId}`}
+          label={anchorFollowStatusLabel(liveStatus())}
+          tone={liveStatus() === true ? "primary" : "secondary"}
+          pill
+        />
+        <Text
+          testID={`anchor-follow-group-badge:${item().siteId}:${item().roomId}`}
+          class="min-w-0 shrink truncate text-xs text-muted-foreground"
+        >
+          {groupName()}
+        </Text>
         <Select
           items={groupItems()}
           value={groupID()}
@@ -877,24 +827,13 @@ function AnchorFollowRow(props: {
             </View>
           )}
           trigger={
-            <View class="h-8 w-full flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-              <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                {groupName()}
-              </Text>
-              <Text class="text-sm text-muted-foreground">▾</Text>
+            <View class="size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+              <Icon name="chevron-down" size={14} />
             </View>
           }
         />
-        <Button
-          label="取消关注"
-          variant="danger"
-          size="sm"
-          loading={removing()}
-          disabled={(props.busy() || props.checking()) && !removing()}
-          accessibilityLabel={`取消关注 ${anchorDisplayName(item().userName, item().roomId)}`}
-          testID={`anchor-follow-remove:${item().siteId}:${item().roomId}`}
-          onPress={() => props.onRemove(item())}
-        />
+        <If when={!supported()}><Badge label="暂不能进房" tone="muted" pill /></If>
+        <If when={props.recording && item().autoRecord}><Badge label="自动录制" tone="outline" pill /></If>
       </View>
     </View>
   );

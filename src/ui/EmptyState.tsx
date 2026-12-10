@@ -8,20 +8,28 @@ export function EmptyState(props: {
   icon?: IconName;
   action?: JSX.Element;
   testID?: string;
+  collection?: boolean;
+  class?: string;
 }) {
   return (
     <View
       testID={props.testID}
-      class="flex-1 items-center justify-center gap-3 p-8"
+      class={`items-center justify-center p-8 ${props.collection ? "h-64 shrink-0 gap-4" : "flex-1 gap-3"} ${props.class ?? ""}`}
       accessibilityLabel={props.title}
     >
-      {props.icon ? <Icon name={props.icon} size={24} tone="muted" /> : null}
-      <View class="items-center gap-1">
-        <Text role="header" class="text-base font-medium text-foreground">
+      <If when={props.icon}>
+        {(icon) => props.collection ? (
+          <View class="size-8 items-center justify-center rounded-(--radius) bg-muted">
+            <Icon name={icon()} size={16} tone="foreground" />
+          </View>
+        ) : <Icon name={icon()} size={24} tone="muted" />}
+      </If>
+      <View class={`items-center ${props.collection ? "gap-2" : "gap-1"}`}>
+        <Text role="header" class={`font-medium text-foreground ${props.collection ? "text-sm leading-5" : "text-base"}`}>
           {props.title}
         </Text>
         {props.description ? (
-          <Text class="max-w-80 text-center text-sm text-muted-foreground">
+          <Text class={`text-center text-sm text-muted-foreground ${props.collection ? "max-w-60 leading-5" : "max-w-80"}`}>
             {props.description}
           </Text>
         ) : null}

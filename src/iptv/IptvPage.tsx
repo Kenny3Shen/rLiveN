@@ -8,9 +8,11 @@ import {
   signal,
   Text,
   View,
+  type InputRef,
+  type ListRef,
 } from "nsh";
 import { Input, Select } from "nsh/base";
-import { Badge, Button, EmptyState, Icon } from "../ui";
+import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs } from "../ui";
 import {
   availabilityStateFromResult,
   filterIptvChannelsByAvailability,
@@ -40,6 +42,7 @@ import type { IptvPageProps } from "./types";
 const EMPTY_CHANNELS: IptvChannel[] = [];
 const EMPTY_FAVORITES: IptvChannel[] = [];
 const EMPTY_AVAILABILITY = new Map<string, IptvAvailabilityState>();
+const CHANNEL_SKELETONS = Array.from({ length: 12 }, (_, index) => index);
 
 type BrowseMode = "all" | "favorites";
 
@@ -187,6 +190,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   );
 
   let disposed = false;
+  let searchInput: InputRef | null = null;
+  let channelList: ListRef | null = null;
+  let groupList: ListRef | null = null;
+  let channelOffset = 0;
+  let groupOffset = 0;
   let noticeTimer: number | undefined;
   cleanup(() => {
     disposed = true;
@@ -327,12 +335,9 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       ).length,
   );
   const groupItems = computed(() => [
-    { value: "all", title: "全部频道" },
-    ...groupOptions().map((option) => ({ value: option.value, title: option.value })),
+    { value: "all", count: channels().length },
+    ...groupOptions(),
   ]);
-  const groupTitle = computed(
-    () => groupItems().find((item) => item.value === effectiveGroup())?.title ?? "全部频道",
-  );
   const availabilityTitle = computed(
     () =>
       AVAILABILITY_ITEMS.find((item) => item.value === availabilityFilter())?.title ?? "全部状态",
@@ -343,10 +348,20 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     progress.set(null);
   }
 
+  function resetBrowseScroll(resetGroups = false) {
+    channelOffset = 0;
+    channelList?.scrollToOffset({ offset: 0 });
+    if (resetGroups) {
+      groupOffset = 0;
+      groupList?.scrollToOffset({ offset: 0 });
+    }
+  }
+
   function selectSource(next: PlaylistSource) {
     if (next.id === source().id && next.url === source().url) return;
     animateLayout();
     cancelCheck();
+    resetBrowseScroll(true);
     sourceRevision.update((value) => value + 1);
     browseMode.set("all");
     favoritePending.set(new Set());
@@ -363,6 +378,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     if (favoritesApi === undefined || next === effectiveBrowseMode()) return;
     animateLayout();
     cancelCheck();
+    resetBrowseScroll(true);
     activeChannel.set(null);
     notice.set(null);
     browseMode.set(next);
@@ -379,13 +395,21 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   }
 
   function setGroup(next: string) {
+    if (next === effectiveGroup()) return;
     animateLayout();
     group.set(next);
+    resetBrowseScroll();
+  }
+
+  function setQuery(value: string) {
+    query.set(value);
+    resetBrowseScroll();
   }
 
   function setAvailabilityFilter(next: IptvAvailabilityFilter) {
     animateLayout();
     availabilityFilter.set(next);
+    resetBrowseScroll();
   }
 
   function openChannel(channel: IptvChannel) {
@@ -401,6 +425,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     query.set("");
     group.set("all");
     availabilityFilter.set("all");
+    resetBrowseScroll(true);
+    searchInput?.focus();
   }
 
   function refreshBrowse() {
@@ -565,150 +591,67 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       </If>
 
       <If when={!activeChannel()}>
-        <View class="min-h-0 flex-1 flex-col">
-          <View class="mx-auto w-full max-w-6xl flex-col gap-4 px-5 pb-3 pt-4">
-            <View class="flex-row items-start justify-between gap-4">
-              <View class="min-w-0 flex-1 gap-1">
-                <Text
-                  role="header"
-                  accessibilityLevel={1}
-                  class="text-xl font-semibold text-foreground"
-                >
-                  IPTV 频道
-                </Text>
-                <Text class="text-sm text-muted-foreground">从公开或自定义播放列表选择频道。</Text>
-              </View>
-              <Button
-                label="重新载入"
-                size="sm"
-                loading={browseRefreshing()}
-                disabled={browseLoading()}
-                accessibilityLabel={
-                  isFavoritesMode() ? "重新载入当前来源的已关注频道" : "重新载入 IPTV 频道列表"
-                }
-                testID="iptv-reload"
-                onPress={refreshBrowse}
-              />
-            </View>
-
-            <View class="flex-row items-center gap-1 border-b border-border">
+        <View class="relative min-h-0 flex-1 flex-col">
+          <PageHeader trailing={props.getCustomM3uUrl && props.setCustomM3uUrl ? (
+            <IconButton
+              icon="pencil"
+              label="编辑自定义源"
+              size="iconSm"
+              testID="iptv-edit-custom-source"
+              disabled={customUrl.loading()}
+              onPress={() => customEditorOpen.set(true)}
+            />
+          ) : undefined}>
+            <PageTabs label="IPTV 频道源" compact>
               <Each of={sources()} key={(item) => item.id}>
                 {(item) => (
-                  <Button
+                  <PageTab
                     label={item().label}
-                    variant="ghost"
-                    size="sm"
+                    compact
                     selected={source().id === item().id}
                     accessibilityLabel={`切换到${item().label}`}
                     testID={`iptv-source-${item().id}`}
-                    class="rounded-b-none"
                     onPress={() => selectSource(item())}
                   />
                 )}
               </Each>
-              <If when={props.getCustomM3uUrl !== undefined && props.setCustomM3uUrl !== undefined}>
-                <Button
-                  label="编辑自定义源"
-                  variant="ghost"
-                  size="sm"
-                  class="ml-auto"
-                  testID="iptv-edit-custom-source"
-                  loading={customUrl.loading()}
-                  onPress={() => customEditorOpen.set(true)}
-                />
-              </If>
-            </View>
-            <If when={favoritesApi !== undefined}>
-              <View class="flex-row flex-wrap items-center gap-2">
-                <View class="flex-row items-center gap-0.5 rounded-(--radius) border border-border bg-card p-0.5">
-                  <Button
-                    label="全部频道"
-                    variant="ghost"
-                    size="sm"
-                    selected={effectiveBrowseMode() === "all"}
-                    accessibilityLabel="浏览当前来源全部频道"
-                    testID="iptv-browse-all"
-                    class="rounded-(--radius)"
-                    onPress={() => selectBrowseMode("all")}
-                  />
-                  <Button
-                    label="已关注"
-                    variant="ghost"
-                    size="sm"
-                    selected={effectiveBrowseMode() === "favorites"}
-                    accessibilityLabel="浏览当前来源已关注频道"
-                    testID="iptv-browse-favorites"
-                    class="rounded-(--radius)"
-                    onPress={() => selectBrowseMode("favorites")}
-                  />
-                </View>
-                <Text class="text-sm text-muted-foreground">
-                  当前来源已关注 {favoriteChannels().length} 个频道
-                </Text>
-              </View>
-            </If>
-            <If
-              when={
-                favoritesApi !== undefined &&
-                !isFavoritesMode() &&
-                favoritesRefreshWarning() !== null
-              }
-            >
-              <IptvFavoritesWarning
-                text={favoritesRefreshWarning() ?? ""}
-                onRetry={() => loadedFavorites.refetch()}
-              />
-            </If>
-            <If when={customEditorOpen()}>
-              <CustomSourceDialog
-                savedUrl={customUrl() ?? null}
-                readFailed={customUrl.state() === "errored"}
-                onSave={saveCustomUrl}
-                onClose={() => customEditorOpen.set(false)}
-              />
-            </If>
+            </PageTabs>
+          </PageHeader>
 
-            <View class="flex-row items-center gap-2">
-              <View class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring">
+          <If when={customEditorOpen()}>
+            <CustomSourceDialog
+              savedUrl={customUrl() ?? null}
+              readFailed={customUrl.state() === "errored"}
+              onSave={saveCustomUrl}
+              onClose={() => customEditorOpen.set(false)}
+            />
+          </If>
+
+          <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-row gap-4 px-5 pb-5 pt-5">
+            <View class="mt-3 min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-border-subtle pr-3">
+              <View class="h-8 min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring">
+                <Icon name="search" size={16} />
                 <Input
                   testID="iptv-search"
+                  ref={(node) => { searchInput = node; }}
                   value={query()}
-                  onChange={({ value }) => query.set(value)}
+                  onChange={({ value }) => setQuery(value)}
+                  onKeyPress={({ key }) => { if (key === "Escape" && query()) setQuery(""); }}
                   placeholder="搜索频道或分组"
                   accessibilityLabel="搜索 IPTV 频道"
                   autoCorrect={false}
                   class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
                 />
                 <If when={query().length > 0}>
-                  <Button
-                    label="清除"
-                    variant="ghost"
-                    size="sm"
-                    accessibilityLabel="清除搜索"
-                    onPress={() => query.set("")}
+                  <IconButton
+                    icon="x"
+                    size="iconXs"
+                    iconSize={14}
+                    label="清除搜索"
+                    onPress={() => { setQuery(""); searchInput?.focus(); }}
                   />
                 </If>
               </View>
-              <Select
-                items={groupItems()}
-                value={effectiveGroup()}
-                onChange={({ value }) => {
-                  if (value !== null) setGroup(value);
-                }}
-                accessibilityLabel="按分组筛选"
-                testID="iptv-group-filter"
-                offset={4}
-                popupClass="min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-                backdropClass="bg-background/45"
-                itemClass="rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
-                trigger={
-                  <View class="h-8 w-40 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                    <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                      {groupTitle()}
-                    </Text>
-                  </View>
-                }
-              />
               <Select
                 items={AVAILABILITY_ITEMS}
                 value={availabilityFilter()}
@@ -718,55 +661,95 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 accessibilityLabel="按可用状态筛选"
                 testID="iptv-availability-filter"
                 offset={4}
-                popupClass="min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
+                popupClass="rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
                 backdropClass="bg-background/45"
-                itemClass="rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
+                itemClass="rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
                 trigger={
-                  <View class="h-8 w-36 flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
-                    <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                      {availabilityTitle()}
-                    </Text>
+                  <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
+                    <Icon name="activity" size={14} tone="foreground" />
+                    <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{availabilityTitle()}</Text>
+                    <Icon name="chevron-down" size={14} />
                   </View>
                 }
               />
-              <Button
-                label={progress() !== null ? "检测中" : "检测频道"}
-                variant="primary"
-                size="sm"
-                loading={progress() !== null}
-                disabled={matchingChannels().length === 0 || progress() !== null}
-                accessibilityLabel={
-                  progress() !== null ? "正在检测 IPTV 频道网络可达性" : "检测 IPTV 频道网络可达性"
-                }
-                testID="iptv-check"
-                onPress={() => void checkChannels()}
-              />
-            </View>
-
-            <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1">
-              <Text class="text-sm font-medium text-foreground">{source().label}</Text>
-              <Text class="text-sm text-muted-foreground">{source().description}</Text>
-              <Text class="text-sm text-muted-foreground">共 {channels().length} 个频道</Text>
-              <Text class="text-sm text-muted-foreground">{playableCount()} 个可原生播放</Text>
+              <If when={hasFilters()}>
+                <Button
+                  accessibilityLabel="清除筛选"
+                  variant="ghost"
+                  size="compact"
+                  class="justify-start"
+                  testID="iptv-clear-filters"
+                  onPress={clearFilters}
+                >
+                  <Icon name="x" size={14} />
+                  <Text class="text-sm font-medium text-foreground">清除筛选</Text>
+                </Button>
+              </If>
+              <If when={favoritesApi !== undefined}>
+                <View class="mt-1 flex-row items-center gap-1">
+                  <Button
+                    label="全部频道"
+                    variant="ghost"
+                    size="compact"
+                    selected={effectiveBrowseMode() === "all"}
+                    accessibilityLabel="浏览当前来源全部频道"
+                    testID="iptv-browse-all"
+                    onPress={() => selectBrowseMode("all")}
+                  />
+                  <Button
+                    label="已关注"
+                    variant="ghost"
+                    size="compact"
+                    selected={effectiveBrowseMode() === "favorites"}
+                    accessibilityLabel="浏览当前来源已关注频道"
+                    testID="iptv-browse-favorites"
+                    onPress={() => selectBrowseMode("favorites")}
+                  />
+                </View>
+              </If>
+              <View class="my-1 h-px shrink-0 bg-border-subtle" />
+              <Text role="header" accessibilityLevel={2} class="shrink-0 px-2 text-xs font-medium text-muted-foreground">频道分组</Text>
+              <List
+                testID="iptv-group-list"
+                ref={(node) => { groupList = node; }}
+                accessibilityLabel="IPTV 频道分组"
+                each={groupItems()}
+                keyExtractor={(item) => item.value}
+                estimatedItemSize={34}
+                contentClass="gap-1 px-0.5 py-0.5"
+                class="min-h-0 flex-1"
+                contentOffset={{ y: groupOffset }}
+                onScroll={({ offset }) => { groupOffset = offset.y; }}
+              >
+                {(item) => (
+                  <CollectionOption
+                    label={item().value === "all" ? "全部频道" : item().value}
+                    count={item().count}
+                    selected={effectiveGroup() === item().value}
+                    icon={item().value === "all" ? "layers-3" : item().value === "未分组" ? "inbox" : "folder-open"}
+                    onPress={() => setGroup(item().value)}
+                  />
+                )}
+              </List>
+              <Text class="px-2 text-xs text-muted-foreground">{playableCount()} 个可原生播放</Text>
               <If when={headerCount() > 0}>
-                <Text class="text-sm text-muted-foreground">{headerCount()} 个频道需要请求头</Text>
+                <Text class="px-2 text-xs text-muted-foreground">{headerCount()} 个频道需要请求头</Text>
               </If>
               <If when={progress()}>
                 {(current) => (
-                  <Text testID="iptv-check-progress" class="text-sm text-primary">
+                  <Text testID="iptv-check-progress" class="px-2 text-sm text-primary">
                     检测中 {current().completed}/{current().total}
                   </Text>
                 )}
               </If>
               <If when={notice()}>
-                <Text accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
-                  {notice()}
-                </Text>
+                <Text accessibilityLiveRegion="polite" class="px-2 text-sm text-muted-foreground">{notice()}</Text>
+              </If>
+              <If when={!isFavoritesMode() && favoritesRefreshWarning() !== null}>
+                <IptvFavoritesWarning text={favoritesRefreshWarning() ?? ""} onRetry={() => loadedFavorites.refetch()} />
               </If>
             </View>
-          </View>
 
-          <View class="mx-auto min-h-0 w-full max-w-6xl flex-1 flex-row gap-4 px-5 pb-5">
             <View class="min-w-0 flex-1 flex-col gap-2">
               <If when={browseLoading()}>
                 <IptvLoading
@@ -852,12 +835,16 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               <If when={!browseLoading() && !browseHasError() && filteredChannels().length > 0}>
                 <List
                   testID="iptv-channel-list"
+                  ref={(node) => { channelList = node; }}
                   accessibilityLabel="IPTV 频道列表"
                   each={filteredChannels()}
                   keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
-                  estimatedItemSize={76}
+                  numColumns={collectionColumns()}
+                  estimatedItemSize={68}
                   class="min-h-0 flex-1"
-                  contentClass="gap-2 pb-4"
+                  contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
+                  contentOffset={{ y: channelOffset }}
+                  onScroll={({ offset }) => { channelOffset = offset.y; }}
                 >
                   {(channel) => (
                     <IptvChannelRow
@@ -874,6 +861,23 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               </If>
             </View>
           </View>
+          <View class="absolute bottom-5 right-5 z-10 gap-1">
+            <FloatingAction
+              icon="activity"
+              label={progress() ? "正在检测 IPTV 频道网络可达性" : "检测 IPTV 频道网络可达性"}
+              testID="iptv-check"
+              loading={progress() !== null}
+              disabled={matchingChannels().length === 0}
+              onPress={() => void checkChannels()}
+            />
+            <FloatingAction
+              icon="refresh-cw"
+              label={isFavoritesMode() ? "重新载入当前来源的已关注频道" : "重新载入 IPTV 频道列表"}
+              testID="iptv-reload"
+              loading={browseLoading() || browseRefreshing()}
+              onPress={refreshBrowse}
+            />
+          </View>
         </View>
       </If>
     </View>
@@ -884,7 +888,7 @@ function IptvFavoritesWarning(props: { text: string; onRetry: () => void }) {
   return (
     <View
       testID="iptv-favorites-warning"
-      class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
+      class="flex-row flex-wrap items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
     >
       <Icon name="follow" size={16} tone="muted" />
       <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm text-muted-foreground">
@@ -904,15 +908,22 @@ function IptvFavoritesWarning(props: { text: string; onRetry: () => void }) {
 
 function IptvLoading(props: { testID?: string }) {
   return (
-    <View testID={props.testID ?? "iptv-loading"} class="flex-col gap-2">
-      <Each of={Array.from({ length: 7 }, (_, index) => index)}>
+    <View
+      testID={props.testID ?? "iptv-loading"}
+      accessibilityLabel="正在载入 IPTV 频道"
+      accessibilityLiveRegion="polite"
+      class="grid gap-2.5"
+      style={{ gridTemplateColumns: `repeat(${collectionColumns()}, minmax(0, 1fr))` }}
+    >
+      <Each of={CHANNEL_SKELETONS}>
         {() => (
-          <View class="animate-pulse flex-row items-center gap-3 rounded-(--radius) border border-border bg-card px-3 py-2.5 motion-reduce:animate-none">
-            <View class="size-9 shrink-0 rounded-lg bg-muted" />
-            <View class="min-w-0 flex-1 flex-col gap-2">
-              <View class="h-3 w-2/5 rounded-full bg-muted" />
-              <View class="h-2.5 w-3/5 rounded-full bg-muted" />
+          <View class="animate-pulse h-[68px] flex-row items-center gap-2.5 rounded-[16.8px] bg-card px-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+            <View class="size-10 shrink-0 rounded-(--radius) bg-muted" />
+            <View class="min-w-0 flex-1 flex-col gap-1.5">
+              <View class="h-3.5 w-3/5 rounded-full bg-muted" />
+              <View class="h-3 w-4/5 rounded-full bg-muted" />
             </View>
+            <View class="h-4 w-12 shrink-0 rounded-full bg-muted" />
           </View>
         )}
       </Each>
@@ -946,17 +957,17 @@ function IptvChannelRow(props: {
   };
 
   return (
-    <View class="flex-row items-stretch gap-2">
+    <View class="h-[68px] min-w-0 flex-row items-center overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle">
       <Button
         variant="ghost"
         accessibilityLabel={accessibilityLabel()}
         testID={`iptv-channel-${props.channel().id}`}
-        class="min-w-0 flex-1 justify-start gap-3 rounded-(--radius) border border-border bg-card px-3 py-2.5 hover:bg-muted/40 active:bg-muted/70"
+        class="h-full min-w-0 flex-1 justify-start gap-2.5 rounded-none px-3 hover:bg-card-elevated active:bg-muted focus-visible:ring-inset"
         onPress={() => props.onOpen(props.channel())}
       >
         <IptvChannelLogo
           url={() => props.channel().logo}
-          class="size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-border"
+          class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-(--radius) bg-muted"
           iconSize={20}
           imageClass="size-full object-contain p-1"
         />
@@ -967,38 +978,37 @@ function IptvChannelRow(props: {
               {name()}
             </Text>
           </View>
-          <View class="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Text class="text-sm text-muted-foreground">{group()}</Text>
-            <Text class="text-sm text-muted-foreground">
-              {protocolLabel(props.channel().protocol)}
-            </Text>
-            <Text class={`max-w-72 truncate text-sm ${availabilityClass(availabilityState())}`}>
+          <View class="min-w-0 flex-row items-center gap-2">
+            <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{group()}</Text>
+            <Text class={`min-w-0 shrink truncate text-xs ${availabilityClass(availabilityState())}`}>
               {availabilityText(availabilityState())}
             </Text>
             <If when={!support().playable}>
-              <Badge label="暂不支持" tone="muted" />
+              <Text class="shrink-0 text-xs text-muted-foreground">暂不支持</Text>
             </If>
           </View>
         </View>
-
-        <Icon name="iptv" size={20} tone={support().playable ? "primary" : "muted"} />
+        <Text class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          {protocolLabel(props.channel().protocol)}
+        </Text>
       </Button>
 
       <If when={favorite()}>
         {(state) => (
           <Button
-            label={state().favorite ? "取消关注" : "关注"}
             variant="ghost"
-            size="sm"
+            size="iconSm"
             selected={state().favorite}
             loading={state().pending}
             disabled={state().disabled}
             accessibilityLabel={state().favorite ? `取消关注 ${name()}` : `关注 ${name()}`}
             accessibilityHint={state().hint}
             testID={`iptv-favorite-toggle-${props.channel().id}`}
-            class="min-w-20 self-center rounded-(--radius) border border-border bg-card"
+            class="mr-2"
             onPress={() => props.onToggleFavorite?.(props.channel())}
-          />
+          >
+            <Icon name={state().favorite ? "heart-filled" : "follow"} size={16} tone={state().favorite ? "primary" : "muted"} />
+          </Button>
         )}
       </If>
     </View>

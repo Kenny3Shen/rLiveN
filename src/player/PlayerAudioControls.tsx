@@ -17,7 +17,7 @@ const VOLUME_STEP = 5;
 export { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute };
 
 export function PlayerAudioControls(props: {
-  scope: "live" | "iptv";
+  scope: "live" | "iptv" | "recording";
   onOpenChange?: (open: boolean) => void;
 }) {
   const open = signal(false);
@@ -92,7 +92,7 @@ export function PlayerAudioControls(props: {
     playerAudioMuted()
       ? "音量，已静音"
       : `音量 ${playerAudioVolumePercent()}%`;
-  const scopeLabel = () => (props.scope === "live" ? "直播" : "频道");
+  const scopeLabel = () => (props.scope === "live" ? "直播" : props.scope === "iptv" ? "频道" : "回放");
 
   return (
     <View

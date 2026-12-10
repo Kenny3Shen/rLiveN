@@ -1,3 +1,4 @@
+import type { ViewRef } from "nsh";
 import { Button } from "./Button";
 import { Icon, type IconName, type IconSize } from "./Icon";
 import { TooltipHint, type TooltipPlacement } from "./Tooltip";
@@ -18,6 +19,7 @@ export function IconButton(props: {
   accessibilityHint?: string;
   testID?: string;
   class?: string;
+  viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
 }) {
   const media = () => props.size === "media";
@@ -43,6 +45,7 @@ export function IconButton(props: {
       }
       testID={props.testID}
       class={props.class}
+      viewRef={props.viewRef}
       onPress={props.onPress}
     >
       <Icon

@@ -1,11 +1,17 @@
-import { Text, token, View } from "nsh";
-import { Tab, Tabs } from "nsh/base";
+import { token, windowSize } from "nsh";
 import { LIVE_SITE_IDS } from "../shared/siteId";
+import { PageTab, PageTabs } from "../ui";
 import { SiteLogo } from "../ui/SiteLogo";
 import type { LiveSiteOption } from "./liveModel";
 import type { LiveSiteId } from "./types";
 
 const siteOrder = new Map(LIVE_SITE_IDS.map((siteId, index) => [siteId, index]));
+const tabLabels: Partial<Record<LiveSiteId, string>> = {
+  bilibili: "哔哩哔哩",
+  douyu: "斗鱼直播",
+  huya: "虎牙直播",
+  douyin: "抖音直播",
+};
 
 function orderedSites(sites: ReadonlyArray<LiveSiteOption>): LiveSiteOption[] {
   return [...sites].sort(
@@ -20,39 +26,22 @@ export function LiveSiteSwitcher(props: {
   selected: () => LiveSiteId;
   onSelect: (siteId: LiveSiteId) => void;
 }) {
+  const compact = () => props.sites().length === LIVE_SITE_IDS.length && windowSize().width < 1024;
   return (
-    <Tabs
-      accessibilityLabel="直播平台"
-      orientation="horizontal"
-      class="h-full min-w-0 flex-1 flex-row items-stretch justify-center gap-1"
-    >
+    <PageTabs label="直播平台" indicatorColor={token(`site-accent-${props.selected()}`)} compact={compact()}>
       <Each of={orderedSites(props.sites())} key={(item) => item.id}>
-        {(item) => {
-          const active = () => props.selected() === item().id;
-          return (
-            <Tab
-              selected={active()}
-              accessibilityLabel={`切换到 ${item().label} 直播`}
-              testID={`live-site-${item().id}`}
-              class="group h-full shrink-0 flex-row items-stretch transition-colors duration-150 hover:bg-muted/45 active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-              onPress={() => props.onSelect(item().id)}
-            >
-              <View class="relative h-full flex-row items-center gap-2 px-4">
-                <SiteLogo siteId={item().id} className="size-5" />
-                <Text class="text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
-                  {item().label}
-                </Text>
-                <If when={active()}>
-                  <View
-                    class="absolute inset-x-3 bottom-[-1px] h-0.5 rounded-full"
-                    style={{ backgroundColor: token(`site-accent-${item().id}`) }}
-                  />
-                </If>
-              </View>
-            </Tab>
-          );
-        }}
+        {(item) => (
+          <PageTab
+            label={tabLabels[item().id] ?? item().label}
+            compact={compact()}
+            selected={props.selected() === item().id}
+            icon={<SiteLogo siteId={item().id} className="size-5" />}
+            accessibilityLabel={`切换到 ${item().label} 直播`}
+            testID={`live-site-${item().id}`}
+            onPress={() => props.onSelect(item().id)}
+          />
+        )}
       </Each>
-    </Tabs>
+    </PageTabs>
   );
 }

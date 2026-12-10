@@ -122,11 +122,16 @@ export function isLiveSiteEnabled(
 }
 
 export type BrowseStatus = "idle" | "loading" | "ready" | "error";
-export type LiveBrowseView = "browse" | "category";
+export type LiveBrowseView = "browse" | "search" | "category";
+
+export type LiveSearchForm = {
+  draft: string;
+  keyword: string | null;
+  scope: SearchScope;
+  directError: string | null;
+};
 
 export type BrowseSnapshot = {
-  draft: string;
-  draftScope: SearchScope;
   keyword: string | null;
   scope: SearchScope;
   page: number;
@@ -134,8 +139,6 @@ export type BrowseSnapshot = {
   hasMore: boolean;
   status: BrowseStatus;
   error: string | null;
-  directError: string | null;
-  loaded: boolean;
 };
 
 export type BrowseBySite = Record<LiveSiteId, BrowseSnapshot>;
@@ -159,8 +162,6 @@ export type CategoryBySite = Record<LiveSiteId, CategorySnapshot>;
 
 function emptyBrowse(): BrowseSnapshot {
   return {
-    draft: "",
-    draftScope: "all",
     keyword: null,
     scope: "all",
     page: 1,
@@ -168,8 +169,6 @@ function emptyBrowse(): BrowseSnapshot {
     hasMore: false,
     status: "idle",
     error: null,
-    directError: null,
-    loaded: false,
   };
 }
 

@@ -70,6 +70,7 @@ function App(props: { recording: RecordingController }) {
           onViewChange={actions.selectView}
           follows={follows}
           onOpenRoom={actions.openRoom}
+          onBrowseLive={actions.openLive}
           iptv={(onPlayingChange) => (
             <IptvFollowPage
               recording={props.recording}

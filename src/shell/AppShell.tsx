@@ -25,6 +25,7 @@ export function AppShell(props: {
     activeView: () => FollowView;
     selectView: (view: FollowView) => void;
     openIptv: () => void;
+    openLive: () => void;
     openRoom: (target: LiveRoomTarget) => void;
     onWindowFillChange: (filled: boolean) => void;
   }) => JSX.Element;
@@ -106,6 +107,7 @@ export function AppShell(props: {
               activeView: followView,
               selectView: followView.set,
               openIptv: () => select("iptv"),
+              openLive: () => select("live"),
               openRoom: (target) => openRoom(target, "follow"),
               onWindowFillChange: playerWindowFilled.set,
             })}

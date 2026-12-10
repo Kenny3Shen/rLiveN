@@ -1,19 +1,31 @@
 import { cleanup, effect, keymap, List, resource, signal, Text, Video, View } from "nsh";
 import type { VideoRef } from "nsh";
-import { Slider } from "nsh/base";
+import { Slider, Tab, Tabs } from "nsh/base";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
+import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
-import { Button, EmptyState, IconButton } from "../ui";
+import { formatByteSize } from "../shared/formatByteSize";
+import { SITE_LABELS, isSiteId } from "../shared/siteId";
+import { Badge, Button, EmptyState, Icon, IconButton } from "../ui";
+import { SiteLogo } from "../ui/SiteLogo";
 import { recordingMessage } from "./recordingController";
-import { formatRecordingTime } from "./recordingFormat";
+import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
 import { rememberReplayPosition, replayPosition } from "./replayPosition";
 
 const TRACK_BYTE_LIMIT = 32 * 1024 * 1024;
 let nextReplayKey = 0;
 
-export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: () => void }) {
+export function RecordingPlayback(props: {
+  item: NativeRecordingItem;
+  busy: boolean;
+  onBack: () => void;
+  onReveal: () => void;
+  onExportAss: () => void;
+}) {
   const key = ++nextReplayKey;
   const id = props.item.id;
   let video: VideoRef | undefined;
@@ -25,7 +37,10 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
   const dragging = signal<number | null>(null);
   const paused = signal(false);
   const ended = signal(false);
+  const advanced = signal(false);
+  const sidebarOpen = signal(true);
   const showTrack = signal(false);
+  const audioOpen = signal(false);
   const rate = signal(1);
   const failure = signal<string | null>(null);
   const viewportFocused = signal(false);
@@ -34,7 +49,7 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
     if (disposed) Recording.closeReplay(key);
     return { url, resume };
   });
-  const track = resource(showTrack, async (_, { signal: abortSignal }) => {
+  const track = resource(() => sidebarOpen() && showTrack(), async (_, { signal: abortSignal }) => {
     const [url, filter] = await Promise.all([Recording.replayDanmakuUrl(id), Settings.getDanmakuFilter()]);
     if (!url) return [];
     const response = await fetch(url, { signal: abortSignal });
@@ -49,9 +64,9 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
       blockedUsers: filter.blockedUsers,
     });
   });
-  const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => Boolean(media()) && !failure(),
-    popupOpen: () => false,
+    popupOpen: audioOpen,
   });
 
   function setDuration(seconds: number) {
@@ -95,15 +110,28 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
 
   const error = () => failure() ?? (media.state() === "errored" ? recordingMessage(media.error()) : null);
   const clock = () => formatRecordingTime((dragging() ?? position()) * 1000);
+  const chrome = createPlayerChrome({
+    windowMode,
+    canAutoHide: () => advanced() && !paused() && !error() && !audioOpen() && dragging() === null,
+  });
+  const user = () => props.item.userName || (props.item.siteId ? "未知主播" : "IPTV");
+  const siteLabel = () => props.item.siteId ? SITE_LABELS[props.item.siteId] ?? props.item.siteId : "IPTV";
+  const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
       <View class="min-h-0 flex-1 flex-row">
         <View
-          class="relative min-w-0 flex-1 bg-media-stage"
+          class="relative min-w-0 flex-1 overflow-hidden bg-media-stage"
           focusable
-          onFocusIn={() => viewportFocused.set(true)}
-          onFocusOut={() => viewportFocused.set(false)}
+          onFocus={() => viewportFocused.set(true)}
+          onBlur={() => viewportFocused.set(false)}
+          onFocusIn={() => chrome.setFocused(true)}
+          onFocusOut={() => chrome.setFocused(false)}
+          onMouseEnter={chrome.reveal}
+          onMouseMove={chrome.reveal}
+          onMouseLeave={chrome.leaveStage}
+          testID="recording-playback-stage"
           accessibilityLabel="录制回放画面"
         >
           <If when={media() && !error() ? media() : undefined}>
@@ -111,9 +139,10 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
               <Video
                 testID="recording-playback-video"
                 ref={(node) => { video = node; }}
-                class="absolute inset-0 size-full"
+                class="absolute inset-0 size-full object-contain"
                 src={ready().url}
                 controls={false}
+                focusable={false}
                 paused={paused()}
                 rate={rate()}
                 muted={playerAudioMuted()}
@@ -126,6 +155,7 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
                 onProgress={({ currentTime, duration: seconds }) => {
                   setDuration(seconds);
                   if (!Number.isFinite(currentTime) || currentTime < 0) return;
+                  if (!advanced() && currentTime > 0.05) advanced.set(true);
                   position.set(currentTime);
                   if (loaded && Date.now() - lastSavedAt >= 8000) {
                     lastSavedAt = Date.now();
@@ -155,10 +185,90 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
               </View>
             )}
           </If>
+          <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="recording-playback-hud">
+            <IconButton size="media" placement="bottom" icon="chevron-left" label={fullScreen() ? "退出全屏" : "返回录制库"} testID="recording-playback-back" onPress={back} />
+            <Text class="min-w-0 shrink truncate text-base font-semibold text-media-controls-foreground">{props.item.title}</Text>
+            <Text class="min-w-0 shrink truncate text-sm text-media-controls-foreground/80">{user()}</Text>
+            <If when={isSiteId(props.item.siteId) ? props.item.siteId : null}>
+              {(site) => <SiteLogo siteId={site()} className="size-3.5" tone="media" />}
+            </If>
+            <Text class="shrink-0 text-xs tabular-nums text-media-controls-foreground/80">{props.item.roomId}</Text>
+          </PlayerChromeBand>
+          <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="recording-playback-controls">
+            <View class="min-w-0 flex-1 gap-1">
+              <View class="h-7 min-w-0 flex-row items-center gap-2">
+                <Text testID="recording-playback-position" class="shrink-0 text-xs tabular-nums text-media-controls-foreground">{clock()}</Text>
+                <Slider
+                  min={0}
+                  max={Math.max(1, duration())}
+                  step={0.25}
+                  value={dragging() ?? position()}
+                  disabled={!media() || Boolean(error()) || duration() <= 0}
+                  accessibilityLabel="录制回放进度"
+                  class="min-w-16 flex-1"
+                  trackClass="h-7 w-full justify-center"
+                  indicatorClass="h-1 rounded-full bg-media-controls-foreground/45"
+                  thumbClass="size-3 rounded-full bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  onChange={({ value }) => { if (typeof value === "number") dragging.set(value); }}
+                  onChangeEnd={({ value }) => { dragging.set(null); if (typeof value === "number") seek(value); }}
+                />
+                <Text class="shrink-0 text-xs tabular-nums text-media-controls-foreground/80">{formatRecordingTime(duration() * 1000)}</Text>
+              </View>
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="flex-row items-center gap-1">
+                  <IconButton size="media" icon={paused() ? "play" : "pause"} label={paused() ? "继续回放" : "暂停回放"} disabled={!media() || Boolean(error())} onPress={togglePause} />
+                  <IconButton size="media" icon="refresh-cw" label="从头播放" disabled={!media() || Boolean(error())} onPress={() => { seek(0); paused.set(false); }} />
+                  <PlayerAudioControls scope="recording" onOpenChange={audioOpen.set} />
+                </View>
+                <View class="flex-row items-center gap-1">
+                  <Button variant="media" size="media" accessibilityLabel={`播放速度 ${rate()} 倍，点击切换`} onPress={() => rate.update((value) => value === 2 ? 0.5 : value + 0.5)}>
+                    <Text class="text-sm font-medium text-media-controls-foreground">{rate()}×</Text>
+                  </Button>
+                  <If when={!fullScreen()}>
+                    <IconButton size="media" icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"} label={sidebarOpen() ? "隐藏回放侧栏" : "显示回放侧栏"} onPress={() => sidebarOpen.update((value) => !value)} />
+                  </If>
+                  <IconButton size="media" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} disabled={!media() || Boolean(error())} onPress={toggleFullScreen} />
+                </View>
+              </View>
+            </View>
+          </PlayerChromeBand>
         </View>
-        <If when={showTrack() && !fullScreen()}>
-          <View class="min-h-0 w-[300px] shrink-0 border-l border-border bg-card">
-            <Text class="border-b border-border px-3 py-2.5 text-sm font-semibold text-foreground">录制弹幕</Text>
+        <If when={sidebarOpen() && !fullScreen()}>
+          <View role="region" accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class="min-h-0 w-[300px] shrink-0 border-l border-border-subtle bg-sidebar lg:w-80">
+            <View class="h-[77px] shrink-0 justify-center border-b border-border-subtle px-2.5">
+              <View class="flex-row items-center gap-2.5 rounded-[16.8px] border border-border-subtle bg-card p-2.5">
+                <AnchorAvatar name={user} face={() => ""} class="size-10" />
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="truncate text-sm font-semibold leading-5 text-foreground">{user()}</Text>
+                  <View class="flex-row items-center gap-1.5">
+                    <If when={isSiteId(props.item.siteId) ? props.item.siteId : null}>
+                      {(site) => <SiteLogo siteId={site()} className="size-3.5" />}
+                    </If>
+                    <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                      {siteLabel()}{props.item.roomId ? ` 房间 ${props.item.roomId}` : ""}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+            <Tabs orientation="horizontal" accessibilityLabel="回放侧栏页签" class="h-11 shrink-0 flex-row border-b border-border-subtle px-2" indicatorClass="bottom-0 h-0.5 bg-primary">
+              <Tab selected={!showTrack()} class={replayTabClass} onPress={() => showTrack.set(false)}>
+                <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">录制信息</Text>
+              </Tab>
+              <Tab selected={showTrack()} class={replayTabClass} onPress={() => showTrack.set(true)}>
+                <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">弹幕</Text>
+              </Tab>
+            </Tabs>
+            <If when={!showTrack()}>
+              <View class="px-3">
+                <ReplayDetail label="开始时间" value={formatRecordingDate(props.item.startedAt)} />
+                <ReplayDetail label="时长" value={formatRecordingTime(props.item.durationMs)} />
+                <ReplayDetail label="文件大小" value={formatByteSize(props.item.sizeBytes)} />
+                <ReplayDetail label="弹幕" value={props.item.includeDanmaku ? `${props.item.danmakuCount} 条` : "未录制"} />
+                <ReplayDetail label="状态" value={recordingStatusLabel(props.item.status)} badge />
+              </View>
+            </If>
+            <If when={showTrack()}>
             <If when={track.state() === "errored"}>
               <Text role="alert" class="p-3 text-sm text-destructive">{recordingMessage(track.error())}</Text>
             </If>
@@ -173,35 +283,40 @@ export function RecordingPlayback(props: { item: NativeRecordingItem; onBack: ()
                 </Button>
               )}
             </List>
+            </If>
           </View>
         </If>
       </View>
-      <View class="shrink-0 flex-row items-center gap-2 border-t border-border bg-card px-3 py-1.5">
-        <IconButton size="iconSm" icon="chevron-left" label={fullScreen() ? "退出全屏" : "返回录制库"} testID="recording-playback-back" onPress={back} />
-        <IconButton size="iconSm" icon={paused() ? "play" : "pause"} label={paused() ? "继续回放" : "暂停回放"} disabled={!media() || Boolean(error())} onPress={togglePause} />
-        <IconButton size="iconSm" icon={playerAudioMuted() ? "volume-x" : "volume-2"} label={playerAudioMuted() ? "取消静音" : "静音"} onPress={togglePlayerAudioMute} />
-        <Text testID="recording-playback-position" class="shrink-0 text-sm tabular-nums text-muted-foreground">{clock()}</Text>
-        <Slider
-          min={0}
-          max={Math.max(1, duration())}
-          step={0.25}
-          value={dragging() ?? position()}
-          disabled={!media() || Boolean(error()) || duration() <= 0}
-          accessibilityLabel="录制回放进度"
-          class="min-w-16 flex-1"
-          trackClass="h-7 w-full justify-center"
-          indicatorClass="h-1 rounded-full bg-muted"
-          thumbClass="size-3 rounded-full border border-ring bg-primary-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          onChange={({ value }) => { if (typeof value === "number") dragging.set(value); }}
-          onChangeEnd={({ value }) => { dragging.set(null); if (typeof value === "number") seek(value); }}
-        />
-        <Text class="shrink-0 text-sm tabular-nums text-muted-foreground">{formatRecordingTime(duration() * 1000)}</Text>
-        <Button label={`${rate()}×`} accessibilityLabel={`播放速度 ${rate()} 倍，点击切换`} size="compact" onPress={() => rate.update((value) => value === 2 ? 0.5 : value + 0.5)} />
-        <If when={props.item.danmakuCount > 0 && !fullScreen()}>
-          <IconButton size="iconSm" icon="message-square-text" label={showTrack() ? "隐藏录制弹幕" : "显示录制弹幕"} selected={showTrack()} onPress={() => showTrack.update((value) => !value)} />
-        </If>
-        <IconButton size="iconSm" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} disabled={!media() || Boolean(error())} onPress={toggleFullScreen} />
-      </View>
+      <If when={!fullScreen()}>
+        <View class="h-[41px] shrink-0 flex-row items-center justify-between gap-1.5 border-t border-border-subtle bg-sidebar px-3">
+          <Button variant="ghost" size="compact" accessibilityLabel="返回录制库" testID="recording-playback-footer-back" onPress={back}>
+            <Icon name="chevron-left" size={14} tone="foreground" />
+            <Text class="text-[12.8px] font-medium text-foreground">返回录制库</Text>
+          </Button>
+          <View class="flex-row gap-1.5">
+            <If when={canExport()}>
+              <Button variant="ghost" size="compact" label="导出弹幕字幕" disabled={props.busy} onPress={props.onExportAss} />
+            </If>
+            <Button variant="ghost" size="compact" accessibilityLabel="打开文件位置" disabled={props.busy} onPress={props.onReveal}>
+              <Icon name="folder-open" size={14} tone="foreground" />
+              <Text class="text-[12.8px] font-medium text-foreground">打开文件位置</Text>
+            </Button>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+const replayTabClass = "group h-full min-w-0 flex-1 items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+function ReplayDetail(props: { label: string; value: string; badge?: boolean }) {
+  return (
+    <View class="h-[46px] flex-row items-center justify-between gap-2 border-b border-border-subtle">
+      <Text class="shrink-0 text-xs text-muted-foreground">{props.label}</Text>
+      <If when={props.badge} else={<Text class="min-w-0 shrink truncate text-sm font-medium tabular-nums text-foreground">{props.value}</Text>}>
+        <Badge label={props.value} tone="secondary" pill />
+      </If>
     </View>
   );
 }

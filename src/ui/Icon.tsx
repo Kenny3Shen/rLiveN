@@ -1,8 +1,10 @@
 import { Image, token } from "nsh";
+import activityIcon from "./icons/activity.svg";
 import arrowLeftIcon from "./icons/arrow-left.svg";
 import arrowDownToLineIcon from "./icons/arrow-down-to-line.svg";
 import banIcon from "./icons/ban.svg";
 import calendarDaysIcon from "./icons/calendar-days.svg";
+import cassetteTapeIcon from "./icons/cassette-tape.svg";
 import captionsIcon from "./icons/captions.svg";
 import captionsOffIcon from "./icons/captions-off.svg";
 import checkIcon from "./icons/check.svg";
@@ -22,6 +24,7 @@ import ellipsisIcon from "./icons/ellipsis.svg";
 import expandIcon from "./icons/expand.svg";
 import externalLinkIcon from "./icons/external-link.svg";
 import flameIcon from "./icons/flame.svg";
+import folderCogIcon from "./icons/folder-cog.svg";
 import followIcon from "./icons/follow.svg";
 import folderOpenIcon from "./icons/folder-open.svg";
 import hashIcon from "./icons/hash.svg";
@@ -29,8 +32,10 @@ import headphonesIcon from "./icons/headphones.svg";
 import heartFilledIcon from "./icons/heart-filled.svg";
 import historyIcon from "./icons/history.svg";
 import homeIcon from "./icons/home.svg";
+import inboxIcon from "./icons/inbox.svg";
 import infoIcon from "./icons/info.svg";
 import iptvIcon from "./icons/iptv.svg";
+import layers3Icon from "./icons/layers-3.svg";
 import listFilterIcon from "./icons/list-filter.svg";
 import liveIcon from "./icons/live.svg";
 import link2Icon from "./icons/link-2.svg";
@@ -76,12 +81,14 @@ import xIcon from "./icons/x.svg";
 import { iconToneColor, type IconTone } from "./tokens";
 
 const sources = {
+  activity: activityIcon,
   "arrow-left": arrowLeftIcon,
   "arrow-down-to-line": arrowDownToLineIcon,
   ban: banIcon,
   "calendar-days": calendarDaysIcon,
   captions: captionsIcon,
   "captions-off": captionsOffIcon,
+  "cassette-tape": cassetteTapeIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
   "chevron-left": chevronLeftIcon,
@@ -100,14 +107,17 @@ const sources = {
   "external-link": externalLinkIcon,
   flame: flameIcon,
   follow: followIcon,
+  "folder-cog": folderCogIcon,
   "folder-open": folderOpenIcon,
   hash: hashIcon,
   headphones: headphonesIcon,
   "heart-filled": heartFilledIcon,
   history: historyIcon,
   home: homeIcon,
+  inbox: inboxIcon,
   info: infoIcon,
   iptv: iptvIcon,
+  "layers-3": layers3Icon,
   "list-filter": listFilterIcon,
   live: liveIcon,
   "link-2": link2Icon,

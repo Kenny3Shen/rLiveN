@@ -1,9 +1,9 @@
 import type { JSX } from "nsh";
-import { signal, Text, View } from "nsh";
-import { Tab, Tabs } from "nsh/base";
+import { signal, View } from "nsh";
 import type { LiveRoomTarget } from "../live/types";
 import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
+import { Icon, PageHeader, PageTab, PageTabs } from "../ui";
 import { AnchorFollowPage } from "./AnchorFollowPage";
 import type { AnchorFollowApi, FollowView } from "./types";
 
@@ -13,77 +13,56 @@ export function FollowPage(props: {
   follows: AnchorFollowApi;
   recording?: RecordingController;
   onOpenRoom: (target: LiveRoomTarget) => void;
+  onBrowseLive?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
 }) {
   const iptvPlaying = signal(false);
+  const recordingPlaying = signal(false);
   const iptv = props.iptv(iptvPlaying.set);
 
   return (
     <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
-      <If when={!iptvPlaying()}>
-        <View class="mx-auto w-full max-w-6xl px-5 pt-3">
-          <Tabs
-            accessibilityLabel="关注类型"
-            orientation="horizontal"
-            class="flex-row gap-1 border-b border-border"
-            indicatorClass="bottom-0 h-0.5 rounded-full bg-primary"
-          >
-            <FollowTab
+      <If when={!iptvPlaying() && !recordingPlaying()}>
+        <PageHeader>
+          <PageTabs label="关注类型">
+            <PageTab
+              label="直播"
+              icon={<Icon name="live" size={16} tone={props.view === "anchors" ? "foreground" : "muted"} />}
               selected={props.view === "anchors"}
               testID="follow-tab-anchors"
               onPress={() => props.onViewChange("anchors")}
-            >
-              主播
-            </FollowTab>
-            <FollowTab
+            />
+            <PageTab label="视频" icon={<Icon name="video" size={16} />} selected={false} disabled accessibilityDescription="视频关注尚未迁移" />
+            <PageTab
+              label="IPTV"
+              icon={<Icon name="iptv" size={16} tone={props.view === "iptv" ? "foreground" : "muted"} />}
               selected={props.view === "iptv"}
               testID="follow-tab-iptv"
               onPress={() => props.onViewChange("iptv")}
-            >
-              IPTV
-            </FollowTab>
+            />
             <If when={props.recording}>
               {(recording) => (
-                <FollowTab
+                <PageTab
+                  label={recording().active().length ? `录制 (${recording().active().length})` : "录制"}
+                  icon={<Icon name="cassette-tape" size={16} tone={props.view === "recording" ? "foreground" : "muted"} />}
                   selected={props.view === "recording"}
                   testID="follow-tab-recording"
                   onPress={() => props.onViewChange("recording")}
-                >
-                  {recording().active().length ? `录制 (${recording().active().length})` : "录制"}
-                </FollowTab>
+                />
               )}
             </If>
-          </Tabs>
-        </View>
+            <PageTab label="下载" icon={<Icon name="download" size={16} />} selected={false} disabled accessibilityDescription="下载尚未迁移" />
+          </PageTabs>
+        </PageHeader>
       </If>
 
       <If when={props.view === "anchors"}>
-        <AnchorFollowPage api={props.follows} recording={props.recording} onOpenRoom={props.onOpenRoom} />
+        <AnchorFollowPage api={props.follows} recording={props.recording} onOpenRoom={props.onOpenRoom} onBrowse={props.onBrowseLive} />
       </If>
       <If when={props.view === "iptv"}>{iptv}</If>
       <If when={props.view === "recording" ? props.recording : undefined}>
-        {(recording) => <RecordingsPage controller={recording()} />}
+        {(recording) => <RecordingsPage controller={recording()} onPlayingChange={recordingPlaying.set} />}
       </If>
     </View>
-  );
-}
-
-function FollowTab(props: {
-  selected: boolean;
-  testID: string;
-  onPress: () => void;
-  children: string;
-}) {
-  return (
-    <Tab
-      selected={props.selected}
-      onPress={props.onPress}
-      testID={props.testID}
-      class="group h-9 flex-row items-center rounded-t-(--radius) px-3 transition-colors duration-150 hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-    >
-      <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">
-        {props.children}
-      </Text>
-    </Tab>
   );
 }

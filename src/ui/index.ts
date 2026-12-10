@@ -1,8 +1,11 @@
 export { Badge, type BadgeTone } from "./Badge";
 export { Button, type ButtonSize, type ButtonVariant } from "./Button";
+export { CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
+export { FloatingAction } from "./FloatingAction";
 export { Icon, type IconName, type IconSize } from "./Icon";
 export { IconButton } from "./IconButton";
+export { PageHeader, PageTab, PageTabs } from "./PageHeader";
 export { Separator } from "./Separator";
 export { Surface } from "./Surface";
 export { TooltipHint, type TooltipPlacement } from "./Tooltip";

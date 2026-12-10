@@ -79,17 +79,14 @@ test("停用平台的主播从列表和计数中隐藏，关注记录与标签�
   expect(app.shows("id:anchor-follow-open:mystery:ghost")).toBe(false);
 
   let texts = app.texts().join("\n");
-  expect(texts).toContain("共 4 位主播");
-  expect(texts).toContain("显示 4 / 4 位主播");
+  expect(app.accessibility("id:anchor-follow-group-filter-option:__all__")?.name).toBe("全部关注 4");
   expect(texts).not.toContain("remove:");
   expect(texts).not.toContain("setTags:");
 
-  await app.press("id:anchor-follow-group-filter");
   await app.press("id:anchor-follow-group-filter-option:game");
   await app.waitFor("id:anchor-follow-filter-empty");
   expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(false);
 
-  await app.press("id:anchor-follow-group-filter");
   await app.press("id:anchor-follow-group-filter-option:__all__");
   await app.waitFor("id:anchor-follow-list");
   await app.press("id:anchor-follow-manage-groups");
@@ -106,7 +103,7 @@ test("全部关注都来自停用或未知平台时显示空态且不改记录",
 
   await app.press("id:follow-tab-anchors");
   await app.waitFor("id:anchor-follow-hidden-empty");
-  expect(app.texts().join("\n")).toContain("共 0 位主播");
+  expect(app.accessibility("id:anchor-follow-group-filter-option:__all__")?.name).toBe("全部关注 0");
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(false);
   expect(app.shows("id:anchor-follow-open:mystery:ghost")).toBe(false);
   expect(app.texts().join("\n")).not.toContain("remove:");
@@ -144,22 +141,18 @@ test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分�
   const app = await openPage();
 
   await app.press("id:follow-tab-anchors");
-  await app.waitFor("id:anchor-follow-group-filter");
-
-  await app.press("id:anchor-follow-group-filter");
+  await app.waitFor("id:anchor-follow-group-filter-option:favorite");
   await app.press("id:anchor-follow-group-filter-option:favorite");
   await app.waitUntil(() => !app.shows("id:anchor-follow-open:huya:beta"));
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
   expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
   expect(app.shows("id:anchor-follow-open:acfun:23682490")).toBe(false);
 
-  await app.press("id:anchor-follow-group-filter");
   await app.press("id:anchor-follow-group-filter-option:__ungrouped__");
   await app.waitUntil(() => app.shows("id:anchor-follow-open:acfun:23682490"));
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(false);
   expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
 
-  await app.press("id:anchor-follow-group-filter");
   await app.press("id:anchor-follow-group-filter-option:__all__");
   await app.waitUntil(() => app.shows("id:anchor-follow-open:huya:beta"));
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
@@ -233,9 +226,9 @@ test("保存分组失败保留对话框和原分组", async () => {
 
   await app.press("id:follow-tab-anchors");
   await app.waitFor("id:anchor-follow-manage-groups");
+  await app.press("id:follow-test-fail-save-tag");
   await app.press("id:anchor-follow-manage-groups");
   await app.waitFor("id:anchor-follow-group-dialog");
-  await app.press("id:follow-test-fail-save-tag");
   await app.type("id:anchor-follow-group-name-input", "失败分组");
   await app.press("id:anchor-follow-group-save");
   await app.waitFor("text:保存分组失败：模拟保存失败");

@@ -5,6 +5,7 @@ import {
   filterHistoryItems,
   formatDuration,
   groupHistoryByDate,
+  historyDateWindow,
   historyViewLoading,
   LIVE_SITE_IDS,
   normalizeDisabledSiteIds,
@@ -79,6 +80,17 @@ test("日期窗口按本地自然日收窄，并保留关键词与平台过滤",
     now: NOON,
   });
   expect(today.map((item) => item.roomId)).toEqual(["today"]);
+});
+
+test("自定义日期包含首尾两天，单日范围也以次日零点为上界", () => {
+  expect(historyDateWindow({ from: "2026-11-30", to: "2026-12-02" }, NOON)).toEqual({
+    from: new Date(2026, 10, 30).getTime(),
+    to: new Date(2026, 11, 3).getTime(),
+  });
+  expect(historyDateWindow({ from: "2026-12-02", to: "2026-12-02" }, NOON)).toEqual({
+    from: new Date(2026, 11, 2).getTime(),
+    to: new Date(2026, 11, 3).getTime(),
+  });
 });
 
 test("按日分组、倒序排列并把标题与记录拍平成稳定行", () => {

@@ -250,6 +250,51 @@ test("真实列表渲染、搜索过滤，未注入导航时不显示假打开�
   expect(app.shows("text:猫猫直播间")).toBe(true);
 });
 
+test("历史日期支持预设和自然日范围，Escape 丢弃未选完的范围", async () => {
+  const date = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const { modules } = standIns({
+    live: [
+      { ...liveItem("lower", "首日记录"), watchedAt: date(7, 0) },
+      { ...liveItem("upper", "末日记录"), watchedAt: date(8, 23) },
+      { ...liveItem("next", "今天的记录"), watchedAt: date(10, 8) },
+    ],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 600,
+    clock: { time: date(10, 12) },
+    reducedMotion: true,
+  });
+  await app.waitFor("text:末日记录");
+  await app.press("id:history-date-filter");
+  await app.press("role:button[今天]");
+  await waitForGone(app, "text:末日记录");
+
+  await app.press("id:history-date-filter");
+  await app.press("id:date-day:2026-12-07");
+  expect(app.shows("id:history-date-popup")).toBe(true);
+  expect(app.shows("text:今天的记录")).toBe(true);
+  await app.keyboard.press("escape");
+  await waitForGone(app, "id:history-date-popup");
+
+  await app.press("id:history-date-filter");
+  await app.press("id:date-day:2026-12-08");
+  expect(app.shows("id:history-date-popup")).toBe(true);
+  await app.press("id:date-day:2026-12-08");
+  await app.waitFor("text:末日记录");
+  await waitForGone(app, "text:今天的记录");
+  expect(app.shows("text:首日记录")).toBe(false);
+
+  await app.press("id:history-date-filter");
+  await app.press("id:date-day:2026-12-07");
+  await app.press("id:date-day:2026-12-08");
+  await app.waitFor("text:首日记录");
+  expect(app.shows("text:末日记录")).toBe(true);
+  expect(app.shows("text:今天的记录")).toBe(false);
+});
+
 test("直播、视频和弹幕视图按需调用真实列表命令", async () => {
   const { modules } = standIns({
     live: [liveItem("room-cat", "猫猫直播间")],

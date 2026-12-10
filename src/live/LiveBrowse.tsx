@@ -1,5 +1,5 @@
-import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Video, View } from "nsh";
-import type { ContextMenuEvent, ViewRef } from "nsh";
+import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import type { ContextMenuEvent, InputRef, ViewRef } from "nsh";
 import { Select } from "nsh/base";
 import type { SearchScope } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
@@ -15,9 +15,10 @@ import {
   type BrowseSnapshot,
   type CategorySnapshot,
   type LiveBrowseView,
+  type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Badge, Button, EmptyState, Icon } from "../ui";
+import { Badge, Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from "../ui";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
@@ -26,11 +27,16 @@ import {
   type LiveRoomPreviewHandle,
 } from "./liveRoomPreview";
 
-const SKELETON_ITEMS = [0, 1, 2, 3, 4, 5, 6, 7];
+const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
 const SELECT_POPUP_CLASS =
   "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  "rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+  "rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+
+function roomGridColumns(): number {
+  const { width } = windowSize();
+  return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
+}
 
 function browseTitle(snapshot: BrowseSnapshot): string {
   return snapshot.keyword ? `搜索“${snapshot.keyword}”` : "推荐直播";
@@ -51,7 +57,7 @@ function browseEmptyState(snapshot: BrowseSnapshot): {
     }
     return {
       title: "没有找到相关直播",
-      description: "换一个关键词，或清空搜索查看推荐。",
+      description: "试试更短的关键词或其他搜索范围。",
       action: "clear",
     };
   }
@@ -68,16 +74,16 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityLiveRegion="polite"
-      class="grid gap-3"
-      style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}
+      class="grid gap-x-3 gap-y-4 px-px"
+      style={{ gridTemplateColumns: `repeat(${roomGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
         {() => (
-          <View class="animate-pulse flex-col overflow-hidden rounded-(--radius) border border-border bg-card motion-reduce:animate-none">
+          <View class="animate-pulse flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle motion-reduce:animate-none">
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
-            <View class="gap-2 p-3">
-              <View class="h-3 w-4/5 rounded-full bg-muted" />
-              <View class="h-3 w-2/5 rounded-full bg-muted" />
+            <View class="gap-2 px-2 pb-2.5 pt-2">
+              <View class="h-3.5 w-4/5 rounded-full bg-muted" />
+              <View class="h-3 w-1/2 rounded-full bg-muted" />
             </View>
           </View>
         )}
@@ -194,10 +200,10 @@ function LiveRoomResults(props: {
         accessibilityLabel={props.label}
         each={props.rooms}
         keyExtractor={roomKey}
-        numColumns={4}
-        estimatedItemSize={190}
+        numColumns={roomGridColumns()}
+        estimatedItemSize={164}
         class="min-h-0 flex-1"
-        contentClass="gap-3 pb-4"
+        contentStyle={{ columnGap: 12, rowGap: 16, paddingHorizontal: 1, paddingTop: 1, paddingBottom: 16 }}
         contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
         onScroll={(event) => {
           const offset = event.offset.y;
@@ -231,7 +237,7 @@ function LiveRoomResults(props: {
           <View
             accessible={false}
             accessibilityElementsHidden
-            class="absolute z-10 overflow-hidden rounded-t-(--radius)"
+            class="absolute z-10 overflow-hidden rounded-t-[16.8px]"
             style={{
               left: layer().left,
               top: layer().top,
@@ -300,7 +306,7 @@ function LivePager(props: {
   onNext: () => void;
 }) {
   return (
-    <View class="flex-row items-center justify-between gap-3 border-t border-border/70 pt-3">
+    <View class="flex-row items-center justify-center gap-3 border-t border-border-subtle pt-3">
       <Button
         label="上一页"
         size="sm"
@@ -325,9 +331,11 @@ function LivePager(props: {
 export function LiveBrowse(props: {
   siteId: () => LiveSiteId;
   view: () => LiveBrowseView;
+  search: () => LiveSearchForm;
+  onOpenSearch: () => void;
   state: () => BrowseSnapshot;
   category: () => CategorySnapshot;
-  scrollTop: () => number;
+  scrollTop: (site: LiveSiteId, kind: "browse" | "search") => number;
   failedCovers: () => ReadonlySet<string>;
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
@@ -355,7 +363,7 @@ export function LiveBrowse(props: {
   onCategoryNextPage: () => void;
   onOpenRoom: (room: LiveRoomItem) => void;
   onCoverError: (room: LiveRoomItem) => void;
-  onScroll: (offset: number) => void;
+  onScroll: (site: LiveSiteId, kind: "browse" | "search", offset: number) => void;
 }) {
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
   const capabilities = () => liveSiteCapabilities(props.siteId());
@@ -364,7 +372,13 @@ export function LiveBrowse(props: {
     props.sitesError() === null &&
     props.sites().length > 0;
   const snapshot = () => props.state();
+  const searchOpen = () => props.view() === "search";
+  const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
   const loading = () => snapshot().status === "loading";
+  const showingResults = () => !searchOpen() || (
+    hasQuery() && snapshot().keyword === props.search().keyword && snapshot().scope === props.search().scope
+  );
+  const resultIdentity = () => ({ site: props.siteId(), kind: searchOpen() ? "search" as const : "browse" as const });
   const showList = () => snapshot().rooms.length > 0;
   const paginateEmptyPage = () =>
     snapshot().status === "ready" &&
@@ -396,124 +410,117 @@ export function LiveBrowse(props: {
     selectedChild()?.name ?? (categoriesLoading() ? "正在加载分类" : "选择子分类");
   const categoryTitle = () =>
     categorySnapshot().categoriesLoaded ? (selectedChild()?.name ?? "分类直播") : "分类直播";
+  let searchInput: InputRef | null = null;
+  let restoreSearchFocus = false;
+  cleanup(() => { restoreSearchFocus = false; });
+
+  function closeSearch() {
+    restoreSearchFocus = true;
+    props.onShowRecommend();
+  }
+
+  function clearResults() {
+    props.onClearSearch();
+    searchInput?.focus();
+  }
+
+  function attachSearchButton(node: ViewRef | null) {
+    if (!node || !restoreSearchFocus) return;
+    void node.measure().then((layout) => {
+      if (!layout || !restoreSearchFocus || props.view() !== "browse") return;
+      restoreSearchFocus = false;
+      node.focus();
+    });
+  }
 
   return (
-    <View testID="live-browse" class="min-h-0 flex-1 bg-background">
-      <View class="mx-auto w-full max-w-6xl flex-col gap-3 px-5 pb-3 pt-4">
-        <View class="relative h-14 flex-row items-stretch gap-2 pb-px">
-          <View
-            class="absolute inset-x-0 bottom-0 h-px bg-border/70"
-            style={{ pointerEvents: "none" }}
-            accessible={false}
+    <View testID="live-browse" class="relative min-h-0 flex-1 bg-background">
+      <PageHeader
+        leading={props.view() !== "browse" ? (
+          <IconButton
+            icon="arrow-left"
+            label="返回推荐直播"
+            size="iconSm"
+            tone="foreground"
+            class="rounded-(--radius)"
+            testID={searchOpen() ? "live-search-back" : "live-category-recommend"}
+            onPress={searchOpen() ? closeSearch : props.onShowRecommend}
           />
-          <Text
-            role="header"
-            accessibilityLevel={1}
-            class="shrink-0 self-center text-xl font-semibold text-foreground"
-          >
-            直播
-          </Text>
+        ) : undefined}
+        trailing={hasBrowsableSites() && props.view() === "browse" ? (
+          <IconButton
+            icon="search"
+            label="搜索主播、房间号、标题"
+            size="iconSm"
+            tone="foreground"
+            class="rounded-(--radius)"
+            testID="live-search-open"
+            viewRef={attachSearchButton}
+            onPress={props.onOpenSearch}
+          />
+        ) : undefined}
+      >
+        <If when={hasBrowsableSites()}>
+          <LiveSiteSwitcher sites={props.sites} selected={props.siteId} onSelect={props.onSiteChange} />
+        </If>
+      </PageHeader>
 
-          <If when={hasBrowsableSites()}>
-            <LiveSiteSwitcher
-              sites={props.sites}
-              selected={props.siteId}
-              onSelect={props.onSiteChange}
-            />
-            <View class="shrink-0 flex-row items-center gap-2">
-              <If when={props.view() === "browse"}>
-                <If when={capabilities().categories}>
-                  <Button
-                    label="分类"
-                    variant="secondary"
-                    size="sm"
-                    accessibilityLabel="浏览直播分类"
-                    testID="live-category-open"
-                    onPress={props.onOpenCategory}
-                  />
-                </If>
-              </If>
-              <If when={props.view() === "category"}>
-                <Button
-                  label="返回推荐"
-                  variant="secondary"
-                  size="sm"
-                  accessibilityLabel="返回推荐直播"
-                  testID="live-category-recommend"
-                  onPress={props.onShowRecommend}
-                />
-              </If>
-            </View>
-          </If>
+      <If when={props.view() === "browse" && hasBrowsableSites() && capabilities().categories}>
+        <View class="mx-auto h-[49px] w-full max-w-[1600px] shrink-0 flex-row items-center justify-between border-b border-border-subtle px-5">
+          <View class="h-7 shrink-0 justify-center rounded-[9.6px] bg-primary px-2.5">
+            <Text class="text-[12.8px] font-medium leading-[19.2px] text-primary-foreground">推荐</Text>
+          </View>
+          <IconButton
+            icon="panels"
+            label="全部分类"
+            size="iconSm"
+            testID="live-category-open"
+            onPress={props.onOpenCategory}
+          />
         </View>
+      </If>
 
-        <If when={props.view() === "browse" && hasBrowsableSites()}>
-          <LiveSearchBar
-            siteId={props.siteId}
-            draft={() => snapshot().draft}
-            scope={() => snapshot().draftScope}
-            siteLabel={siteLabel}
-            placeholder={() => searchInputPlaceholder(props.siteId())}
-            keywordSearch={() => capabilities().keywordSearch}
-            onDraftChange={props.onDraftChange}
-            onScopeChange={props.onScopeChange}
-            onSearch={props.onSearch}
-            onClearSearch={props.onClearSearch}
-            onDirectOpen={props.onDirectOpen}
-            onReuseSearch={props.onReuseSearch}
-          />
+      <View class="mx-auto w-full max-w-[1600px] flex-col gap-4 pl-5 pr-[30px] pt-4">
+        <If when={searchOpen() && hasBrowsableSites()}>
+          <View class="mx-auto w-full max-w-3xl pt-1">
+            <LiveSearchBar
+              siteId={props.siteId}
+              draft={() => props.search().draft}
+              scope={() => props.search().scope}
+              hasQuery={hasQuery}
+              siteLabel={siteLabel}
+              placeholder={() => searchInputPlaceholder(props.siteId())}
+              keywordSearch={() => capabilities().keywordSearch}
+              onDraftChange={props.onDraftChange}
+              onScopeChange={props.onScopeChange}
+              onSearch={props.onSearch}
+              onDirectOpen={props.onDirectOpen}
+              onReuseSearch={props.onReuseSearch}
+              inputRef={(node) => { searchInput = node; }}
+            />
+          </View>
         </If>
 
         <If
           when={
-            props.view() === "browse" &&
+            searchOpen() &&
             hasBrowsableSites() &&
-            snapshot().directError
+            props.search().directError
           }
         >
           {(message) => (
             <Text
               testID="live-direct-error"
               accessibilityLiveRegion="polite"
-              class="text-sm text-destructive"
+              class="mx-auto w-full max-w-3xl text-sm text-destructive"
             >
               {message()}
             </Text>
           )}
         </If>
 
-        <If when={props.view() === "browse" && hasBrowsableSites()}>
-          <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            <Text class="text-base font-semibold text-foreground">{browseTitle(snapshot())}</Text>
-            <If when={capabilities().pagination}>
-              <Text testID="live-page-status" class="text-sm text-muted-foreground">
-                第 {snapshot().page} 页
-              </Text>
-            </If>
-            <If when={showList()}>
-              <Text class="text-sm text-muted-foreground">
-                本页 {snapshot().rooms.length} 场直播
-              </Text>
-            </If>
-            <If when={loading() && showList()}>
-              <Text accessibilityLiveRegion="polite" class="text-sm text-primary">
-                正在更新
-              </Text>
-            </If>
-            <Button
-              label="刷新"
-              variant="ghost"
-              size="sm"
-              loading={loading() && !showList()}
-              disabled={loading()}
-              accessibilityLabel={`刷新${browseTitle(snapshot())}`}
-              testID="live-refresh"
-              class="ml-auto"
-              onPress={props.onRefresh}
-            />
-          </View>
-
-          <If when={snapshot().status === "ready" && snapshot().error}>
+        <If when={props.view() !== "category" && hasBrowsableSites()}>
+          <If when={showingResults() && snapshot().status === "ready" && snapshot().error}>
             {(message) => (
               <View
                 testID="live-browse-warning"
@@ -574,7 +581,7 @@ export function LiveBrowse(props: {
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
                       {parentTitle()}
                     </Text>
-                    <Text class="text-sm text-muted-foreground">▾</Text>
+                    <Icon name="chevron-down" size={14} />
                   </View>
                 }
               />
@@ -603,7 +610,7 @@ export function LiveBrowse(props: {
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
                       {childTitle()}
                     </Text>
-                    <Text class="text-sm text-muted-foreground">▾</Text>
+                    <Icon name="chevron-down" size={14} />
                   </View>
                 }
               />
@@ -647,13 +654,26 @@ export function LiveBrowse(props: {
         </If>
       </View>
 
-      <View class="mx-auto min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-5 pb-5">
-        <If when={hasBrowsableSites() && props.view() === "browse"}>
+      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px]">
+        <If when={hasBrowsableSites() && searchOpen() && !hasQuery()}>
+          <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
+            <View class="mb-2 size-8 items-center justify-center rounded-(--radius) bg-muted">
+              <Icon name="search" size={16} tone="foreground" />
+            </View>
+            <Text class="text-sm font-medium text-foreground">
+              {capabilities().keywordSearch ? "输入关键词开始搜索" : "输入房间号或直播间链接"}
+            </Text>
+            <If when={capabilities().keywordSearch}>
+              <Text class="text-sm text-muted-foreground">可按主播、房间号或标题查找直播间。</Text>
+            </If>
+          </View>
+        </If>
+        <If when={hasBrowsableSites() && props.view() !== "category" && showingResults()}>
           <If when={loading() && !showList()}>
             <LiveRoomSkeleton testID="live-browse-loading" accessibilityLabel="正在加载直播列表" />
           </If>
 
-          <If when={snapshot().status === "error" && !showList()}>
+          <If when={snapshot().status === "error" && !showList() && snapshot().error}>
             {(message) => (
               <EmptyState
                 testID="live-browse-error"
@@ -684,17 +704,17 @@ export function LiveBrowse(props: {
                   icon="live"
                   action={
                     <Button
-                      label={empty().action === "clear" ? "查看推荐" : "刷新"}
+                      label={empty().action === "clear" ? "清除搜索" : "刷新"}
                       size="sm"
                       accessibilityLabel={
-                        empty().action === "clear" ? "清空搜索并查看推荐直播" : "刷新推荐直播"
+                        empty().action === "clear" ? "清除搜索结果" : "刷新推荐直播"
                       }
                       testID={
                         empty().action === "clear"
                           ? "live-browse-empty-clear"
                           : "live-browse-empty-refresh"
                       }
-                      onPress={empty().action === "clear" ? props.onClearSearch : props.onRefresh}
+                      onPress={empty().action === "clear" ? clearResults : props.onRefresh}
                     />
                   }
                 />
@@ -703,19 +723,26 @@ export function LiveBrowse(props: {
           </If>
 
           <If when={showList()}>
-            <LiveRoomResults
-              siteId={props.siteId()}
-              label={`${browseTitle(snapshot())}，第 ${snapshot().page} 页`}
-              rooms={snapshot().rooms}
-              failedCovers={props.failedCovers}
-              lookupRoom={props.lookupRoom}
-              follows={props.follows}
-              preview={props.preview}
-              onCoverError={props.onCoverError}
-              onOpenRoom={props.onOpenRoom}
-              scrollTop={props.scrollTop()}
-              onScroll={props.onScroll}
-            />
+            <Each of={[resultIdentity()]} key={({ site, kind }) => `${kind}:${site}`}>
+              {(identity) => {
+                const { site, kind } = identity();
+                return (
+                  <LiveRoomResults
+                    siteId={site}
+                    label={`${browseTitle(snapshot())}，第 ${snapshot().page} 页`}
+                    rooms={snapshot().rooms}
+                    failedCovers={props.failedCovers}
+                    lookupRoom={props.lookupRoom}
+                    follows={props.follows}
+                    preview={props.preview}
+                    onCoverError={props.onCoverError}
+                    onOpenRoom={props.onOpenRoom}
+                    scrollTop={props.scrollTop(site, kind)}
+                    onScroll={(offset) => props.onScroll(site, kind, offset)}
+                  />
+                );
+              }}
+            </Each>
           </If>
 
           <If
@@ -975,6 +1002,17 @@ export function LiveBrowse(props: {
           />
         </If>
       </View>
+      <If when={hasBrowsableSites() && props.view() !== "category" && showingResults()}>
+        <View class="absolute bottom-5 right-5 z-10">
+          <FloatingAction
+            icon="refresh-cw"
+            label={`刷新${browseTitle(snapshot())}`}
+            testID="live-refresh"
+            loading={loading()}
+            onPress={props.onRefresh}
+          />
+        </View>
+      </If>
     </View>
   );
 }
@@ -1027,7 +1065,7 @@ function LiveRoomCard(props: {
       accessibilityLabel={accessibilityLabel()}
       accessibilityHint="右键或按 Shift+F10 查看房间操作"
       testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-      class="min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-(--radius) border border-border bg-card p-0 text-left hover:bg-muted/35 active:bg-muted/60"
+      class="min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
       onPress={() => {
         leave();
         props.onOpen();
@@ -1074,9 +1112,9 @@ function LiveRoomCard(props: {
           )}
         </If>
       </View>
-      <View class="min-w-0 w-full flex-col gap-1 px-3 pb-3 pt-2">
+      <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
         <Text class="truncate text-sm font-medium text-foreground">{title()}</Text>
-        <Text class="truncate text-sm text-muted-foreground">{owner()}</Text>
+        <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
       </View>
     </Button>
   );

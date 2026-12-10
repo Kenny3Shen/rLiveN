@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
 import { Settings, type LiveSitePreferences } from "rlive-native";
 import {
   isDirectRoomInput,
@@ -28,6 +28,7 @@ import {
   type CategoryBySite,
   type CategorySnapshot,
   type LiveBrowseView,
+  type LiveSearchForm,
 } from "./liveModel";
 import { LiveBrowse } from "./LiveBrowse";
 import { dismissLiveRoomPreview } from "./liveRoomPreview";
@@ -45,13 +46,21 @@ export type LivePageProps = {
 };
 
 type LoadMode = "clear" | "keep";
+type BrowseMode = Exclude<LiveBrowseView, "category">;
+type BrowseKey = `${BrowseMode}:${LiveSiteId}`;
+
+const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", directError: null };
 
 let pendingDefaultWrite = Promise.resolve();
 
 export function LivePage(props: LivePageProps) {
   const siteId = signal<LiveSiteId>(DEFAULT_SITE_ID as LiveSiteId);
   const view = signal<LiveBrowseView>("browse");
-  const browse = signal<BrowseBySite>(initialBrowseBySite());
+  const search = signal(EMPTY_SEARCH);
+  const recommendations = signal<BrowseBySite>(initialBrowseBySite());
+  const searchResults = signal<BrowseBySite>(initialBrowseBySite());
+  const browseMode = () => view() === "search" ? "search" : "browse";
+  const currentResults = () => (browseMode() === "search" ? searchResults() : recommendations())[siteId()];
   const category = signal<CategoryBySite>(initialCategoryBySite());
   const failedCovers = signal<ReadonlySet<string>>(new Set());
   const defaultSaveFailed = signal(false);
@@ -91,15 +100,7 @@ export function LivePage(props: LivePageProps) {
   const enabledSites = computed(() =>
     settingsLoaded() ? enabledLiveSiteOptions(disabledSiteIds()) : [],
   );
-  const requestIds: Record<LiveSiteId, number> = {
-    twitch: 0,
-    youtube: 0,
-    douyu: 0,
-    huya: 0,
-    douyin: 0,
-    acfun: 0,
-    bilibili: 0,
-  };
+  const requestIds = new Map<BrowseKey, number>();
   const categoryRequestIds: Record<LiveSiteId, number> = {
     twitch: 0,
     youtube: 0,
@@ -118,15 +119,7 @@ export function LivePage(props: LivePageProps) {
     acfun: 0,
     bilibili: 0,
   };
-  const scrollOffsets: Record<LiveSiteId, number> = {
-    twitch: 0,
-    youtube: 0,
-    douyu: 0,
-    huya: 0,
-    douyin: 0,
-    acfun: 0,
-    bilibili: 0,
-  };
+  const scrollOffsets = new Map<BrowseKey, number>();
   let disposed = false;
   let initialSiteApplied = false;
 
@@ -134,16 +127,6 @@ export function LivePage(props: LivePageProps) {
     disposed = true;
     dismissLiveRoomPreview();
   });
-
-  function updateBrowse(
-    targetSite: LiveSiteId,
-    update: (current: BrowseSnapshot) => BrowseSnapshot,
-  ) {
-    browse.update((current) => ({
-      ...current,
-      [targetSite]: update(current[targetSite]),
-    }));
-  }
 
   function updateCategory(
     targetSite: LiveSiteId,
@@ -157,8 +140,7 @@ export function LivePage(props: LivePageProps) {
 
   async function loadBrowse(
     targetSite: LiveSiteId,
-    keyword: string | null,
-    scope: SearchScope,
+    kind: BrowseMode,
     page: number,
     mode: LoadMode,
   ) {
@@ -169,16 +151,27 @@ export function LivePage(props: LivePageProps) {
     ) {
       return;
     }
+    const keyword = kind === "search" ? search().keyword : null;
+    const scope = kind === "search" ? search().scope : "all";
+    if (kind === "search" && (!keyword || !liveSiteCapabilities(targetSite).keywordSearch)) return;
+
     dismissLiveRoomPreview();
-    const request = ++requestIds[targetSite];
-    updateBrowse(targetSite, (current) => ({
+    const key: BrowseKey = `${kind}:${targetSite}`;
+    const request = (requestIds.get(key) ?? 0) + 1;
+    requestIds.set(key, request);
+    if (mode === "clear") scrollOffsets.delete(key);
+
+    const collection = kind === "search" ? searchResults : recommendations;
+    const update = (next: (current: BrowseSnapshot) => BrowseSnapshot) => {
+      collection.update((current) => ({ ...current, [targetSite]: next(current[targetSite]) }));
+    };
+    update((current) => ({
       ...current,
       keyword,
       scope,
       page,
       status: "loading",
       error: null,
-      directError: null,
       rooms: mode === "keep" ? current.rooms : [],
       hasMore: mode === "keep" ? current.hasMore : false,
     }));
@@ -189,12 +182,12 @@ export function LivePage(props: LivePageProps) {
           ? parseDirectTarget(targetSite, keyword).target
           : null;
       const room = target ? await props.api.lookupRoom?.(target).catch(() => null) : null;
-      if (disposed || request !== requestIds[targetSite]) return;
+      if (disposed || request !== requestIds.get(key)) return;
       const result = room
         ? { items: [room], hasMore: false }
         : await props.api.browse(targetSite, keyword, page);
-      if (disposed || request !== requestIds[targetSite]) return;
-      updateBrowse(targetSite, (current) => ({
+      if (disposed || request !== requestIds.get(key)) return;
+      update((current) => ({
         ...current,
         keyword,
         scope,
@@ -206,18 +199,16 @@ export function LivePage(props: LivePageProps) {
         hasMore: result.hasMore,
         status: "ready",
         error: null,
-        loaded: true,
       }));
     } catch (error) {
-      if (disposed || request !== requestIds[targetSite]) return;
+      if (disposed || request !== requestIds.get(key)) return;
       const message = errorMessage(error, "直播列表加载失败。");
-      updateBrowse(targetSite, (current) => {
+      update((current) => {
         if (mode === "keep" && (current.rooms.length > 0 || current.hasMore)) {
           return {
             ...current,
             status: "ready",
             error: message,
-            loaded: true,
           };
         }
         return {
@@ -400,16 +391,26 @@ export function LivePage(props: LivePageProps) {
         return;
       }
     }
-    if (view() !== "browse") return;
-    const current = browse()[currentSite];
-    if (props.target !== null || current.loaded || current.status !== "idle") return;
-    void loadBrowse(currentSite, current.keyword, current.scope, current.page, "clear");
+    if (props.target !== null || view() === "category") return;
+    if (view() === "search") {
+      const query = search();
+      if (!query.keyword || !liveSiteCapabilities(currentSite).keywordSearch) return;
+      const current = searchResults()[currentSite];
+      if (current.keyword !== query.keyword || current.scope !== query.scope) {
+        untracked(() => { void loadBrowse(currentSite, "search", 1, "clear"); });
+      }
+      return;
+    }
+    if (recommendations()[currentSite].status === "idle") {
+      untracked(() => { void loadBrowse(currentSite, "browse", 1, "clear"); });
+    }
   });
 
   function selectSite(next: LiveSiteId) {
     if (next === siteId()) return;
     if (!enabledSites().some((option) => option.id === next)) return;
     dismissLiveRoomPreview();
+    if (search().directError !== null) search.update((current) => ({ ...current, directError: null }));
     siteId.set(next);
     defaultSaveFailed.set(false);
     if (canSaveDefault) {
@@ -427,32 +428,33 @@ export function LivePage(props: LivePageProps) {
   }
 
   function updateDraft(value: string) {
-    const currentSite = siteId();
-    updateBrowse(currentSite, (current) => ({
-      ...current,
-      draft: value,
-      directError: null,
-    }));
+    search.update((current) => ({ ...current, draft: value, directError: null }));
   }
 
-  function changeScope(draftScope: SearchScope) {
-    updateBrowse(siteId(), (current) => ({ ...current, draftScope }));
+  function changeScope(scope: SearchScope) {
+    const current = search();
+    if (scope !== current.scope) {
+      search.set({ ...current, scope, draft: current.keyword ?? current.draft, directError: null });
+    }
   }
 
   function submitSearch(reusedKeyword?: string) {
-    const currentSite = siteId();
-    if (!liveSiteCapabilities(currentSite).keywordSearch) return;
-    const current = browse()[currentSite];
-    const keyword = (reusedKeyword ?? current.draft).trim() || null;
-    if (reusedKeyword !== undefined) updateDraft(reusedKeyword);
-    if (keyword) rememberLiveSearch(keyword);
-    void loadBrowse(currentSite, keyword, current.draftScope, 1, "clear");
+    if (!liveSiteCapabilities(siteId()).keywordSearch) return;
+    const current = search();
+    const keyword = (reusedKeyword ?? current.draft).trim();
+    if (!keyword) return;
+    if (reusedKeyword === undefined) rememberLiveSearch(keyword);
+    search.set({ ...current, draft: keyword, keyword, directError: null });
   }
 
   function clearSearch() {
-    const currentSite = siteId();
-    updateBrowse(currentSite, (current) => ({ ...current, draft: "" }));
-    void loadBrowse(currentSite, null, "all", 1, "clear");
+    search.set(EMPTY_SEARCH);
+  }
+
+  function openSearch() {
+    dismissLiveRoomPreview();
+    clearSearch();
+    view.set("search");
   }
 
   function openDirect() {
@@ -461,40 +463,29 @@ export function LivePage(props: LivePageProps) {
       return;
     }
     dismissLiveRoomPreview();
-    const current = browse()[currentSite];
-    const parsed = parseDirectTarget(currentSite, current.draft);
+    const parsed = parseDirectTarget(currentSite, search().draft);
     if (!parsed.target) {
-      updateBrowse(currentSite, (snapshot) => ({
-        ...snapshot,
-        directError: parsed.error,
-      }));
+      search.update((current) => ({ ...current, directError: parsed.error }));
       return;
     }
-    updateBrowse(currentSite, (snapshot) => ({
-      ...snapshot,
-      directError: null,
-    }));
+    search.update((current) => ({ ...current, directError: null }));
     props.onOpen(parsed.target);
   }
 
   function refreshBrowse() {
-    const currentSite = siteId();
-    const current = browse()[currentSite];
-    void loadBrowse(currentSite, current.keyword, current.scope, current.page, "keep");
+    void loadBrowse(siteId(), browseMode(), currentResults().page, "keep");
   }
 
   function previousPage() {
-    const currentSite = siteId();
-    const current = browse()[currentSite];
+    const current = currentResults();
     if (current.page <= 1) return;
-    void loadBrowse(currentSite, current.keyword, current.scope, current.page - 1, "clear");
+    void loadBrowse(siteId(), browseMode(), current.page - 1, "clear");
   }
 
   function nextPage() {
-    const currentSite = siteId();
-    const current = browse()[currentSite];
+    const current = currentResults();
     if (!current.hasMore) return;
-    void loadBrowse(currentSite, current.keyword, current.scope, current.page + 1, "clear");
+    void loadBrowse(siteId(), browseMode(), current.page + 1, "clear");
   }
 
   function openCategory() {
@@ -505,13 +496,8 @@ export function LivePage(props: LivePageProps) {
   }
 
   function showRecommend() {
-    const currentSite = siteId();
     dismissLiveRoomPreview();
     view.set("browse");
-    const current = browse()[currentSite];
-    if (current.keyword !== null || current.status === "error") {
-      void loadBrowse(currentSite, null, "all", 1, "clear");
-    }
   }
 
   function selectCategoryParent(parentId: string) {
@@ -609,8 +595,8 @@ export function LivePage(props: LivePageProps) {
     });
   }
 
-  function saveScroll(offset: number) {
-    scrollOffsets[siteId()] = Math.max(0, offset);
+  function saveScroll(site: LiveSiteId, kind: BrowseMode, offset: number) {
+    scrollOffsets.set(`${kind}:${site}`, Math.max(0, offset));
   }
 
   function reloadSites() {
@@ -628,9 +614,11 @@ export function LivePage(props: LivePageProps) {
         <LiveBrowse
           siteId={siteId}
           view={view}
-          state={() => browse()[siteId()]}
+          search={search}
+          onOpenSearch={openSearch}
+          state={currentResults}
           category={() => category()[siteId()]}
-          scrollTop={() => scrollOffsets[siteId()] ?? 0}
+          scrollTop={(site, kind) => scrollOffsets.get(`${kind}:${site}`) ?? 0}
           failedCovers={failedCovers}
           lookupRoom={props.api.lookupRoom}
           follows={props.follows}

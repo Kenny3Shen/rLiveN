@@ -95,13 +95,17 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   expect(app.shows("id:live-site-bilibili")).toBe(true);
   expect(app.texts().join("\n")).toContain("browse:bilibili::1");
+  expect(app.shows("id:live-search-input")).toBe(false);
 
+  await app.press("id:live-search-open");
+  await app.waitFor("id:live-search-input");
   await app.type("id:live-search-input", "原神");
   await app.press("id:live-search-submit");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("browse:bilibili:原神:1"),
   );
 
+  await app.press("id:live-search-back");
   await app.press("id:live-category-open");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("categories:bilibili"),
@@ -112,6 +116,7 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   expect(app.shows("id:live-category-toolbar")).toBe(true);
 
   await app.press("id:live-category-recommend");
+  await app.press("id:live-search-open");
   await app.waitFor("id:live-search-input");
   await app.clear("id:live-search-input");
   await app.type(
@@ -150,6 +155,8 @@ test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async
   await app.waitFor("id:live-room-card-douyin-douyin-1");
   expect(app.accessibility("id:live-site-douyin")?.selected).toBe(true);
   expect(app.texts().join("\n")).toContain("browse:douyin::1");
+  await app.press("id:live-search-open");
+  await app.waitFor("id:live-search-input");
   expect(app.shows("id:live-search-submit")).toBe(false);
   expect(app.shows("id:live-category-open")).toBe(false);
   expect(app.shows("id:live-page-status")).toBe(false);
@@ -175,6 +182,67 @@ test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async
   await app.waitUntil(() =>
     app.texts().join("\n").includes("open:douyin:654321"),
   );
+}, 15_000);
+
+test("搜索换站保留关键词，返回后复用独立的推荐列表", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])));
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-search-open");
+  await app.type("id:live-search-input", "原神");
+  await app.press("id:live-search-submit");
+  await app.waitUntil(() => app.texts().join("\n").includes("browse:bilibili:原神:1"));
+
+  await app.press("id:live-site-douyu");
+  await app.waitUntil(() => app.texts().join("\n").includes("browse:douyu:原神:1"));
+  expect(app.value("id:live-search-input")).toBe("原神");
+  await app.press("id:live-search-back");
+  await app.press("id:live-site-bilibili");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.texts().join("\n").match(/browse:bilibili::1/g)).toHaveLength(1);
+  expect(app.shows("id:live-search-input")).toBe(false);
+}, 15_000);
+
+test("用原生浮层重用、删除和清空最近搜索，改变范围立即重筛", async () => {
+  const app = await open("./LivePage.test-entry.tsx", {
+    modules: settingsModule(async () => preferences("bilibili", [])),
+    storage: { live_search_history: '["直播","主播","体育"]' },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-search-open");
+  await app.waitFor("id:live-search-history");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-search-history", { state: "gone" });
+  await app.press("id:live-search-back");
+  await app.press("id:live-search-open");
+
+  await app.press("label:删除最近搜索 体育");
+  await app.waitFor("label:复用最近搜索 体育", { state: "gone" });
+  await app.press("id:live-search-back");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:live-search-history");
+  await app.keyboard.press("down");
+  expect(app.shows("id:live-search-history")).toBe(true);
+  await app.keyboard.press("enter");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.waitFor("id:live-search-history", { state: "gone" });
+  expect(app.value("id:live-search-input")).toBe("直播");
+
+  await app.press("id:live-search-scope");
+  await app.press("主播");
+  await app.waitFor("id:live-browse-empty");
+  await app.press("id:live-browse-empty-clear");
+  await app.waitFor("输入关键词开始搜索");
+  expect(app.shows("id:live-search-input")).toBe(true);
+
+  await app.press("id:live-search-back");
+  await app.press("id:live-search-open");
+  await app.press("id:live-search-history-clear");
+  await app.waitFor("id:live-search-history", { state: "gone" });
+  expect(app.storage().live_search_history).toBe("[]");
 }, 15_000);
 
 test("平台设置读取失败可见且可重试，重试前不请求启用状态未知的平台", async () => {

@@ -23,6 +23,7 @@
       "background": "oklch(0.985 0.002 260)",
       "foreground": "oklch(0.18 0.02 260)",
       "card": "oklch(1 0 0)", "card-foreground": "var(--foreground)",
+      "card-elevated": "oklch(0.98 0.002 260)",
       "popover": "var(--card)", "popover-foreground": "var(--foreground)",
       "primary": "oklch(0.58 0.16 265)", "primary-foreground": "oklch(0.99 0 0)",
       "secondary": "oklch(0.95 0.01 260)", "secondary-foreground": "oklch(0.25 0.02 260)",
@@ -47,6 +48,7 @@
     "dark": {
       "background": "oklch(0.145 0.012 265)", "foreground": "oklch(0.96 0.005 260)",
       "card": "oklch(0.19 0.015 265)", "card-foreground": "var(--foreground)",
+      "card-elevated": "oklch(0.22 0.015 265)",
       "popover": "oklch(0.2 0.015 265)", "popover-foreground": "var(--foreground)",
       "primary": "oklch(0.68 0.14 265)", "primary-foreground": "oklch(0.99 0 0)",
       "secondary": "oklch(0.25 0.015 265)", "secondary-foreground": "oklch(0.95 0.005 260)",

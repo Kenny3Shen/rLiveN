@@ -47,12 +47,10 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
   const browse = initialBrowseBySite();
   const category = initialCategoryBySite();
   expect(browse.acfun).toMatchObject({
-    draft: "",
     keyword: null,
     page: 1,
     rooms: [],
     status: "idle",
-    loaded: false,
   });
   expect(category.acfun).toMatchObject({
     categories: [],
@@ -62,12 +60,10 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
     loaded: false,
   });
   expect(browse.bilibili).toMatchObject({
-    draft: "",
     keyword: null,
     page: 1,
     rooms: [],
     status: "idle",
-    loaded: false,
   });
   expect(category.bilibili).toMatchObject({
     categories: [],
@@ -77,12 +73,10 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
     loaded: false,
   });
   expect(browse.douyin).toMatchObject({
-    draft: "",
     keyword: null,
     page: 1,
     rooms: [],
     status: "idle",
-    loaded: false,
   });
   expect(category.douyin).toMatchObject({
     categories: [],
@@ -92,8 +86,8 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
     loaded: false,
   });
 
-  browse.acfun.draft = "changed";
-  expect(initialBrowseBySite().acfun.draft).toBe("");
+  browse.acfun.page = 2;
+  expect(initialBrowseBySite().acfun.page).toBe(1);
 
   // 历史与主播关注复用同一个原生站点边界。
   expect(isNativeAnchorSite("acfun")).toBe(true);

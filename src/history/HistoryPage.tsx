@@ -12,13 +12,13 @@ import {
   View,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
+import { Button, EmptyState, FloatingAction, PageHeader, PageTab, PageTabs } from "../ui";
 import { Icon } from "../ui/Icon";
 import { SiteLogo } from "../ui/SiteLogo";
 import {
   buildTimelineRows,
   DANMAKU_CARD_ESTIMATE,
   danmakuItemKey,
-  DATE_OPTIONS,
   type DanmakuSendHistoryItem,
   enabledSiteIds,
   filterHistoryItems,
@@ -45,12 +45,11 @@ import {
   confirmHistoryClear,
   HistoryButton,
   HistoryCardButton,
+  HistoryDateControl,
   HistoryFilterSelect,
   HistoryIconButton,
   HistoryInlineButton,
   HistorySearchField,
-  HistoryTab,
-  HistoryTabs,
 } from "./ui";
 
 const WATCH_CARD_ESTIMATE = 98;
@@ -445,88 +444,55 @@ export function HistoryPage(props: HistoryPageProps) {
   const activeViewLabel = () => VIEW_ACCESSIBILITY_LABELS[activeView()];
 
   return (
-    <View testID="history-page" class="min-h-0 flex-1 bg-background">
-      <View class="mx-auto w-full max-w-3xl flex-col gap-3 px-5 pb-3 pt-5">
-        <View class="flex-row items-center justify-between gap-4">
-          <Text
-            role="header"
-            accessibilityLevel={1}
-            class="min-w-0 text-base font-semibold text-foreground"
-          >
-            观看记录
-          </Text>
-          <View class="flex-row items-center gap-2">
-            <HistoryButton
-              label={activeRefreshing() ? "刷新中…" : "刷新"}
-              busy={activeRefreshing()}
-              disabled={activeRefreshing()}
-              accessibilityLabel={`刷新${activeViewLabel()}`}
-              testID="history-refresh"
-              onPress={refreshActive}
-            />
-            <If when={activeCount() > 0}>
-              <HistoryButton
-                label={clearing() ? "清空中…" : "清空"}
-                variant="danger"
-                busy={clearing()}
-                disabled={clearing()}
-                accessibilityLabel={`清空${activeViewLabel()}`}
-                testID="history-clear"
-                onPress={() => void clearActiveHistory()}
-              />
-            </If>
-          </View>
-        </View>
-
-        <HistoryTabs accessibilityLabel="历史记录类型">
+    <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
+      <PageHeader trailing={
+        <Button
+          variant="secondary"
+          size="compact"
+          class="size-7 rounded-[9.6px] border-input bg-background p-0"
+          loading={clearing()}
+          disabled={activeCount() === 0}
+          accessibilityLabel={`清空${activeViewLabel()}`}
+          testID="history-clear"
+          onPress={() => void clearActiveHistory()}
+        >
+          <Icon name="trash" size={14} tone="muted" />
+        </Button>
+      }>
+        <PageTabs label="历史记录类型">
           {(["watch", "video", "danmaku"] as const).map((view) => (
-            <HistoryTab
+            <PageTab
+              label={VIEW_LABELS[view]}
               selected={activeView() === view}
               onPress={() => selectView(view)}
               testID={`history-tab-${view}`}
-            >
-              <Icon
-                name={
-                  view === "watch"
-                    ? "clock-3"
-                    : view === "video"
-                      ? "monitor-play"
-                      : "message-square-text"
-                }
-                size={16}
-                tone={activeView() === view ? "foreground" : "muted"}
-              />
-              <Text
-                class={`text-sm font-medium ${
-                  activeView() === view ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {VIEW_LABELS[view]}
-              </Text>
-            </HistoryTab>
+              icon={
+                <Icon
+                  name={view === "watch" ? "clock-3" : view === "video" ? "monitor-play" : "message-square-text"}
+                  size={16}
+                  tone={activeView() === view ? "foreground" : "muted"}
+                />
+              }
+            />
           ))}
-        </HistoryTabs>
+        </PageTabs>
+      </PageHeader>
 
+      <View class="mx-auto w-full max-w-3xl flex-col gap-3 pb-4 pt-5">
         <View class="flex-row flex-wrap items-center gap-2">
           <HistorySearchField value={keyword()} onChange={keyword.set} />
-          <HistoryFilterSelect
-            label="按日期筛选"
-            value={dateFilter()}
-            items={DATE_OPTIONS}
-            icon="calendar-days"
-            testID="history-date-filter"
-            onChange={(value) => setDateFilter(value as HistoryDateFilter)}
-          />
           <If when={platformOptions().length > 2}>
             <HistoryFilterSelect
               label="按平台筛选"
               value={effectivePlatform()}
               items={platformOptions()}
               icon="list-filter"
+              class="w-[120px]"
               testID="history-platform-filter"
               onChange={setPlatformFilter}
             />
           </If>
+          <HistoryDateControl value={dateFilter()} onChange={setDateFilter} />
         </View>
 
         <If when={preferencesReadFailed() && !historyReadFailed()}>
@@ -538,7 +504,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View class="mx-auto min-h-0 w-full max-w-3xl flex-1 px-5 pb-5">
+      <View class="mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5">
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"
@@ -564,11 +530,14 @@ export function HistoryPage(props: HistoryPageProps) {
               when={hasFilters()}
               else={
                 <EmptyState
+                  collection
+                  class="w-full"
                   icon="clock-3"
                   title="暂无观看记录"
-                  description="打开直播间后，记录会自动保存在这里。"
-                  actionLabel={props.onOpenLive ? "去直播看看" : undefined}
-                  onAction={props.onOpenLive}
+                  description="打开直播间后会自动记录在这里。"
+                  action={props.onOpenLive ? (
+                    <HistoryButton label="去直播看看" onPress={props.onOpenLive} />
+                  ) : undefined}
                 />
               }
             >
@@ -627,11 +596,14 @@ export function HistoryPage(props: HistoryPageProps) {
               when={hasFilters()}
               else={
                 <EmptyState
+                  collection
+                  class="w-full"
                   icon="monitor-play"
                   title="暂无视频观看记录"
                   description="播放视频后，观看进度会保存在这里。"
-                  actionLabel={props.onOpenVideoLibrary ? "去看视频" : undefined}
-                  onAction={props.onOpenVideoLibrary}
+                  action={props.onOpenVideoLibrary ? (
+                    <HistoryButton label="去看视频" onPress={props.onOpenVideoLibrary} />
+                  ) : undefined}
                 />
               }
             >
@@ -695,9 +667,11 @@ export function HistoryPage(props: HistoryPageProps) {
               when={hasFilters()}
               else={
                 <EmptyState
+                  collection
+                  class="w-full"
                   icon="message-square-text"
                   title="暂无弹幕历史"
-                  description="成功发送的弹幕会保存在本机，方便再次查看。"
+                  description="成功发送的弹幕会保存在这里。"
                 />
               }
             >
@@ -730,6 +704,15 @@ export function HistoryPage(props: HistoryPageProps) {
             </List>
           </If>
         </View>
+      </View>
+      <View class="absolute bottom-5 right-5 z-10">
+        <FloatingAction
+          icon="refresh-cw"
+          label={`刷新${activeViewLabel()}`}
+          testID="history-refresh"
+          loading={activeRefreshing()}
+          onPress={refreshActive}
+        />
       </View>
     </View>
   );
@@ -788,11 +771,19 @@ function PreferencesWarning(props: { onRetry: () => void }) {
 
 function LoadingState(props: { label: string }) {
   return (
-    <View class="min-h-52 flex-1 items-center justify-center gap-3">
-      <View class="h-1 w-40 overflow-hidden rounded-full bg-muted">
-        <View class="h-full w-1/3 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />
-      </View>
-      <Text class="text-sm text-muted-foreground">{props.label}</Text>
+    <View accessibilityLabel={props.label} accessibilityLiveRegion="polite" class="gap-2.5 px-px">
+      <Each of={[0, 1, 2, 3, 4]}>
+        {() => (
+          <View class="animate-pulse h-20 flex-row items-center gap-3 rounded-[21.6px] bg-card/80 p-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+            <View class="h-[54px] w-24 shrink-0 rounded-[16.8px] bg-muted" />
+            <View class="min-w-0 flex-1 gap-2">
+              <View class="h-3.5 w-2/5 rounded-full bg-muted" />
+              <View class="h-3 w-1/4 rounded-full bg-muted" />
+              <View class="h-3 w-3/5 rounded-full bg-muted" />
+            </View>
+          </View>
+        )}
+      </Each>
     </View>
   );
 }
@@ -848,43 +839,16 @@ function ErrorState(props: {
   );
 }
 
-function EmptyState(props: {
-  icon: "clock-3" | "monitor-play" | "message-square-text";
-  title: string;
-  description: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <View class="min-h-64 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-dashed border-border bg-card px-6 py-12">
-      <View class="mb-2 size-8 items-center justify-center rounded-lg bg-muted">
-        <Icon name={props.icon} size={16} />
-      </View>
-      <Text class="text-sm font-medium text-foreground">{props.title}</Text>
-      <Text class="max-w-sm text-center text-sm text-muted-foreground">{props.description}</Text>
-      <If when={props.actionLabel !== undefined && props.onAction !== undefined}>
-        <HistoryButton
-          label={props.actionLabel ?? ""}
-          onPress={() => props.onAction?.()}
-          class="mt-2"
-        />
-      </If>
-    </View>
-  );
-}
-
 function FilteredEmpty(props: { onReset: () => void }) {
   return (
-    <View class="min-h-64 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-dashed border-border bg-card px-6 py-12">
-      <View class="mb-2 size-8 items-center justify-center rounded-lg bg-muted">
-        <Icon name="search-x" size={16} />
-      </View>
-      <Text class="text-sm font-medium text-foreground">没有匹配的记录</Text>
-      <Text class="max-w-sm text-center text-sm text-muted-foreground">
-        调整关键词、日期或平台后重试。
-      </Text>
-      <HistoryButton label="清除筛选条件" onPress={props.onReset} class="mt-2" />
-    </View>
+    <EmptyState
+      collection
+      class="w-full"
+      icon="search-x"
+      title="没有匹配的记录"
+      description="调整关键词、日期或平台后重试。"
+      action={<HistoryButton label="清除筛选条件" onPress={props.onReset} />}
+    />
   );
 }
 

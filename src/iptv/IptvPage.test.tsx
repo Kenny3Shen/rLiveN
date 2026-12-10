@@ -36,8 +36,8 @@ test("保存自定义列表后显式选源，清除正在看的地址后返回�
   expect(calls()).not.toContain("load:https://example.test/updated.m3u");
 
   await app.press("id:iptv-source-custom");
-  await app.waitFor("text:自定义 M3U 地址");
-  expect(calls()).toContain("load:https://example.test/updated.m3u");
+  await app.waitUntil(() => calls().includes("load:https://example.test/updated.m3u"));
+  expect(app.accessibility("id:iptv-source-custom")?.selected).toBe(true);
 
   await app.press("id:iptv-edit-custom-source");
   await app.press("role:button[清除地址]");
@@ -85,6 +85,18 @@ test("载入真实列表、搜索过滤，并把检测请求与结果交给页�
   expect(calls).toContain(
     "check:https://example.com/headed.m3u8|headers=User-Agent=NativeTest/1.0,Referer=https://example.com/portal",
   );
+
+  await app.press("role:button[新闻 2]");
+  await waitForGone(app, "text:体育直播");
+  expect(app.accessibility("role:button[新闻 2]")?.selected).toBe(true);
+  expect(app.shows("text:带请求头的直播")).toBe(true);
+
+  await app.press("id:iptv-availability-filter");
+  await app.press("不可用");
+  await app.waitFor("id:iptv-empty");
+  await app.press("id:iptv-clear-filters");
+  await app.waitFor("text:体育直播");
+  expect(app.accessibility("role:button[全部频道 5]")?.selected).toBe(true);
 }, 15_000);
 
 test("FLV 和 M4V 显示暂不支持，且不挂载原生 Video", async () => {

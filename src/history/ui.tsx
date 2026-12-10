@@ -1,6 +1,9 @@
-import { Text, View, type JSX } from "nsh";
-import { AlertDialog, Button, Input, Select, Tab, Tabs } from "nsh/base";
+import { signal, Text, View, type JSX } from "nsh";
+import { AlertDialog, Button, Input, Select } from "nsh/base";
+import { Button as UiButton } from "../ui/Button";
+import { DateRangePicker } from "../ui/DateRangePicker";
 import { Icon, type IconName } from "../ui/Icon";
+import { DATE_OPTIONS, historyDateFilterLabel, localIsoDay, type HistoryDateFilter } from "./historyModel";
 
 type ButtonVariant = "primary" | "outline" | "ghost" | "danger";
 type ButtonSize = "sm" | "md";
@@ -117,12 +120,13 @@ export function HistoryCardButton(props: {
 
 export function HistorySearchField(props: { value: string; onChange: (value: string) => void }) {
   return (
-    <View class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-lg border border-input bg-background px-2.5">
+    <View class="h-8 min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring">
       <Icon name="search" size={16} />
       <Input
         testID="history-search"
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
+        onKeyPress={({ key }) => { if (key === "Escape" && props.value) props.onChange(""); }}
         placeholder="搜索标题、作者、房间或 OID"
         accessibilityLabel="搜索历史记录"
         autoCorrect={false}
@@ -132,6 +136,60 @@ export function HistorySearchField(props: { value: string; onChange: (value: str
         <HistoryIconButton icon="x" label="清除搜索" size="xs" onPress={() => props.onChange("")} />
       </If>
     </View>
+  );
+}
+
+export function HistoryDateControl(props: { value: HistoryDateFilter; onChange: (value: HistoryDateFilter) => void }) {
+  const open = signal(false);
+  const today = signal(localIsoDay(Date.now()));
+  const rangeValue = (): [string, string] | null => {
+    const filter = props.value;
+    return typeof filter === "string" ? null : [filter.from, filter.to];
+  };
+
+  function select(filter: HistoryDateFilter) {
+    props.onChange(filter);
+    open.set(false);
+  }
+
+  return (
+    <DateRangePicker
+      testID="history-date-filter"
+      label="按日期筛选"
+      title={historyDateFilterLabel(props.value)}
+      active={props.value !== "all"}
+      value={rangeValue()}
+      open={open()}
+      onOpenChange={({ open: next }) => {
+        if (next) today.set(localIsoDay(Date.now()));
+        open.set(next);
+      }}
+      defaultMonth={today()}
+      disabledMatcher={{ after: today() }}
+      onChange={({ value }) => {
+        if (Array.isArray(value) && value[0] && value[1]) select({ from: value[0], to: value[1] });
+      }}
+      header={
+        <View testID="history-date-popup" class="gap-1">
+          <Each of={DATE_OPTIONS} key={(item) => item.value}>
+            {(item) => (
+              <UiButton
+                variant="row"
+                size="compact"
+                class="justify-start"
+                label={item().title}
+                selected={props.value === item().value}
+                onPress={() => select(item().value)}
+              />
+            )}
+          </Each>
+          <View class="mt-1 gap-1 border-t border-border-subtle px-1 pt-2">
+            <Text role="header" accessibilityLevel={2} class="text-sm font-medium text-popover-foreground">日期范围</Text>
+            <Text class="text-xs text-muted-foreground">依次选择开始和结束日期</Text>
+          </View>
+        </View>
+      }
+    />
   );
 }
 
@@ -160,7 +218,7 @@ export function HistoryFilterSelect(props: {
       offset={4}
       popupClass="min-w-44 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
       backdropClass="bg-background/45"
-      itemClass="rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
+      itemClass="rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
       renderItem={(entry) => (
         <View testID={`${props.testID ?? "history-filter"}-option:${entry.value}`}>
           <Text class="text-sm text-popover-foreground">{entry.title}</Text>
@@ -168,55 +226,24 @@ export function HistoryFilterSelect(props: {
       )}
       trigger={
         <View
-          class={`h-7 flex-row items-center gap-1.5 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${
+          class={`h-7 flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${
             active() ? "border-primary/45 text-primary" : ""
           } ${props.class ?? ""}`}
         >
           <If when={props.icon !== undefined}>
             <Icon
               name={props.icon ?? "list-filter"}
-              size={16}
+              size={14}
               tone={active() ? "primary" : "muted"}
             />
           </If>
-          <Text class={`min-w-0 truncate text-sm ${active() ? "text-primary" : "text-foreground"}`}>
+          <Text class={`min-w-0 flex-1 truncate text-sm ${active() ? "text-primary" : "text-foreground"}`}>
             {title()}
           </Text>
-          <Icon name="chevron-down" size={16} tone={active() ? "primary" : "muted"} />
+          <Icon name="chevron-down" size={14} tone={active() ? "primary" : "muted"} />
         </View>
       }
     />
-  );
-}
-
-export function HistoryTabs(props: { accessibilityLabel: string; children: JSX.Element }) {
-  return (
-    <Tabs
-      accessibilityLabel={props.accessibilityLabel}
-      orientation="horizontal"
-      class="h-10 flex-row items-stretch gap-1 border-b border-border"
-      indicatorClass="bottom-0 h-0.5 rounded-full bg-primary"
-    >
-      {props.children}
-    </Tabs>
-  );
-}
-
-export function HistoryTab(props: {
-  selected: boolean;
-  onPress: () => void;
-  testID?: string;
-  children: JSX.Element;
-}) {
-  return (
-    <Tab
-      selected={props.selected}
-      onPress={props.onPress}
-      testID={props.testID}
-      class="group h-full flex-row items-center gap-2 px-4 text-sm font-medium transition-colors duration-150 hover:bg-muted/45 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-    >
-      {props.children}
-    </Tab>
   );
 }
 

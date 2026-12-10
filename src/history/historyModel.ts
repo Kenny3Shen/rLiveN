@@ -13,7 +13,10 @@ export type HistoryView = "watch" | "video" | "danmaku";
 
 export type HistoryPlatformFilter = "all" | string;
 
-export type HistoryDateFilter = "all" | "today" | "yesterday" | "7d" | "30d";
+export type HistoryDatePreset = "all" | "today" | "yesterday" | "7d" | "30d";
+
+export type HistoryDayRange = { from: string; to: string };
+export type HistoryDateFilter = HistoryDatePreset | HistoryDayRange;
 
 export type HistoryPageState = {
   view: HistoryView;
@@ -51,7 +54,7 @@ export const VIEW_ACCESSIBILITY_LABELS: Record<HistoryView, string> = {
   danmaku: "弹幕历史",
 };
 
-export const DATE_OPTIONS: { value: HistoryDateFilter; title: string }[] = [
+export const DATE_OPTIONS: { value: HistoryDatePreset; title: string }[] = [
   { value: "all", title: "全部时间" },
   { value: "today", title: "今天" },
   { value: "yesterday", title: "昨天" },
@@ -105,6 +108,13 @@ export function historyDateWindow(
   filter: HistoryDateFilter,
   now: number,
 ): { from: number; to: number } | null {
+  if (typeof filter !== "string") {
+    const from = new Date(`${filter.from}T00:00:00`).getTime();
+    const last = new Date(`${filter.to}T00:00:00`).getTime();
+    if (!(from <= last)) return null;
+    return { from, to: shiftLocalDay(last, 1) };
+  }
+
   const today = startOfLocalDay(now);
   switch (filter) {
     case "all":
@@ -118,6 +128,21 @@ export function historyDateWindow(
     case "30d":
       return { from: shiftLocalDay(today, -29), to: shiftLocalDay(today, 1) };
   }
+}
+
+export function localIsoDay(timestamp: number): string {
+  const date = new Date(timestamp);
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function historyDateFilterLabel(filter: HistoryDateFilter): string {
+  if (typeof filter === "string") {
+    return DATE_OPTIONS.find((option) => option.value === filter)?.title ?? "全部时间";
+  }
+  return filter.from === filter.to ? filter.from : `${filter.from} 至 ${filter.to}`;
 }
 
 export function startOfLocalDay(timestamp: number): number {
