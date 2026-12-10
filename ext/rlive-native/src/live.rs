@@ -115,6 +115,8 @@ pub struct LiveSubCategory {
     pub id: String,
     pub name: String,
     pub parent_id: String,
+    /// 平台提供的分类图地址，聚合项或无图分类为空。
+    pub pic: Option<String>,
 }
 
 /// 一条可在本机播放的线路。
@@ -174,6 +176,7 @@ impl From<SiteSubCategory> for LiveSubCategory {
             id: category.id,
             name: category.name,
             parent_id: category.parent_id,
+            pic: category.pic,
         }
     }
 }
@@ -184,7 +187,7 @@ impl From<LiveSubCategory> for SiteSubCategory {
             id: category.id,
             name: category.name,
             parent_id: category.parent_id,
-            pic: None,
+            pic: category.pic,
         }
     }
 }
@@ -2264,11 +2267,12 @@ mod tests {
     }
 
     #[test]
-    fn category_bridge_preserves_the_all_sentinel_and_hides_site_pictures() {
+    fn category_bridge_preserves_the_all_sentinel_and_site_pictures() {
         let category = SiteSubCategory::from(LiveSubCategory {
             id: "0".into(),
             name: "全部网游".into(),
             parent_id: "100023".into(),
+            pic: None,
         });
         assert_eq!(category.id, "0");
         assert_eq!(category.parent_id, "100023");
@@ -2282,5 +2286,6 @@ mod tests {
         });
         assert_eq!(bridged.id, "3203");
         assert_eq!(bridged.parent_id, "100023");
+        assert_eq!(bridged.pic.as_deref(), Some("https://example.test/icon.png"));
     }
 }

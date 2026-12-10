@@ -1,5 +1,6 @@
-import { computed, List, Scroll, Text, View, type ViewRef } from "nsh";
-import { Button, ChipTab, ChipTabs, EmptyState, IconButton } from "../ui";
+import { computed, Image, List, resource, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { ImageCache } from "rlive-native";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton } from "../ui";
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 
@@ -57,6 +58,49 @@ export function LiveCategoryBar(props: Props & {
   );
 }
 
+function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean; onPress: () => void }) {
+  const category = () => props.category;
+  const picture = () => category().pic?.trim() || null;
+  const source = resource(picture, async (pic) => ({
+    pic,
+    src: await ImageCache.source(pic).catch(() => null),
+  }));
+  const failed = signal<string | null>(null);
+  const image = () => {
+    const result = source();
+    return result && result.pic === picture() && result.src !== failed() ? result.src : null;
+  };
+  const tileId = () => `${category().parentId}-${category().id}`;
+
+  return (
+    <Button
+      variant="row"
+      size="compact"
+      selected={props.selected}
+      accessibilityLabel={category().name}
+      testID={`live-catalog-option-${tileId()}`}
+      onPress={props.onPress}
+      class="h-auto w-[74px] flex-col justify-start rounded-xl px-1 py-1.5"
+    >
+      <View class={`relative size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ${props.selected ? "ring-primary" : "ring-border-subtle"}`}>
+        <If when={image()} else={<Icon name="layout-grid" size={20} testID={`live-catalog-icon-${tileId()}`} />}>
+          {(src) => (
+            <Image
+              src={src()}
+              accessible={false}
+              accessibilityElementsHidden
+              testID={`live-catalog-image-${tileId()}`}
+              class="absolute inset-0 size-full object-cover"
+              onError={() => failed.set(src())}
+            />
+          )}
+        </If>
+      </View>
+      <Text class="h-8 w-full text-center text-xs font-medium leading-4 text-foreground" style={{ numberOfLines: 2 }}>{category().name}</Text>
+    </Button>
+  );
+}
+
 export function LiveCategoryCatalog(props: Props) {
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
   return (
@@ -80,17 +124,14 @@ export function LiveCategoryCatalog(props: Props) {
           contentClass="gap-4 pb-5"
         >
           {(group) => (
-            <View role="group" testID={`live-catalog-group-${group().id}`} accessibilityLabel={group().name} class="gap-2">
+            <View role="group" testID={`live-catalog-group-${group().id}`} accessibilityLabel={group().name} class="gap-3">
               <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-foreground">{group().name}</Text>
-              <View class="flex-row flex-wrap gap-2">
+              <View class="flex-row flex-wrap gap-x-5 gap-y-4">
                 <Each of={group().children} key={liveCategoryKey}>
                   {(child) => (
-                    <Button
-                      label={child().name}
-                      variant="row"
-                      size="compact"
+                    <LiveCategoryTile
+                      category={child()}
                       selected={props.selected !== null && liveCategoryKey(props.selected) === liveCategoryKey(child())}
-                      testID={`live-catalog-option-${child().parentId}-${child().id}`}
                       onPress={() => props.onSelect(child())}
                     />
                   )}

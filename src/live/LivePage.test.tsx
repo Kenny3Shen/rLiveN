@@ -23,6 +23,7 @@ function settingsModule(read: () => Promise<LiveSitePreferences>, write: (siteId
     "rlive-native": {
       "Settings.getLiveSitePreferences": read,
       "Settings.setDefaultLiveSite": write,
+      "ImageCache.source": async (url: string) => url,
     },
   };
 }
@@ -90,9 +91,13 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
         "acfun",
       ]),
     ),
+    { hot: true },
   );
 
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.texts()).toContain("1.2万");
+  expect(app.texts()).not.toContain("1.2万 人观看");
+  expect(app.accessibility("id:live-room-card-bilibili-bilibili-1")?.name).toContain("热度 1.2万");
   expect(app.shows("id:live-site-bilibili")).toBe(true);
   expect(app.texts().join("\n")).toContain("browse:bilibili::1");
   expect(app.shows("id:live-search-input")).toBe(false);
@@ -115,6 +120,17 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   expect(app.accessibility("id:live-category-chip-game-0")?.selected).toBe(true);
   await app.press("id:live-category-open");
   await app.waitFor("id:live-category-catalog");
+  const strategy = "id:live-catalog-option-game-strategy";
+  const picture = "id:live-catalog-image-game-strategy";
+  await app.waitFor(picture);
+  const bounds = app.layout(strategy);
+  expect(app.layout(picture)?.width).toBe(40);
+  expect(app.shows("id:live-catalog-icon-game-strategy")).toBe(false);
+  expect(app.layout("id:live-catalog-icon-game-0")?.width).toBe(20);
+  await app.failImages("https://example.test/category.png");
+  await app.waitFor(picture, { state: "gone" });
+  expect(app.layout("id:live-catalog-icon-game-strategy")?.width).toBe(20);
+  expect(app.layout(strategy)).toEqual(bounds);
   await app.press("id:live-catalog-option-game-strategy");
   await app.waitUntil(() => app.texts().join("\n").includes("category:bilibili:strategy:1"));
   expect(app.accessibility("id:live-category-chip-game-strategy")?.selected).toBe(true);

@@ -17,7 +17,7 @@ import {
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Badge, Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from "../ui";
+import { Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from "../ui";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
@@ -28,6 +28,20 @@ import {
 } from "./liveRoomPreview";
 
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
+
+function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: string }) {
+  return (
+    <View
+      testID={props.testID}
+      class="absolute bottom-2 right-2 flex-row items-center gap-0.5 rounded-md bg-media-stage/65 px-1.5 py-0.5"
+    >
+      <If when={!props.offline}><Icon name="flame" tone="media-heat" size={12} /></If>
+      <Text class={`text-[11px] font-medium leading-4 ${props.offline ? "text-media-controls-foreground/85" : "text-media-controls-foreground"}`}>
+        {props.label}
+      </Text>
+    </View>
+  );
+}
 
 function roomGridColumns(): number {
   const { width } = windowSize();
@@ -268,11 +282,7 @@ function LiveRoomResults(props: {
               onEnd={() => stopPreviewForUrl(layer().url)}
             />
             <If when={mediaLoaded() ? layer().audience : null}>
-              {(label) => (
-                <View class="absolute bottom-2 right-2">
-                  <Badge label={label()} />
-                </View>
-              )}
+              {(label) => <LiveCoverBadge label={label()} />}
             </If>
           </View>
         )}
@@ -757,23 +767,22 @@ function LiveRoomCard(props: {
   };
   const owner = () => {
     const room = props.room();
-    return room.title.trim() ? room.userName.trim() || "未知主播" : "未开播";
+    return room.title.trim() ? room.userName.trim() || "未知主播" : offline() ? "未开播" : "";
   };
-  const audience = () => {
+  const online = () => {
     const room = props.room();
-    if (offline()) return "未开播";
-    if (room.online > 0) return `${formatOnline(room.online)} 人观看`;
-    if (room.liveStatus === true) return "直播中";
-    return null;
+    return !offline() && room.online > 0 ? formatOnline(room.online) : null;
   };
+  const coverLabel = () => offline() ? "未开播" : online();
   const accessibilityLabel = () => {
     const parts = [
       `打开 ${LIVE_SITE_LABELS[props.siteId]} 直播间`,
       title(),
       `主播 ${props.room().userName.trim() || "未知"}`,
     ];
-    const count = audience();
-    if (count) parts.push(count);
+    const count = online();
+    if (offline()) parts.push("未开播");
+    else if (count) parts.push(`热度 ${count}`);
     return parts.join("，");
   };
 
@@ -797,7 +806,7 @@ function LiveRoomCard(props: {
         style={{ aspectRatio: "16 / 9" }}
         onMouseEnter={(event) => {
           if (event.pointerType === "mouse" && coverRef) {
-            props.onPreviewEnter(coverRef, props.room(), audience());
+            props.onPreviewEnter(coverRef, props.room(), online());
           }
         }}
         onMouseLeave={leave}
@@ -819,15 +828,13 @@ function LiveRoomCard(props: {
             onError={props.onCoverError}
           />
         </If>
-        <If when={audience()}>
+        <If when={coverLabel()}>
           {(label) => (
-            <View class="absolute bottom-2 right-2">
-              <Badge
-                label={label()}
-                tone={offline() ? "muted" : "default"}
-                testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
-              />
-            </View>
+            <LiveCoverBadge
+              label={label()}
+              offline={offline()}
+              testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
+            />
           )}
         </If>
       </View>

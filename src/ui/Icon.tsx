@@ -35,6 +35,7 @@ import homeIcon from "./icons/home.svg";
 import inboxIcon from "./icons/inbox.svg";
 import infoIcon from "./icons/info.svg";
 import iptvIcon from "./icons/iptv.svg";
+import layoutGridIcon from "./icons/layout-grid.svg";
 import layers3Icon from "./icons/layers-3.svg";
 import listFilterIcon from "./icons/list-filter.svg";
 import liveIcon from "./icons/live.svg";
@@ -117,6 +118,7 @@ const sources = {
   inbox: inboxIcon,
   info: infoIcon,
   iptv: iptvIcon,
+  "layout-grid": layoutGridIcon,
   "layers-3": layers3Icon,
   "list-filter": listFilterIcon,
   live: liveIcon,

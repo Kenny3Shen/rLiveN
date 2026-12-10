@@ -55,6 +55,7 @@ export type LiveSubCategory = {
   id: string;
   name: string;
   parentId: string;
+  pic?: string | null;
 };
 
 export type LiveCategory = {

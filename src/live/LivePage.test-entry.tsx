@@ -49,7 +49,7 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 }
 
 function TestEntry() {
-  const params = host.params as { externalRoom?: boolean; infinite?: boolean };
+  const params = host.params as { externalRoom?: boolean; infinite?: boolean; hot?: boolean };
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
   );
@@ -61,7 +61,10 @@ function TestEntry() {
   }
 
   function feedPage(siteId: LiveSiteId, page: number): LiveRoomPage {
-    if (!params.infinite) return { items: [roomFor(siteId, page)], hasMore: false };
+    if (!params.infinite) {
+      const room = roomFor(siteId, page);
+      return { items: [params.hot ? { ...room, online: 12_345, liveStatus: true } : room], hasMore: false };
+    }
     return {
       items: Array.from({ length: page === 1 ? 60 : 49 }, (_, index) => roomFor(siteId, index + (page === 1 ? 1 : 60))),
       hasMore: page === 1,
@@ -81,7 +84,7 @@ function TestEntry() {
           name: "游戏",
           children: [
             { id: "0", name: "全部游戏", parentId: "game" },
-            { id: "strategy", name: "策略游戏", parentId: "game" },
+            { id: "strategy", name: "策略游戏", parentId: "game", pic: "https://example.test/category.png" },
           ],
         },
         { id: "music", name: "音乐", children: [{ id: "0", name: "全部音乐", parentId: "music" }] },
