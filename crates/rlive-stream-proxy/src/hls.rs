@@ -1,0 +1,682 @@
+use std::collections::{HashMap, VecDeque};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant as StdInstant;
+
+use reqwest::{RequestBuilder, Response, Url};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+
+use crate::local_http::{rewrite_hls_uris, write_media_headers};
+
+const HLS_CONTENT_TYPE: &str = "application/vnd.apple.mpegurl; charset=utf-8";
+pub const MAX_HLS_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_HLS_DIAGNOSTIC_LOG";
+const DIAGNOSTIC_MAX_EVENTS: usize = 2_048;
+const DIAGNOSTIC_MAX_BYTES: u64 = 512 * 1024;
+
+/// 显式设置 `RLIVE_HLS_DIAGNOSTIC_LOG` 为尚不存在的文件时，每个 HLS 会话
+/// 创建一份有界 JSONL。未设置时不创建文件，也不影响正常中继路径。
+pub(crate) struct HlsDiagnostic {
+    state: Mutex<DiagnosticState>,
+    started: StdInstant,
+}
+
+struct DiagnosticState {
+    file: File,
+    events: usize,
+    bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HlsDiagnosticKind {
+    Entry,
+    Master,
+    Media,
+    Resource,
+}
+
+impl HlsDiagnosticKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Entry => "entry",
+            Self::Master => "master",
+            Self::Media => "media",
+            Self::Resource => "resource",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HlsMethod {
+    Get,
+    Head,
+    Options,
+    Other,
+}
+
+impl HlsMethod {
+    pub(crate) fn from_request(method: &str) -> Self {
+        match method {
+            "GET" => Self::Get,
+            "HEAD" => Self::Head,
+            "OPTIONS" => Self::Options,
+            _ => Self::Other,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Head => "HEAD",
+            Self::Options => "OPTIONS",
+            Self::Other => "OTHER",
+        }
+    }
+}
+
+impl HlsDiagnostic {
+    pub(crate) fn open() -> Option<Arc<Self>> {
+        let path = std::env::var_os(DIAGNOSTIC_LOG_ENV)?;
+        if path.is_empty() {
+            return None;
+        }
+        Self::open_path(PathBuf::from(path))
+    }
+
+    fn open_path(path: PathBuf) -> Option<Arc<Self>> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .ok()?;
+        Some(Arc::new(Self {
+            state: Mutex::new(DiagnosticState {
+                file,
+                events: 0,
+                bytes: 0,
+            }),
+            started: StdInstant::now(),
+        }))
+    }
+
+    fn event(
+        &self,
+        kind: HlsDiagnosticKind,
+        method: HlsMethod,
+        upstream_status: Option<u16>,
+        local_status: Option<u16>,
+        bytes: u64,
+        written_or_completed: bool,
+    ) {
+        let line = format_event(
+            self.started.elapsed().as_millis(),
+            kind,
+            method,
+            upstream_status,
+            local_status,
+            bytes,
+            written_or_completed,
+        );
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let line_bytes = line.len() as u64;
+        if state.events >= DIAGNOSTIC_MAX_EVENTS
+            || state.bytes.saturating_add(line_bytes) > DIAGNOSTIC_MAX_BYTES
+        {
+            return;
+        }
+        if state.file.write_all(line.as_bytes()).is_ok() {
+            state.events += 1;
+            state.bytes += line_bytes;
+            let _ = state.file.flush();
+        }
+    }
+}
+
+/// 一次 HLS 请求的最终诊断。`Drop` 保证早退、取消和错误路径也会记录。
+///
+/// `upstreamStatus` 在上游响应到达后设置；`localStatus` 只在本地响应头实际写出后
+/// 设置，否则为 `null`。`bytes` 只累计已确认写入本地 socket 的媒体/清单正文字节，
+/// 不统计本机生成的简短错误文本；取消或中途失败时保留最后确认值，没有中继上游
+/// 正文的错误响应为 `0`。
+/// `writtenOrCompleted` 仅在本地响应完整写完时为 `true`。
+pub(crate) struct HlsRequestLog {
+    diagnostic: Option<Arc<HlsDiagnostic>>,
+    kind: HlsDiagnosticKind,
+    method: HlsMethod,
+    upstream_status: Option<u16>,
+    local_status: Option<u16>,
+    bytes: u64,
+    written_or_completed: bool,
+}
+
+impl HlsRequestLog {
+    pub(crate) fn new(
+        diagnostic: Option<Arc<HlsDiagnostic>>,
+        kind: HlsDiagnosticKind,
+        method: HlsMethod,
+    ) -> Self {
+        Self {
+            diagnostic,
+            kind,
+            method,
+            upstream_status: None,
+            local_status: None,
+            bytes: 0,
+            written_or_completed: false,
+        }
+    }
+
+    pub(crate) fn set_kind(&mut self, kind: HlsDiagnosticKind) {
+        self.kind = kind;
+    }
+
+    pub(crate) fn set_method(&mut self, method: HlsMethod) {
+        self.method = method;
+    }
+
+    pub(crate) fn upstream(&mut self, status: u16) {
+        self.upstream_status = Some(status);
+    }
+
+    pub(crate) fn local(&mut self, status: u16) {
+        self.local_status = Some(status);
+    }
+
+    /// 记录已完整写入本地 socket 的累计正文字节，不改变完成标记。
+    pub(crate) fn advance(&mut self, bytes: u64) {
+        self.bytes = bytes;
+    }
+
+    /// 响应完整写出后才设置本地状态和完成标记；失败时保留已确认的状态与字节。
+    pub(crate) fn record_response(
+        &mut self,
+        result: &Result<(), String>,
+        local_status: u16,
+        bytes: u64,
+    ) {
+        if result.is_ok() {
+            self.local(local_status);
+            self.written(bytes);
+        }
+    }
+
+    pub(crate) fn written(&mut self, bytes: u64) {
+        self.bytes = bytes;
+        self.written_or_completed = true;
+    }
+
+    pub(crate) fn failed(&mut self, bytes: u64) {
+        self.bytes = bytes;
+        self.written_or_completed = false;
+    }
+
+    /// 仅在诊断开启时按清单内容细化 kind，正常热路不做逐行扫描。
+    pub(crate) fn set_manifest_kind(&mut self, manifest: &str, fallback: HlsDiagnosticKind) {
+        if self.diagnostic.is_some() {
+            self.kind = manifest_kind(manifest).unwrap_or(fallback);
+        }
+    }
+}
+
+impl Drop for HlsRequestLog {
+    fn drop(&mut self) {
+        if let Some(diagnostic) = &self.diagnostic {
+            diagnostic.event(
+                self.kind,
+                self.method,
+                self.upstream_status,
+                self.local_status,
+                self.bytes,
+                self.written_or_completed,
+            );
+        }
+    }
+}
+
+fn format_event(
+    at_ms: u128,
+    kind: HlsDiagnosticKind,
+    method: HlsMethod,
+    upstream_status: Option<u16>,
+    local_status: Option<u16>,
+    bytes: u64,
+    written_or_completed: bool,
+) -> String {
+    let status = |value: Option<u16>| value.map_or_else(|| "null".to_string(), |v| v.to_string());
+    format!(
+        "{{\"atMs\":{at_ms},\"kind\":\"{}\",\"method\":\"{}\",\"upstreamStatus\":{},\"localStatus\":{},\"bytes\":{},\"writtenOrCompleted\":{}}}\n",
+        kind.as_str(),
+        method.as_str(),
+        status(upstream_status),
+        status(local_status),
+        bytes,
+        written_or_completed,
+    )
+}
+
+/// 按实际清单内容区分 master/media；`None` 表示无法归类。
+pub(crate) fn manifest_kind(manifest: &str) -> Option<HlsDiagnosticKind> {
+    let manifest = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
+    if !manifest.trim_ascii_start().starts_with("#EXTM3U") {
+        return None;
+    }
+    let mut media = false;
+    for line in manifest.lines() {
+        let line = line.trim_start();
+        if line.starts_with("#EXT-X-STREAM-INF:")
+            || line.starts_with("#EXT-X-I-FRAME-STREAM-INF:")
+            || line.starts_with("#EXT-X-MEDIA:")
+        {
+            return Some(HlsDiagnosticKind::Master);
+        }
+        if line.starts_with("#EXTINF:")
+            || line.starts_with("#EXT-X-TARGETDURATION:")
+            || line.starts_with("#EXT-X-MEDIA-SEQUENCE:")
+            || line.starts_with("#EXT-X-PLAYLIST-TYPE:")
+        {
+            media = true;
+        }
+    }
+    media.then_some(HlsDiagnosticKind::Media)
+}
+
+/// 每个播放会话的有界资源表，只接受该会话清单中已登记的 HTTP(S) 地址。
+pub struct HlsResources {
+    next_id: AtomicU64,
+    max_entries: usize,
+    entries: Mutex<HlsResourceEntries>,
+}
+
+#[derive(Default)]
+struct HlsResourceEntries {
+    by_id: HashMap<u64, String>,
+    by_url: HashMap<String, u64>,
+    access_order: VecDeque<u64>,
+}
+
+impl Default for HlsResources {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HlsResources {
+    pub fn new() -> Self {
+        Self::with_capacity(2_048)
+    }
+
+    pub fn with_capacity(max_entries: usize) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            max_entries: max_entries.max(1),
+            entries: Mutex::default(),
+        }
+    }
+
+    pub fn register(&self, url: String) -> u64 {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(&id) = entries.by_url.get(&url) {
+            Self::touch(&mut entries, id);
+            return id;
+        }
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        entries.by_id.insert(id, url.clone());
+        entries.by_url.insert(url, id);
+        Self::touch(&mut entries, id);
+
+        while entries.access_order.len() > self.max_entries {
+            if let Some(expired) = entries.access_order.pop_front()
+                && let Some(expired_url) = entries.by_id.remove(&expired)
+                && entries.by_url.get(&expired_url) == Some(&expired)
+            {
+                entries.by_url.remove(&expired_url);
+            }
+        }
+        id
+    }
+
+    pub fn resolve(&self, id: u64) -> Option<String> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let url = entries.by_id.get(&id).cloned()?;
+        Self::touch(&mut entries, id);
+        Some(url)
+    }
+
+    pub fn resolve_path(&self, path: &str) -> Result<String, &'static str> {
+        let id = path.strip_prefix("/hls/").ok_or("unknown proxy path")?;
+        if id.is_empty() || id.contains('/') {
+            return Err("invalid HLS resource path");
+        }
+        let id = id.split_once('.').map_or(id, |(id, _)| id);
+        let id = id
+            .parse::<u64>()
+            .map_err(|_| "invalid HLS resource identifier")?;
+        self.resolve(id)
+            .ok_or("HLS resource is no longer available")
+    }
+
+    fn touch(entries: &mut HlsResourceEntries, id: u64) {
+        if let Some(index) = entries.access_order.iter().position(|entry| *entry == id) {
+            entries.access_order.remove(index);
+        }
+        entries.access_order.push_back(id);
+    }
+}
+
+/// 维持 HLS 入口轮询的时间轴：继续请求已确认的重定向目标，失效时回退入口。
+#[derive(Default)]
+pub struct ManifestPin(Mutex<Option<String>>);
+
+impl ManifestPin {
+    pub async fn send(
+        &self,
+        original: String,
+        mut build: impl FnMut(String) -> RequestBuilder,
+    ) -> reqwest::Result<Response> {
+        let pinned = self
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if let Some(url) = pinned
+            && let Ok(response) = build(url).send().await
+            && response.status().is_success()
+        {
+            return Ok(response);
+        }
+        build(original).send().await
+    }
+
+    pub fn remember(&self, url: &Url) {
+        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(url.to_string());
+    }
+}
+
+pub fn is_hls_manifest(url: &Url, content_type: &str) -> bool {
+    let content_type = content_type.to_ascii_lowercase();
+    url.path().to_ascii_lowercase().ends_with(".m3u8")
+        || content_type.contains("application/vnd.apple.mpegurl")
+        || content_type.contains("application/x-mpegurl")
+        || content_type.contains("audio/mpegurl")
+        || content_type.contains("audio/x-mpegurl")
+}
+
+pub fn looks_like_hls_manifest(bytes: &[u8]) -> bool {
+    bytes
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(bytes)
+        .trim_ascii_start()
+        .starts_with(b"#EXTM3U")
+}
+
+pub async fn read_manifest(
+    response: &mut Response,
+    mut body: Vec<u8>,
+) -> Result<String, &'static str> {
+    if body.len() > MAX_HLS_MANIFEST_BYTES {
+        return Err("HLS manifest exceeds size limit");
+    }
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "read HLS manifest failed")?
+    {
+        if body.len().saturating_add(chunk.len()) > MAX_HLS_MANIFEST_BYTES {
+            return Err("HLS manifest exceeds size limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+pub async fn write_hls_manifest(
+    socket: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    manifest: &str,
+    upstream_url: &Url,
+    local_origin: &str,
+    resources: &HlsResources,
+) -> Result<(), String> {
+    let body = rewrite_hls_manifest(manifest, upstream_url, local_origin, resources, None);
+    write_manifest_response(socket, status, reason, &body, || {}).await
+}
+
+/// `on_headers` 在响应头实际写成功后调用，供调用方记录本地状态。
+pub(crate) async fn write_manifest_response(
+    socket: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    manifest: &str,
+    on_headers: impl FnOnce(),
+) -> Result<(), String> {
+    write_media_headers(
+        socket,
+        status,
+        reason,
+        HLS_CONTENT_TYPE,
+        Some(&manifest.len().to_string()),
+        None,
+        "no-store",
+    )
+    .await?;
+    on_headers();
+    socket
+        .write_all(manifest.as_bytes())
+        .await
+        .map_err(|error| format!("write hls manifest: {error}"))?;
+    let _ = socket.flush().await;
+    Ok(())
+}
+
+/// `unavailable` 指定本机占位地址，避免原生播放器直接访问无法中继的 URI。
+pub fn rewrite_hls_manifest(
+    manifest: &str,
+    upstream_url: &Url,
+    local_base: &str,
+    resources: &HlsResources,
+    unavailable: Option<&str>,
+) -> String {
+    rewrite_hls_uris(
+        manifest.strip_prefix('\u{feff}').unwrap_or(manifest),
+        |uri| {
+            let resolved = upstream_url
+                .join(uri)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"));
+            let Some(resolved) = resolved else {
+                return unavailable.map(str::to_owned);
+            };
+            let extension = hls_path_extension(&resolved);
+            let id = resources.register(resolved.into());
+            Some(match extension {
+                Some(extension) => format!("{local_base}/hls/{id}.{extension}"),
+                None => format!("{local_base}/hls/{id}"),
+            })
+        },
+    )
+}
+
+/// 保留 FFmpeg 和原生播放器识别资源所需的扩展名，不复制上游签名参数。
+pub fn hls_path_extension(url: &Url) -> Option<String> {
+    let last = url.path_segments()?.next_back()?;
+    let extension = last.rsplit_once('.')?.1;
+    (!extension.is_empty()
+        && extension.len() <= 5
+        && extension.chars().all(|value| value.is_ascii_alphanumeric()))
+    .then(|| extension.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_manifest_uses_only_local_urls_and_hides_upstream_query() {
+        let resources = HlsResources::new();
+        let manifest = concat!(
+            "\u{feff}#EXTM3U\r\n",
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"file:///unavailable.key\"\r\n",
+            "segment.ts?token=upstream\r\n",
+        );
+        let upstream = Url::parse("https://example.test/live/index.m3u8").unwrap();
+        let base = "http://127.0.0.1:31900/session";
+        let output = rewrite_hls_manifest(
+            manifest,
+            &upstream,
+            base,
+            &resources,
+            Some(&format!("{base}/unavailable")),
+        );
+        assert_eq!(
+            output,
+            format!(
+                "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"{base}/unavailable\"\n{base}/hls/1.ts\n"
+            )
+        );
+        assert_eq!(
+            resources.resolve_path("/hls/1.ts").as_deref(),
+            Ok("https://example.test/live/segment.ts?token=upstream")
+        );
+        assert!(resources.resolve_path("/hls/2.ts").is_err());
+    }
+
+    #[test]
+    fn manifest_kind_uses_playlist_content() {
+        let master = concat!(
+            "\u{feff}#EXTM3U\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",URI=\"audio.m3u8\"\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000,AUDIO=\"audio\"\n",
+            "video.m3u8\n",
+        );
+        assert_eq!(manifest_kind(master), Some(HlsDiagnosticKind::Master));
+
+        let media = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-TARGETDURATION:4\n",
+            "#EXT-X-MEDIA-SEQUENCE:12\n",
+            "#EXTINF:4.0,\n",
+            "segment.ts\n",
+        );
+        assert_eq!(manifest_kind(media), Some(HlsDiagnosticKind::Media));
+
+        assert_eq!(manifest_kind("#EXTM3U\n"), None);
+        assert_eq!(manifest_kind("not a playlist"), None);
+    }
+
+    #[test]
+    fn diagnostic_line_has_only_fixed_fields() {
+        assert_eq!(
+            format_event(
+                7,
+                HlsDiagnosticKind::Master,
+                HlsMethod::Get,
+                Some(200),
+                Some(200),
+                42,
+                true,
+            ),
+            "{\"atMs\":7,\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true}\n"
+        );
+        assert_eq!(
+            format_event(
+                8,
+                HlsDiagnosticKind::Entry,
+                HlsMethod::Other,
+                None,
+                Some(502),
+                0,
+                false,
+            ),
+            "{\"atMs\":8,\"kind\":\"entry\",\"method\":\"OTHER\",\"upstreamStatus\":null,\"localStatus\":502,\"bytes\":0,\"writtenOrCompleted\":false}\n"
+        );
+    }
+
+    #[test]
+    fn request_log_keeps_confirmed_bytes_and_error_status_unset() {
+        let mut log = HlsRequestLog::new(None, HlsDiagnosticKind::Resource, HlsMethod::Get);
+        log.advance(12);
+        assert_eq!(log.bytes, 12);
+        assert_eq!(log.local_status, None);
+        assert!(!log.written_or_completed);
+
+        log.record_response(&Err("cancelled".into()), 200, 0);
+        assert_eq!(log.bytes, 12);
+        assert_eq!(log.local_status, None);
+        assert!(!log.written_or_completed);
+
+        log.local(200);
+        log.record_response(&Ok(()), 200, 20);
+        assert_eq!(log.bytes, 20);
+        assert_eq!(log.local_status, Some(200));
+        assert!(log.written_or_completed);
+    }
+
+    #[test]
+    fn diagnostic_file_is_create_new_and_bounded() {
+        let path = diagnostic_path();
+        let diagnostic = HlsDiagnostic::open_path(path.clone()).expect("first session");
+        assert!(HlsDiagnostic::open_path(path.clone()).is_none());
+
+        for _ in 0..DIAGNOSTIC_MAX_EVENTS + 8 {
+            diagnostic.event(
+                HlsDiagnosticKind::Resource,
+                HlsMethod::Get,
+                Some(200),
+                Some(200),
+                1,
+                true,
+            );
+        }
+        drop(diagnostic);
+
+        let bytes = std::fs::read(&path).expect("diagnostic file");
+        assert!(bytes.len() as u64 <= DIAGNOSTIC_MAX_BYTES);
+        assert!(bytes.iter().filter(|byte| **byte == b'\n').count() <= DIAGNOSTIC_MAX_EVENTS);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn diagnostic_byte_budget_stops_writes() {
+        let path = diagnostic_path();
+        let diagnostic = HlsDiagnostic::open_path(path.clone()).expect("session");
+        diagnostic
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .bytes = DIAGNOSTIC_MAX_BYTES;
+        diagnostic.event(
+            HlsDiagnosticKind::Entry,
+            HlsMethod::Get,
+            Some(200),
+            Some(200),
+            0,
+            true,
+        );
+        drop(diagnostic);
+
+        assert_eq!(std::fs::metadata(&path).expect("metadata").len(), 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn diagnostic_path() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "rlive-hls-diagnostic-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ))
+    }
+}

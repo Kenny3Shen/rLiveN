@@ -1,0 +1,1298 @@
+import {
+  cleanup,
+  computed,
+  createMotion,
+  Image,
+  LayoutAnimation,
+  List,
+  reduceMotion,
+  resource,
+  signal,
+  Text,
+  View,
+} from "nsh";
+import { Database, History, Settings } from "rlive-native";
+import { Icon } from "../ui/Icon";
+import { SiteLogo } from "../ui/SiteLogo";
+import {
+  buildTimelineRows,
+  DANMAKU_CARD_ESTIMATE,
+  danmakuItemKey,
+  DATE_OPTIONS,
+  type DanmakuSendHistoryItem,
+  enabledSiteIds,
+  filterHistoryItems,
+  formatDuration,
+  formatRelativeTime,
+  groupHistoryByDate,
+  type HistoryDateFilter,
+  type HistoryItem,
+  type HistoryPageState,
+  type HistoryView,
+  historyViewLoading,
+  platformOptionsForSites,
+  progressPercent,
+  siteLabel,
+  type TimelineRow,
+  videoItemKey,
+  videoSiteId,
+  type VideoHistoryItem,
+  VIEW_ACCESSIBILITY_LABELS,
+  VIEW_LABELS,
+  watchItemKey,
+} from "./historyModel";
+import {
+  confirmHistoryClear,
+  HistoryButton,
+  HistoryCardButton,
+  HistoryFilterSelect,
+  HistoryIconButton,
+  HistoryInlineButton,
+  HistorySearchField,
+  HistoryTab,
+  HistoryTabs,
+} from "./ui";
+
+const WATCH_CARD_ESTIMATE = 98;
+const VIDEO_CARD_ESTIMATE = 98;
+
+const CLEAR_COPY: Record<
+  HistoryView,
+  { title: string; description: string; success: string; failure: string }
+> = {
+  watch: {
+    title: "清空观看历史？",
+    description: "将删除本机保存的全部直播观看记录，此操作无法恢复。",
+    success: "已清空观看历史",
+    failure: "清空观看历史失败，请稍后重试。",
+  },
+  video: {
+    title: "清空视频历史？",
+    description: "将删除本机保存的全部视频观看记录，此操作无法恢复。",
+    success: "已清空视频历史",
+    failure: "清空视频历史失败，请稍后重试。",
+  },
+  danmaku: {
+    title: "清空弹幕历史？",
+    description: "将删除本机保存的全部已发送弹幕记录，此操作无法恢复。",
+    success: "已清空弹幕历史",
+    failure: "清空弹幕历史失败，请稍后重试。",
+  },
+};
+
+export type HistoryPageProps = {
+  onOpenRoom?: (siteId: string, roomId: string) => void;
+  canOpenRoom?: (siteId: string) => boolean;
+  onOpenVideo?: (item: VideoHistoryItem) => void;
+  onOpenLive?: () => void;
+  onOpenVideoLibrary?: () => void;
+  initialState?: () => HistoryPageState | null;
+  onRememberState?: (state: HistoryPageState) => void;
+};
+
+type Notice = {
+  kind: "success" | "error";
+  text: string;
+};
+
+function databaseCreateFailureText(error: unknown): string {
+  const detail =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const trimmed = detail.trim();
+  return trimmed
+    ? `创建本机数据库失败：${trimmed}`
+    : "创建本机数据库失败，请稍后重试。";
+}
+
+export function HistoryPage(props: HistoryPageProps) {
+  const initialState = props.initialState?.() ?? null;
+  const activeView = signal<HistoryView>(initialState?.view ?? "watch");
+  const videoRequested = signal(initialState?.view === "video");
+  const danmakuRequested = signal(initialState?.view === "danmaku");
+  const keyword = signal(initialState?.keyword ?? "");
+  const dateFilter = signal<HistoryDateFilter>(initialState?.dateFilter ?? "all");
+  const platformFilter = signal<HistoryPageState["platform"]>(initialState?.platform ?? "all");
+  const notice = signal<Notice | null>(null);
+  const removingKey = signal<string | null>(null);
+  const clearing = signal(false);
+  const creatingDatabase = signal(false);
+  const databaseCreateError = signal<string | null>(null);
+
+  const liveHistory = resource(async () => History.historyList());
+  const videoHistory = resource(videoRequested, async () => History.videoHistoryList());
+  const danmakuHistory = resource(danmakuRequested, async () =>
+    History.danmakuSendHistoryListAll(),
+  );
+  const disabledSiteIdsResource = resource(async () => await Settings.getDisabledSiteIds());
+  const preferencesLoading = computed(
+    () =>
+      disabledSiteIdsResource() === undefined &&
+      (disabledSiteIdsResource.state() === "unresolved" ||
+        disabledSiteIdsResource.state() === "pending" ||
+        disabledSiteIdsResource.state() === "refreshing"),
+  );
+  const preferencesReadFailed = computed(
+    () => disabledSiteIdsResource.state() === "errored",
+  );
+
+  const historyReadFailed = computed(
+    () =>
+      liveHistory.state() === "errored" ||
+      (videoRequested() && videoHistory.state() === "errored") ||
+      (danmakuRequested() && danmakuHistory.state() === "errored"),
+  );
+  const creationTarget = resource(
+    () => (historyReadFailed() ? true : undefined),
+    async () => await Database.creationTarget(),
+  );
+  const availableCreationTarget = computed(() => {
+    if (!historyReadFailed() || creationTarget.state() !== "ready") return null;
+    const target = creationTarget();
+    return target && target.trim() ? target : null;
+  });
+
+  let noticeTimer: number | undefined;
+  let disposed = false;
+  let creatingDatabaseRequest = false;
+  cleanup(() => {
+    disposed = true;
+    if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+  });
+
+  function showNotice(next: Notice) {
+    if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+    notice.set(next);
+    noticeTimer = setTimeout(() => {
+      notice.set(null);
+      noticeTimer = undefined;
+    }, 4_000);
+  }
+
+  function animateLayout() {
+    if (!reduceMotion()) LayoutAnimation.easeInEaseOut();
+  }
+
+  const visibleSiteIds = computed(() => enabledSiteIds(disabledSiteIdsResource()));
+  const platformOptions = computed(() => platformOptionsForSites(visibleSiteIds()));
+  const effectivePlatform = computed(() => {
+    const current = platformFilter();
+    return platformOptions().some((option) => option.value === current) ? current : "all";
+  });
+
+  const liveRows = computed(() =>
+    buildTimelineRows(
+      groupHistoryByDate(
+        filterHistoryItems(liveHistory() ?? [], {
+          keyword: keyword(),
+          dateFilter: dateFilter(),
+          platform: effectivePlatform(),
+          visibleSiteIds: visibleSiteIds(),
+          getTimestamp: (item) => item.watchedAt,
+          getSearchFields: (item) => [
+            item.title,
+            item.userName,
+            item.roomId,
+            siteLabel(item.siteId),
+          ],
+          getSiteId: (item) => item.siteId,
+        }),
+        (item) => item.watchedAt,
+      ),
+      watchItemKey,
+    ),
+  );
+
+  const videoRows = computed(() =>
+    buildTimelineRows(
+      groupHistoryByDate(
+        filterHistoryItems(videoHistory() ?? [], {
+          keyword: keyword(),
+          dateFilter: dateFilter(),
+          platform: effectivePlatform(),
+          visibleSiteIds: visibleSiteIds(),
+          getTimestamp: (item) => item.watchedAt,
+          getSearchFields: (item) => [
+            item.title,
+            item.author,
+            item.partTitle,
+            item.oid,
+            item.bvid,
+            item.partId,
+            siteLabel(videoSiteId(item)),
+          ],
+          getSiteId: videoSiteId,
+        }),
+        (item) => item.watchedAt,
+      ),
+      videoItemKey,
+    ),
+  );
+
+  const danmakuRows = computed(() =>
+    buildTimelineRows(
+      groupHistoryByDate(
+        filterHistoryItems(danmakuHistory() ?? [], {
+          keyword: keyword(),
+          dateFilter: dateFilter(),
+          platform: effectivePlatform(),
+          visibleSiteIds: visibleSiteIds(),
+          getTimestamp: (item) => item.sentAt,
+          getSearchFields: (item) => [
+            item.content,
+            item.roomTitle,
+            item.roomUserName,
+            item.roomId,
+            siteLabel(item.siteId),
+          ],
+          getSiteId: (item) => item.siteId,
+        }),
+        (item) => item.sentAt,
+      ),
+      danmakuItemKey,
+    ),
+  );
+
+  const activeCount = computed(() => {
+    if (activeView() === "video") return videoHistory()?.length ?? 0;
+    if (activeView() === "danmaku") return danmakuHistory()?.length ?? 0;
+    return liveHistory()?.length ?? 0;
+  });
+
+  const hasFilters = computed(
+    () =>
+      keyword().trim().length > 0 ||
+      dateFilter() !== "all" ||
+      effectivePlatform() !== "all",
+  );
+
+  const liveLoading = computed(() =>
+    historyViewLoading(
+      preferencesLoading(),
+      liveHistory.state(),
+      liveHistory() !== undefined,
+    ),
+  );
+
+  const videoLoading = computed(() =>
+    historyViewLoading(
+      preferencesLoading(),
+      videoHistory.state(),
+      videoHistory() !== undefined,
+    ),
+  );
+
+  const danmakuLoading = computed(() =>
+    historyViewLoading(
+      preferencesLoading(),
+      danmakuHistory.state(),
+      danmakuHistory() !== undefined,
+    ),
+  );
+
+  const activeRefreshing = computed(() => {
+    if (activeView() === "video") return videoHistory.state() === "refreshing";
+    if (activeView() === "danmaku") return danmakuHistory.state() === "refreshing";
+    return liveHistory.state() === "refreshing";
+  });
+
+  function selectView(next: HistoryView) {
+    if (next === activeView()) return;
+    if (next === "video") videoRequested.set(true);
+    if (next === "danmaku") danmakuRequested.set(true);
+    animateLayout();
+    activeView.set(next);
+  }
+
+  function currentState(): HistoryPageState {
+    return {
+      view: activeView(),
+      keyword: keyword(),
+      dateFilter: dateFilter(),
+      platform: platformFilter(),
+    };
+  }
+
+  function openHistoryRoom(siteId: string, roomId: string) {
+    if (!props.onOpenRoom) return;
+    props.onRememberState?.(currentState());
+    props.onOpenRoom(siteId, roomId);
+  }
+
+  function setDateFilter(next: HistoryDateFilter) {
+    animateLayout();
+    dateFilter.set(next);
+  }
+
+  function setPlatformFilter(next: string) {
+    animateLayout();
+    platformFilter.set(next);
+  }
+
+  function resetFilters() {
+    animateLayout();
+    keyword.set("");
+    dateFilter.set("all");
+    platformFilter.set("all");
+  }
+
+  function refreshActive() {
+    if (disabledSiteIdsResource.state() === "errored") {
+      void disabledSiteIdsResource.refetch();
+    }
+    if (activeView() === "video") void videoHistory.refetch();
+    else if (activeView() === "danmaku") void danmakuHistory.refetch();
+    else void liveHistory.refetch();
+  }
+
+  function refetchAllHistory() {
+    liveHistory.refetch();
+    if (videoRequested()) videoHistory.refetch();
+    if (danmakuRequested()) danmakuHistory.refetch();
+    void disabledSiteIdsResource.refetch();
+  }
+
+  async function createLocalDatabase() {
+    if (creatingDatabaseRequest) return;
+    const target = availableCreationTarget();
+    if (target === null) return;
+
+    creatingDatabaseRequest = true;
+    creatingDatabase.set(true);
+    databaseCreateError.set(null);
+    try {
+      await Database.create(target);
+      if (disposed) return;
+      refetchAllHistory();
+      creationTarget.refetch();
+    } catch (error) {
+      if (disposed) return;
+      databaseCreateError.set(databaseCreateFailureText(error));
+      creationTarget.refetch();
+    } finally {
+      creatingDatabaseRequest = false;
+      if (!disposed) creatingDatabase.set(false);
+    }
+  }
+
+  async function clearActiveHistory() {
+    const view = activeView();
+    const copy = CLEAR_COPY[view];
+    if (activeCount() === 0) return;
+
+    if (!(await confirmHistoryClear(copy))) return;
+
+    clearing.set(true);
+    try {
+      if (view === "video") {
+        await History.videoHistoryClear();
+        animateLayout();
+        videoHistory.mutate([]);
+      } else if (view === "danmaku") {
+        await History.danmakuSendHistoryClearAll();
+        animateLayout();
+        danmakuHistory.mutate([]);
+      } else {
+        await History.historyClear();
+        animateLayout();
+        liveHistory.mutate([]);
+      }
+      showNotice({ kind: "success", text: copy.success });
+    } catch {
+      showNotice({ kind: "error", text: copy.failure });
+    } finally {
+      clearing.set(false);
+    }
+  }
+
+  async function removeLiveHistory(item: HistoryItem) {
+    if (removingKey() !== null) return;
+    const key = watchItemKey(item);
+    removingKey.set(key);
+    try {
+      await History.historyRemove(item.siteId, item.roomId);
+      const next = (liveHistory() ?? []).filter(
+        (entry) => entry.siteId !== item.siteId || entry.roomId !== item.roomId,
+      );
+      animateLayout();
+      liveHistory.mutate(next);
+      showNotice({ kind: "success", text: "已删除直播观看记录" });
+    } catch {
+      showNotice({ kind: "error", text: "删除直播观看记录失败，请稍后重试。" });
+    } finally {
+      removingKey.set(null);
+    }
+  }
+
+  async function removeVideoHistory(item: VideoHistoryItem) {
+    if (removingKey() !== null) return;
+    const key = videoItemKey(item);
+    removingKey.set(key);
+    try {
+      await History.videoHistoryRemove(item.kind, item.oid);
+      const next = (videoHistory() ?? []).filter(
+        (entry) => entry.kind !== item.kind || entry.oid !== item.oid,
+      );
+      animateLayout();
+      videoHistory.mutate(next);
+      showNotice({ kind: "success", text: "已删除视频观看记录" });
+    } catch {
+      showNotice({ kind: "error", text: "删除视频观看记录失败，请稍后重试。" });
+    } finally {
+      removingKey.set(null);
+    }
+  }
+
+  const activeViewLabel = () => VIEW_ACCESSIBILITY_LABELS[activeView()];
+
+  return (
+    <View testID="history-page" class="min-h-0 flex-1 bg-background">
+      <View class="mx-auto w-full max-w-3xl flex-col gap-3 px-5 pb-3 pt-5">
+        <View class="flex-row items-center justify-between gap-4">
+          <Text
+            role="header"
+            accessibilityLevel={1}
+            class="min-w-0 text-base font-semibold text-foreground"
+          >
+            观看记录
+          </Text>
+          <View class="flex-row items-center gap-2">
+            <HistoryButton
+              label={activeRefreshing() ? "刷新中…" : "刷新"}
+              busy={activeRefreshing()}
+              disabled={activeRefreshing()}
+              accessibilityLabel={`刷新${activeViewLabel()}`}
+              testID="history-refresh"
+              onPress={refreshActive}
+            />
+            <If when={activeCount() > 0}>
+              <HistoryButton
+                label={clearing() ? "清空中…" : "清空"}
+                variant="danger"
+                busy={clearing()}
+                disabled={clearing()}
+                accessibilityLabel={`清空${activeViewLabel()}`}
+                testID="history-clear"
+                onPress={() => void clearActiveHistory()}
+              />
+            </If>
+          </View>
+        </View>
+
+        <HistoryTabs accessibilityLabel="历史记录类型">
+          {(["watch", "video", "danmaku"] as const).map((view) => (
+            <HistoryTab
+              selected={activeView() === view}
+              onPress={() => selectView(view)}
+              testID={`history-tab-${view}`}
+            >
+              <Icon
+                name={
+                  view === "watch"
+                    ? "clock-3"
+                    : view === "video"
+                      ? "monitor-play"
+                      : "message-square-text"
+                }
+                size={16}
+                tone={activeView() === view ? "foreground" : "muted"}
+              />
+              <Text
+                class={`text-sm font-medium ${
+                  activeView() === view ? "text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {VIEW_LABELS[view]}
+              </Text>
+            </HistoryTab>
+          ))}
+        </HistoryTabs>
+
+        <View class="flex-row flex-wrap items-center gap-2">
+          <HistorySearchField value={keyword()} onChange={keyword.set} />
+          <HistoryFilterSelect
+            label="按日期筛选"
+            value={dateFilter()}
+            items={DATE_OPTIONS}
+            icon="calendar-days"
+            testID="history-date-filter"
+            onChange={(value) => setDateFilter(value as HistoryDateFilter)}
+          />
+          <If when={platformOptions().length > 2}>
+            <HistoryFilterSelect
+              label="按平台筛选"
+              value={effectivePlatform()}
+              items={platformOptions()}
+              icon="list-filter"
+              testID="history-platform-filter"
+              onChange={setPlatformFilter}
+            />
+          </If>
+        </View>
+
+        <If when={preferencesReadFailed() && !historyReadFailed()}>
+          <PreferencesWarning
+            onRetry={() => void disabledSiteIdsResource.refetch()}
+          />
+        </If>
+
+        <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
+      </View>
+
+      <View class="mx-auto min-h-0 w-full max-w-3xl flex-1 px-5 pb-5">
+        <View
+          role="tabpanel"
+          accessibilityLabel="观看历史"
+          accessibilityElementsHidden={activeView() !== "watch"}
+          style={{ display: activeView() === "watch" ? "flex" : "none", flex: 1, minHeight: 0 }}
+        >
+          <If when={liveLoading()}>
+            <LoadingState label="正在读取直播观看记录" />
+          </If>
+          <If when={liveHistory.state() === "errored"}>
+            <ErrorState
+              title="观看历史加载失败"
+              description="暂时无法读取本机保存的直播观看记录。"
+              onRetry={() => void liveHistory.refetch()}
+              creationTarget={availableCreationTarget()}
+              creating={creatingDatabase()}
+              createError={databaseCreateError()}
+              onCreate={() => void createLocalDatabase()}
+            />
+          </If>
+          <If when={!liveLoading() && liveHistory.state() !== "errored" && liveRows().length === 0}>
+            <If
+              when={hasFilters()}
+              else={
+                <EmptyState
+                  icon="clock-3"
+                  title="暂无观看记录"
+                  description="打开直播间后，记录会自动保存在这里。"
+                  actionLabel={props.onOpenLive ? "去直播看看" : undefined}
+                  onAction={props.onOpenLive}
+                />
+              }
+            >
+              <FilteredEmpty onReset={resetFilters} />
+            </If>
+          </If>
+          <If when={!liveLoading() && liveHistory.state() !== "errored" && liveRows().length > 0}>
+            <List
+              testID="history-list-watch"
+              each={liveRows()}
+              keyExtractor={(row) => row.key}
+              estimatedItemSize={WATCH_CARD_ESTIMATE}
+              class="min-h-0 flex-1"
+              contentClass="gap-2.5 pb-4"
+              refreshing={liveHistory.state() === "refreshing"}
+              onRefresh={() => void liveHistory.refetch()}
+            >
+              {(row, index) => (
+                <WatchTimelineRow
+                  row={row}
+                  index={index}
+                  removingKey={removingKey}
+                  onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
+                  canOpen={props.canOpenRoom}
+                  onRemove={(item) => void removeLiveHistory(item)}
+                />
+              )}
+            </List>
+          </If>
+        </View>
+
+        <View
+          role="tabpanel"
+          accessibilityLabel="视频历史"
+          accessibilityElementsHidden={activeView() !== "video"}
+          style={{ display: activeView() === "video" ? "flex" : "none", flex: 1, minHeight: 0 }}
+        >
+          <If when={videoLoading()}>
+            <LoadingState label="正在读取视频观看记录" />
+          </If>
+          <If when={videoHistory.state() === "errored"}>
+            <ErrorState
+              title="视频历史加载失败"
+              description="暂时无法读取本机保存的视频观看记录。"
+              onRetry={() => void videoHistory.refetch()}
+              creationTarget={availableCreationTarget()}
+              creating={creatingDatabase()}
+              createError={databaseCreateError()}
+              onCreate={() => void createLocalDatabase()}
+            />
+          </If>
+          <If
+            when={!videoLoading() && videoHistory.state() !== "errored" && videoRows().length === 0}
+          >
+            <If
+              when={hasFilters()}
+              else={
+                <EmptyState
+                  icon="monitor-play"
+                  title="暂无视频观看记录"
+                  description="播放视频后，观看进度会保存在这里。"
+                  actionLabel={props.onOpenVideoLibrary ? "去看视频" : undefined}
+                  onAction={props.onOpenVideoLibrary}
+                />
+              }
+            >
+              <FilteredEmpty onReset={resetFilters} />
+            </If>
+          </If>
+          <If
+            when={!videoLoading() && videoHistory.state() !== "errored" && videoRows().length > 0}
+          >
+            <List
+              testID="history-list-video"
+              each={videoRows()}
+              keyExtractor={(row) => row.key}
+              estimatedItemSize={VIDEO_CARD_ESTIMATE}
+              class="min-h-0 flex-1"
+              contentClass="gap-2.5 pb-4"
+              refreshing={videoHistory.state() === "refreshing"}
+              onRefresh={() => void videoHistory.refetch()}
+            >
+              {(row, index) => (
+                <VideoTimelineRow
+                  row={row}
+                  index={index}
+                  removingKey={removingKey}
+                  onOpen={props.onOpenVideo}
+                  onRemove={(item) => void removeVideoHistory(item)}
+                />
+              )}
+            </List>
+          </If>
+        </View>
+
+        <View
+          role="tabpanel"
+          accessibilityLabel="弹幕历史"
+          accessibilityElementsHidden={activeView() !== "danmaku"}
+          style={{ display: activeView() === "danmaku" ? "flex" : "none", flex: 1, minHeight: 0 }}
+        >
+          <If when={danmakuLoading()}>
+            <LoadingState label="正在读取弹幕发送记录" />
+          </If>
+          <If when={danmakuHistory.state() === "errored"}>
+            <ErrorState
+              title="弹幕历史加载失败"
+              description="暂时无法读取本机保存的已发送弹幕。"
+              onRetry={() => void danmakuHistory.refetch()}
+              creationTarget={availableCreationTarget()}
+              creating={creatingDatabase()}
+              createError={databaseCreateError()}
+              onCreate={() => void createLocalDatabase()}
+            />
+          </If>
+          <If
+            when={
+              !danmakuLoading() &&
+              danmakuHistory.state() !== "errored" &&
+              danmakuRows().length === 0
+            }
+          >
+            <If
+              when={hasFilters()}
+              else={
+                <EmptyState
+                  icon="message-square-text"
+                  title="暂无弹幕历史"
+                  description="成功发送的弹幕会保存在本机，方便再次查看。"
+                />
+              }
+            >
+              <FilteredEmpty onReset={resetFilters} />
+            </If>
+          </If>
+          <If
+            when={
+              !danmakuLoading() && danmakuHistory.state() !== "errored" && danmakuRows().length > 0
+            }
+          >
+            <List
+              testID="history-list-danmaku"
+              each={danmakuRows()}
+              keyExtractor={(row) => row.key}
+              estimatedItemSize={DANMAKU_CARD_ESTIMATE}
+              class="min-h-0 flex-1"
+              contentClass="gap-2.5 pb-4"
+              refreshing={danmakuHistory.state() === "refreshing"}
+              onRefresh={() => void danmakuHistory.refetch()}
+            >
+              {(row, index) => (
+                <DanmakuTimelineRow
+                  row={row}
+                  index={index}
+                  onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
+                  canOpenRoom={props.canOpenRoom}
+                />
+              )}
+            </List>
+          </If>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function HistoryNotice(props: { notice: () => Notice }) {
+  const motion = createMotion({
+    enter: {
+      duration: 240,
+      keyframes: [
+        { opacity: 0, translateY: 6 },
+        { opacity: 1, translateY: 0 },
+      ],
+    },
+  });
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      style={motion.style}
+      class={`rounded-(--radius) border px-3 py-2 ${
+        props.notice().kind === "error"
+          ? "border-destructive/35 bg-destructive/10"
+          : "border-border bg-muted/45"
+      }`}
+    >
+      <Text
+        class={`text-sm ${
+          props.notice().kind === "error" ? "text-destructive" : "text-foreground"
+        }`}
+      >
+        {props.notice().text}
+      </Text>
+    </View>
+  );
+}
+
+function PreferencesWarning(props: { onRetry: () => void }) {
+  return (
+    <View
+      role="alert"
+      testID="history-preferences-error"
+      class="flex-row flex-wrap items-center gap-2 rounded-(--radius) border border-border bg-muted/45 px-3 py-2"
+    >
+      <Text class="min-w-0 flex-1 text-sm text-foreground">
+        平台偏好读取失败，已临时显示全部平台。
+      </Text>
+      <HistoryButton
+        label="重试"
+        accessibilityLabel="重试读取平台偏好"
+        testID="history-preferences-retry"
+        onPress={props.onRetry}
+      />
+    </View>
+  );
+}
+
+function LoadingState(props: { label: string }) {
+  return (
+    <View class="min-h-52 flex-1 items-center justify-center gap-3">
+      <View class="h-1 w-40 overflow-hidden rounded-full bg-muted">
+        <View class="h-full w-1/3 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />
+      </View>
+      <Text class="text-sm text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+function ErrorState(props: {
+  title: string;
+  description: string;
+  onRetry: () => void;
+  creationTarget: string | null;
+  creating: boolean;
+  createError: string | null;
+  onCreate: () => void;
+}) {
+  return (
+    <View class="min-h-60 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-border bg-card px-6 py-10">
+      <Text role="alert" class="text-base font-medium text-foreground">
+        {props.title}
+      </Text>
+      <Text class="max-w-md text-center text-sm text-muted-foreground">{props.description}</Text>
+      <HistoryButton
+        label="重试"
+        disabled={props.creating}
+        onPress={props.onRetry}
+        class="mt-2"
+      />
+      <If when={props.creationTarget !== null}>
+        <View class="mt-3 w-full max-w-md items-center gap-2 rounded-(--radius) border border-border bg-background px-4 py-3">
+          <Text class="text-sm font-medium text-foreground">将使用的位置</Text>
+          <Text class="max-w-full text-center text-sm text-muted-foreground">
+            {props.creationTarget ?? ""}
+          </Text>
+          <HistoryButton
+            label={props.creating ? "正在创建…" : "创建本机数据库"}
+            variant="primary"
+            busy={props.creating}
+            disabled={props.creating}
+            testID="create-local-database"
+            onPress={props.onCreate}
+          />
+        </View>
+      </If>
+      <If when={props.createError !== null}>
+        <Text
+          role="alert"
+          accessibilityLiveRegion="assertive"
+          testID="database-create-error"
+          class="max-w-md text-center text-sm text-destructive"
+        >
+          {props.createError ?? ""}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+function EmptyState(props: {
+  icon: "clock-3" | "monitor-play" | "message-square-text";
+  title: string;
+  description: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <View class="min-h-64 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-dashed border-border bg-card px-6 py-12">
+      <View class="mb-2 size-8 items-center justify-center rounded-lg bg-muted">
+        <Icon name={props.icon} size={16} />
+      </View>
+      <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+      <Text class="max-w-sm text-center text-sm text-muted-foreground">{props.description}</Text>
+      <If when={props.actionLabel !== undefined && props.onAction !== undefined}>
+        <HistoryButton
+          label={props.actionLabel ?? ""}
+          onPress={() => props.onAction?.()}
+          class="mt-2"
+        />
+      </If>
+    </View>
+  );
+}
+
+function FilteredEmpty(props: { onReset: () => void }) {
+  return (
+    <View class="min-h-64 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-dashed border-border bg-card px-6 py-12">
+      <View class="mb-2 size-8 items-center justify-center rounded-lg bg-muted">
+        <Icon name="search-x" size={16} />
+      </View>
+      <Text class="text-sm font-medium text-foreground">没有匹配的记录</Text>
+      <Text class="max-w-sm text-center text-sm text-muted-foreground">
+        调整关键词、日期或平台后重试。
+      </Text>
+      <HistoryButton label="清除筛选条件" onPress={props.onReset} class="mt-2" />
+    </View>
+  );
+}
+
+function DateHeading(props: { label: () => string }) {
+  return (
+    <View class="flex-row items-center gap-2 pb-2">
+      <Text role="header" accessibilityLevel={2} class="text-xs font-medium text-muted-foreground">
+        {props.label()}
+      </Text>
+      <View class="h-px flex-1 bg-border" />
+    </View>
+  );
+}
+
+function itemOf<T>(row: () => TimelineRow<T>): T {
+  const current = row();
+  if (current.kind !== "item") throw new Error("expected a history item row");
+  return current.item;
+}
+
+function headingOf<T>(row: () => TimelineRow<T>): string {
+  const current = row();
+  return current.kind === "heading" ? current.label : "";
+}
+
+function cardMotion(index: () => number) {
+  return createMotion({
+    enter: {
+      duration: 240,
+      keyframes: [
+        { opacity: 0, translateY: 8 },
+        { opacity: 1, translateY: 0 },
+      ],
+    },
+    delay: Math.min(index(), 10) * 40,
+  });
+}
+
+function Cover(props: {
+  cover: () => string;
+  fallback: "clock-3" | "monitor-play";
+  site: () => string;
+  duration?: () => number;
+  progress?: () => number;
+  playIndicator?: boolean;
+  siteBadge?: boolean;
+}) {
+  return (
+    <View class="relative aspect-video w-24 shrink-0 overflow-hidden rounded-[1.05rem] bg-muted ring-1 ring-border">
+      <View class="absolute inset-0 items-center justify-center">
+        <Icon name={props.fallback} size={24} />
+      </View>
+      <If when={props.cover()}>
+        <Image
+          src={props.cover()}
+          accessibilityElementsHidden
+          class="absolute inset-0 h-full w-full object-cover"
+        />
+      </If>
+      <If when={props.siteBadge !== false}>
+        <View class="absolute bottom-1 left-1 size-5 items-center justify-center rounded-md bg-black/60 backdrop-blur-sm">
+          <SiteLogo siteId={props.site()} className="size-3.5" />
+        </View>
+      </If>
+      <If when={props.playIndicator !== false}>
+        <View class="absolute bottom-1 right-1 size-5 items-center justify-center rounded-full bg-background/85 backdrop-blur-sm">
+          <Icon name="circle-play" size={16} tone="foreground" />
+        </View>
+      </If>
+      <If when={props.duration !== undefined}>
+        {() => (
+          <View class="absolute bottom-1 right-1 rounded-sm bg-background/85 px-1.5 py-0.5 backdrop-blur-sm">
+            <Text class="text-[10px] font-medium text-foreground">
+              {formatDuration(props.duration?.() ?? 0)}
+            </Text>
+          </View>
+        )}
+      </If>
+      <If when={props.progress !== undefined}>
+        {() => (
+          <View class="absolute inset-x-0 bottom-0 h-1 bg-background/55">
+            <View
+              class="h-full bg-primary"
+              style={{
+                width: `${progressPercent(props.progress?.() ?? 0, props.duration?.() ?? 0)}%`,
+              }}
+            />
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
+
+function WatchTimelineRow(props: {
+  row: () => TimelineRow<HistoryItem>;
+  index: () => number;
+  removingKey: () => string | null;
+  onOpen?: (siteId: string, roomId: string) => void;
+  canOpen?: (siteId: string) => boolean;
+  onRemove: (item: HistoryItem) => void;
+}) {
+  return (
+    <If
+      when={props.row().kind === "heading"}
+      else={
+        <WatchCard
+          item={() => itemOf(props.row)}
+          index={props.index}
+          removingKey={props.removingKey}
+          onOpen={props.onOpen}
+          canOpen={props.canOpen}
+          onRemove={props.onRemove}
+        />
+      }
+    >
+      <DateHeading label={() => headingOf(props.row)} />
+    </If>
+  );
+}
+
+function WatchCard(props: {
+  item: () => HistoryItem;
+  index: () => number;
+  removingKey: () => string | null;
+  onOpen?: (siteId: string, roomId: string) => void;
+  canOpen?: (siteId: string) => boolean;
+  onRemove: (item: HistoryItem) => void;
+}) {
+  const motion = cardMotion(props.index);
+  const title = () => props.item().title || "未命名直播间";
+  const key = () => watchItemKey(props.item());
+  const testKey = () => `${props.item().siteId}:${props.item().roomId}`;
+  const openable = () =>
+    props.onOpen !== undefined &&
+    props.item().roomId.trim().length > 0 &&
+    props.canOpen?.(props.item().siteId) !== false;
+  const removing = () => props.removingKey() === key();
+  const busy = () => props.removingKey() !== null;
+
+  const content = () => (
+    <View class="min-w-0 flex-1 flex-row items-center gap-3">
+      <Cover
+        cover={() => props.item().cover}
+        fallback="clock-3"
+        site={() => props.item().siteId}
+        playIndicator={openable()}
+      />
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="truncate text-sm font-medium text-foreground">{title()}</Text>
+        <Text class="truncate text-xs text-muted-foreground">
+          {props.item().userName || "未知主播"}
+        </Text>
+        <View class="mt-2 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <View class="flex-row items-center gap-1">
+            <Icon name="clock-3" size={14} />
+            <Text class="text-xs text-muted-foreground">
+              {formatRelativeTime(props.item().watchedAt)}
+            </Text>
+          </View>
+          <View class="flex-row items-center gap-1">
+            <Icon name="hash" size={14} />
+            <Text class="text-xs text-muted-foreground">{props.item().roomId}</Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={motion.style} class="flex-row items-center gap-1">
+      <If
+        when={openable()}
+        else={
+          <View class="min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3">
+            {content()}
+          </View>
+        }
+      >
+        <HistoryCardButton
+          testID={`open-watch:${testKey()}`}
+          accessibilityLabel={`打开 ${title()}`}
+          onPress={() => props.onOpen?.(props.item().siteId, props.item().roomId)}
+        >
+          {content()}
+        </HistoryCardButton>
+      </If>
+      <HistoryIconButton
+        icon="trash"
+        label={`删除 ${title()} 的观看记录`}
+        destructive
+        busy={removing()}
+        disabled={busy()}
+        testID={`delete-watch:${testKey()}`}
+        onPress={() => props.onRemove(props.item())}
+      />
+    </View>
+  );
+}
+
+function VideoTimelineRow(props: {
+  row: () => TimelineRow<VideoHistoryItem>;
+  index: () => number;
+  removingKey: () => string | null;
+  onOpen?: (item: VideoHistoryItem) => void;
+  onRemove: (item: VideoHistoryItem) => void;
+}) {
+  return (
+    <If
+      when={props.row().kind === "heading"}
+      else={
+        <VideoCard
+          item={() => itemOf(props.row)}
+          index={props.index}
+          removingKey={props.removingKey}
+          onOpen={props.onOpen}
+          onRemove={props.onRemove}
+        />
+      }
+    >
+      <DateHeading label={() => headingOf(props.row)} />
+    </If>
+  );
+}
+
+function VideoCard(props: {
+  item: () => VideoHistoryItem;
+  index: () => number;
+  removingKey: () => string | null;
+  onOpen?: (item: VideoHistoryItem) => void;
+  onRemove: (item: VideoHistoryItem) => void;
+}) {
+  const motion = cardMotion(props.index);
+  const title = () => props.item().title || "未命名视频";
+  const subtitle = () => props.item().partTitle || props.item().author || "未知作者";
+  const key = () => videoItemKey(props.item());
+  const openable = () => props.onOpen !== undefined;
+  const removing = () => props.removingKey() === key();
+  const busy = () => props.removingKey() !== null;
+  const hasDuration = () => props.item().duration > 0;
+  const progressLabel = () =>
+    hasDuration()
+      ? `已看到 ${formatDuration(props.item().progress)} / ${formatDuration(props.item().duration)}`
+      : `已看到 ${formatDuration(props.item().progress)}`;
+
+  const content = () => (
+    <View class="min-w-0 flex-1 flex-row items-center gap-3">
+      <Cover
+        cover={() => props.item().cover}
+        fallback="monitor-play"
+        site={() => videoSiteId(props.item())}
+        duration={hasDuration() ? () => props.item().duration : undefined}
+        progress={hasDuration() ? () => props.item().progress : undefined}
+        playIndicator={false}
+        siteBadge={false}
+      />
+      <View class="min-w-0 flex-1 gap-0.5">
+        <View class="min-w-0 flex-row items-center gap-1.5">
+          <Text class="min-w-0 truncate text-sm font-medium text-foreground">{title()}</Text>
+          <If when={props.item().kind === "acfun"}>
+            <View class="rounded-sm border border-border px-1.5 py-0.5">
+              <Text class="text-xs font-medium text-muted-foreground">AcFun</Text>
+            </View>
+          </If>
+        </View>
+        <Text class="truncate text-xs text-muted-foreground">{subtitle()}</Text>
+        <View class="mt-2 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <View class="flex-row items-center gap-1">
+            <Icon name="clock-3" size={14} />
+            <Text class="text-xs text-muted-foreground">
+              {formatRelativeTime(props.item().watchedAt)}
+            </Text>
+          </View>
+          <Text class="text-xs text-muted-foreground">{progressLabel()}</Text>
+        </View>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={motion.style} class="flex-row items-center gap-1">
+      <If
+        when={openable()}
+        else={
+          <View class="min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3">
+            {content()}
+          </View>
+        }
+      >
+        <HistoryCardButton
+          testID={`open-video:${key()}`}
+          accessibilityLabel={`继续观看 ${title()}`}
+          onPress={() => props.onOpen?.(props.item())}
+        >
+          {content()}
+        </HistoryCardButton>
+      </If>
+      <HistoryIconButton
+        icon="trash"
+        label={`删除 ${title()} 的观看记录`}
+        destructive
+        busy={removing()}
+        disabled={busy()}
+        testID={`delete-video:${key()}`}
+        onPress={() => props.onRemove(props.item())}
+      />
+    </View>
+  );
+}
+
+function DanmakuTimelineRow(props: {
+  row: () => TimelineRow<DanmakuSendHistoryItem>;
+  index: () => number;
+  onOpenRoom?: (siteId: string, roomId: string) => void;
+  canOpenRoom?: (siteId: string) => boolean;
+}) {
+  return (
+    <If
+      when={props.row().kind === "heading"}
+      else={
+        <DanmakuCard
+          item={() => itemOf(props.row)}
+          index={props.index}
+          onOpenRoom={props.onOpenRoom}
+          canOpenRoom={props.canOpenRoom}
+        />
+      }
+    >
+      <DateHeading label={() => headingOf(props.row)} />
+    </If>
+  );
+}
+
+function DanmakuCard(props: {
+  item: () => DanmakuSendHistoryItem;
+  index: () => number;
+  onOpenRoom?: (siteId: string, roomId: string) => void;
+  canOpenRoom?: (siteId: string) => boolean;
+}) {
+  const motion = cardMotion(props.index);
+  const roomLabel = () =>
+    props.item().roomTitle.trim() ||
+    (props.item().roomId.trim() ? `房间 ${props.item().roomId}` : siteLabel(props.item().siteId));
+  const roomId = () => props.item().roomId.trim();
+  const roomUserName = () => props.item().roomUserName.trim();
+  const openable = () =>
+    props.onOpenRoom !== undefined &&
+    roomId().length > 0 &&
+    props.canOpenRoom?.(props.item().siteId) !== false;
+
+  return (
+    <View style={motion.style} class="rounded-[1.05rem] border border-border bg-card p-3">
+      <View class="flex-row items-center justify-between gap-3">
+        <View class="min-w-0 flex-1 flex-row items-center gap-2">
+          <View class="size-7 shrink-0 items-center justify-center rounded-lg bg-muted">
+            <Icon name="message-square-text" size={16} />
+          </View>
+          <If
+            when={openable()}
+            else={
+              <View class="min-w-0 flex-row items-center gap-1">
+                <Icon name="radio" size={14} />
+                <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+                  {roomLabel()}
+                </Text>
+              </View>
+            }
+          >
+            <HistoryInlineButton
+              testID={`open-danmaku-room:${danmakuItemKey(props.item())}`}
+              accessibilityLabel={`打开 ${roomLabel()}`}
+              onPress={() => props.onOpenRoom?.(props.item().siteId, roomId())}
+            >
+              <Icon name="radio" size={14} />
+              <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+                {roomLabel()}
+              </Text>
+            </HistoryInlineButton>
+          </If>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <Icon name="clock-3" size={14} />
+          <Text class="text-xs text-muted-foreground">
+            {formatRelativeTime(props.item().sentAt)}
+          </Text>
+        </View>
+      </View>
+
+      <Text class="mt-2 text-sm leading-relaxed text-foreground">
+        {props.item().content}
+      </Text>
+
+      <If when={roomUserName() || roomId()}>
+        <View class="mt-2 flex-row flex-wrap items-center gap-x-3 gap-y-1">
+          <If when={roomUserName()}>
+            <View class="flex-row items-center gap-1">
+              <Icon name="user-round" size={14} />
+              <Text class="text-xs text-muted-foreground">{roomUserName()}</Text>
+            </View>
+          </If>
+          <If when={roomId()}>
+            <View class="flex-row items-center gap-1">
+              <Icon name="hash" size={14} />
+              <Text class="text-xs text-muted-foreground">{roomId()}</Text>
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}

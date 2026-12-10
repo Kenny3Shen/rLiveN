@@ -1,0 +1,665 @@
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant as StdInstant};
+
+use reqwest::{Client, Url, header};
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+
+use super::{MediaRelay, RelayEntry, ShareableSource};
+use crate::RelaySessions;
+use crate::flv::FlvSplicer;
+use crate::local_http;
+
+const PLAYLIST: &str = "index.m3u8";
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
+const HEALTHY_FEED: Duration = Duration::from_secs(8);
+const MAX_RETRIES: u32 = 3;
+const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_FLV_DIAGNOSTIC_LOG";
+const DIAGNOSTIC_MAX_EVENTS: usize = 1024;
+const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024;
+
+/// 显式设置 `RLIVE_FLV_DIAGNOSTIC_LOG` 为尚不存在的文件时，按会话写入有界
+/// JSONL；未设置时不创建文件，也不增加请求路径上的文件读取。
+struct FlvDiagnostic {
+    state: Mutex<DiagnosticState>,
+    started: StdInstant,
+}
+
+struct DiagnosticState {
+    file: File,
+    events: usize,
+    bytes: u64,
+}
+
+impl FlvDiagnostic {
+    fn open() -> Option<Arc<Self>> {
+        let path = std::env::var_os(DIAGNOSTIC_LOG_ENV)?;
+        if path.is_empty() {
+            return None;
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(PathBuf::from(path))
+            .ok()?;
+        Some(Arc::new(Self {
+            state: Mutex::new(DiagnosticState {
+                file,
+                events: 0,
+                bytes: 0,
+            }),
+            started: StdInstant::now(),
+        }))
+    }
+
+    fn playlist_url(&self, url: &str) {
+        self.write("playlist_url", &[("url", url.to_owned())]);
+    }
+
+    fn playlist_response(&self, method: &str, status: u16, ok: bool) {
+        self.response("playlist", None, method, status, ok);
+    }
+
+    fn segment_response(&self, sequence: u64, method: &str, status: u16, ok: bool) {
+        self.response("segment", Some(sequence), method, status, ok);
+    }
+
+    fn response(&self, kind: &str, sequence: Option<u64>, method: &str, status: u16, ok: bool) {
+        let mut fields = vec![
+            ("kind", kind.to_owned()),
+            ("method", method.to_owned()),
+            ("status", status.to_string()),
+            ("ok", ok.to_string()),
+        ];
+        if let Some(sequence) = sequence {
+            fields.push(("sequence", sequence.to_string()));
+        }
+        self.write("response", &fields);
+    }
+
+    fn write(&self, event: &str, fields: &[(&str, String)]) {
+        let mut line = format!(
+            "{{\"event\":\"{event}\",\"atMs\":{}",
+            self.started.elapsed().as_millis()
+        );
+        for (name, value) in fields {
+            line.push_str(&format!(",\"{name}\":\"{value}\""));
+        }
+        line.push_str("}\n");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let line_bytes = line.len() as u64;
+        if state.events >= DIAGNOSTIC_MAX_EVENTS
+            || state.bytes.saturating_add(line_bytes) > DIAGNOSTIC_MAX_BYTES
+        {
+            return;
+        }
+        if state.file.write_all(line.as_bytes()).is_ok() {
+            state.events += 1;
+            state.bytes += line_bytes;
+            let _ = state.file.flush();
+        }
+    }
+}
+
+impl MediaRelay {
+    /// 从 HTTP FLV 取流，通过同一个 FFmpeg 进程输出滑动 HLS。上游断开时调用 `refresh`。
+    /// 当前只复用编解码配置兼容的输入，不转码；调用 `close` 释放端口、子进程和分片。
+    pub async fn open_flv<Refresh, Refreshed>(
+        &self,
+        client: Client,
+        upstream: Url,
+        refresh: Refresh,
+    ) -> Result<String, String>
+    where
+        Refresh: Fn() -> Refreshed + Send + Sync + 'static,
+        Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
+    {
+        self.open_flv_with_shareable_source(client, upstream, false, refresh)
+            .await
+    }
+
+    pub async fn open_flv_with_shareable_source<Refresh, Refreshed>(
+        &self,
+        client: Client,
+        upstream: Url,
+        share_source: bool,
+        refresh: Refresh,
+    ) -> Result<String, String>
+    where
+        Refresh: Fn() -> Refreshed + Send + Sync + 'static,
+        Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
+    {
+        if !is_http(&upstream) {
+            return Err("FLV 直播仅支持 HTTP(S) 地址".into());
+        }
+        let ffmpeg = ffmpeg_path()?;
+        let prefix = format!("/{}", uuid::Uuid::new_v4());
+        let pending = self
+            .sessions
+            .bind(&prefix)
+            .await
+            .map_err(|_| "本机媒体端口无法打开")?;
+        let local_url = format!("{}{prefix}/{PLAYLIST}", pending.origin());
+        let source = ShareableSource::new(&upstream, share_source);
+        let metadata = RelayEntry {
+            local_url: local_url.clone(),
+            source: source.clone(),
+        };
+        let session_prefix = prefix.clone();
+        let diagnostic_url = local_url.clone();
+        let (ready, started) = oneshot::channel();
+        pending
+            .install(metadata, move |listener, shutdown| async move {
+                if *shutdown.borrow() {
+                    let _ = ready.send(Err("直播播放已关闭".into()));
+                    return;
+                }
+                let Ok(directory) = tempfile::Builder::new().prefix("rlive-flv-").tempdir() else {
+                    let _ = ready.send(Err("无法创建直播缓冲目录".into()));
+                    return;
+                };
+                let mut child = match spawn_remux(&ffmpeg, directory.path()) {
+                    Ok(child) => child,
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return;
+                    }
+                };
+                let Some(input) = child.stdin.take() else {
+                    let _ = child.kill().await;
+                    let _ = ready.send(Err("无法打开 FFmpeg 输入".into()));
+                    return;
+                };
+                let diagnostic = FlvDiagnostic::open();
+                if let Some(diagnostic) = &diagnostic {
+                    diagnostic.playlist_url(&diagnostic_url);
+                }
+                RemuxSession {
+                    prefix: session_prefix,
+                    directory,
+                    child,
+                    diagnostic,
+                }
+                .run(
+                    listener,
+                    shutdown,
+                    ready,
+                    feed_flv(input, client, upstream, source, refresh),
+                )
+                .await;
+            })
+            .ok_or("直播播放已关闭")?;
+        let mut stop_on_cancel = StopOnCancel {
+            sessions: &self.sessions,
+            prefix: &prefix,
+            armed: true,
+        };
+        let result = match timeout(STARTUP_TIMEOUT, started).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("直播改封装已关闭".into()),
+            Err(_) => Err("等待直播分片超时，请重试".into()),
+        };
+        match result {
+            Ok(()) => {
+                stop_on_cancel.armed = false;
+                Ok(local_url)
+            }
+            Err(error) => {
+                stop_on_cancel.armed = false;
+                let _ = self.stop_and_wait(&prefix).await;
+                Err(error)
+            }
+        }
+    }
+}
+
+struct StopOnCancel<'a> {
+    sessions: &'a RelaySessions<RelayEntry>,
+    prefix: &'a str,
+    armed: bool,
+}
+
+impl Drop for StopOnCancel<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.sessions.stop(self.prefix);
+        }
+    }
+}
+
+struct RemuxSession {
+    prefix: String,
+    directory: TempDir,
+    child: Child,
+    diagnostic: Option<Arc<FlvDiagnostic>>,
+}
+
+impl RemuxSession {
+    async fn run(
+        mut self,
+        listener: TcpListener,
+        mut shutdown: watch::Receiver<bool>,
+        ready: oneshot::Sender<Result<(), String>>,
+        feed: impl Future<Output = String> + Send,
+    ) {
+        let mut ready = Some(ready);
+        let mut handlers = JoinSet::new();
+        let failure = {
+            let serve = serve_hls(
+                &listener,
+                &mut handlers,
+                &self.prefix,
+                self.directory.path(),
+                self.diagnostic.clone(),
+            );
+            tokio::pin!(feed, serve);
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => break "直播播放已关闭".into(),
+                    _ = self.child.wait() => break "FFmpeg 无法继续改封装该直播流".into(),
+                    error = &mut feed => break error,
+                    _ = &mut serve => break "本机直播中继已关闭".into(),
+                    _ = wait_for_playlist(self.directory.path()), if ready.is_some() => {
+                        if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
+                            break "直播播放已关闭".into();
+                        }
+                    }
+                }
+            }
+        };
+        drop(listener);
+        if let Some(ready) = ready {
+            let _ = ready.send(Err(failure));
+        }
+        let _ = self.child.kill().await;
+        handlers.shutdown().await;
+        drop(self);
+    }
+}
+
+async fn serve_hls(
+    listener: &TcpListener,
+    handlers: &mut JoinSet<()>,
+    prefix: &str,
+    directory: &Path,
+    diagnostic: Option<Arc<FlvDiagnostic>>,
+) {
+    loop {
+        tokio::select! {
+            result = listener.accept(), if handlers.len() < 16 => {
+                let Ok((socket, _)) = result else { break; };
+                let prefix = prefix.to_owned();
+                let directory = directory.to_owned();
+                let diagnostic = diagnostic.clone();
+                handlers.spawn(async move {
+                    let _ = timeout(
+                        Duration::from_secs(20),
+                        serve_file(socket, &prefix, &directory, diagnostic.as_deref()),
+                    )
+                    .await;
+                });
+            }
+            _ = handlers.join_next(), if !handlers.is_empty() => {}
+        }
+    }
+}
+
+pub fn ffmpeg_path() -> Result<PathBuf, String> {
+    if let Some(configured) = std::env::var_os("RLIVE_FFMPEG_PATH") {
+        let configured = PathBuf::from(configured);
+        return if configured.is_absolute() && configured.is_file() {
+            Ok(configured)
+        } else {
+            Err("请将 RLIVE_FFMPEG_PATH 设为 FFmpeg 可执行文件的绝对路径".into())
+        };
+    }
+    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join(&name))
+                .find(|path| path.is_file())
+        })
+        .ok_or_else(|| "播放 FLV 需要 FFmpeg，请加入 PATH 或设置 RLIVE_FFMPEG_PATH".into())
+}
+
+fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
+    let mut command = Command::new(ffmpeg);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .current_dir(directory)
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-protocol_whitelist",
+            "pipe",
+            "-f",
+            "live_flv",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c",
+            "copy",
+            "-f",
+            "hls",
+            "-hls_time",
+            "2",
+            "-hls_list_size",
+            "8",
+            "-hls_delete_threshold",
+            "3",
+            "-hls_flags",
+            "delete_segments+omit_endlist+temp_file",
+            "-hls_segment_filename",
+            "segment-%09d.ts",
+            PLAYLIST,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "无法启动 FFmpeg 直播改封装".into())
+}
+
+async fn feed_flv<Refresh, Refreshed>(
+    mut input: ChildStdin,
+    client: Client,
+    upstream: Url,
+    shareable_source: Option<ShareableSource>,
+    refresh: Refresh,
+) -> String
+where
+    Refresh: Fn() -> Refreshed,
+    Refreshed: Future<Output = Result<Url, String>>,
+{
+    let mut initial_url = Some(upstream);
+    let mut splicer = FlvSplicer::default();
+    let mut started = false;
+    let mut attempts = 0;
+    loop {
+        let reconnecting = initial_url.is_none();
+        if reconnecting {
+            tracing::info!(target: "rlive_flv", attempts, "正在重新获取 FLV 地址");
+        }
+        let url = match initial_url.take() {
+            Some(url) => Some(url),
+            None => timeout(REFRESH_TIMEOUT, refresh())
+                .await
+                .ok()
+                .and_then(Result::ok),
+        };
+        if let Some(url) = url.filter(is_http) {
+            let request = client
+                .get(url.clone())
+                .header(header::ACCEPT_ENCODING, "identity");
+            let response = match timeout(UPSTREAM_TIMEOUT, request.send()).await {
+                Ok(Ok(response)) if response.status().is_success() => Some(response),
+                Ok(Ok(response)) => {
+                    tracing::warn!(target: "rlive_flv", status = response.status().as_u16(), attempts, "FLV 上游未返回成功状态");
+                    None
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(target: "rlive_flv", connect = error.is_connect(), timeout = error.is_timeout(), attempts, "FLV 上游请求失败");
+                    None
+                }
+                Err(_) => {
+                    tracing::warn!(target: "rlive_flv", attempts, "等待 FLV 上游响应超时");
+                    None
+                }
+            };
+            if let Some(mut response) = response {
+                if started {
+                    splicer.begin_rebased_connection();
+                } else {
+                    splicer = FlvSplicer::default();
+                }
+                let first = !started;
+                let mut first_write = None;
+                let mut next_write = Instant::now() + UPSTREAM_TIMEOUT;
+                while let Ok(Ok(Some(chunk))) = timeout_at(next_write, response.chunk()).await {
+                    let output = match splicer.push(&chunk, first) {
+                        Ok(output) => output,
+                        Err(error) => {
+                            if let Some(source) = shareable_source.as_ref() {
+                                source.invalidate();
+                            }
+                            return error;
+                        }
+                    };
+                    if !output.is_empty() {
+                        if !timeout(UPSTREAM_TIMEOUT, input.write_all(&output))
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                        {
+                            if let Some(source) = shareable_source.as_ref() {
+                                source.invalidate();
+                            }
+                            return "FFmpeg 无法读取直播流".into();
+                        }
+                        started = true;
+                        if reconnecting && first_write.is_none() {
+                            if let Some(source) = shareable_source.as_ref() {
+                                source.update(&url);
+                            }
+                            tracing::info!(target: "rlive_flv", "新输入已写入改封装进程");
+                        }
+                        let now = Instant::now();
+                        next_write = now + UPSTREAM_TIMEOUT;
+                        if now.duration_since(*first_write.get_or_insert(now)) >= HEALTHY_FEED {
+                            attempts = 0;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(source) = shareable_source.as_ref() {
+            source.invalidate();
+        }
+        if attempts >= MAX_RETRIES {
+            return "直播流多次重连失败，请重新打开直播间".into();
+        }
+        if attempts > 0 {
+            sleep(Duration::from_millis(500 * u64::from(attempts))).await;
+        }
+        attempts += 1;
+    }
+}
+
+fn is_http(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+}
+
+async fn wait_for_playlist(directory: &Path) {
+    let path = directory.join(PLAYLIST);
+    loop {
+        if tokio::fs::read_to_string(&path)
+            .await
+            .is_ok_and(|playlist| has_start_window(&playlist))
+        {
+            return;
+        }
+        sleep(Duration::from_millis(125)).await;
+    }
+}
+
+fn has_start_window(playlist: &str) -> bool {
+    let target = playlist.lines().find_map(|line| {
+        line.strip_prefix("#EXT-X-TARGETDURATION:")?
+            .parse::<u32>()
+            .ok()
+    });
+    let Some(target) = target.filter(|target| *target > 0) else {
+        return false;
+    };
+    let mut durations = playlist.lines().filter_map(|line| {
+        line.strip_prefix("#EXTINF:")?
+            .split_once(',')?
+            .0
+            .parse::<f64>()
+            .ok()
+    });
+    if !durations
+        .next()
+        .is_some_and(|first| first.is_finite() && first > 0.0)
+    {
+        return false;
+    }
+    let mut count = 1;
+    let mut available = 0.0;
+    for duration in durations {
+        if !duration.is_finite() || duration <= 0.0 {
+            return false;
+        }
+        available += duration;
+        count += 1;
+    }
+    count >= 8 || (count >= 4 && available >= 3.0 * f64::from(target))
+}
+
+async fn serve_file(
+    mut socket: TcpStream,
+    prefix: &str,
+    directory: &Path,
+    diagnostic: Option<&FlvDiagnostic>,
+) -> Result<(), String> {
+    let Some(bytes) =
+        local_http::read_request_head(&mut socket, local_http::MAX_REQUEST_HEAD_BYTES)
+            .await
+            .map_err(|_| "读取本机媒体请求失败")?
+    else {
+        return Ok(());
+    };
+    let head = String::from_utf8_lossy(&bytes);
+    let (method, target) = local_http::request_line(&head);
+    let name = target
+        .strip_prefix(prefix)
+        .and_then(|path| path.strip_prefix('/'))
+        .unwrap_or_default();
+    if name != PLAYLIST && !is_segment(name) {
+        return local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
+    }
+    if local_http::answer_method_preflight(&mut socket, method)
+        .await
+        .map_err(|_| "本机媒体响应失败")?
+    {
+        return Ok(());
+    }
+    let path = directory.join(name);
+    if name == PLAYLIST {
+        let Ok(body) = tokio::fs::read(path).await else {
+            let result =
+                local_http::write_simple_response(&mut socket, 503, "Service Unavailable", "")
+                    .await;
+            if let Some(diagnostic) = diagnostic {
+                diagnostic.playlist_response(method, 503, result.is_ok());
+            }
+            return result;
+        };
+        local_http::write_media_headers(
+            &mut socket,
+            200,
+            "OK",
+            "application/vnd.apple.mpegurl",
+            Some(&body.len().to_string()),
+            None,
+            "no-store",
+        )
+        .await?;
+        if method == "GET" {
+            socket
+                .write_all(&body)
+                .await
+                .map_err(|_| "播放连接已关闭")?;
+        }
+        if let Some(diagnostic) = diagnostic {
+            diagnostic.playlist_response(method, 200, true);
+        }
+        return Ok(());
+    }
+
+    let range = head
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("range").then(|| value.trim())
+        });
+    let status = match diagnostic {
+        Some(_) => match tokio::fs::metadata(&path).await {
+            Ok(metadata) if metadata.is_file() => local_http::parse_range(range, metadata.len())
+                .map(|(status, _, _)| status)
+                .unwrap_or(416),
+            _ => 404,
+        },
+        None => 200,
+    };
+    let result = local_http::serve_file(&mut socket, method == "HEAD", &path, range).await;
+    if let Some(diagnostic) = diagnostic
+        && let Some(sequence) = segment_sequence(name)
+    {
+        diagnostic.segment_response(sequence, method, status, result.is_ok() && status < 400);
+    }
+    match result {
+        Ok(()) => Ok(()),
+        Err(_) => local_http::write_simple_response(&mut socket, 404, "Not Found", "").await,
+    }
+}
+
+fn segment_sequence(name: &str) -> Option<u64> {
+    name.strip_prefix("segment-")?
+        .strip_suffix(".ts")?
+        .parse()
+        .ok()
+}
+
+fn is_segment(name: &str) -> bool {
+    name.strip_prefix("segment-")
+        .and_then(|name| name.strip_suffix(".ts"))
+        .is_some_and(|number| number.len() == 9 && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_start_window;
+
+    #[test]
+    fn variable_segments_must_cover_three_target_durations() {
+        let short = "#EXT-X-TARGETDURATION:4\n#EXTINF:4.1,\n#EXTINF:1.8,\n#EXTINF:2.2,\n";
+        assert!(!has_start_window(short));
+        assert!(!has_start_window(&format!("{short}#EXTINF:4.0,\n")));
+        assert!(has_start_window(&format!(
+            "{short}#EXTINF:4.0,\n#EXTINF:4.0,\n"
+        )));
+        let full = format!(
+            "#EXT-X-TARGETDURATION:8\n#EXTINF:8,\n{}",
+            "#EXTINF:1,\n".repeat(7)
+        );
+        assert!(has_start_window(&full));
+    }
+}

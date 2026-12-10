@@ -1,0 +1,327 @@
+import { expect, test } from "nsh/test";
+import { isNativeAnchorSite } from "../follow/anchorFollowModel";
+import {
+  LIVE_SITE_OPTIONS,
+  enabledLiveSiteOptions,
+  initialBrowseBySite,
+  initialCategoryBySite,
+  isHistoryDatabaseMissingError,
+  isLiveSiteEnabled,
+  liveSiteCapabilities,
+  livePlayerAccessibilityLabel,
+  nextLiveMediaPosition,
+  parseDirectTarget,
+  searchInputPlaceholder,
+} from "./liveModel";
+
+test("原生直播平台出现在大厅选项与独立状态中", () => {
+  expect(LIVE_SITE_OPTIONS).toEqual([
+    { id: "twitch", label: "Twitch" },
+    { id: "youtube", label: "YouTube" },
+    { id: "douyu", label: "斗鱼" },
+    { id: "huya", label: "虎牙" },
+    { id: "douyin", label: "抖音" },
+    { id: "acfun", label: "AcFun" },
+    { id: "bilibili", label: "B站" },
+  ]);
+  expect(searchInputPlaceholder("acfun")).toBe(
+    "搜索直播，或输入房间号或直播链接",
+  );
+  expect(searchInputPlaceholder("bilibili")).toBe(
+    "搜索直播，或输入房间号或 live.bilibili.com 链接",
+  );
+  expect(searchInputPlaceholder("douyin")).toBe(
+    "输入数字房号或 live.douyin.com 直播间链接",
+  );
+  expect(liveSiteCapabilities("douyin")).toEqual({
+    keywordSearch: false,
+    categories: false,
+    pagination: false,
+  });
+  expect(liveSiteCapabilities("bilibili")).toEqual({
+    keywordSearch: true,
+    categories: true,
+    pagination: true,
+  });
+
+  const browse = initialBrowseBySite();
+  const category = initialCategoryBySite();
+  expect(browse.acfun).toMatchObject({
+    draft: "",
+    keyword: null,
+    page: 1,
+    rooms: [],
+    status: "idle",
+    loaded: false,
+  });
+  expect(category.acfun).toMatchObject({
+    categories: [],
+    categoriesStatus: "idle",
+    page: 1,
+    status: "idle",
+    loaded: false,
+  });
+  expect(browse.bilibili).toMatchObject({
+    draft: "",
+    keyword: null,
+    page: 1,
+    rooms: [],
+    status: "idle",
+    loaded: false,
+  });
+  expect(category.bilibili).toMatchObject({
+    categories: [],
+    categoriesStatus: "idle",
+    page: 1,
+    status: "idle",
+    loaded: false,
+  });
+  expect(browse.douyin).toMatchObject({
+    draft: "",
+    keyword: null,
+    page: 1,
+    rooms: [],
+    status: "idle",
+    loaded: false,
+  });
+  expect(category.douyin).toMatchObject({
+    categories: [],
+    categoriesStatus: "idle",
+    page: 1,
+    status: "idle",
+    loaded: false,
+  });
+
+  browse.acfun.draft = "changed";
+  expect(initialBrowseBySite().acfun.draft).toBe("");
+
+  // 历史与主播关注复用同一个原生站点边界。
+  expect(isNativeAnchorSite("acfun")).toBe(true);
+  expect(isNativeAnchorSite("bilibili")).toBe(true);
+  expect(isNativeAnchorSite("douyin")).toBe(true);
+});
+
+test("停用列表按共享站点规则收窄原生平台", () => {
+  expect(enabledLiveSiteOptions(null).map((option) => option.id)).toEqual([
+    "twitch",
+    "youtube",
+    "douyu",
+    "huya",
+    "douyin",
+    "acfun",
+    "bilibili",
+  ]);
+  expect(
+    enabledLiveSiteOptions(["youtube", "unknown"]).map((option) => option.id),
+  ).toEqual(["twitch", "douyu", "huya", "douyin", "acfun", "bilibili"]);
+  expect(
+    enabledLiveSiteOptions(["twitch", "huya", "acfun"]).map(
+      (option) => option.id,
+    ),
+  ).toEqual(["youtube", "douyu", "douyin", "bilibili"]);
+  expect(
+    enabledLiveSiteOptions([
+      "bilibili",
+      "douyu",
+      "huya",
+      "douyin",
+      "twitch",
+      "youtube",
+      "acfun",
+    ]),
+  ).toEqual([{ id: "bilibili", label: "B站" }]);
+  expect(
+    enabledLiveSiteOptions([
+      "bilibili",
+      "douyu",
+      "huya",
+      "twitch",
+      "youtube",
+      "acfun",
+    ]),
+  ).toEqual([{ id: "douyin", label: "抖音" }]);
+
+  expect(isLiveSiteEnabled("twitch", ["twitch"])).toBe(false);
+  expect(isLiveSiteEnabled("twitch", ["bilibili"])).toBe(true);
+  expect(isLiveSiteEnabled("bilibili", ["bilibili"])).toBe(false);
+  expect(isLiveSiteEnabled("douyin", ["douyin"])).toBe(false);
+  expect(isLiveSiteEnabled("douyin", [])).toBe(true);
+});
+
+test("只把精确的 history_database_missing 视为首次使用", () => {
+  expect(isHistoryDatabaseMissingError(new Error("history_database_missing"))).toBe(true);
+  expect(
+    isHistoryDatabaseMissingError(
+      new Error("history_database_missing: 未找到 rLive 数据库"),
+    ),
+  ).toBe(true);
+  expect(
+    isHistoryDatabaseMissingError({
+      code: "history_database_missing",
+      message: "not found",
+    }),
+  ).toBe(true);
+
+  expect(isHistoryDatabaseMissingError(new Error("database_missing"))).toBe(false);
+  expect(
+    isHistoryDatabaseMissingError(new Error("history_database_missing_extra")),
+  ).toBe(false);
+  expect(
+    isHistoryDatabaseMissingError(new Error("settings_schema_unsupported")),
+  ).toBe(false);
+});
+
+test("AcFun 短号与公开链接原样交给共享站点客户端解析", () => {
+  for (const input of [
+    "23682490",
+    "https://live.acfun.cn/live/23682490",
+    "https://live.acfun.cn/live/23682490?from=share#chat",
+    "live.acfun.cn/live/23682490/",
+  ]) {
+    expect(parseDirectTarget("acfun", ` ${input} `)).toEqual({
+      target: { siteId: "acfun", roomId: input },
+      error: null,
+    });
+  }
+});
+
+test("B站直查只接受数字房间号或 live.bilibili.com 房间链接", () => {
+  for (const [input, roomId] of [
+    [" 23058 ", "23058"],
+    ["https://live.bilibili.com/23058", "23058"],
+    ["http://live.bilibili.com/23058/", "23058"],
+    ["HTTPS://LIVE.BILIBILI.COM/23058?broadcast_type=0#chat", "23058"],
+    ["live.bilibili.com/23058", "23058"],
+    ["//live.bilibili.com/h5/23058", "23058"],
+    ["https://live.bilibili.com/blanc/23058/", "23058"],
+  ] as const) {
+    expect(parseDirectTarget("bilibili", input)).toEqual({
+      target: { siteId: "bilibili", roomId },
+      error: null,
+    });
+  }
+
+  for (const input of [
+    "",
+    "abc",
+    "12 34",
+    "https://example.com/live/23058",
+    "https://www.bilibili.com/23058",
+    "https://live.bilibili.com.evil.com/23058",
+    "https://live.bilibili.com/h5/not-a-room",
+    "https://live.bilibili.com/h5/23058/extra",
+    "https://user:pass@live.bilibili.com/23058",
+  ]) {
+    expect(parseDirectTarget("bilibili", input).target).toBeNull();
+  }
+  expect(parseDirectTarget("bilibili", "")).toEqual({
+    target: null,
+    error: "B站：请输入房间号或 live.bilibili.com 链接。",
+  });
+  expect(parseDirectTarget("bilibili", "https://example.com/23058")).toEqual({
+    target: null,
+    error: "B站：只支持数字房间号或 live.bilibili.com 直播间链接。",
+  });
+});
+
+test("抖音直查只接受数字房号或 live.douyin.com 房间链接", () => {
+  for (const [input, roomId] of [
+    [" 123456 ", "123456"],
+    ["https://live.douyin.com/123456", "123456"],
+    ["http://live.douyin.com/123456/", "123456"],
+    ["HTTPS://LIVE.DOUYIN.COM/123456?from=share#chat", "123456"],
+    ["live.douyin.com/123456", "123456"],
+    ["//live.douyin.com/123456", "123456"],
+  ] as const) {
+    expect(parseDirectTarget("douyin", input)).toEqual({
+      target: { siteId: "douyin", roomId },
+      error: null,
+    });
+  }
+
+  for (const input of [
+    "",
+    "abc",
+    "12 3456",
+    "https://example.com/123456",
+    "https://www.douyin.com/123456",
+    "https://live.douyin.com.evil.com/123456",
+    "https://live.douyin.com/123456/extra",
+    "https://live.douyin.com/not-a-room",
+    "https://user:pass@live.douyin.com/123456",
+  ]) {
+    expect(parseDirectTarget("douyin", input).target).toBeNull();
+  }
+  expect(parseDirectTarget("douyin", "")).toEqual({
+    target: null,
+    error: "抖音：请输入数字房号或 live.douyin.com 直播间链接。",
+  });
+  expect(parseDirectTarget("douyin", "https://example.com/123456")).toEqual({
+    target: null,
+    error: "抖音：只支持数字房号或 live.douyin.com 直播间链接。",
+  });
+});
+
+test("通用直查只拦截空输入，其他平台保持原样", () => {
+  expect(parseDirectTarget("acfun", "")).toEqual({
+    target: null,
+    error: "AcFun：请输入房间号或直播链接。",
+  });
+
+  expect(parseDirectTarget("twitch", "https://www.twitch.tv/alias")).toEqual({
+    target: { siteId: "twitch", roomId: "https://www.twitch.tv/alias" },
+    error: null,
+  });
+
+  // UI 不解析链接，也不把非直播域当成可信输入；原样交给 Rust 后由
+  // parse_room_id 决定是否接受。
+  expect(parseDirectTarget("acfun", "https://example.com/live/23682490")).toEqual({
+    target: { siteId: "acfun", roomId: "https://example.com/live/23682490" },
+    error: null,
+  });
+});
+
+test("直播播放器位置标签只显示有效进度的整秒", () => {
+  let position = nextLiveMediaPosition(null, "reset");
+  expect(livePlayerAccessibilityLabel(position)).toBe(
+    "直播播放器，等待播放位置",
+  );
+
+  position = nextLiveMediaPosition(position, { currentTime: 12.9 });
+  expect(position).toBe(12);
+  expect(livePlayerAccessibilityLabel(position)).toBe(
+    "直播播放器，播放位置 12 秒",
+  );
+
+  position = nextLiveMediaPosition(position, { currentTime: 34.01 });
+  expect(position).toBe(34);
+  expect(livePlayerAccessibilityLabel(position)).toBe(
+    "直播播放器，播放位置 34 秒",
+  );
+});
+
+test("无效进度不覆盖位置，后跳 seek 使用新的媒体时间而不是累计值", () => {
+  let position = nextLiveMediaPosition(null, { currentTime: 120.8 });
+  expect(position).toBe(120);
+
+  position = nextLiveMediaPosition(position, { currentTime: Number.NaN });
+  position = nextLiveMediaPosition(position, { currentTime: Number.POSITIVE_INFINITY });
+  position = nextLiveMediaPosition(position, { currentTime: -1 });
+  expect(position).toBe(120);
+
+  position = nextLiveMediaPosition(position, { currentTime: 8.4 });
+  expect(position).toBe(8);
+  expect(livePlayerAccessibilityLabel(position)).toBe(
+    "直播播放器，播放位置 8 秒",
+  );
+});
+
+test("重载、错误或换流重置后回到等待播放位置", () => {
+  const position = nextLiveMediaPosition(null, { currentTime: 59.9 });
+  expect(livePlayerAccessibilityLabel(position)).toBe(
+    "直播播放器，播放位置 59 秒",
+  );
+  expect(
+    livePlayerAccessibilityLabel(nextLiveMediaPosition(position, "reset")),
+  ).toBe("直播播放器，等待播放位置");
+});

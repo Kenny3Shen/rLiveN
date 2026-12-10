@@ -1,0 +1,27 @@
+{
+  "name": "rLiveN",
+  "id": "com.shenss.rliven",
+  "version": "9.8.0",
+  "build": 1,
+  "theme": "./theme.json",
+  "appearance": "dark",
+  "icon": "assets/rlive.png",
+  "dependencies": {
+    "rlive-native": { "path": "ext/rlive-native" },
+    "rlive-iptv-native": { "path": "ext/rlive-iptv-native" }
+  },
+  "capabilities": {
+    "application": true,
+    "openUrl": { "schemes": ["https"] },
+    "clipboard": true,
+    "notifications": true,
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "network": { "hosts": ["*"] }
+  },
+  "window": {
+    "title": "rLiveN",
+    "defaultSize": { "width": 1280, "height": 720 },
+    "minSize": { "width": 960, "height": 600 },
+    "titleBar": { "style": "hidden", "height": 36 }
+  }
+}

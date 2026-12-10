@@ -1,0 +1,20 @@
+import { Image, Text, View } from "nsh";
+import brand from "../../assets/rlive.png";
+import { layout, WindowTitleBar } from "../ui";
+
+export function ShellTitleBar() {
+  return (
+    <WindowTitleBar
+      testID="shell-titlebar"
+      accessibilityLabel="应用标题栏"
+    >
+      <View
+        class="flex-row items-center gap-2 px-3"
+        style={{ height: layout.titleBarHeight - 1 }}
+      >
+        <Image src={brand} accessible={false} accessibilityElementsHidden style={{ width: 18, height: 18, objectFit: "contain" }} />
+        <Text class="text-sm font-medium text-foreground/85">rLiveN</Text>
+      </View>
+    </WindowTitleBar>
+  );
+}

@@ -1,0 +1,16 @@
+[package]
+name = "rlive-checkin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = "0.4"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false }
+rlive-live = { path = "../rlive-live" }
+rlive-settings = { path = "../rlive-settings", features = ["reqwest"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"

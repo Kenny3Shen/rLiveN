@@ -1,0 +1,197 @@
+import { mount, signal, Text, View } from "nsh";
+import { Button } from "../ui";
+import { FollowPage } from "./FollowPage";
+import type { AnchorFollowApi, AnchorFollowItem, AnchorTag, FollowView } from "./types";
+
+const INITIAL_FOLLOWS: AnchorFollowItem[] = [
+  { siteId: "twitch", roomId: "alpha", userName: "主播甲", liveStatus: true, tagIds: ["favorite", "music"] },
+  { siteId: "huya", roomId: "beta", userName: "主播乙", liveStatus: false, tagIds: ["missing", "game"] },
+  { siteId: "acfun", roomId: "23682490", userName: "AcFun 主播", liveStatus: null, tagIds: [] },
+  { siteId: "bilibili", roomId: "legacy", userName: "旧版主播", liveStatus: null, tagIds: ["favorite"] },
+  { siteId: "douyin", roomId: "123456", userName: "抖音主播", liveStatus: true, tagIds: [] },
+  { siteId: "mystery", roomId: "ghost", userName: "未知平台主播", liveStatus: null, tagIds: ["favorite"] },
+];
+
+const INITIAL_GROUPS: AnchorTag[] = [
+  { id: "favorite", name: "常看" },
+  { id: "music", name: "音乐" },
+  { id: "game", name: "游戏" },
+];
+
+function TestEntry() {
+  const view = signal<FollowView>("iptv");
+  const rows = signal<AnchorFollowItem[]>(INITIAL_FOLLOWS);
+  const groups = signal<AnchorTag[]>(INITIAL_GROUPS);
+  const calls = signal<string[]>([]);
+  const opened = signal("");
+  const holdNextList = signal(false);
+  const failNextRemove = signal(false);
+  const failNextSetTags = signal(false);
+  const failNextListTags = signal(false);
+  const failNextSaveTag = signal(false);
+  const failNextRemoveTag = signal(false);
+  const listCalls = signal(0);
+  let nextTagNumber = 1;
+  let releaseList: (() => void) | null = null;
+
+  function record(call: string) {
+    calls.update((current) => [...current, call]);
+  }
+
+  const follows: AnchorFollowApi = {
+    list: async () => {
+      const snapshot = [...rows()];
+      listCalls.update((current) => current + 1);
+      record(`list:${snapshot.length}`);
+      if (holdNextList()) {
+        holdNextList.set(false);
+        await new Promise<void>((resolve) => {
+          releaseList = resolve;
+        });
+        record(`list-released:${snapshot.length}`);
+      }
+      return snapshot;
+    },
+    add: async (siteId, roomId, userName) => {
+      record(`add:${siteId}:${roomId}:${userName}`);
+    },
+    remove: async (siteId, roomId) => {
+      record(`remove:${siteId}:${roomId}`);
+      if (failNextRemove()) {
+        failNextRemove.set(false);
+        throw new Error("模拟取消失败");
+      }
+      rows.update((current) =>
+        current.filter(
+          (item) => item.siteId !== siteId || item.roomId !== roomId,
+        ),
+      );
+    },
+    listTags: async () => {
+      const snapshot = [...groups()];
+      record(`listTags:${snapshot.length}`);
+      if (failNextListTags()) {
+        failNextListTags.set(false);
+        throw new Error("模拟分组读取失败");
+      }
+      return snapshot;
+    },
+    saveTag: async (name, id) => {
+      record(`saveTag:${name}:${id ?? "new"}`);
+      if (failNextSaveTag()) {
+        failNextSaveTag.set(false);
+        throw new Error("模拟保存失败");
+      }
+      const saved = { id: id ?? `tag-${nextTagNumber++}`, name };
+      groups.update((current) =>
+        id === null
+          ? [...current, saved]
+          : current.map((group) => (group.id === id ? saved : group)),
+      );
+      return saved;
+    },
+    removeTag: async (id) => {
+      record(`removeTag:${id}`);
+      if (failNextRemoveTag()) {
+        failNextRemoveTag.set(false);
+        throw new Error("模拟删除失败");
+      }
+      groups.update((current) => current.filter((group) => group.id !== id));
+      rows.update((current) =>
+        current.map((item) => ({
+          ...item,
+          tagIds: item.tagIds.filter((tagId) => tagId !== id),
+        })),
+      );
+    },
+    setTags: async (siteId, roomId, tagIds) => {
+      record(`setTags:${siteId}:${roomId}:${tagIds.join(",")}`);
+      if (failNextSetTags()) {
+        failNextSetTags.set(false);
+        throw new Error("模拟标签写入失败");
+      }
+      rows.update((current) =>
+        current.map((item) =>
+          item.siteId === siteId && item.roomId === roomId
+            ? { ...item, tagIds }
+            : item,
+        ),
+      );
+    },
+    refreshStatuses: async () => ({ attempted: 0, refreshed: 0 }),
+  };
+
+  return (
+    <View class="min-h-0 flex-1 flex-col">
+      <View class="flex-row items-center gap-2 border-b border-border px-5 py-2">
+        <Text
+          testID="follow-test-state"
+          class="min-w-0 flex-1 text-sm text-muted-foreground"
+        >
+          {calls().join(" || ")} | opened={opened()} | lists={listCalls()}
+        </Text>
+        <Button
+          label="挂起下一次读取"
+          size="sm"
+          testID="follow-test-hold-next-list"
+          onPress={() => holdNextList.set(true)}
+        />
+        <Button
+          label="释放读取"
+          size="sm"
+          testID="follow-test-release-list"
+          onPress={() => {
+            releaseList?.();
+            releaseList = null;
+          }}
+        />
+        <Button
+          label="模拟取消失败"
+          size="sm"
+          testID="follow-test-fail-remove"
+          onPress={() => failNextRemove.set(true)}
+        />
+        <Button
+          label="模拟标签写入失败"
+          size="sm"
+          testID="follow-test-fail-set-tags"
+          onPress={() => failNextSetTags.set(true)}
+        />
+        <Button
+          label="模拟分组读取失败"
+          size="sm"
+          testID="follow-test-fail-list-tags"
+          onPress={() => failNextListTags.set(true)}
+        />
+        <Button
+          label="模拟保存分组失败"
+          size="sm"
+          testID="follow-test-fail-save-tag"
+          onPress={() => failNextSaveTag.set(true)}
+        />
+        <Button
+          label="模拟删除分组失败"
+          size="sm"
+          testID="follow-test-fail-remove-tag"
+          onPress={() => failNextRemoveTag.set(true)}
+        />
+      </View>
+
+      <FollowPage
+        view={view()}
+        onViewChange={view.set}
+        follows={follows}
+        onOpenRoom={(target) => {
+          opened.set(`${target.siteId}:${target.roomId}`);
+        }}
+        iptv={() => (
+          <View testID="iptv-follow-page" class="flex-1 p-4">
+            <Text>IPTV 关注内容</Text>
+          </View>
+        )}
+      />
+    </View>
+  );
+}
+
+mount(() => <TestEntry />);

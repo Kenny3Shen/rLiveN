@@ -1,0 +1,161 @@
+import { effect, keymap, signal, View } from "nsh";
+import { AboutSettingsSection } from "./AboutSettingsSection";
+import { AccountSettingsSection } from "./AccountSettingsSection";
+import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
+import { DanmakuAppearanceSettingsSection } from "./DanmakuAppearanceSettingsSection";
+import { DanmakuFilterSettingsSection } from "./DanmakuFilterSettingsSection";
+import { DataManagementSettingsSection } from "./DataManagementSettingsSection";
+import { HomeEntrySettingsSection } from "./HomeEntrySettingsSection";
+import { LiveCaptionSettingsSection } from "./LiveCaptionSettingsSection";
+import {
+  LiveStartNotificationSettingsSection,
+  type LiveStartNotificationControls,
+} from "./LiveStartNotificationSettingsSection";
+import { NetworkSettingsSection } from "./NetworkSettingsSection";
+import { PlatformSettingsSection } from "./PlatformSettingsSection";
+import { QualitySettingsSection } from "./QualitySettingsSection";
+import { RecordingSettingsSection } from "./RecordingSettingsSection";
+import { RoomCardPreviewSettingsSection } from "./RoomCardPreviewSettingsSection";
+import { SettingsDetail } from "./SettingsDetail";
+import {
+  SettingsOverview,
+  type SettingsSectionId,
+} from "./SettingsOverview";
+import type { HomeEntryControls } from "./homeEntryPreference";
+import type { ProxySettingsApi } from "./proxySettings";
+
+export type { LiveStartNotificationControls };
+
+export function SettingsPage(props: {
+  loadProxySettings: ProxySettingsApi["load"];
+  saveProxySettings: ProxySettingsApi["save"];
+  homeEntry?: HomeEntryControls;
+  liveStartNotifications?: LiveStartNotificationControls;
+  onBilibiliTvAuthorizationChanged?: () => void;
+  onOpenHistory?: () => void;
+  onPlayDirect?: (url: string) => void;
+  isActive?: () => boolean;
+  recordingEnabled?: boolean;
+}) {
+  const activeSection = signal<SettingsSectionId | null>(null);
+  const query = signal("");
+  const dialogOpen = signal(false);
+
+  function canOpen(section: SettingsSectionId) {
+    switch (section) {
+      case "home":
+        return props.homeEntry !== undefined;
+      case "history":
+        return props.onOpenHistory !== undefined;
+      case "recording":
+        return props.recordingEnabled === true;
+      case "appearance":
+      case "playback":
+      case "platform":
+      case "network":
+      case "about":
+      case "data":
+      case "account":
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  function openSection(section: SettingsSectionId) {
+    if (!canOpen(section)) return;
+    if (section === "history") {
+      props.onOpenHistory?.();
+      return;
+    }
+    activeSection.set(section);
+    if (section !== "platform") return;
+    const notifications = props.liveStartNotifications;
+    if (notifications?.state() === "error") notifications.reload();
+    notifications?.refreshPermission();
+  }
+
+  function backToSettingsRoot() {
+    activeSection.set(null);
+    dialogOpen.set(false);
+  }
+
+  effect(() => {
+    if (activeSection() === null || dialogOpen() || props.isActive?.() === false) return;
+    return keymap.bind("escape", backToSettingsRoot, { scope: "app" });
+  });
+
+  return (
+    <View testID="settings-page" class="min-h-0 flex-1 flex-col bg-background">
+      <If when={activeSection() === null}>
+        <SettingsOverview
+          query={query()}
+          onQueryChange={(value) => query.set(value)}
+          canOpen={canOpen}
+          onOpen={openSection}
+        />
+      </If>
+
+      <If when={activeSection()}>
+        {(section) => (
+          <SettingsDetail section={section} onBack={backToSettingsRoot}>
+            <If when={section() === "home" ? props.homeEntry : undefined}>
+              {(homeEntry) => <HomeEntrySettingsSection homeEntry={homeEntry()} />}
+            </If>
+
+            <If when={section() === "appearance"}>
+              <AppearanceSettingsSection />
+            </If>
+
+            <If when={section() === "playback"}>
+              <QualitySettingsSection />
+              <RoomCardPreviewSettingsSection />
+              <DanmakuAppearanceSettingsSection />
+              <LiveCaptionSettingsSection />
+              <DanmakuFilterSettingsSection onDialogOpenChange={dialogOpen.set} />
+            </If>
+
+            <If when={section() === "platform"}>
+              <PlatformSettingsSection />
+              {props.liveStartNotifications ? (
+                <LiveStartNotificationSettingsSection
+                  controls={props.liveStartNotifications}
+                />
+              ) : null}
+            </If>
+
+            <If when={section() === "network"}>
+              <NetworkSettingsSection
+                loadProxySettings={props.loadProxySettings}
+                saveProxySettings={props.saveProxySettings}
+                onPlayDirect={props.onPlayDirect}
+              />
+            </If>
+
+            <If when={section() === "account"}>
+              <AccountSettingsSection
+                onDialogOpenChange={dialogOpen.set}
+                onBilibiliTvAuthorizationChanged={props.onBilibiliTvAuthorizationChanged}
+              />
+            </If>
+
+            <If when={section() === "recording" && props.recordingEnabled}>
+              <RecordingSettingsSection />
+            </If>
+
+            <If when={section() === "data"}>
+              <DataManagementSettingsSection
+                homeEntry={props.homeEntry}
+                liveStartNotifications={props.liveStartNotifications}
+              />
+            </If>
+
+            <If when={section() === "about"}>
+              <AboutSettingsSection onDialogOpenChange={dialogOpen.set} />
+            </If>
+          </SettingsDetail>
+        )}
+      </If>
+    </View>
+  );
+}

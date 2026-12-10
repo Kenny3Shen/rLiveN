@@ -1,0 +1,288 @@
+import { expect, open, test } from "nsh/test";
+
+function settingsModule(disabledSiteIds: () => Promise<string[]>) {
+  return {
+    "rlive-native": {
+      "Settings.getDisabledSiteIds": disabledSiteIds,
+    },
+  };
+}
+
+async function openPage(
+  disabledSiteIds: () => Promise<string[]> = async () => [],
+) {
+  return open("./FollowPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    modules: settingsModule(disabledSiteIds),
+  });
+}
+
+test("默认显示 IPTV，主播页列出旧版已知平台并只允许支持平台进房", async () => {
+  const app = await openPage();
+
+  await app.waitFor("id:iptv-follow-page");
+  expect(app.accessibility("id:follow-tab-iptv")?.selected).toBe(true);
+  expect(app.accessibility("id:follow-tab-anchors")?.selected).toBe(false);
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-page");
+  expect(app.shows("id:iptv-follow-page")).toBe(false);
+  expect(app.accessibility("id:follow-tab-anchors")?.selected).toBe(true);
+  expect(app.shows("id:anchor-follow-list")).toBe(true);
+  expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("常看");
+  expect(app.accessibility("id:anchor-follow-group-badge:huya:beta")?.name).toBe("游戏");
+  expect(app.shows("id:anchor-follow-open:mystery:ghost")).toBe(false);
+
+  expect(app.enabled("id:anchor-follow-open:twitch:alpha")).toBe(true);
+  expect(app.enabled("id:anchor-follow-open:acfun:23682490")).toBe(true);
+  expect(app.enabled("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(app.enabled("id:anchor-follow-open:douyin:123456")).toBe(true);
+  expect(app.enabled("id:anchor-follow-remove:bilibili:legacy")).toBe(true);
+
+  await app.press("id:anchor-follow-open:bilibili:legacy");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("opened=bilibili:legacy"),
+  );
+
+  await app.press("id:anchor-follow-open:acfun:23682490");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("opened=acfun:23682490"),
+  );
+
+  await app.press("id:anchor-follow-open:douyin:123456");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("opened=douyin:123456"),
+  );
+
+  await app.press("id:anchor-follow-open:twitch:alpha");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("opened=twitch:alpha"),
+  );
+
+  await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("text:已取消关注 旧版主播");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-open:bilibili:legacy"));
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
+  expect(app.texts().join("\n")).toContain("remove:bilibili:legacy");
+}, 15_000);
+
+test("停用平台的主播从列表和计数中隐藏，关注记录与标签保持不变", async () => {
+  const app = await openPage(async () => ["huya"]);
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-list");
+  expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(false);
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(app.shows("id:anchor-follow-open:mystery:ghost")).toBe(false);
+
+  let texts = app.texts().join("\n");
+  expect(texts).toContain("共 4 位主播");
+  expect(texts).toContain("显示 4 / 4 位主播");
+  expect(texts).not.toContain("remove:");
+  expect(texts).not.toContain("setTags:");
+
+  await app.press("id:anchor-follow-group-filter");
+  await app.press("id:anchor-follow-group-filter-option:game");
+  await app.waitFor("id:anchor-follow-filter-empty");
+  expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(false);
+
+  await app.press("id:anchor-follow-group-filter");
+  await app.press("id:anchor-follow-group-filter-option:__all__");
+  await app.waitFor("id:anchor-follow-list");
+  await app.press("id:anchor-follow-manage-groups");
+  await app.waitFor("id:anchor-follow-group-dialog");
+  texts = app.texts().join("\n");
+  expect(texts).toContain("游戏");
+  expect(texts).toContain("1 位主播");
+}, 15_000);
+
+test("全部关注都来自停用或未知平台时显示空态且不改记录", async () => {
+  const app = await openPage(
+    async () => ["twitch", "huya", "acfun", "bilibili", "douyin", "youtube"],
+  );
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-hidden-empty");
+  expect(app.texts().join("\n")).toContain("共 0 位主播");
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(false);
+  expect(app.shows("id:anchor-follow-open:mystery:ghost")).toBe(false);
+  expect(app.texts().join("\n")).not.toContain("remove:");
+  expect(app.texts().join("\n")).not.toContain("setTags:");
+}, 15_000);
+
+test("平台偏好读取失败时回退全部平台并可重试，IPTV 不受缺库影响", async () => {
+  let attempts = 0;
+  const app = await openPage(async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("database_missing");
+    return ["huya"];
+  });
+
+  await app.waitFor("id:iptv-follow-page");
+  expect(app.texts().join("\n")).toContain("IPTV 关注内容");
+  expect(attempts).toBe(0);
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-list");
+  expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(true);
+  expect(app.shows("id:anchor-follow-preferences-error")).toBe(true);
+  expect(app.texts().join("\n")).not.toContain("remove:");
+  expect(attempts).toBe(1);
+
+  await app.press("id:anchor-follow-preferences-retry");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-open:huya:beta"));
+  await app.waitFor("id:anchor-follow-list");
+  expect(app.shows("id:anchor-follow-preferences-error")).toBe(false);
+  expect(app.texts().join("\n")).not.toContain("remove:");
+  expect(attempts).toBe(2);
+}, 15_000);
+
+test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分组和未分组", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-group-filter");
+
+  await app.press("id:anchor-follow-group-filter");
+  await app.press("id:anchor-follow-group-filter-option:favorite");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-open:huya:beta"));
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(app.shows("id:anchor-follow-open:acfun:23682490")).toBe(false);
+
+  await app.press("id:anchor-follow-group-filter");
+  await app.press("id:anchor-follow-group-filter-option:__ungrouped__");
+  await app.waitUntil(() => app.shows("id:anchor-follow-open:acfun:23682490"));
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(false);
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
+
+  await app.press("id:anchor-follow-group-filter");
+  await app.press("id:anchor-follow-group-filter-option:__all__");
+  await app.waitUntil(() => app.shows("id:anchor-follow-open:huya:beta"));
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
+}, 15_000);
+
+test("移动主播写回单个分组，失败保留原分组并可刷新", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-group-select:twitch:alpha");
+
+  await app.press("id:anchor-follow-group-select:twitch:alpha");
+  await app.press("id:anchor-follow-group-move-option:twitch:alpha:music");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("setTags:twitch:alpha:music"),
+  );
+  await app.waitFor("text:已将 主播甲 移至音乐");
+  expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
+
+  await app.press("id:follow-test-fail-set-tags");
+  await app.press("id:anchor-follow-group-select:twitch:alpha");
+  await app.press("id:anchor-follow-group-move-option:twitch:alpha:game");
+  await app.waitFor("text:移动分组失败：模拟标签写入失败");
+  expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
+
+  await app.press("id:follow-test-fail-list-tags");
+  await app.press("id:anchor-follow-reload");
+  await app.waitFor("text:刷新失败：模拟分组读取失败");
+  expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
+}, 15_000);
+
+test("创建、重命名和删除分组不会取消关注，并清理旧标签引用", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-manage-groups");
+  await app.press("id:anchor-follow-manage-groups");
+  await app.waitFor("id:anchor-follow-group-dialog");
+
+  await app.type("id:anchor-follow-group-name-input", "新分组");
+  await app.press("id:anchor-follow-group-save");
+  await app.waitFor("text:已创建分组“新分组”");
+  await app.waitFor("id:anchor-follow-group-row:tag-1");
+
+  await app.press("id:anchor-follow-group-rename:tag-1");
+  await app.clear("id:anchor-follow-group-name-input");
+  await app.type("id:anchor-follow-group-name-input", "改名分组");
+  await app.press("id:anchor-follow-group-save");
+  await app.waitFor("text:已重命名分组“改名分组”");
+
+  await app.press("id:anchor-follow-group-delete:favorite");
+  await app.waitFor("id:anchor-follow-group-delete-confirm");
+  expect(app.texts().join("\n")).toContain("下一个仍存在的分组");
+  expect(app.texts().join("\n")).toContain("不会被取消关注");
+  await app.press("id:anchor-follow-group-delete-confirm-action");
+  await app.waitFor("text:已删除分组“常看”，相关主播仍保持关注");
+
+  await app.press("id:anchor-follow-group-dialog-done");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-group-dialog"));
+  expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
+  expect(app.accessibility("id:anchor-follow-group-badge:bilibili:legacy")?.name).toBe(
+    "未分组",
+  );
+  expect(app.texts().join("\n")).toContain("removeTag:favorite");
+}, 15_000);
+
+test("保存分组失败保留对话框和原分组", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-manage-groups");
+  await app.press("id:anchor-follow-manage-groups");
+  await app.waitFor("id:anchor-follow-group-dialog");
+  await app.press("id:follow-test-fail-save-tag");
+  await app.type("id:anchor-follow-group-name-input", "失败分组");
+  await app.press("id:anchor-follow-group-save");
+  await app.waitFor("text:保存分组失败：模拟保存失败");
+  expect(app.shows("id:anchor-follow-group-row:favorite")).toBe(true);
+  expect(app.shows("id:anchor-follow-group-dialog")).toBe(true);
+}, 15_000);
+
+test("取消关注期间返回的旧列表不会覆盖新状态", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-open:bilibili:legacy");
+
+  await app.press("id:follow-test-hold-next-list");
+  await app.press("id:anchor-follow-reload");
+  await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("text:已取消关注 旧版主播");
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
+
+  await app.press("id:follow-test-release-list");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("list-released:6"),
+  );
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
+}, 15_000);
+
+test("取消关注失败会解除已被打断的刷新状态", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-open:bilibili:legacy");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("lists=1"),
+  );
+
+  await app.press("id:follow-test-hold-next-list");
+  await app.press("id:anchor-follow-reload");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("lists=2"),
+  );
+
+  await app.press("id:follow-test-fail-remove");
+  await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("text:取消关注失败：模拟取消失败");
+
+  await app.press("id:anchor-follow-reload");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("lists=3"),
+  );
+}, 15_000);

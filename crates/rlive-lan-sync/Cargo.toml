@@ -1,0 +1,19 @@
+[package]
+name = "rlive-lan-sync"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = "0.4"
+futures-util = "0.3"
+if-addrs = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+rlive-profile = { path = "../rlive-profile" }
+rlive-stream-proxy = { path = "../rlive-stream-proxy" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

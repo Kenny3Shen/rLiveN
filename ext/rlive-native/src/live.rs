@@ -1,0 +1,2286 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use nsh_core::prelude::*;
+use reqwest::{Url, header::HeaderMap};
+use rlive_live::error::AppError;
+use rlive_live::http_client::build_no_redirect_client;
+use rlive_live::models::live::{
+    LiveCategory as SiteCategory, LivePlayQuality, LiveRoomDetail,
+    LiveSubCategory as SiteSubCategory, PlayUrl, PlaybackProtocol, RoomListPage, SiteId,
+};
+use rlive_live::sites::{
+    acfun::{AcfunFlvRecovery, AcfunSite},
+    bilibili::BilibiliSite,
+    douyin::DouyinSite,
+    douyu::DouyuSite,
+    huya::{HuyaFlvRecovery, HuyaSite},
+    traits::LiveSite,
+    twitch::TwitchSite,
+    youtube::YoutubeSite,
+};
+use rlive_settings::proxy::ProxyRoute;
+use rlive_stream_proxy::MediaFormat;
+use sha2::{Digest, Sha256};
+
+use crate::account::configured_site_session;
+use crate::bilibili_tv;
+use crate::network::{RELAY, media_client};
+use crate::settings::normalize_saved_quality_level;
+use crate::{client_for_route, close_media, configured_proxy_route, run_network};
+
+const PREPARED_ROOM_TTL: Duration = Duration::from_secs(30);
+const MAX_PREPARED_ROOMS: usize = 8;
+
+static NEXT_PREPARED_TOKEN: AtomicU64 = AtomicU64::new(1);
+static PREPARED_ROOMS: LazyLock<Mutex<PreparedRooms>> =
+    LazyLock::new(|| Mutex::new(PreparedRooms::default()));
+
+/// 列表或房间页可直接展示的直播信息。
+#[derive(JsObject)]
+pub struct LiveRoomItem {
+    pub room_id: String,
+    pub title: String,
+    pub user_name: String,
+    pub user_avatar: Option<String>,
+    pub cover: String,
+    pub online: i64,
+    pub live_status: Option<bool>,
+    /// 详情接口给出的公开房间地址；列表结果可能缺省。
+    pub room_url: Option<String>,
+}
+
+impl From<rlive_live::models::live::LiveRoomItem> for LiveRoomItem {
+    fn from(item: rlive_live::models::live::LiveRoomItem) -> Self {
+        Self {
+            room_id: item.room_id,
+            title: item.title,
+            user_name: item.user_name,
+            user_avatar: None,
+            cover: item.cover,
+            online: item.online,
+            live_status: item.live_status,
+            room_url: None,
+        }
+    }
+}
+
+impl From<&LiveRoomDetail> for LiveRoomItem {
+    fn from(room: &LiveRoomDetail) -> Self {
+        Self {
+            room_id: room.room_id.clone(),
+            title: room.title.clone(),
+            user_name: room.user_name.clone(),
+            user_avatar: (!room.user_avatar.is_empty()).then(|| room.user_avatar.clone()),
+            cover: room.cover.clone(),
+            online: room.online,
+            live_status: Some(room.status),
+            room_url: public_room_url(&room.site_id, &room.url),
+        }
+    }
+}
+
+/// 当前结果页与上游给出的翻页状态。
+#[derive(JsObject)]
+pub struct LiveRoomPage {
+    pub items: Vec<LiveRoomItem>,
+    pub has_more: bool,
+}
+
+impl From<RoomListPage> for LiveRoomPage {
+    fn from(page: RoomListPage) -> Self {
+        Self {
+            items: page.items.into_iter().map(LiveRoomItem::from).collect(),
+            has_more: page.has_more,
+        }
+    }
+}
+
+/// 平台的一级分类及其下的二级分类。
+#[derive(JsObject)]
+pub struct LiveCategory {
+    pub id: String,
+    pub name: String,
+    pub children: Vec<LiveSubCategory>,
+}
+
+/// 可直接传给 `category_rooms` 的二级分类。
+///
+/// `id == "0"` 是旧版与共享站点客户端约定的「全部X」聚合哨兵，真正聚合的父分区
+/// 由 `parent_id` 指定。合成该条目由 UI 负责，桥接层只原样传递。
+#[derive(JsObject)]
+pub struct LiveSubCategory {
+    pub id: String,
+    pub name: String,
+    pub parent_id: String,
+}
+
+/// 一条可在本机播放的线路。
+///
+/// `id` 不含上游地址、查询串或请求头，可在重新解析后继续用来定位同一条线路。
+#[derive(JsObject)]
+pub struct LiveRoomSource {
+    pub id: String,
+    pub label: String,
+}
+
+/// 房间详情与本机播放会话，不包含上游播放地址、请求头或站点负载。
+#[derive(JsObject)]
+pub struct LiveRoomSession {
+    pub room: LiveRoomItem,
+    /// 当前站点公开房间页；只取自房间详情，不包含播放地址或签名参数。
+    pub room_url: Option<String>,
+    /// 在播房间的公开弹幕标识。YouTube 使用当场直播的视频 ID，而不是频道 ID。
+    pub chat_room_id: Option<String>,
+    /// 当前直播场次开始的 Unix 毫秒时间戳；未开播或平台未提供时为空。
+    pub live_started_at: Option<i64>,
+    pub qualities: Vec<String>,
+    pub selected_quality: Option<String>,
+    pub sources: Vec<LiveRoomSource>,
+    pub selected_source_id: Option<String>,
+    pub playback_url: Option<String>,
+    pub can_copy_playback_url: bool,
+}
+
+/// 两阶段进房的第一阶段结果。
+///
+/// `playback_token` 只对应 Rust 进程内暂存的房间详情和播放上下文；上游地址、
+/// 请求头和站点负载都不会跨越 IPC。未开播房间不返回 token。
+#[derive(JsObject)]
+pub struct LivePreparedRoom {
+    pub room: LiveRoomItem,
+    pub room_url: Option<String>,
+    pub chat_room_id: Option<String>,
+    /// 当前直播场次开始的 Unix 毫秒时间戳；未开播或平台未提供时为空。
+    pub live_started_at: Option<i64>,
+    pub playback_token: Option<String>,
+}
+
+impl From<SiteCategory> for LiveCategory {
+    fn from(category: SiteCategory) -> Self {
+        Self {
+            id: category.id,
+            name: category.name,
+            children: category.children.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<SiteSubCategory> for LiveSubCategory {
+    fn from(category: SiteSubCategory) -> Self {
+        Self {
+            id: category.id,
+            name: category.name,
+            parent_id: category.parent_id,
+        }
+    }
+}
+
+impl From<LiveSubCategory> for SiteSubCategory {
+    fn from(category: LiveSubCategory) -> Self {
+        Self {
+            id: category.id,
+            name: category.name,
+            parent_id: category.parent_id,
+            pic: None,
+        }
+    }
+}
+
+/// 原生直播大厅和房间。
+#[module]
+pub struct Live;
+
+#[module]
+impl Live {
+    /// 返回平台的公开直播分类树。
+    ///
+    /// 与旧版一致，多父分区平台的「全部X」聚合项由 UI 合成：条目使用 `id` "0"，
+    /// 并把 `parentId` 设为父分区 id。桥接层不额外添加分类项。
+    pub async fn categories(site_id: String) -> Result<Vec<LiveCategory>, String> {
+        run_network(async move {
+            let route = current_route()?;
+            let provider = resolve_site(&site_id, &route)?;
+            provider
+                .site()
+                .get_categories()
+                .await
+                .map_err(|error| site_error(error, "加载直播分类"))
+                .map(|categories| categories.into_iter().map(LiveCategory::from).collect())
+        })
+        .await
+    }
+
+    /// 读取某个二级分类下的公开直播；`id` 为 "0" 时按 `parentId` 聚合。
+    pub async fn category_rooms(
+        site_id: String,
+        category: LiveSubCategory,
+        page: u32,
+    ) -> Result<LiveRoomPage, String> {
+        run_network(async move {
+            let route = current_route()?;
+            let provider = resolve_site(&site_id, &route)?;
+            let page = page.max(1);
+            provider
+                .site()
+                .get_category_rooms(&category.into(), page)
+                .await
+                .map(LiveRoomPage::from)
+                .map_err(|error| site_error(error, "加载分类直播"))
+        })
+        .await
+    }
+
+    /// 读取直播推荐；B 站可使用 TV 授权，搜索始终走公开接口。
+    pub async fn browse(
+        site_id: String,
+        page: u32,
+        keyword: Option<String>,
+    ) -> Result<LiveRoomPage, String> {
+        let page = page.max(1);
+        if SiteId::from_str_loose(&site_id) == Some(SiteId::Bilibili)
+            && keyword
+                .as_deref()
+                .is_none_or(|keyword| keyword.trim().is_empty())
+            && let Some(rooms) = bilibili_tv::live_recommendations(page).await
+        {
+            return Ok(rooms.into());
+        }
+        run_network(async move {
+            let route = current_route()?;
+            let provider = resolve_site(&site_id, &route)?;
+            let site = provider.site();
+            let keyword = keyword.as_deref().map(str::trim).unwrap_or_default();
+            if keyword.is_empty() {
+                site.get_recommend_rooms(page).await
+            } else {
+                site.search_rooms(keyword, page).await
+            }
+            .map(LiveRoomPage::from)
+            .map_err(|error| site_error(error, "加载直播列表"))
+        })
+        .await
+    }
+
+    /// 获取房间详情、可选画质、线路与本机 HLS 地址；未开播时只返回详情。
+    ///
+    /// `source_id` 指定线路时，重新解析后必须仍存在同一条线路，否则返回错误，
+    /// 不会退回上游默认线路。
+    pub async fn open_room(
+        site_id: String,
+        room_id: String,
+        quality: Option<String>,
+        source_id: Option<String>,
+    ) -> Result<LiveRoomSession, String> {
+        let room_id = room_id.trim().to_owned();
+        if room_id.is_empty() {
+            return Err("请输入直播间地址或频道标识".into());
+        }
+        let requested_source_id = source_id
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        let config = configured_room_playback(&site_id, RoomPlaybackMode::Room).await?;
+        run_network(async move {
+            let prepared =
+                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
+            build_room_session(
+                &prepared,
+                quality.as_deref(),
+                requested_source_id.as_deref(),
+                None,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// 为浏览页卡片悬停预览打开匿名、静音的本机播放会话。
+    ///
+    /// 与正式进房共用详情解析与中继流程，但固定使用旧版 `low` 画质偏好，
+    /// 不读取已保存的全局画质。未开播、没有可用画质或可播放线路时返回
+    /// `null`；调用方仍通过 `close_room` 释放成功创建的中继。
+    pub async fn open_room_preview(
+        site_id: String,
+        room_id: String,
+    ) -> Result<Option<String>, String> {
+        let room_id = room_id.trim().to_owned();
+        if room_id.is_empty() {
+            return Ok(None);
+        }
+        let config = configured_room_playback(&site_id, RoomPlaybackMode::Preview).await?;
+        run_network(async move {
+            let prepared =
+                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
+            let session = build_room_session(&prepared, None, None, None).await?;
+            Ok(session.playback_url)
+        })
+        .await
+    }
+
+    /// 只查询房间公开详情并返回规范化后的直播条目。
+    ///
+    /// 只读代理设置，不签发准备凭据、不建立中继；房号和开播状态由平台提供。
+    pub async fn lookup_room(site_id: String, room_id: String) -> Result<LiveRoomItem, String> {
+        let site_id = site_id.trim().to_owned();
+        if site_id.is_empty() {
+            return Err("请选择直播平台".into());
+        }
+        let room_id = room_id.trim().to_owned();
+        if room_id.is_empty() {
+            return Err("请输入直播间地址或频道标识".into());
+        }
+        run_network(async move {
+            let route = current_route()?;
+            let provider = resolve_site(&site_id, &route)?;
+            let detail = match &provider {
+                Provider::Acfun(site) => site.get_room_metadata(&room_id).await,
+                _ => provider.site().get_room_detail(&room_id).await,
+            }
+            .map_err(|error| site_error(error, "查询直播间"))?;
+            if detail.room_id.trim().is_empty()
+                || (detail.title.trim().is_empty() && detail.user_name.trim().is_empty())
+            {
+                return Err("平台未返回有效的直播间信息".into());
+            }
+            Ok((&detail).into())
+        })
+        .await
+    }
+
+    /// 只读取房间详情并为在播房间签发短期一次性的播放凭据。
+    ///
+    /// 该阶段只调用站点详情接口，不进入后续画质、线路及本机中继流程。AcFun
+    /// 使用公开房间资料，避免 `startPlay` 故障阻塞房间展示；实际取流仍由播放
+    /// 阶段的懒取流路径完成。部分站点详情附带流元数据，仍由 Rust 保留。
+    pub async fn prepare_room(
+        site_id: String,
+        room_id: String,
+    ) -> Result<LivePreparedRoom, String> {
+        let room_id = room_id.trim().to_owned();
+        if room_id.is_empty() {
+            return Err("请输入直播间地址或频道标识".into());
+        }
+        let config = configured_room_playback(&site_id, RoomPlaybackMode::Room).await?;
+        run_network(async move {
+            let prepared =
+                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::AcfunMetadata)
+                    .await?;
+            let detail = &prepared.detail;
+            let room = detail.into();
+            let room_url = public_room_url(&detail.site_id, &detail.url);
+            let chat_room_id = chat_room_id(detail);
+            let live_started_at = live_started_at(detail);
+            let playback_token = detail
+                .status
+                .then(|| prepared_rooms().store(prepared, Instant::now()));
+            Ok(LivePreparedRoom {
+                room,
+                room_url,
+                chat_room_id,
+                live_started_at,
+                playback_token,
+            })
+        })
+        .await
+    }
+
+    /// 消费准备阶段的 token，复用同一份详情和站点客户端创建播放会话。
+    ///
+    /// token 取出后立即失效；即使后续取流失败也不会恢复，调用方需要重新准备。
+    /// 偏好只用于这次首次进房：稳定线路 ID 优先，其次夹取保存的展示顺位；两者
+    /// 都无法定位时沿用上游默认优先级。偏好线路中继失败时，再尝试当前候选中的
+    /// 默认线路。
+    pub async fn play_prepared_room(
+        playback_token: String,
+        preferred_source_id: Option<String>,
+        preferred_source_index: Option<u32>,
+    ) -> Result<LiveRoomSession, String> {
+        let playback_token = playback_token.trim();
+        if playback_token.is_empty() {
+            return Err("进房凭据不能为空".into());
+        }
+        let preferred_source_id = preferred_source_id
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        let Some(prepared) = prepared_rooms().take(playback_token, Instant::now()) else {
+            return Err("进房凭据已失效，请重新进入直播间".into());
+        };
+        run_network(async move {
+            build_room_session(
+                &prepared,
+                None,
+                None,
+                Some(PreparedSourcePreference {
+                    id: preferred_source_id.as_deref(),
+                    index: preferred_source_index,
+                }),
+            )
+            .await
+        })
+        .await
+    }
+
+    /// 丢弃尚未消费的准备结果；未知或已消费的 token 也会静默忽略。
+    pub fn discard_prepared_room(playback_token: String) {
+        let playback_token = playback_token.trim();
+        if !playback_token.is_empty() {
+            prepared_rooms().discard(playback_token);
+        }
+    }
+
+    /// 停止本机中继并释放此房间的网络连接。
+    pub fn close_room(playback_url: String) {
+        close_media(&playback_url);
+    }
+
+    /// 按需读取已登记的可分享上游地址；不返回本机中继或需要认证的流。
+    pub fn playback_link(playback_url: String) -> Option<String> {
+        RELAY.shareable_source(&playback_url)
+    }
+
+    /// 封口全部本机媒体会话，并等待监听任务、FFmpeg 和临时目录释放。
+    ///
+    /// 返回 `true` 表示等待预算内全部结束；`false` 表示关闭信号已发出，
+    /// 但仍有任务未在预算内退出。调用方无论结果如何都应继续关闭窗口。
+    pub async fn close_rooms_for_exit() -> Result<bool, String> {
+        run_network(async { Ok(RELAY.close_all_and_wait().await) }).await
+    }
+
+    /// 等待某个已登记的本机直播 HLS 会话结束。
+    ///
+    /// 未知地址或已被显式停止并移出的会话返回 `false`。监听任务自然结束
+    /// 后仍登记时会立即返回 `true`，注册后会话被关闭也返回 `true`。该通知
+    /// 只反映监听器生命周期，不轮询媒体进度、网络端口或计时器。
+    pub async fn wait_for_room_end(playback_url: String) -> Result<bool, String> {
+        Ok(RELAY.wait_until_closed(&playback_url).await)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RoomPlaybackMode {
+    Room,
+    Preview,
+}
+
+#[derive(Clone, Copy)]
+enum RoomDetailMode {
+    Full,
+    AcfunMetadata,
+}
+
+impl RoomPlaybackMode {
+    fn account_site(self, site_id: &str) -> Option<SiteId> {
+        match (self, SiteId::from_str_loose(site_id)) {
+            (
+                Self::Room,
+                Some(site @ (SiteId::Bilibili | SiteId::Douyin | SiteId::Douyu | SiteId::Huya)),
+            ) => Some(site),
+            _ => None,
+        }
+    }
+}
+
+struct RoomPlaybackConfig {
+    route: ProxyRoute,
+    quality_level: String,
+    cookie: Option<String>,
+}
+
+async fn configured_room_playback(
+    site_id: &str,
+    mode: RoomPlaybackMode,
+) -> Result<RoomPlaybackConfig, String> {
+    let (settings, cookie) = configured_site_session(mode.account_site(site_id)).await?;
+    Ok(RoomPlaybackConfig {
+        route: settings.proxy_route(),
+        quality_level: match mode {
+            RoomPlaybackMode::Room => settings.quality_level,
+            RoomPlaybackMode::Preview => "low".into(),
+        },
+        cookie,
+    })
+}
+
+async fn resolve_room_playback(
+    site_id: &str,
+    room_id: &str,
+    RoomPlaybackConfig {
+        route,
+        quality_level,
+        mut cookie,
+    }: RoomPlaybackConfig,
+    detail_mode: RoomDetailMode,
+) -> Result<PreparedRoom, String> {
+    let mut provider = resolve_site(site_id, &route)?;
+    if matches!(provider, Provider::Douyin(_) | Provider::Huya(_))
+        && let Some(cookie) = cookie.take()
+    {
+        provider = provider.with_playback_cookie(&route, cookie)?;
+    }
+    let detail = match (detail_mode, &provider) {
+        (RoomDetailMode::AcfunMetadata, Provider::Acfun(site)) => {
+            site.get_room_metadata(room_id).await
+        }
+        _ => provider.site().get_room_detail(room_id).await,
+    }
+    .map_err(|error| site_error(error, "打开直播间"))?;
+    let provider = match cookie {
+        Some(cookie) if detail.status => provider.with_playback_cookie(&route, cookie)?,
+        _ => provider,
+    };
+    Ok(PreparedRoom {
+        detail,
+        provider,
+        route,
+        quality_level,
+    })
+}
+
+async fn build_room_session(
+    PreparedRoom {
+        detail,
+        provider,
+        route,
+        quality_level,
+    }: &PreparedRoom,
+    quality: Option<&str>,
+    requested_source_id: Option<&str>,
+    preferred_source: Option<PreparedSourcePreference<'_>>,
+) -> Result<LiveRoomSession, String> {
+    let site = provider.site();
+    let mut session = LiveRoomSession {
+        room: detail.into(),
+        room_url: public_room_url(&detail.site_id, &detail.url),
+        chat_room_id: chat_room_id(detail),
+        live_started_at: live_started_at(detail),
+        qualities: Vec::new(),
+        selected_quality: None,
+        sources: Vec::new(),
+        selected_source_id: None,
+        playback_url: None,
+        can_copy_playback_url: false,
+    };
+    if !detail.status {
+        return Ok(session);
+    }
+
+    let qualities = site
+        .get_play_qualities(detail)
+        .await
+        .map_err(|error| site_error(error, "读取可用画质"))?;
+    let mut seen = HashSet::new();
+    session.qualities = qualities
+        .iter()
+        .filter(|item| seen.insert(item.quality.as_str()))
+        .map(|item| item.quality.clone())
+        .collect();
+    let selected = select_quality(&qualities, quality, quality_level)?;
+    let Some(selected) = selected else {
+        return Ok(session);
+    };
+    let sources = load_playable_sources(provider, detail, selected).await?;
+    session.sources = sources
+        .iter()
+        .map(|source| LiveRoomSource {
+            id: source.id.clone(),
+            label: source.label.clone(),
+        })
+        .collect();
+    let (source, fallback_source) = if let Some(requested_source_id) = requested_source_id {
+        (select_source(&sources, Some(requested_source_id))?, None)
+    } else {
+        let selection = prepared_source_selection(&sources, preferred_source);
+        (selection.selected, selection.fallback)
+    };
+    let Some(mut source) = source else {
+        return Ok(session);
+    };
+    let playback_url = match provider
+        .open_media(route, detail, selected, source.source.clone())
+        .await
+    {
+        Ok(playback_url) => playback_url,
+        Err(preferred_error) => {
+            let Some(fallback) = fallback_source else {
+                return Err(preferred_error);
+            };
+            match provider
+                .open_media(route, detail, selected, fallback.source.clone())
+                .await
+            {
+                Ok(playback_url) => {
+                    source = fallback;
+                    playback_url
+                }
+                Err(default_error) => return Err(default_error),
+            }
+        }
+    };
+    session.can_copy_playback_url = RELAY.shareable_source(&playback_url).is_some();
+    session.playback_url = Some(playback_url);
+    session.selected_quality = Some(selected.quality.clone());
+    session.selected_source_id = Some(source.id.clone());
+    Ok(session)
+}
+
+async fn load_playable_sources(
+    provider: &Provider,
+    detail: &LiveRoomDetail,
+    quality: &LivePlayQuality,
+) -> Result<Vec<PlayableSource>, String> {
+    let sources = provider
+        .site()
+        .get_play_urls(detail, quality)
+        .await
+        .map_err(|error| site_error(error, "获取直播流"))?;
+    Ok(playable_sources(
+        sources,
+        provider.flv_kind(),
+        provider.source_identity(),
+    ))
+}
+
+pub(crate) async fn resolve_cast_source(
+    route: &ProxyRoute,
+    site_id: &str,
+    room_id: &str,
+    quality: &str,
+    source_id: &str,
+) -> Result<(PlayUrl, String), String> {
+    let provider = resolve_site(site_id, route)?;
+    let site = provider.site();
+    let detail = site
+        .get_room_detail(room_id)
+        .await
+        .map_err(|error| site_error(error, "读取投屏直播间"))?;
+    if !detail.status {
+        return Err("该直播间已下播，无法投屏".into());
+    }
+    let qualities = site
+        .get_play_qualities(&detail)
+        .await
+        .map_err(|error| site_error(error, "读取可用画质"))?;
+    let selected =
+        select_quality(&qualities, Some(quality), "high")?.ok_or("当前没有可用的直播画质")?;
+    let sources = load_playable_sources(&provider, &detail, selected).await?;
+    let source = select_source(&sources, Some(source_id))?.ok_or("当前没有可用的直播线路")?;
+    if !public_source_headers(&source_headers(&source.source)?) {
+        return Err("当前线路需要专用授权，不能投屏".into());
+    }
+    Ok((source.source.clone(), detail.title))
+}
+
+pub(crate) async fn resolve_recording_source(
+    site_id: &str,
+    room_id: &str,
+    quality: Option<&str>,
+    source_id: Option<&str>,
+    remembered_index: Option<u32>,
+    settings: &rlive_settings::model::AppSettings,
+    cookie: Option<String>,
+) -> Result<(LiveRoomDetail, PlayUrl, Option<String>), String> {
+    let PreparedRoom { detail, provider, quality_level, .. } = resolve_room_playback(
+        site_id,
+        room_id,
+        RoomPlaybackConfig {
+            route: settings.proxy_route(),
+            quality_level: settings.quality_level.clone(),
+            cookie,
+        },
+        RoomDetailMode::Full,
+    )
+    .await?;
+    if !detail.status {
+        return Err("该直播间已下播，无法录制".into());
+    }
+    let qualities = provider.site().get_play_qualities(&detail).await
+        .map_err(|error| site_error(error, "读取录制画质"))?;
+    let selected = select_quality(&qualities, quality, &quality_level)?
+        .ok_or("当前没有可用的直播画质")?;
+    let sources = load_playable_sources(&provider, &detail, selected).await?;
+    let source = if quality.is_some() {
+        select_source(&sources, source_id)?
+    } else {
+        prepared_source_selection(&sources, Some(PreparedSourcePreference {
+            id: source_id,
+            index: remembered_index,
+        })).selected
+    }.ok_or("当前没有可用的直播线路")?;
+    let chat_id = chat_room_id(&detail);
+    Ok((detail, source.source.clone(), chat_id))
+}
+
+fn current_route() -> Result<ProxyRoute, String> {
+    configured_proxy_route().map_err(|error| error.message().to_owned())
+}
+
+/// 用当前站点 provider 轻量查询一个房间的开播状态。
+///
+/// 该入口只调用 `get_room_live_status`，不解析播放地址、不读取 Cookie，
+/// 也不建立弹幕连接，供关注列表的手动检查复用。
+pub(crate) async fn room_live_status(
+    site_id: &str,
+    room_id: &str,
+    route: &ProxyRoute,
+) -> Result<rlive_live::models::live::LiveRoomStatus, String> {
+    let provider = resolve_site(site_id, route)?;
+    provider
+        .site()
+        .get_room_live_status(room_id)
+        .await
+        .map_err(|error| site_error(error, "检查开播状态"))
+}
+
+fn site_error(error: AppError, action: &str) -> String {
+    match error.code.as_str() {
+        "twitch_invalid_room_id"
+        | "youtube_invalid_room_id"
+        | "twitch_room_not_found"
+        | "twitch_room_data_incomplete"
+        | "twitch_not_live"
+        | "youtube_bot_check"
+        | "youtube_login_required"
+        | "youtube_not_live"
+        | "douyin_invalid_id"
+        | "douyin_unsupported"
+        | "douyin_browser_verification"
+        | "douyin_login_required"
+        | "douyin_not_live" => error.message,
+        "youtube_live_status_unknown" => {
+            "暂时无法确认该 YouTube 视频的直播状态，请稍后重试。".into()
+        }
+        "twitch_playback_forbidden" => "该 Twitch 直播间不允许公开播放".into(),
+        "bilibili_play_login_required" => {
+            "B 站要求有效的 Web 登录。请在账号设置中登录或更新 Cookie。".into()
+        }
+        "bilibili_play_forbidden" => "B 站拒绝了本次播放请求。".into(),
+        "bilibili_restricted" => "B 站暂时限制了此请求，请稍后重试。".into(),
+        "bilibili_rate_limit" | "bilibili_play_busy" => "B 站请求过于频繁，请稍后重试。".into(),
+        "douyu_sign_rejected" => "斗鱼拒绝了本次播放签名，请稍后重试。".into(),
+        "acfun_risk_control" => "AcFun 拒绝了此次请求，请稍后重试。".into(),
+        "acfun_rate_limited" => "AcFun 请求过于频繁，请稍后重试。".into(),
+        "acfun_stream_unavailable" if error.message == "AcFun 付费直播需要门票" => {
+            error.message
+        }
+        "acfun_live_changed" => error.message,
+        "acfun_room_not_found" => "未找到该 AcFun 主播。".into(),
+        _ if error.retryable => format!("{action}失败。请检查网络或代理后重试。"),
+        _ => format!("{action}失败。请刷新后重试。"),
+    }
+}
+
+enum Provider {
+    Acfun(Arc<AcfunSite>),
+    Bilibili(Arc<BilibiliSite>),
+    Douyin(Arc<DouyinSite>),
+    Douyu(Arc<DouyuSite>),
+    Huya(Arc<HuyaSite>),
+    Twitch(TwitchSite),
+    Youtube(YoutubeSite),
+}
+
+impl Provider {
+    fn with_playback_cookie(self, route: &ProxyRoute, cookie: String) -> Result<Self, String> {
+        match self {
+            Self::Bilibili(_) => BilibiliSite::new_with_play_cookie(route, &cookie)
+                .map(|site| Self::Bilibili(Arc::new(site)))
+                .map_err(|error| error.message),
+            Self::Douyin(_) => DouyinSite::new_with_play_cookie(route, &cookie)
+                .map(|site| Self::Douyin(Arc::new(site)))
+                .map_err(|error| error.message),
+            Self::Douyu(_) => {
+                let client = build_no_redirect_client(route).map_err(|error| error.message)?;
+                Ok(Self::Douyu(Arc::new(DouyuSite::new_with_cookie(
+                    client, cookie,
+                ))))
+            }
+            Self::Huya(_) => {
+                let client = build_no_redirect_client(route).map_err(|error| error.message)?;
+                Ok(Self::Huya(Arc::new(HuyaSite::new(client, cookie))))
+            }
+            _ => Ok(self),
+        }
+    }
+
+    fn can_share_source(&self, headers: &HeaderMap) -> bool {
+        let uses_account = match self {
+            Self::Bilibili(site) => site.has_play_cookie(),
+            Self::Douyin(site) => site.has_play_cookie(),
+            Self::Douyu(site) => site.has_account_cookie(),
+            Self::Huya(site) => site.has_room_cookie(),
+            _ => false,
+        };
+        !uses_account && public_source_headers(headers)
+    }
+
+    fn site(&self) -> &dyn LiveSite {
+        match self {
+            Self::Acfun(site) => site.as_ref(),
+            Self::Bilibili(site) => site.as_ref(),
+            Self::Douyin(site) => site.as_ref(),
+            Self::Douyu(site) => site.as_ref(),
+            Self::Huya(site) => site.as_ref(),
+            Self::Twitch(site) => site,
+            Self::Youtube(site) => site,
+        }
+    }
+
+    fn flv_kind(&self) -> Option<FlvKind> {
+        match self {
+            Self::Acfun(_) => Some(FlvKind::Acfun),
+            Self::Douyu(_) => Some(FlvKind::Douyu),
+            Self::Huya(_) => Some(FlvKind::Huya),
+            Self::Bilibili(_) | Self::Douyin(_) | Self::Twitch(_) | Self::Youtube(_) => None,
+        }
+    }
+
+    fn source_identity(&self) -> SourceIdentity {
+        match self {
+            Self::Acfun(_) => SourceIdentity::AcfunEndpoint,
+            Self::Bilibili(_) => SourceIdentity::BilibiliEndpoint,
+            Self::Huya(_) => SourceIdentity::HuyaEndpoint,
+            Self::Douyin(_) | Self::Douyu(_) | Self::Twitch(_) | Self::Youtube(_) => {
+                SourceIdentity::Actual
+            }
+        }
+    }
+
+    async fn open_media(
+        &self,
+        route: &ProxyRoute,
+        detail: &LiveRoomDetail,
+        quality: &LivePlayQuality,
+        source: PlayUrl,
+    ) -> Result<String, String> {
+        let upstream = Url::parse(&source.url).map_err(|_| "直播流地址无效")?;
+        let headers = source_headers(&source)?;
+        let share_source = self.can_share_source(&headers);
+        let client = media_client(route, headers)?;
+        if source.protocol == PlaybackProtocol::Hls {
+            return RELAY
+                .open_with_shareable_source(client, upstream, MediaFormat::Hls, share_source)
+                .await;
+        }
+        let refresh = match self {
+            Self::Acfun(site) => Some(FlvRefresh::Acfun(
+                Arc::clone(site),
+                AcfunFlvRecovery::new(detail, quality, &source)
+                    .map_err(|error| site_error(error, "获取直播流"))?,
+            )),
+            Self::Douyu(site) => source
+                .douyu_flv_recovery
+                .map(|recovery| FlvRefresh::Douyu(Arc::clone(site), recovery)),
+            Self::Huya(site) => Some(FlvRefresh::Huya(
+                Arc::clone(site),
+                HuyaFlvRecovery::new(detail, quality, &source)
+                    .map_err(|error| site_error(error, "获取直播流"))?,
+            )),
+            Self::Bilibili(_) | Self::Douyin(_) | Self::Twitch(_) | Self::Youtube(_) => None,
+        };
+        let Some(refresh) = refresh else {
+            return Err("该直播流不支持原生播放".into());
+        };
+        RELAY
+            .open_flv_with_shareable_source(client, upstream, share_source, move || {
+                let refresh = refresh.clone();
+                async move { refresh.refresh().await }
+            })
+            .await
+    }
+}
+
+struct PreparedRoom {
+    detail: LiveRoomDetail,
+    provider: Provider,
+    route: ProxyRoute,
+    quality_level: String,
+}
+
+struct StoredPreparedRoom {
+    prepared: PreparedRoom,
+    created_at: Instant,
+}
+
+#[derive(Default)]
+struct PreparedRooms {
+    entries: HashMap<String, StoredPreparedRoom>,
+}
+
+impl PreparedRooms {
+    fn store(&mut self, prepared: PreparedRoom, now: Instant) -> String {
+        self.prune_expired(now);
+        while self.entries.len() >= MAX_PREPARED_ROOMS {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.created_at)
+                .map(|(token, _)| token.clone())
+            else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        let token = loop {
+            let token = next_prepared_token();
+            if !self.entries.contains_key(&token) {
+                break token;
+            }
+        };
+        self.entries.insert(
+            token.clone(),
+            StoredPreparedRoom {
+                prepared,
+                created_at: now,
+            },
+        );
+        token
+    }
+
+    fn take(&mut self, token: &str, now: Instant) -> Option<PreparedRoom> {
+        let entry = self.entries.remove(token)?;
+        (now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL)
+            .then_some(entry.prepared)
+    }
+
+    fn discard(&mut self, token: &str) {
+        self.entries.remove(token);
+    }
+
+    fn prune_expired(&mut self, now: Instant) {
+        self.entries
+            .retain(|_, entry| now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL);
+    }
+}
+
+fn prepared_rooms() -> MutexGuard<'static, PreparedRooms> {
+    PREPARED_ROOMS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn next_prepared_token() -> String {
+    let sequence = NEXT_PREPARED_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let digest =
+        Sha256::digest(format!("{}:{timestamp}:{sequence}", std::process::id()).as_bytes());
+    format!("prepared_{}", hex_lower(&digest[..16]))
+}
+
+fn resolve_site(site_id: &str, route: &ProxyRoute) -> Result<Provider, String> {
+    let client = || client_for_route(route).map_err(|error| error.message);
+    match SiteId::from_str_loose(site_id) {
+        Some(SiteId::Acfun) => Ok(Provider::Acfun(Arc::new(AcfunSite::new(client()?)))),
+        Some(SiteId::Bilibili) => Ok(Provider::Bilibili(Arc::new(BilibiliSite::new(client()?)))),
+        Some(SiteId::Douyin) => Ok(Provider::Douyin(Arc::new(DouyinSite::new(client()?)))),
+        Some(SiteId::Douyu) => Ok(Provider::Douyu(Arc::new(DouyuSite::new_with_cookie(
+            client()?,
+            String::new(),
+        )))),
+        Some(SiteId::Huya) => Ok(Provider::Huya(Arc::new(HuyaSite::new(
+            client()?,
+            String::new(),
+        )))),
+        Some(SiteId::Twitch) => Ok(Provider::Twitch(TwitchSite::new(client()?))),
+        Some(SiteId::Youtube) => Ok(Provider::Youtube(YoutubeSite::new(
+            client()?,
+            route.clone(),
+        ))),
+        _ => Err("该平台尚未接入原生直播".into()),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlvKind {
+    Acfun,
+    Douyu,
+    Huya,
+}
+
+/// 线路标识的来源。虎牙的 CDN 标识与下标都可能重复或重排，
+/// 因此用脱敏的稳定地址摘要补充身份。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceIdentity {
+    Actual,
+    AcfunEndpoint,
+    BilibiliEndpoint,
+    HuyaEndpoint,
+}
+
+struct PlayableSource {
+    id: String,
+    label: String,
+    source: PlayUrl,
+}
+
+#[derive(Clone, Copy)]
+struct PreparedSourcePreference<'a> {
+    id: Option<&'a str>,
+    index: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct SourceSelection<'a> {
+    selected: Option<&'a PlayableSource>,
+    fallback: Option<&'a PlayableSource>,
+}
+
+#[derive(Clone)]
+enum FlvRefresh {
+    Acfun(Arc<AcfunSite>, AcfunFlvRecovery),
+    Douyu(Arc<DouyuSite>, rlive_live::models::live::DouyuFlvRecovery),
+    Huya(Arc<HuyaSite>, HuyaFlvRecovery),
+}
+
+impl FlvRefresh {
+    async fn refresh(self) -> Result<Url, String> {
+        let url = match self {
+            Self::Acfun(site, recovery) => site.refresh_play_url(&recovery).await,
+            Self::Douyu(site, recovery) => site.refresh_play_url(&recovery).await,
+            Self::Huya(site, recovery) => site.refresh_play_url(&recovery).await,
+        }
+        .map_err(|error| site_error(error, "刷新直播流"))?;
+        Url::parse(&url).map_err(|_| "直播流地址无效".into())
+    }
+}
+
+fn playable_sources(
+    sources: Vec<PlayUrl>,
+    flv_kind: Option<FlvKind>,
+    identity: SourceIdentity,
+) -> Vec<PlayableSource> {
+    let mut seen = HashSet::new();
+    sources
+        .into_iter()
+        .filter(|source| is_native_playable(source, flv_kind))
+        .filter_map(|source| {
+            let id = native_source_id(identity, &source)?;
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            let label = source.label.clone();
+            Some(PlayableSource { id, label, source })
+        })
+        .collect()
+}
+
+fn is_native_playable(source: &PlayUrl, flv_kind: Option<FlvKind>) -> bool {
+    match source.protocol {
+        PlaybackProtocol::Hls => true,
+        PlaybackProtocol::Flv => match flv_kind {
+            Some(FlvKind::Douyu) => source.douyu_flv_recovery.is_some(),
+            Some(FlvKind::Acfun | FlvKind::Huya) => stable_endpoint(&source.url).is_some(),
+            None => false,
+        },
+        PlaybackProtocol::MpegTs | PlaybackProtocol::Native | PlaybackProtocol::Unknown => false,
+    }
+}
+
+fn native_source_id(identity: SourceIdentity, source: &PlayUrl) -> Option<String> {
+    match identity {
+        SourceIdentity::Actual => Some(source.source_id.clone()),
+        SourceIdentity::BilibiliEndpoint => {
+            // 匿名解析已把身份收敛到 CDN origin 与上游格式；这里只做不可读化，
+            // 不再根据会轮换的 base_url 路径重新计算，但仍过滤无法解析的地址。
+            Url::parse(&source.url).ok()?;
+            let digest = Sha256::digest(source.source_id.as_bytes());
+            Some(format!("bilibili#{}", hex_lower(&digest)))
+        }
+        SourceIdentity::AcfunEndpoint | SourceIdentity::HuyaEndpoint => {
+            let endpoint = stable_endpoint(&source.url)?;
+            let digest = Sha256::digest(endpoint.as_bytes());
+            let digest = hex_lower(&digest);
+            let site_prefix = match identity {
+                SourceIdentity::AcfunEndpoint => "acfun",
+                SourceIdentity::HuyaEndpoint => "",
+                SourceIdentity::Actual | SourceIdentity::BilibiliEndpoint => unreachable!(),
+            };
+            if !site_prefix.is_empty() {
+                return Some(format!("{site_prefix}#{digest}"));
+            }
+            let suffix = source.source_id.rsplit(':').next().unwrap_or_default();
+            let source_id =
+                if !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+                    // 空 CDN 时上游把线路位置直接编码进 source_id，
+                    // 重排后会换号；这种纯数字后缀不能参与稳定身份。
+                    format!("huya#{digest}")
+                } else {
+                    format!("{}#{digest}", source.source_id)
+                };
+            Some(source_id)
+        }
+    }
+}
+
+pub(crate) fn source_headers(source: &PlayUrl) -> Result<HeaderMap, String> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in &source.headers {
+        headers.insert(
+            reqwest::header::HeaderName::try_from(name.as_str()).map_err(|_| "直播请求头无效")?,
+            value.parse().map_err(|_| "直播请求头无效")?,
+        );
+    }
+    Ok(headers)
+}
+
+fn public_source_headers(headers: &HeaderMap) -> bool {
+    headers
+        .keys()
+        .all(|name| matches!(name.as_str(), "user-agent" | "referer" | "origin"))
+}
+
+/// 去掉查询串与 fragment，只保留 origin 与 path。
+fn stable_endpoint(raw: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    Some(format!(
+        "{}{}",
+        url.origin().ascii_serialization(),
+        url.path()
+    ))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn public_room_url(site_id: &SiteId, raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let segments = url
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    let plain = url.query().is_none() && url.fragment().is_none();
+    match site_id {
+        SiteId::Bilibili => {
+            if !plain
+                || host != "live.bilibili.com"
+                || segments.len() != 1
+                || !is_numeric_room_id(segments[0])
+            {
+                return None;
+            }
+            Some(format!("https://live.bilibili.com/{}", segments[0]))
+        }
+        SiteId::Acfun => {
+            if !plain
+                || host != "live.acfun.cn"
+                || segments.len() != 2
+                || segments[0] != "live"
+                || !is_numeric_room_id(segments[1])
+            {
+                return None;
+            }
+            Some(format!("https://live.acfun.cn/live/{}", segments[1]))
+        }
+        SiteId::Douyu => {
+            if !plain
+                || !matches!(host.as_str(), "douyu.com" | "www.douyu.com")
+                || segments.len() != 1
+                || !is_numeric_room_id(segments[0])
+            {
+                return None;
+            }
+            Some(format!("https://www.douyu.com/{}", segments[0]))
+        }
+        SiteId::Huya => {
+            if !plain
+                || !matches!(host.as_str(), "huya.com" | "www.huya.com")
+                || segments.len() != 1
+                || !is_numeric_room_id(segments[0])
+            {
+                return None;
+            }
+            Some(format!("https://www.huya.com/{}", segments[0]))
+        }
+        SiteId::Twitch => {
+            if !plain
+                || !matches!(host.as_str(), "twitch.tv" | "www.twitch.tv")
+                || segments.len() != 1
+                || !is_twitch_login(segments[0])
+            {
+                return None;
+            }
+            Some(format!("https://www.twitch.tv/{}", segments[0]))
+        }
+        SiteId::Youtube => youtube_room_url(&host, &url, &segments),
+        SiteId::Douyin => {
+            if !plain
+                || host != "live.douyin.com"
+                || segments.len() != 1
+                || !is_numeric_room_id(segments[0])
+            {
+                return None;
+            }
+            Some(format!("https://live.douyin.com/{}", segments[0]))
+        }
+    }
+}
+
+fn youtube_room_url(host: &str, url: &Url, segments: &[&str]) -> Option<String> {
+    if !matches!(host, "youtube.com" | "www.youtube.com" | "m.youtube.com") {
+        return None;
+    }
+    if segments.len() == 1 && segments[0] == "watch" {
+        let mut video_ids = url
+            .query_pairs()
+            .filter(|(key, _)| key == "v")
+            .map(|(_, value)| value);
+        let video_id = video_ids.next()?;
+        if video_ids.next().is_some() || !is_youtube_video_id(&video_id) {
+            return None;
+        }
+        return Some(format!("https://www.youtube.com/watch?v={video_id}"));
+    }
+    if segments.len() == 2 && segments[1] == "live" && is_youtube_handle(segments[0]) {
+        return Some(format!("https://www.youtube.com/{}/live", segments[0]));
+    }
+    if segments.len() == 3
+        && segments[2] == "live"
+        && is_youtube_channel_path(segments[0], segments[1])
+    {
+        return Some(format!(
+            "https://www.youtube.com/{}/{}/live",
+            segments[0], segments[1]
+        ));
+    }
+    None
+}
+
+fn is_numeric_room_id(segment: &str) -> bool {
+    !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn chat_room_id(room: &LiveRoomDetail) -> Option<String> {
+    if !room.status {
+        return None;
+    }
+    match room.site_id {
+        SiteId::Acfun
+            if is_numeric_room_id(&room.room_id)
+                && room.raw.get("restricted") == Some(&serde_json::Value::Bool(false)) =>
+        {
+            Some(room.room_id.clone())
+        }
+        SiteId::Bilibili => {
+            crate::chat::parse_bilibili_room_id(&room.room_id).map(|id| id.to_string())
+        }
+        SiteId::Douyin => rlive_live::sites::douyin::parse::reflow_room_id(room).ok(),
+        SiteId::Douyu if is_numeric_room_id(&room.room_id) => Some(room.room_id.clone()),
+        SiteId::Huya
+            if crate::chat::is_huya_room_id(&room.room_id)
+                && rlive_danmaku::huya::args_from_raw(&room.raw).is_ok() =>
+        {
+            Some(room.room_id.clone())
+        }
+        SiteId::Twitch if is_twitch_login(&room.room_id) => Some(room.room_id.clone()),
+        SiteId::Youtube => room
+            .raw
+            .get("video_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| is_youtube_video_id(value))
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
+fn live_started_at(room: &LiveRoomDetail) -> Option<i64> {
+    if room.status {
+        room.live_started_at
+    } else {
+        None
+    }
+}
+
+fn is_twitch_login(segment: &str) -> bool {
+    (1..=25).contains(&segment.len())
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn is_youtube_video_id(value: &str) -> bool {
+    value.len() == 11
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn is_youtube_handle(segment: &str) -> bool {
+    segment
+        .strip_prefix('@')
+        .is_some_and(is_youtube_channel_name)
+}
+
+fn is_youtube_channel_path(kind: &str, name: &str) -> bool {
+    match kind {
+        "channel" => {
+            name.len() == 24
+                && name.starts_with("UC")
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }
+        "c" | "user" => is_youtube_channel_name(name),
+        _ => false,
+    }
+}
+
+fn is_youtube_channel_name(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn default_quality_index(length: usize, level: &str) -> Option<usize> {
+    if length == 0 {
+        return None;
+    }
+    Some(match normalize_saved_quality_level(level) {
+        "mid" => length / 2,
+        "low" => length - 1,
+        _ => 0,
+    })
+}
+
+fn select_quality<'a>(
+    qualities: &'a [LivePlayQuality],
+    explicit: Option<&str>,
+    level: &str,
+) -> Result<Option<&'a LivePlayQuality>, String> {
+    if let Some(quality) = explicit {
+        return qualities
+            .iter()
+            .find(|item| item.quality == quality)
+            .map(Some)
+            .ok_or_else(|| "该画质已不可用，请重新打开直播间".to_owned());
+    }
+    Ok(default_quality_index(qualities.len(), level).map(|index| &qualities[index]))
+}
+
+fn select_source<'a>(
+    sources: &'a [PlayableSource],
+    requested_source_id: Option<&str>,
+) -> Result<Option<&'a PlayableSource>, String> {
+    match requested_source_id {
+        Some(requested) => sources
+            .iter()
+            .find(|source| source.id == requested)
+            .map(Some)
+            .ok_or_else(|| "该线路已不可用，请重新打开直播间".into()),
+        None => Ok(default_source(sources)),
+    }
+}
+
+fn default_source<'a>(sources: &'a [PlayableSource]) -> Option<&'a PlayableSource> {
+    sources.iter().min_by_key(|source| source.source.priority)
+}
+
+fn prepared_source_selection<'a>(
+    sources: &'a [PlayableSource],
+    preference: Option<PreparedSourcePreference<'_>>,
+) -> SourceSelection<'a> {
+    let default = default_source(sources);
+    let preferred = preference.and_then(|preference| {
+        preference
+            .id
+            .and_then(|id| sources.iter().find(|source| source.id == id))
+            .or_else(|| {
+                let index = usize::try_from(preference.index?).ok()?;
+                let last = sources.len().checked_sub(1)?;
+                sources.get(index.min(last))
+            })
+    });
+    let Some(selected) = preferred.or(default) else {
+        return SourceSelection {
+            selected: None,
+            fallback: None,
+        };
+    };
+    SourceSelection {
+        selected: Some(selected),
+        fallback: default.filter(|default| default.id != selected.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(id: &str, priority: u32, url: &str) -> PlayUrl {
+        PlayUrl::inferred(id, id, priority, url.to_owned(), Default::default())
+    }
+
+    fn source_ids(sources: &[PlayableSource]) -> Vec<&str> {
+        sources.iter().map(|source| source.id.as_str()).collect()
+    }
+
+    fn quality(name: &str) -> LivePlayQuality {
+        LivePlayQuality {
+            quality: name.to_owned(),
+            data: serde_json::Value::Null,
+        }
+    }
+
+    fn public_headers() -> std::collections::HashMap<String, String> {
+        [
+            (
+                "referer".to_owned(),
+                "https://live.bilibili.com/".to_owned(),
+            ),
+            ("user-agent".to_owned(), "Bilibili browser UA".to_owned()),
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    #[test]
+    fn lists_only_protocols_the_native_bridge_can_play() {
+        let flv = candidate("flv", 0, "https://example.test/source.flv");
+        assert!(
+            playable_sources(
+                vec![flv.clone()],
+                Some(FlvKind::Douyu),
+                SourceIdentity::Actual
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            source_ids(&playable_sources(
+                vec![flv.clone()],
+                Some(FlvKind::Huya),
+                SourceIdentity::Actual
+            )),
+            vec!["flv"]
+        );
+        let recovered = flv.clone().with_douyu_flv_recovery("42", 0, "hw-h5");
+        let backup = candidate("backup", 3, "https://example.test/backup.m3u8");
+        let primary = candidate("primary", 1, "https://example.test/primary.m3u8");
+        let mpeg_ts = candidate("mpeg-ts", 0, "https://example.test/source.ts")
+            .with_protocol(PlaybackProtocol::MpegTs);
+        let native = candidate("native", 0, "https://example.test/source.mp4")
+            .with_protocol(PlaybackProtocol::Native);
+        assert_eq!(
+            source_ids(&playable_sources(
+                vec![mpeg_ts, recovered.clone(), native, backup, primary.clone()],
+                Some(FlvKind::Douyu),
+                SourceIdentity::Actual
+            )),
+            vec!["flv", "backup", "primary"]
+        );
+        assert!(playable_sources(vec![flv], None, SourceIdentity::Actual).is_empty());
+        assert_eq!(
+            source_ids(&playable_sources(
+                vec![candidate("fallback", 0, "https://example.test/source.flv")],
+                None,
+                SourceIdentity::Actual
+            )),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            source_ids(&playable_sources(
+                vec![primary],
+                Some(FlvKind::Douyu),
+                SourceIdentity::Actual
+            )),
+            vec!["primary"]
+        );
+    }
+
+    #[test]
+    fn bilibili_resolves_to_the_anonymous_provider_and_plays_hls_only() {
+        let provider = resolve_site("bilibili", &ProxyRoute::Direct).unwrap();
+        assert!(matches!(provider, Provider::Bilibili(_)));
+        assert!(matches!(
+            provider.source_identity(),
+            SourceIdentity::BilibiliEndpoint
+        ));
+        assert!(provider.flv_kind().is_none());
+
+        let hls = PlayUrl::inferred(
+            "bilibili:1",
+            "线路1",
+            0,
+            "https://cdn.example.test/live/room.m3u8?expires=1&token=secret".into(),
+            public_headers(),
+        );
+        let flv = PlayUrl::inferred(
+            "bilibili:2",
+            "线路2",
+            1,
+            "https://cdn.example.test/live/room.flv?expires=1&token=secret".into(),
+            public_headers(),
+        );
+        let sources = playable_sources(
+            vec![flv, hls],
+            provider.flv_kind(),
+            provider.source_identity(),
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].source.protocol, PlaybackProtocol::Hls);
+
+        let headers = source_headers(&sources[0].source).unwrap();
+        assert_eq!(
+            headers.get("referer").unwrap().to_str().unwrap(),
+            "https://live.bilibili.com/"
+        );
+        assert_eq!(
+            headers.get("user-agent").unwrap().to_str().unwrap(),
+            "Bilibili browser UA"
+        );
+        assert!(headers.get("cookie").is_none());
+        assert!(headers.get("authorization").is_none());
+    }
+
+    #[test]
+    fn formal_playback_uses_site_cookie_from_read_only_settings_snapshot() {
+        use crate::account::read_site_session;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("rlive.db");
+        rlive_db_schema::create_new_database(&path).unwrap();
+        let writer = rlive_history::open_existing_read_write(&path).unwrap();
+        crate::settings::set_proxy_settings(&writer, "off", None).unwrap();
+        for (site, cookie) in [
+            (SiteId::Bilibili, "SESSDATA=test-only"),
+            (SiteId::Douyin, "sessionid=test-only"),
+            (SiteId::Huya, "yyuid=12345"),
+        ] {
+            rlive_account::set_cookie(&writer, &site, &format!("Cookie: {cookie}")).unwrap();
+        }
+        rlive_account::set_cookie(&writer, &SiteId::Douyu, "bad\nheader=test-only").unwrap();
+
+        let reader = rlive_history::open_existing_read_only(&path).unwrap();
+        let site = RoomPlaybackMode::Room.account_site("bilibili");
+        for (site_id, expected) in [
+            ("bilibili", "SESSDATA=test-only"),
+            ("douyin", "sessionid=test-only"),
+            ("huya", "yyuid=12345"),
+        ] {
+            let account_site = RoomPlaybackMode::Room.account_site(site_id);
+            let (settings, cookie) = read_site_session(&reader, account_site.as_ref()).unwrap();
+            assert_eq!(settings.proxy_route(), ProxyRoute::Direct);
+            assert_eq!(cookie.as_deref(), Some(expected));
+            let preview = RoomPlaybackMode::Preview.account_site(site_id);
+            let (_, preview_cookie) = read_site_session(&reader, preview.as_ref()).unwrap();
+            assert!(preview_cookie.is_none());
+        }
+        let douyu = RoomPlaybackMode::Room.account_site("douyu");
+        let (_, douyu_cookie) = read_site_session(&reader, douyu.as_ref()).unwrap();
+        assert!(douyu_cookie.is_none());
+        assert!(RoomPlaybackMode::Room.account_site("twitch").is_none());
+
+        writer.execute("DROP TABLE cookies", []).unwrap();
+        let (_, fallback_cookie) = read_site_session(&reader, site.as_ref()).unwrap();
+        assert!(fallback_cookie.is_none());
+        assert!(!reader.table_exists(Some("main"), "cookies").unwrap());
+    }
+
+    #[test]
+    fn web_account_playback_cannot_share_a_source_with_public_headers() {
+        let route = ProxyRoute::Direct;
+        let source = candidate("line", 0, "https://example.test/stream.m3u8");
+        let headers = source_headers(&source).unwrap();
+        for site in ["bilibili", "douyin", "douyu", "huya"] {
+            let provider = resolve_site(site, &route).unwrap();
+            assert!(provider.can_share_source(&headers));
+            let provider = provider
+                .with_playback_cookie(&route, "session=test-only".into())
+                .unwrap();
+            assert!(!provider.can_share_source(&headers));
+        }
+    }
+
+    #[test]
+    fn douyin_chat_uses_the_verified_internal_room_id() {
+        let detail = LiveRoomDetail {
+            site_id: SiteId::Douyin,
+            room_id: "646454278948".into(),
+            title: "测试直播间".into(),
+            cover: String::new(),
+            user_name: "主播".into(),
+            user_avatar: String::new(),
+            online: 1,
+            status: true,
+            live_started_at: None,
+            notice: String::new(),
+            url: "https://live.douyin.com/646454278948".into(),
+            raw: serde_json::json!({
+                "room_id": "7717426699633199898",
+                "web_rid": "646454278948",
+            }),
+        };
+        assert_eq!(
+            chat_room_id(&detail).as_deref(),
+            Some("7717426699633199898")
+        );
+
+        let mut offline = detail;
+        offline.status = false;
+        assert_eq!(chat_room_id(&offline), None);
+    }
+
+    #[test]
+    fn douyin_resolves_to_the_anonymous_provider_and_plays_hls_only() {
+        let provider = resolve_site("douyin", &ProxyRoute::Direct).unwrap();
+        assert!(matches!(provider, Provider::Douyin(_)));
+        assert!(matches!(provider.source_identity(), SourceIdentity::Actual));
+        assert!(provider.flv_kind().is_none());
+
+        let hls = PlayUrl::inferred(
+            "douyin:hls",
+            "线路1",
+            0,
+            "https://cdn.example.test/live/room.m3u8?expires=1&token=secret".into(),
+            public_headers(),
+        );
+        let flv = PlayUrl::inferred(
+            "douyin:flv",
+            "线路2",
+            1,
+            "https://cdn.example.test/live/room.flv?expires=1&token=secret".into(),
+            public_headers(),
+        );
+        let sources = playable_sources(
+            vec![flv, hls],
+            provider.flv_kind(),
+            provider.source_identity(),
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].source.protocol, PlaybackProtocol::Hls);
+        assert_eq!(sources[0].id, "douyin:hls");
+    }
+
+    #[test]
+    fn bilibili_line_reuses_the_anonymous_origin_and_format_identity() {
+        let line = |id, url| {
+            native_source_id(SourceIdentity::BilibiliEndpoint, &candidate(id, 0, url)).unwrap()
+        };
+        let ts_cdn = line(
+            "bilibili:ts:https://cdn.example.test",
+            "https://cdn.example.test/live/first.m3u8?sig=old",
+        );
+        assert_eq!(
+            ts_cdn,
+            line(
+                "bilibili:ts:https://cdn.example.test",
+                "https://cdn.example.test/rotated/second.m3u8?sig=new",
+            )
+        );
+        assert_ne!(
+            ts_cdn,
+            line(
+                "bilibili:fmp4:https://cdn.example.test",
+                "https://cdn.example.test/live/first.m3u8?sig=old",
+            )
+        );
+        assert_ne!(
+            ts_cdn,
+            line(
+                "bilibili:ts:https://backup.example.test",
+                "https://backup.example.test/live/first.m3u8?sig=old",
+            )
+        );
+        assert!(ts_cdn.starts_with("bilibili#"));
+        assert!(!ts_cdn.contains("cdn.example.test"));
+        assert!(!ts_cdn.contains("sig=old"));
+    }
+
+    #[test]
+    fn bilibili_missing_origin_does_not_fall_back_to_another_line() {
+        let selected = playable_sources(
+            vec![candidate(
+                "bilibili:ts:https://cdn-a.example.test",
+                0,
+                "https://cdn-a.example.test/live/first.m3u8?sig=old",
+            )],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        let selected_id = selected[0].id.clone();
+
+        // 同一格式的另一个 origin 不能顶替原线路，即使上游把它排在第一位。
+        let reparsed = playable_sources(
+            vec![candidate(
+                "bilibili:ts:https://cdn-b.example.test",
+                0,
+                "https://cdn-b.example.test/rotated/second.m3u8?sig=new",
+            )],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        assert_eq!(
+            select_source(&reparsed, Some(&selected_id)).err().unwrap(),
+            "该线路已不可用，请重新打开直播间"
+        );
+    }
+
+    #[test]
+    fn public_room_urls_accept_real_site_pages() {
+        for (site, raw, expected) in [
+            (
+                SiteId::Bilibili,
+                "https://live.bilibili.com/14709735",
+                "https://live.bilibili.com/14709735",
+            ),
+            (
+                SiteId::Acfun,
+                "https://live.acfun.cn/live/23682490",
+                "https://live.acfun.cn/live/23682490",
+            ),
+            (
+                SiteId::Douyu,
+                "https://www.douyu.com/5526219",
+                "https://www.douyu.com/5526219",
+            ),
+            (
+                SiteId::Huya,
+                "https://www.huya.com/417221",
+                "https://www.huya.com/417221",
+            ),
+            (
+                SiteId::Douyin,
+                "https://live.douyin.com/123456",
+                "https://live.douyin.com/123456",
+            ),
+            (
+                SiteId::Twitch,
+                "https://www.twitch.tv/caedrel",
+                "https://www.twitch.tv/caedrel",
+            ),
+        ] {
+            assert_eq!(public_room_url(&site, raw).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn youtube_room_url_keeps_only_public_video_or_channel_identity() {
+        assert_eq!(
+            public_room_url(
+                &SiteId::Youtube,
+                "https://www.youtube.com/watch?v=gP-y56XDRIA&si=secret&feature=share"
+            )
+            .as_deref(),
+            Some("https://www.youtube.com/watch?v=gP-y56XDRIA")
+        );
+        assert_eq!(
+            public_room_url(
+                &SiteId::Youtube,
+                "https://www.youtube.com/@Example/live?si=secret"
+            )
+            .as_deref(),
+            Some("https://www.youtube.com/@Example/live")
+        );
+        assert_eq!(
+            public_room_url(
+                &SiteId::Youtube,
+                "https://www.youtube.com/channel/UC1234567890123456789012/live"
+            )
+            .as_deref(),
+            Some("https://www.youtube.com/channel/UC1234567890123456789012/live")
+        );
+        assert_eq!(
+            public_room_url(
+                &SiteId::Youtube,
+                "https://www.youtube.com/watch?v=gP-y56XDRIA&v=abcdefghijk"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn room_urls_reject_loopback_signed_and_cross_site_addresses() {
+        for raw in [
+            "http://live.bilibili.com/14709735",
+            "https://127.0.0.1/14709735",
+            "https://live.bilibili.com:8443/14709735",
+            "https://user:password@live.bilibili.com/14709735",
+            "https://live.bilibili.com/14709735?token=secret",
+            "https://live.bilibili.com/14709735#chat",
+            "https://cdn.example.test/live/14709735.m3u8?token=secret",
+        ] {
+            assert_eq!(public_room_url(&SiteId::Bilibili, raw), None, "{raw}");
+        }
+
+        assert_eq!(
+            public_room_url(&SiteId::Bilibili, "https://www.twitch.tv/caedrel"),
+            None
+        );
+        assert_eq!(
+            public_room_url(&SiteId::Twitch, "https://live.bilibili.com/14709735"),
+            None
+        );
+        assert_eq!(
+            public_room_url(
+                &SiteId::Youtube,
+                "https://www.youtube.com.evil.test/watch?v=gP-y56XDRIA"
+            ),
+            None
+        );
+
+        for raw in [
+            "http://live.douyin.com/123456",
+            "https://www.douyin.com/123456",
+            "https://live.douyin.com.evil.test/123456",
+            "https://live.douyin.com:8443/123456",
+            "https://user:password@live.douyin.com/123456",
+            "https://live.douyin.com/not-a-room",
+            "https://live.douyin.com/123456/extra",
+            "https://live.douyin.com/123456?token=secret",
+            "https://live.douyin.com/123456#chat",
+        ] {
+            assert_eq!(public_room_url(&SiteId::Douyin, raw), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn default_quality_index_maps_saved_levels_and_handles_empty_lists() {
+        assert_eq!(default_quality_index(0, "high"), None);
+        assert_eq!(default_quality_index(0, "mid"), None);
+        assert_eq!(default_quality_index(0, "low"), None);
+        assert_eq!(default_quality_index(1, "low"), Some(0));
+        assert_eq!(default_quality_index(3, "high"), Some(0));
+        assert_eq!(default_quality_index(3, "mid"), Some(1));
+        assert_eq!(default_quality_index(3, "low"), Some(2));
+        assert_eq!(default_quality_index(4, "mid"), Some(2));
+        assert_eq!(default_quality_index(4, "unknown"), Some(0));
+    }
+
+    #[test]
+    fn explicit_quality_takes_precedence_and_invalid_reselection_fails() {
+        let qualities = vec![quality("原画"), quality("高清"), quality("流畅")];
+
+        let explicit = select_quality(&qualities, Some("流畅"), "high")
+            .unwrap()
+            .unwrap();
+        assert_eq!(explicit.quality, "流畅");
+
+        let configured = select_quality(&qualities, None, "mid").unwrap().unwrap();
+        assert_eq!(configured.quality, "高清");
+
+        assert_eq!(
+            select_quality(&qualities, Some("已下线"), "high")
+                .err()
+                .unwrap(),
+            "该画质已不可用，请重新打开直播间"
+        );
+        assert!(select_quality(&[], None, "low").unwrap().is_none());
+    }
+
+    #[test]
+    fn default_selection_uses_upstream_priority() {
+        let sources = playable_sources(
+            vec![
+                candidate("backup", 3, "https://example.test/backup.m3u8"),
+                candidate("primary", 1, "https://example.test/primary.m3u8"),
+            ],
+            None,
+            SourceIdentity::Actual,
+        );
+        assert_eq!(
+            select_source(&sources, None)
+                .unwrap()
+                .unwrap()
+                .source
+                .source_id,
+            "primary"
+        );
+    }
+
+    #[test]
+    fn prepared_selection_prefers_stable_id_then_clamps_display_index() {
+        let sources = playable_sources(
+            vec![
+                candidate("backup", 3, "https://example.test/backup.m3u8"),
+                candidate("primary", 1, "https://example.test/primary.m3u8"),
+                candidate("overflow", 2, "https://example.test/overflow.m3u8"),
+            ],
+            None,
+            SourceIdentity::Actual,
+        );
+
+        let by_id = prepared_source_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: Some("overflow"),
+                index: Some(0),
+            }),
+        );
+        assert_eq!(by_id.selected.unwrap().id, "overflow");
+        assert_eq!(by_id.fallback.unwrap().id, "primary");
+
+        let clamped = prepared_source_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: Some("removed"),
+                index: Some(u32::MAX),
+            }),
+        );
+        assert_eq!(clamped.selected.unwrap().id, "overflow");
+        assert_eq!(clamped.fallback.unwrap().id, "primary");
+
+        let no_position = prepared_source_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: Some("removed"),
+                index: None,
+            }),
+        );
+        assert_eq!(no_position.selected.unwrap().id, "primary");
+        assert!(no_position.fallback.is_none());
+
+        let no_preference = prepared_source_selection(&sources, None);
+        assert_eq!(no_preference.selected.unwrap().id, "primary");
+        assert!(no_preference.fallback.is_none());
+    }
+
+    #[test]
+    fn requested_source_must_still_exist() {
+        let sources = playable_sources(
+            vec![candidate("backup", 3, "https://example.test/backup.m3u8")],
+            None,
+            SourceIdentity::Actual,
+        );
+        assert_eq!(
+            select_source(&sources, Some("primary")).err().unwrap(),
+            "该线路已不可用，请重新打开直播间"
+        );
+    }
+
+    #[test]
+    fn twitch_sources_keep_the_actual_source_id() {
+        let sources = playable_sources(
+            vec![candidate(
+                "twitch:chunked",
+                0,
+                "https://example.test/live.m3u8?sig=secret",
+            )],
+            None,
+            SourceIdentity::Actual,
+        );
+        assert_eq!(source_ids(&sources), vec!["twitch:chunked"]);
+    }
+
+    #[test]
+    fn acfun_line_follows_the_endpoint_not_the_hosts_position() {
+        let line = |id, url| {
+            native_source_id(SourceIdentity::AcfunEndpoint, &candidate(id, 0, url)).unwrap()
+        };
+        let previous = line("cdn.example", "https://cdn.example/a.flv?sig=old");
+        assert_eq!(
+            previous,
+            line("cdn.example#2", "https://cdn.example/a.flv?sig=new")
+        );
+        assert_ne!(
+            previous,
+            line("cdn.example", "https://cdn.example/b.flv?sig=old")
+        );
+        assert!(!previous.contains("cdn.example"));
+    }
+
+    #[test]
+    fn huya_identity_survives_signature_updates_and_reordering() {
+        let first = candidate(
+            "huya:AL",
+            0,
+            "http://al.flv.huya.com/src/stream-a.flv?wsSecret=old#frag",
+        );
+        let first_resigned = candidate(
+            "huya:AL",
+            0,
+            "http://al.flv.huya.com/src/stream-a.flv?wsSecret=new",
+        );
+        let second = candidate(
+            "huya:AL",
+            1,
+            "http://tx.flv.huya.com/src/stream-b.flv?wsSecret=old",
+        );
+        let before = playable_sources(
+            vec![first, second.clone()],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        let first_id = before[0].id.clone();
+
+        assert_eq!(before.len(), 2);
+        assert_ne!(before[0].id, before[1].id);
+        assert!(!before[0].id.contains("http"));
+        assert!(!before[0].id.contains("wsSecret"));
+        assert!(!before[0].id.contains("stream-a"));
+        assert!(!before[0].id.contains("user-agent"));
+
+        let after = playable_sources(
+            vec![second, first_resigned],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        assert_eq!(after[1].id, first_id);
+        let selected = select_source(&after, Some(&first_id)).unwrap().unwrap();
+        assert_eq!(selected.source.source_id, "huya:AL");
+        assert_eq!(
+            stable_endpoint(&selected.source.url).as_deref(),
+            Some("http://al.flv.huya.com/src/stream-a.flv")
+        );
+    }
+
+    #[test]
+    fn huya_numeric_source_ids_follow_the_endpoint() {
+        let first = candidate(
+            "huya:1",
+            0,
+            "http://al.flv.huya.com/src/stream-a.flv?wsSecret=old",
+        );
+        let second = candidate(
+            "huya:2",
+            1,
+            "http://tx.flv.huya.com/src/stream-b.flv?wsSecret=old",
+        );
+        let before = playable_sources(
+            vec![first, second],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        let first_id = before[0].id.clone();
+        assert!(first_id.starts_with("huya#"));
+        assert!(!first_id.starts_with("huya:1"));
+
+        // 重排后上游把原来的第二路编号为 1、第一路编号为 2，
+        // 身份必须继续跟随实际流，而不是跟随数字下标。
+        let after = playable_sources(
+            vec![
+                candidate(
+                    "huya:2",
+                    0,
+                    "http://al.flv.huya.com/src/stream-a.flv?wsSecret=new",
+                ),
+                candidate(
+                    "huya:1",
+                    1,
+                    "http://tx.flv.huya.com/src/stream-b.flv?wsSecret=new",
+                ),
+            ],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        assert_eq!(after[0].id, first_id);
+        let selected = select_source(&after, Some(&first_id)).unwrap().unwrap();
+        assert_eq!(
+            stable_endpoint(&selected.source.url).as_deref(),
+            Some("http://al.flv.huya.com/src/stream-a.flv")
+        );
+    }
+
+    #[test]
+    fn duplicate_final_source_ids_are_removed() {
+        let sources = playable_sources(
+            vec![
+                candidate(
+                    "huya:AL",
+                    0,
+                    "http://al.flv.huya.com/src/stream-a.flv?wsSecret=first",
+                ),
+                candidate(
+                    "huya:AL",
+                    1,
+                    "http://al.flv.huya.com/src/stream-a.flv?wsSecret=second",
+                ),
+                candidate(
+                    "huya:AL",
+                    2,
+                    "http://tx.flv.huya.com/src/stream-b.flv?wsSecret=first",
+                ),
+            ],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        assert_eq!(sources.len(), 2);
+        let unique = sources
+            .iter()
+            .map(|source| source.id.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(unique.len(), sources.len());
+        assert_eq!(
+            stable_endpoint(&sources[0].source.url).as_deref(),
+            Some("http://al.flv.huya.com/src/stream-a.flv")
+        );
+    }
+
+    #[test]
+    fn huya_source_disappears_instead_of_falling_back() {
+        let first = candidate(
+            "huya:AL",
+            0,
+            "http://al.flv.huya.com/src/stream-a.flv?wsSecret=old",
+        );
+        let first_id = playable_sources(
+            vec![first],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        )[0]
+        .id
+        .clone();
+        let remaining = playable_sources(
+            vec![candidate(
+                "huya:AL",
+                0,
+                "http://tx.flv.huya.com/src/stream-b.flv?wsSecret=new",
+            )],
+            Some(FlvKind::Huya),
+            SourceIdentity::HuyaEndpoint,
+        );
+        assert_eq!(
+            select_source(&remaining, Some(&first_id)).err().unwrap(),
+            "该线路已不可用，请重新打开直播间"
+        );
+    }
+
+    #[test]
+    fn playback_errors_do_not_expose_signed_urls() {
+        let error =
+            AppError::new("twitch_api_error", "https://example.test/?sig=secret").retryable();
+        assert_eq!(
+            site_error(error, "获取直播流"),
+            "获取直播流失败。请检查网络或代理后重试。"
+        );
+    }
+
+    #[test]
+    fn unknown_youtube_status_is_not_an_offline_or_network_message() {
+        let error =
+            AppError::new("youtube_live_status_unknown", "private upstream details").retryable();
+        assert_eq!(
+            site_error(error, "打开直播间"),
+            "暂时无法确认该 YouTube 视频的直播状态，请稍后重试。"
+        );
+    }
+
+    #[test]
+    fn acfun_lazy_stream_network_failure_stays_a_retryable_stream_error() {
+        let error = AppError::new("acfun_network_error", "startPlay timed out").retryable();
+        assert_eq!(
+            site_error(error, "读取可用画质"),
+            "读取可用画质失败。请检查网络或代理后重试。"
+        );
+
+        let changed = AppError::new(
+            "acfun_live_changed",
+            "AcFun 直播场次已变化，请重新进入直播间",
+        );
+        assert_eq!(
+            site_error(changed, "读取可用画质"),
+            "AcFun 直播场次已变化，请重新进入直播间"
+        );
+    }
+
+    fn prepared_room(room_id: &str) -> PreparedRoom {
+        PreparedRoom {
+            detail: LiveRoomDetail {
+                site_id: SiteId::Twitch,
+                room_id: room_id.into(),
+                title: "测试房间".into(),
+                cover: String::new(),
+                user_name: "测试主播".into(),
+                user_avatar: String::new(),
+                online: 0,
+                status: true,
+                live_started_at: None,
+                notice: String::new(),
+                url: format!("https://www.twitch.tv/{room_id}"),
+                raw: serde_json::Value::Null,
+            },
+            provider: Provider::Twitch(TwitchSite::new(reqwest::Client::new())),
+            route: ProxyRoute::Direct,
+            quality_level: "high".into(),
+        }
+    }
+
+    #[test]
+    fn prepared_tokens_are_single_use_and_expire() {
+        let mut rooms = PreparedRooms::default();
+        let start = Instant::now();
+        let token = rooms.store(prepared_room("first"), start);
+        assert!(token.starts_with("prepared_"));
+        assert_eq!(rooms.take(&token, start).unwrap().detail.room_id, "first");
+        assert!(rooms.take(&token, start).is_none());
+
+        let expiring = rooms.store(prepared_room("expiring"), start);
+        assert!(rooms.take(&expiring, start + PREPARED_ROOM_TTL).is_none());
+    }
+
+    #[test]
+    fn prepared_tokens_are_bounded_and_old_expiry_keeps_new_rooms() {
+        let mut rooms = PreparedRooms::default();
+        let start = Instant::now();
+        let mut tokens = Vec::new();
+        for index in 0..=MAX_PREPARED_ROOMS {
+            tokens.push(rooms.store(
+                prepared_room(&index.to_string()),
+                start + Duration::from_secs(index as u64),
+            ));
+        }
+        assert!(
+            rooms
+                .take(&tokens[0], start + Duration::from_secs(20))
+                .is_none()
+        );
+        assert!(
+            rooms
+                .take(
+                    tokens.last().unwrap(),
+                    start + Duration::from_secs(MAX_PREPARED_ROOMS as u64),
+                )
+                .is_some()
+        );
+
+        let mut rooms = PreparedRooms::default();
+        let old = rooms.store(prepared_room("old"), start);
+        let new = rooms.store(prepared_room("new"), start + Duration::from_secs(1));
+        rooms.prune_expired(start + PREPARED_ROOM_TTL);
+        assert!(rooms.take(&old, start + PREPARED_ROOM_TTL).is_none());
+        assert!(rooms.take(&new, start + PREPARED_ROOM_TTL).is_some());
+
+        let discarded = rooms.store(prepared_room("discarded"), start);
+        rooms.discard(&discarded);
+        rooms.discard(&discarded);
+        assert!(rooms.take(&discarded, start).is_none());
+    }
+
+    #[test]
+    fn category_bridge_preserves_the_all_sentinel_and_hides_site_pictures() {
+        let category = SiteSubCategory::from(LiveSubCategory {
+            id: "0".into(),
+            name: "全部网游".into(),
+            parent_id: "100023".into(),
+        });
+        assert_eq!(category.id, "0");
+        assert_eq!(category.parent_id, "100023");
+        assert_eq!(category.pic, None);
+
+        let bridged = LiveSubCategory::from(SiteSubCategory {
+            id: "3203".into(),
+            name: "英雄联盟".into(),
+            parent_id: "100023".into(),
+            pic: Some("https://example.test/icon.png".into()),
+        });
+        assert_eq!(bridged.id, "3203");
+        assert_eq!(bridged.parent_id, "100023");
+    }
+}

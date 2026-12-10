@@ -1,0 +1,302 @@
+import { cleanup, computed, resource, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import {
+  ImageCache,
+  Profile,
+  type ImageCacheUsage,
+  type ImportedProfileSummary,
+} from "rlive-native";
+import { formatByteSize } from "../shared/formatByteSize";
+import type { HomeEntryControls } from "./homeEntryPreference";
+import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
+import type { LiveStartNotificationControls } from "./LiveStartNotificationSettingsSection";
+import { SettingsActionButton } from "./SettingsActionButton";
+import { SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { reloadThemePreference } from "./themePreference";
+
+type Feedback = ProfileImportFeedback;
+
+const busy = signal<"import" | "export" | null>(null);
+
+function cacheUsageText(usage: ImageCacheUsage): string {
+  return `图片 ${usage.files} 个文件（${formatByteSize(usage.bytes)}）`;
+}
+
+function errorMessage(cause: unknown): string {
+  if (typeof cause === "string" && cause.trim()) return cause.trim();
+  if (cause instanceof Error && cause.message.trim()) return cause.message.trim();
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    const message = String((cause as { message: unknown }).message).trim();
+    if (message) return message;
+  }
+  return "配置档案操作失败，请重试。";
+}
+
+function importSummary(result: ImportedProfileSummary, action: "导入" | "合并"): string {
+  return `已${action}：${result.follows} 个主播关注、${result.videoFollows} 个视频关注、${result.videoFollowGroups} 个视频关注分组、${result.iptvFavorites} 个 IPTV 关注、${result.iptvFavoriteGroups} 个 IPTV 分组、${result.tags} 个标签、${result.history} 条历史记录。`;
+}
+
+async function afterProfileImport(
+  result: ImportedProfileSummary,
+  action: "导入" | "合并",
+  props: {
+    homeEntry?: HomeEntryControls;
+    liveStartNotifications?: LiveStartNotificationControls;
+  },
+): Promise<Feedback> {
+  const themeReloaded = await reloadThemePreference();
+  props.homeEntry?.reload();
+  props.liveStartNotifications?.reload();
+  const summary = importSummary(result, action);
+  return themeReloaded
+    ? { kind: "success", text: summary }
+    : {
+        kind: "error",
+        text: `${summary} 主题设置重新读取失败，请重新选择主题。`,
+      };
+}
+
+export function DataManagementSettingsSection(props: {
+  homeEntry?: HomeEntryControls;
+  liveStartNotifications?: LiveStartNotificationControls;
+}) {
+  const feedback = signal<Feedback | null>(null);
+  const cacheUsage = resource(() => ImageCache.usage());
+  const cacheFeedback = signal<Feedback | null>(null);
+  const cacheAction = signal<"reveal" | "clear" | null>(null);
+  const cacheBusy = () => cacheAction() !== null;
+  const cacheLoading = computed(
+    () =>
+      cacheUsage() === undefined &&
+      (cacheUsage.state() === "unresolved" || cacheUsage.state() === "pending"),
+  );
+  const cacheLoadError = computed(
+    () => cacheUsage() === undefined && cacheUsage.state() === "errored",
+  );
+  const cacheStatusText = () => {
+    const usage = cacheUsage();
+    if (usage) return cacheUsageText(usage);
+    return cacheLoadError() ? "缓存信息读取失败，请重试。" : "正在读取缓存占用…";
+  };
+  let cacheDisposed = false;
+  cleanup(() => {
+    cacheDisposed = true;
+  });
+
+  async function exportProfile() {
+    if (busy() !== null) return;
+    busy.set("export");
+    feedback.set(null);
+    try {
+      if (!(await Profile.exportArchive())) return;
+      feedback.set({
+        kind: "success",
+        text: "配置已导出。档案不包含 Cookie 或本机路径。",
+      });
+    } catch (cause) {
+      feedback.set({ kind: "error", text: `导出失败：${errorMessage(cause)}` });
+    } finally {
+      busy.set(null);
+    }
+  }
+
+  async function importProfile() {
+    if (busy() !== null) return;
+    busy.set("import");
+    feedback.set(null);
+    try {
+      const result = await Profile.importArchive();
+      if (result === null) return;
+      feedback.set(await afterProfileImport(result, "导入", props));
+    } catch (cause) {
+      feedback.set({ kind: "error", text: `导入失败：${errorMessage(cause)}` });
+    } finally {
+      busy.set(null);
+    }
+  }
+
+  async function revealCache() {
+    if (cacheBusy() || cacheLoading() || cacheLoadError() || !cacheUsage()?.path) {
+      return;
+    }
+    cacheFeedback.set(null);
+    cacheAction.set("reveal");
+    try {
+      await ImageCache.reveal();
+    } catch {
+      if (!cacheDisposed) {
+        cacheFeedback.set({ kind: "error", text: "无法显示缓存目录，请重试。" });
+      }
+    } finally {
+      if (!cacheDisposed) cacheAction.set(null);
+    }
+  }
+
+  async function clearCache() {
+    if (cacheBusy() || cacheLoading() || cacheLoadError() || !cacheUsage()) return;
+    cacheFeedback.set(null);
+    cacheAction.set("clear");
+    try {
+      const next = await ImageCache.clear();
+      if (!cacheDisposed) {
+        cacheUsage.mutate(next);
+        cacheFeedback.set({ kind: "success", text: "已清除图片缓存。" });
+      }
+    } catch {
+      if (!cacheDisposed) {
+        cacheFeedback.set({ kind: "error", text: "清除缓存失败，请重试。" });
+      }
+    } finally {
+      if (!cacheDisposed) cacheAction.set(null);
+    }
+  }
+
+  function retryCache() {
+    if (cacheBusy()) return;
+    cacheFeedback.set(null);
+    void cacheUsage.refetch();
+  }
+
+  return (
+    <>
+      <LanSyncSettingsSection
+        afterImport={(result) => afterProfileImport(result, "合并", props)}
+        formatError={errorMessage}
+      />
+
+      <SettingsSectionFrame title="导入 / 导出" testID="profile-settings">
+        <SettingsRow
+          title="配置档案"
+          last
+          control={
+            <View class="flex-row items-center gap-2">
+              <SettingsActionButton
+                label={busy() === "export" ? "导出中…" : "导出配置"}
+                icon="download"
+                variant="primary"
+                class="w-[98px]"
+                disabled={busy() !== null}
+                loading={busy() === "export"}
+                accessibilityLabel={busy() === "export" ? "正在导出配置档案" : "导出配置档案"}
+                testID="profile-export"
+                onPress={() => void exportProfile()}
+              />
+              <SettingsActionButton
+                label={busy() === "import" ? "导入中…" : "导入配置"}
+                icon="upload"
+                class="w-[98px]"
+                disabled={busy() !== null}
+                loading={busy() === "import"}
+                accessibilityLabel={busy() === "import" ? "正在导入配置档案" : "导入配置档案"}
+                testID="profile-import"
+                onPress={() => void importProfile()}
+              />
+            </View>
+          }
+        />
+        <If when={feedback()}>
+          {(current) => (
+            <View class="px-4 pb-3 pt-0.5">
+              <Text
+                testID={current().kind === "success" ? "profile-feedback" : "profile-error"}
+                role={current().kind === "error" ? "alert" : undefined}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={current().text}
+                class={
+                  current().kind === "error"
+                    ? "text-sm leading-5 text-destructive"
+                    : "text-sm leading-5 text-primary"
+                }
+              >
+                {current().text}
+              </Text>
+            </View>
+          )}
+        </If>
+      </SettingsSectionFrame>
+
+      <SettingsSectionFrame title="本地缓存" testID="cache-settings">
+        <View class="px-4 py-3">
+          <Text class="text-sm font-medium leading-5 text-foreground">本地缓存</Text>
+          <Text class="mt-0.5 min-h-[42px] text-sm leading-[21px] text-muted-foreground">
+            {
+              "关注主播的头像会保存在本机，闲置 30 天后清理。\n此处不管理旧版缓存、直播封面或短视频分片。"
+            }
+          </Text>
+          <Input
+            testID="cache-path"
+            value={cacheUsage()?.path ?? ""}
+            readonly
+            placeholder={cacheLoading() ? "正在读取缓存目录…" : "缓存目录读取失败"}
+            accessibilityLabel="缓存目录"
+            class="mx-px mt-2.5 h-8 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground"
+          />
+
+          <Text
+            testID="cache-usage"
+            role={cacheLoadError() ? "alert" : undefined}
+            accessibilityLabel={cacheStatusText()}
+            accessibilityLiveRegion="polite"
+            class={`mt-0.5 text-sm leading-[21px] ${cacheLoadError() ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {cacheStatusText()}
+          </Text>
+
+          <View class="mt-2 flex-row gap-2">
+            <If when={cacheLoadError()}>
+              <SettingsActionButton
+                label="重试"
+                icon="refresh-cw"
+                appearance="compact"
+                disabled={cacheBusy()}
+                accessibilityLabel="重试读取本地缓存信息"
+                testID="cache-retry"
+                onPress={retryCache}
+              />
+            </If>
+            <If when={!cacheLoadError()}>
+              <SettingsActionButton
+                label={cacheAction() === "reveal" ? "正在打开…" : "显示目录"}
+                icon="folder-open"
+                appearance="compact"
+                class="w-[87.2px]"
+                disabled={cacheBusy() || cacheLoading() || !cacheUsage()?.path}
+                loading={cacheAction() === "reveal"}
+                accessibilityLabel="显示图片缓存目录"
+                testID="cache-reveal"
+                onPress={() => void revealCache()}
+              />
+              <SettingsActionButton
+                label={cacheAction() === "clear" ? "正在清除…" : "清除缓存"}
+                icon="trash"
+                appearance="compact"
+                class="w-[87.2px]"
+                disabled={cacheBusy() || cacheLoading() || !cacheUsage()}
+                loading={cacheAction() === "clear"}
+                accessibilityLabel="清除图片缓存"
+                testID="cache-clear"
+                onPress={() => void clearCache()}
+              />
+            </If>
+          </View>
+
+          <If when={cacheFeedback()}>
+            {(current) => (
+              <Text
+                testID={current().kind === "success" ? "cache-feedback" : "cache-action-error"}
+                role={current().kind === "error" ? "alert" : undefined}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={current().text}
+                class={`mt-2 text-sm leading-5 ${
+                  current().kind === "error" ? "text-destructive" : "text-primary"
+                }`}
+              >
+                {current().text}
+              </Text>
+            )}
+          </If>
+        </View>
+      </SettingsSectionFrame>
+    </>
+  );
+}

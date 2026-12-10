@@ -1,0 +1,205 @@
+import { Image, token } from "nsh";
+import arrowLeftIcon from "./icons/arrow-left.svg";
+import arrowDownToLineIcon from "./icons/arrow-down-to-line.svg";
+import banIcon from "./icons/ban.svg";
+import calendarDaysIcon from "./icons/calendar-days.svg";
+import captionsIcon from "./icons/captions.svg";
+import captionsOffIcon from "./icons/captions-off.svg";
+import checkIcon from "./icons/check.svg";
+import chevronDownIcon from "./icons/chevron-down.svg";
+import chevronLeftIcon from "./icons/chevron-left.svg";
+import chevronRightIcon from "./icons/chevron-right.svg";
+import circleAlertIcon from "./icons/circle-alert.svg";
+import circlePlayIcon from "./icons/circle-play.svg";
+import circleDotIcon from "./icons/circle-dot.svg";
+import clock3Icon from "./icons/clock-3.svg";
+import clipboardCheckIcon from "./icons/clipboard-check.svg";
+import clipboardCopyIcon from "./icons/clipboard-copy.svg";
+import copyIcon from "./icons/copy.svg";
+import databaseIcon from "./icons/database.svg";
+import downloadIcon from "./icons/download.svg";
+import ellipsisIcon from "./icons/ellipsis.svg";
+import expandIcon from "./icons/expand.svg";
+import externalLinkIcon from "./icons/external-link.svg";
+import flameIcon from "./icons/flame.svg";
+import followIcon from "./icons/follow.svg";
+import folderOpenIcon from "./icons/folder-open.svg";
+import hashIcon from "./icons/hash.svg";
+import headphonesIcon from "./icons/headphones.svg";
+import heartFilledIcon from "./icons/heart-filled.svg";
+import historyIcon from "./icons/history.svg";
+import homeIcon from "./icons/home.svg";
+import infoIcon from "./icons/info.svg";
+import iptvIcon from "./icons/iptv.svg";
+import listFilterIcon from "./icons/list-filter.svg";
+import liveIcon from "./icons/live.svg";
+import link2Icon from "./icons/link-2.svg";
+import loaderCircleIcon from "./icons/loader-circle.svg";
+import maximize2Icon from "./icons/maximize-2.svg";
+import mediaSettingsIcon from "./icons/media-settings.svg";
+import messageSquareOffIcon from "./icons/message-square-off.svg";
+import messageSquarePlusIcon from "./icons/message-square-plus.svg";
+import messageSquareTextIcon from "./icons/message-square-text.svg";
+import minimize2Icon from "./icons/minimize-2.svg";
+import monitorPlayIcon from "./icons/monitor-play.svg";
+import moonIcon from "./icons/moon.svg";
+import networkIcon from "./icons/network.svg";
+import paletteIcon from "./icons/palette.svg";
+import panelRightCloseIcon from "./icons/panel-right-close.svg";
+import panelRightOpenIcon from "./icons/panel-right-open.svg";
+import panelsIcon from "./icons/panels.svg";
+import pauseIcon from "./icons/pause.svg";
+import pencilIcon from "./icons/pencil.svg";
+import playIcon from "./icons/play.svg";
+import plusIcon from "./icons/plus.svg";
+import radioIcon from "./icons/radio.svg";
+import refreshCwIcon from "./icons/refresh-cw.svg";
+import scrollTextIcon from "./icons/scroll-text.svg";
+import searchIcon from "./icons/search.svg";
+import searchXIcon from "./icons/search-x.svg";
+import settingsIcon from "./icons/settings.svg";
+import shieldAlertIcon from "./icons/shield-alert.svg";
+import share2Icon from "./icons/share-2.svg";
+import shrinkIcon from "./icons/shrink.svg";
+import squareIcon from "./icons/square.svg";
+import starIcon from "./icons/star.svg";
+import sunIcon from "./icons/sun.svg";
+import timerIcon from "./icons/timer.svg";
+import trashIcon from "./icons/trash.svg";
+import uploadIcon from "./icons/upload.svg";
+import userRoundIcon from "./icons/user-round.svg";
+import videoOffIcon from "./icons/video-off.svg";
+import videoIcon from "./icons/video.svg";
+import volume2Icon from "./icons/volume-2.svg";
+import volumeXIcon from "./icons/volume-x.svg";
+import xIcon from "./icons/x.svg";
+import { iconToneColor, type IconTone } from "./tokens";
+
+const sources = {
+  "arrow-left": arrowLeftIcon,
+  "arrow-down-to-line": arrowDownToLineIcon,
+  ban: banIcon,
+  "calendar-days": calendarDaysIcon,
+  captions: captionsIcon,
+  "captions-off": captionsOffIcon,
+  check: checkIcon,
+  "chevron-down": chevronDownIcon,
+  "chevron-left": chevronLeftIcon,
+  "chevron-right": chevronRightIcon,
+  "circle-alert": circleAlertIcon,
+  "circle-dot": circleDotIcon,
+  "circle-play": circlePlayIcon,
+  "clipboard-check": clipboardCheckIcon,
+  "clipboard-copy": clipboardCopyIcon,
+  "clock-3": clock3Icon,
+  copy: copyIcon,
+  database: databaseIcon,
+  download: downloadIcon,
+  ellipsis: ellipsisIcon,
+  expand: expandIcon,
+  "external-link": externalLinkIcon,
+  flame: flameIcon,
+  follow: followIcon,
+  "folder-open": folderOpenIcon,
+  hash: hashIcon,
+  headphones: headphonesIcon,
+  "heart-filled": heartFilledIcon,
+  history: historyIcon,
+  home: homeIcon,
+  info: infoIcon,
+  iptv: iptvIcon,
+  "list-filter": listFilterIcon,
+  live: liveIcon,
+  "link-2": link2Icon,
+  "loader-circle": loaderCircleIcon,
+  "maximize-2": maximize2Icon,
+  "media-settings": mediaSettingsIcon,
+  "message-square-off": messageSquareOffIcon,
+  "message-square-plus": messageSquarePlusIcon,
+  "message-square-text": messageSquareTextIcon,
+  "minimize-2": minimize2Icon,
+  "monitor-play": monitorPlayIcon,
+  moon: moonIcon,
+  network: networkIcon,
+  palette: paletteIcon,
+  "panel-right-close": panelRightCloseIcon,
+  "panel-right-open": panelRightOpenIcon,
+  panels: panelsIcon,
+  pause: pauseIcon,
+  pencil: pencilIcon,
+  play: playIcon,
+  plus: plusIcon,
+  radio: radioIcon,
+  "refresh-cw": refreshCwIcon,
+  "scroll-text": scrollTextIcon,
+  search: searchIcon,
+  "search-x": searchXIcon,
+  settings: settingsIcon,
+  "shield-alert": shieldAlertIcon,
+  "share-2": share2Icon,
+  shrink: shrinkIcon,
+  square: squareIcon,
+  star: starIcon,
+  sun: sunIcon,
+  timer: timerIcon,
+  trash: trashIcon,
+  upload: uploadIcon,
+  "user-round": userRoundIcon,
+  "video-off": videoOffIcon,
+  video: videoIcon,
+  "volume-2": volume2Icon,
+  "volume-x": volumeXIcon,
+  x: xIcon,
+} as const;
+
+export type IconName = keyof typeof sources;
+export type IconSize = 12 | 14 | 14.4 | 16 | 18 | 20 | 24 | 32.4;
+
+const settingsIconToneTokens = {
+  "settings-home": "settings-home",
+  "settings-appearance": "settings-appearance",
+  "settings-playback": "settings-playback",
+  "settings-platform": "settings-platform",
+  "settings-network": "settings-network",
+  "settings-recording": "settings-recording",
+  "settings-account": "settings-account",
+  "settings-data": "settings-data",
+  "settings-history": "settings-history",
+  "settings-about": "settings-about",
+} as const;
+
+export type SettingsIconTone = keyof typeof settingsIconToneTokens;
+export type IconToneName = IconTone | SettingsIconTone;
+
+function iconColor(tone: IconToneName) {
+  if (tone in settingsIconToneTokens) {
+    return token(settingsIconToneTokens[tone as SettingsIconTone]);
+  }
+  return iconToneColor(tone as IconTone);
+}
+
+export function Icon(props: {
+  name: IconName;
+  size?: IconSize;
+  tone?: IconToneName;
+  class?: string;
+  testID?: string;
+}) {
+  const size = () => props.size ?? 20;
+  return (
+    <Image
+      src={sources[props.name]}
+      accessible={false}
+      accessibilityElementsHidden
+      testID={props.testID}
+      class={props.class}
+      style={{
+        width: size(),
+        height: size(),
+        flexShrink: 0,
+        objectFit: "contain",
+        tintColor: iconColor(props.tone ?? "muted"),
+      }}
+    />
+  );
+}

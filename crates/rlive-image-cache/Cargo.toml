@@ -1,0 +1,19 @@
+[package]
+name = "rlive-image-cache"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hex = "0.4"
+md-5 = "0.11"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+rlive-settings = { path = "../rlive-settings", features = ["reqwest"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["fs", "macros", "rt", "sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }

@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "rlive-iptv-native",
+      "version": "0.1.0",
+      "path": "ext/rlive-iptv-native",
+      "module": "rlive-iptv-native"
+    },
+    {
+      "name": "rlive-native",
+      "version": "0.1.0",
+      "path": "ext/rlive-native",
+      "module": "rlive-native"
+    }
+  ]
+}

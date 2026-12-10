@@ -1,0 +1,167 @@
+import { cleanup, signal, View } from "nsh";
+import { Popover, Slider } from "nsh/base";
+import { Button, Icon } from "../ui";
+import {
+  playerAudioMuted,
+  playerAudioRestoreVolumePercent,
+  playerAudioVolume,
+  playerAudioVolumePercent,
+  setPlayerAudioVolume,
+  togglePlayerAudioMute,
+} from "./playerAudioPreference";
+
+const MIN_VOLUME = 0;
+const MAX_VOLUME = 100;
+const VOLUME_STEP = 5;
+
+export { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute };
+
+export function PlayerAudioControls(props: {
+  scope: "live" | "iptv";
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const open = signal(false);
+  let disposed = false;
+  let reportedOpen = false;
+  let openTimer: ReturnType<typeof setTimeout> | undefined;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const reportOpen = (open: boolean) => {
+    if (disposed || reportedOpen === open) return;
+    reportedOpen = open;
+    props.onOpenChange?.(open);
+  };
+
+  const clearOpenTimer = () => {
+    if (openTimer === undefined) return;
+    clearTimeout(openTimer);
+    openTimer = undefined;
+  };
+
+  const clearCloseTimer = () => {
+    if (closeTimer === undefined) return;
+    clearTimeout(closeTimer);
+    closeTimer = undefined;
+  };
+
+  const setMenuOpen = (next: boolean) => {
+    if (disposed || open() === next) return;
+    open.set(next);
+  };
+
+  const openNow = () => {
+    clearOpenTimer();
+    clearCloseTimer();
+    setMenuOpen(true);
+  };
+
+  const scheduleOpen = () => {
+    clearCloseTimer();
+    if (open() || openTimer !== undefined) return;
+    openTimer = setTimeout(() => {
+      openTimer = undefined;
+      setMenuOpen(true);
+    }, 200);
+  };
+
+  const scheduleClose = () => {
+    clearOpenTimer();
+    if (!open() || closeTimer !== undefined) return;
+    closeTimer = setTimeout(() => {
+      closeTimer = undefined;
+      setMenuOpen(false);
+    }, 100);
+  };
+
+  cleanup(() => {
+    disposed = true;
+    clearOpenTimer();
+    clearCloseTimer();
+    if (!reportedOpen) return;
+    reportedOpen = false;
+    props.onOpenChange?.(false);
+  });
+
+  const toggleLabel = () => (playerAudioMuted() ? "取消静音" : "静音");
+  const toggleHint = () => {
+    const restoreVolume = playerAudioRestoreVolumePercent();
+    if (playerAudioMuted()) return `恢复 ${restoreVolume}% 音量`;
+    return `将音量设为静音，再次点击恢复 ${restoreVolume}%`;
+  };
+  const volumeLabel = () =>
+    playerAudioMuted()
+      ? "音量，已静音"
+      : `音量 ${playerAudioVolumePercent()}%`;
+  const scopeLabel = () => (props.scope === "live" ? "直播" : "频道");
+
+  return (
+    <View
+      testID={`${props.scope}-audio-controls`}
+      class="flex-row items-center"
+      accessibilityLabel={`${scopeLabel()}音量控制`}
+      onMouseEnter={scheduleOpen}
+      onMouseLeave={scheduleClose}
+      onFocusIn={openNow}
+      onFocusOut={scheduleClose}
+    >
+      <Popover
+        open={open()}
+        placement="top"
+        align="center"
+        offset={10.8}
+        margin={8}
+        popupClass="w-[30.8px] rounded-full border border-media-controls-foreground/10 bg-media-popover px-0 py-[10.8px] text-media-controls-foreground shadow-lg"
+        onOpenChange={({ open: next, reason }) => {
+          if (reason === "triggerPress") {
+            togglePlayerAudioMute();
+            return;
+          }
+          setMenuOpen(next);
+        }}
+        onOpen={() => reportOpen(true)}
+        onClose={() => reportOpen(false)}
+        trigger={
+          <Button
+            variant="media"
+            size="media"
+            accessibilityLabel={volumeLabel()}
+            accessibilityHint={toggleHint()}
+            testID={`${props.scope}-volume-toggle`}
+          >
+            <Icon
+              name={playerAudioMuted() ? "volume-x" : "volume-2"}
+              size={24}
+              tone="media"
+            />
+          </Button>
+        }
+      >
+        <View
+          class="flex-col items-center"
+          onMouseEnter={openNow}
+          onMouseLeave={scheduleClose}
+          onFocusIn={openNow}
+          onFocusOut={scheduleClose}
+        >
+          <Slider
+            value={playerAudioVolumePercent()}
+            min={MIN_VOLUME}
+            max={MAX_VOLUME}
+            step={VOLUME_STEP}
+            axis="vertical"
+            onChange={({ value }) => {
+              if (typeof value === "number") setPlayerAudioVolume(value);
+            }}
+            accessibilityLabel={`${scopeLabel()}音量`}
+            testID={`${props.scope}-audio-volume`}
+            class="h-[64.8px] w-[28.8px]"
+            trackClass="h-full w-full cursor-pointer items-center py-1.5"
+            indicatorClass="h-full w-1.5 rounded-full bg-media-controls-foreground/20"
+            rangeClass="rounded-full bg-media-controls-foreground"
+            thumbClass="size-[10.8px] rounded-full border border-media-controls-foreground/20 bg-media-controls-foreground shadow-sm transition hover:bg-media-controls-foreground active:bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+          />
+        </View>
+      </Popover>
+    </View>
+  );
+}

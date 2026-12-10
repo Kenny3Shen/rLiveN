@@ -1,0 +1,55 @@
+import { Button } from "./Button";
+import { Icon, type IconName, type IconSize } from "./Icon";
+import { TooltipHint, type TooltipPlacement } from "./Tooltip";
+import type { IconTone } from "./tokens";
+
+const iconSizes = { icon: 20, iconSm: 16, iconXs: 16, media: 24 } as const;
+
+export function IconButton(props: {
+  icon: IconName;
+  label: string;
+  tooltip?: string;
+  placement?: TooltipPlacement;
+  tone?: IconTone;
+  iconSize?: IconSize;
+  size?: keyof typeof iconSizes;
+  selected?: boolean;
+  disabled?: boolean;
+  accessibilityHint?: string;
+  testID?: string;
+  class?: string;
+  onPress?: () => void;
+}) {
+  const media = () => props.size === "media";
+  const tone = () => {
+    if (media()) return props.tone ?? "media";
+    if (props.disabled) return "muted";
+    if (props.selected) return "primary";
+    return props.tone ?? "muted";
+  };
+  return (
+    <Button
+      variant={media() ? "media" : "ghost"}
+      size={props.size ?? "icon"}
+      selected={props.selected}
+      disabled={props.disabled}
+      accessibilityLabel={props.label}
+      accessibilityHint={props.accessibilityHint}
+      tooltip={
+        <TooltipHint
+          label={props.tooltip ?? props.label}
+          placement={props.placement ?? (media() ? "top" : "right")}
+        />
+      }
+      testID={props.testID}
+      class={props.class}
+      onPress={props.onPress}
+    >
+      <Icon
+        name={props.icon}
+        size={props.iconSize ?? iconSizes[props.size ?? "icon"]}
+        tone={tone()}
+      />
+    </Button>
+  );
+}

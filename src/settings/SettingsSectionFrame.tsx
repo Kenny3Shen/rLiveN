@@ -1,0 +1,140 @@
+import type { JSX } from "nsh";
+import { Scroll, Text, View } from "nsh";
+import type { ScrollbarTheme } from "nsh/base";
+import { IconButton } from "../ui";
+
+const settingsScrollbar: ScrollbarTheme = {
+  mode: "always",
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+  },
+};
+
+export function SettingsScroll(props: {
+  testID: string;
+  frameTestID?: string;
+  contentClass?: string;
+  children?: JSX.Element;
+}) {
+  return (
+    <View testID={props.frameTestID} class="min-h-0 flex-1 p-5">
+      <Scroll
+        testID={props.testID}
+        class="mx-auto min-h-0 w-full max-w-6xl flex-1"
+        contentClass={`pr-2.5 ${props.contentClass ?? ""}`}
+        scrollbar={settingsScrollbar}
+        scrollbarInset={{ top: 12, bottom: 12 }}
+      >
+        {props.children}
+      </Scroll>
+    </View>
+  );
+}
+
+export const settingsSwitchStyle = {
+  class: "shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  hitSlop: { left: 12, right: 12, top: 8, bottom: 8 },
+  trackClass:
+    "h-[18.4px] w-8 rounded-full bg-input checked:bg-primary disabled:opacity-50 transition-colors duration-200 motion-reduce:transition-none",
+  thumbClass:
+    "size-4 translate-x-[1.2px] rounded-full bg-primary-foreground checked:translate-x-[15px] transition-transform duration-200 motion-reduce:transition-none",
+};
+
+export function SettingsSectionFrame(props: {
+  title: string;
+  children?: JSX.Element;
+  testID?: string;
+  class?: string;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      role="group"
+      accessibilityLabel={props.title}
+      class={`overflow-hidden rounded-[16.8px] border border-border/80 bg-card/80 ${props.class ?? ""}`}
+    >
+      <View class="border-b border-border-subtle bg-muted/20 px-4 py-2.5">
+        <Text
+          role="header"
+          accessibilityLevel={2}
+          class="text-sm font-semibold leading-5 text-foreground"
+        >
+          {props.title}
+        </Text>
+      </View>
+      <View class="flex-col">{props.children}</View>
+    </View>
+  );
+}
+
+export function SettingsRow(props: {
+  title: JSX.Element | string;
+  description?: string;
+  control?: JSX.Element;
+  testID?: string;
+  last?: boolean;
+  class?: string;
+  compact?: boolean;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      class={`relative w-full flex-row gap-2 px-4 ${
+        props.compact
+          ? "min-h-14 items-center"
+          : props.description === undefined
+            ? "h-14 items-center"
+            : "min-h-[67px] items-start py-3"
+      } ${props.class ?? ""}`}
+    >
+      <View class="min-w-0 flex-1 flex-col gap-0.5">
+        {typeof props.title === "string" ? (
+          <Text
+            class={`text-sm font-medium leading-5 text-foreground ${
+              props.compact ? "min-w-0 shrink truncate whitespace-nowrap" : ""
+            }`}
+          >
+            {props.title}
+          </Text>
+        ) : (
+          props.title
+        )}
+        <If when={props.description}>
+          <Text class="text-sm leading-[21px] text-muted-foreground">{props.description}</Text>
+        </If>
+      </View>
+      {props.control}
+      <If when={!props.last}>
+        <View accessible={false} class="absolute inset-x-0 bottom-0 h-px bg-border-subtle" />
+      </If>
+    </View>
+  );
+}
+
+export function SettingsLabel(props: { title: string; hint?: string; compact?: boolean }) {
+  return (
+    <View class={`flex-row items-center gap-2 ${props.compact ? "min-w-0" : ""}`}>
+      <Text
+        class={`text-sm font-medium leading-5 text-foreground ${
+          props.compact ? "min-w-0 shrink truncate whitespace-nowrap" : ""
+        }`}
+      >
+        {props.title}
+      </Text>
+      <If when={props.hint}>
+        {(hint) => (
+          <IconButton
+            icon="info"
+            iconSize={14}
+            size="iconXs"
+            class="size-4 rounded-full hover:bg-transparent"
+            label={`查看${props.title}说明`}
+            accessibilityHint={hint()}
+            tooltip={hint()}
+          />
+        )}
+      </If>
+    </View>
+  );
+}

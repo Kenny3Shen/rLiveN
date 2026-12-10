@@ -1,0 +1,277 @@
+import { expect, open, test } from "nsh/test";
+import type { LiveSitePreferences } from "rlive-native";
+
+const ALL_SITE_IDS = [
+  "bilibili",
+  "douyu",
+  "huya",
+  "douyin",
+  "twitch",
+  "youtube",
+  "acfun",
+];
+
+function preferences(
+  defaultSite: string,
+  disabledSiteIds: string[],
+): LiveSitePreferences {
+  return { defaultSite, disabledSiteIds };
+}
+
+function settingsModule(read: () => Promise<LiveSitePreferences>, write: (siteId: string) => Promise<void> = async () => {}) {
+  return {
+    "rlive-native": {
+      "Settings.getLiveSitePreferences": read,
+      "Settings.setDefaultLiveSite": write,
+    },
+  };
+}
+
+async function openPage(
+  modules: ReturnType<typeof settingsModule>,
+  params?: Record<string, unknown>,
+) {
+  return open("./LivePage.test-entry.tsx", {
+    modules,
+    host: params === undefined ? undefined : { params },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+}
+
+test("大厅只显示启用平台，初始请求与进房都使用启用站点", async () => {
+  let settingsReads = 0;
+  const app = await openPage(
+    settingsModule(async () => {
+      settingsReads += 1;
+      return preferences("douyu", ["twitch", "huya", "acfun"]);
+    }),
+  );
+
+  await app.waitFor("id:live-room-card-douyu-douyu-1");
+  expect(app.shows("id:live-site-twitch")).toBe(false);
+  expect(app.shows("id:live-site-huya")).toBe(false);
+  expect(app.shows("id:live-site-acfun")).toBe(false);
+  expect(app.shows("id:live-site-youtube")).toBe(true);
+  expect(app.shows("id:live-site-douyu")).toBe(true);
+  expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
+
+  let calls = app.texts().join("\n");
+  expect(calls).toContain("browse:douyu:");
+  expect(settingsReads).toBe(1);
+  expect(calls).not.toContain("browse:twitch:");
+  expect(calls).not.toContain("browse:huya:");
+  expect(calls).not.toContain("browse:acfun:");
+
+  await app.press("id:live-site-youtube");
+  await app.waitFor("id:live-room-card-youtube-youtube-1");
+  expect(app.accessibility("id:live-site-youtube")?.selected).toBe(true);
+  calls = app.texts().join("\n");
+  expect(calls).toContain("browse:youtube:");
+  expect(settingsReads).toBe(1);
+
+  await app.press("id:live-room-card-youtube-youtube-1");
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("open:youtube:youtube-1"),
+  );
+}, 15_000);
+
+test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房", async () => {
+  const app = await openPage(
+    settingsModule(async () =>
+      preferences("bilibili", [
+        "douyu",
+        "huya",
+        "douyin",
+        "twitch",
+        "youtube",
+        "acfun",
+      ]),
+    ),
+  );
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.shows("id:live-site-bilibili")).toBe(true);
+  expect(app.texts().join("\n")).toContain("browse:bilibili::1");
+
+  await app.type("id:live-search-input", "原神");
+  await app.press("id:live-search-submit");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("browse:bilibili:原神:1"),
+  );
+
+  await app.press("id:live-category-open");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("categories:bilibili"),
+  );
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("category:bilibili:all:1"),
+  );
+  expect(app.shows("id:live-category-toolbar")).toBe(true);
+
+  await app.press("id:live-category-recommend");
+  await app.waitFor("id:live-search-input");
+  await app.clear("id:live-search-input");
+  await app.type(
+    "id:live-search-input",
+    "https://live.bilibili.com/23058?from=share",
+  );
+  await app.press("id:live-direct-submit");
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("open:bilibili:23058"),
+  );
+
+  await app.press("id:live-back");
+  await app.waitFor("id:live-search-input");
+  await app.clear("id:live-search-input");
+  await app.type("id:live-search-input", "https://example.com/live/23058");
+  await app.press("id:live-direct-submit");
+  await app.waitFor("id:live-direct-error");
+  const calls = app.texts().join("\n");
+  expect(calls).toContain(
+    "B站：只支持数字房间号或 live.bilibili.com 直播间链接。",
+  );
+  expect(calls).not.toContain("open:bilibili:https");
+}, 20_000);
+
+test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async () => {
+  const app = await openPage(
+    settingsModule(async () =>
+      preferences(
+        "douyin",
+        ALL_SITE_IDS.filter((siteId) => siteId !== "douyin"),
+      ),
+    ),
+  );
+
+  await app.waitFor("id:live-room-card-douyin-douyin-1");
+  expect(app.accessibility("id:live-site-douyin")?.selected).toBe(true);
+  expect(app.texts().join("\n")).toContain("browse:douyin::1");
+  expect(app.shows("id:live-search-submit")).toBe(false);
+  expect(app.shows("id:live-category-open")).toBe(false);
+  expect(app.shows("id:live-page-status")).toBe(false);
+  expect(app.shows("id:live-page-prev")).toBe(false);
+  expect(app.shows("id:live-page-next")).toBe(false);
+
+  await app.type("id:live-search-input", "123456");
+  await app.press("id:live-direct-submit");
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("open:douyin:123456"),
+  );
+
+  await app.press("id:live-back");
+  await app.waitFor("id:live-search-input");
+  await app.clear("id:live-search-input");
+  await app.type(
+    "id:live-search-input",
+    "https://live.douyin.com/654321?from=share",
+  );
+  await app.press("id:live-direct-submit");
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("open:douyin:654321"),
+  );
+}, 15_000);
+
+test("平台设置读取失败可见且可重试，重试前不请求启用状态未知的平台", async () => {
+  let attempts = 0;
+  const app = await openPage(
+    settingsModule(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("settings_unavailable");
+      return preferences("youtube", ["twitch"]);
+    }),
+  );
+
+  await app.waitFor("id:live-sites-error");
+  expect(app.texts().join("\n")).toContain("无法读取直播平台设置");
+  expect(app.texts().join("\n")).toContain("settings_unavailable");
+  expect(app.shows("id:live-sites-retry")).toBe(true);
+  expect(app.texts().join("\n")).not.toContain("browse:");
+
+  await app.press("id:live-sites-retry");
+  await app.waitFor("id:live-room-card-youtube-youtube-1");
+  const calls = app.texts().join("\n");
+  expect(calls).toContain("browse:youtube:");
+  expect(calls).not.toContain("browse:twitch:");
+}, 15_000);
+
+test("默认平台不可用时按共享平台顺序选择首个原生支持站点", async () => {
+  const app = await openPage(
+    settingsModule(async () =>
+      preferences("unsupported", ["douyu", "twitch"]),
+    ),
+  );
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
+  expect(app.texts().join("\n")).toContain("browse:bilibili:");
+}, 15_000);
+
+test("外部进房期间不套用默认平台，返回后仍使用原大厅站点", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("huya", [])),
+    { externalRoom: true },
+  );
+
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() =>
+    app.texts().join("\n").includes("open:bilibili:external"),
+  );
+  expect(app.texts().join("\n")).not.toContain("browse:huya:");
+
+  await app.press("id:live-back");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
+  expect(app.texts().join("\n")).toContain("browse:bilibili:");
+  expect(app.texts().join("\n")).not.toContain("browse:huya:");
+}, 15_000);
+
+test("首次使用没有数据库时默认 B站且不显示设置错误", async () => {
+  const writes: string[] = [];
+  const app = await openPage(
+    settingsModule(async () => {
+      throw new Error("history_database_missing: 未找到 rLive 数据库");
+    }, async (site) => { writes.push(site); }),
+  );
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.shows("id:live-sites-error")).toBe(false);
+  expect(app.texts().join("\n")).toContain("browse:bilibili:");
+  await app.press("id:live-site-huya");
+  await app.waitFor("id:live-room-card-huya-huya-1");
+  expect(writes).toEqual([]);
+}, 15_000);
+
+test("保存默认平台失败仍可浏览，下一次选择仍会保存", async () => {
+  const writes: string[] = [];
+  const app = await openPage(settingsModule(async () => preferences("huya", []), async (site) => {
+    writes.push(site);
+    if (writes.length === 1) throw new Error("write failed");
+  }));
+  await app.waitFor("id:live-room-card-huya-huya-1");
+  await app.press("id:live-site-douyu");
+  await app.waitFor("text:默认平台未保存，本次切换仍然有效。");
+  expect(app.shows("id:live-room-card-douyu-douyu-1")).toBe(true);
+  await app.press("id:live-site-youtube");
+  await app.waitUntil(() => writes.length === 2);
+  expect(writes).toEqual(["douyu", "youtube"]);
+  expect(app.shows("text:默认平台未保存，本次切换仍然有效。")).toBe(false);
+}, 15_000);
+
+test("连续切站按点击顺序保存，不保存初始选站", async () => {
+  const writes: string[] = [];
+  const app = await openPage(settingsModule(async () => preferences("huya", []), async (site) => {
+    writes.push(site);
+  }));
+  await app.waitFor("id:live-room-card-huya-huya-1");
+  await app.press("id:live-site-douyu");
+  await app.press("id:live-site-youtube");
+  await app.waitFor("id:live-room-card-youtube-youtube-1");
+  await app.waitUntil(() => writes.length === 2);
+  expect(writes).toEqual(["douyu", "youtube"]);
+}, 15_000);

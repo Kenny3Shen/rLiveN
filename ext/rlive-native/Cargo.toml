@@ -1,0 +1,50 @@
+[package]
+name = "rlive-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+async-trait = "0.1.91"
+base64 = "0.23"
+nsh-core = "=0.9.0"
+png = "0.18"
+qrcode = { version = "0.14", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+rlive-account = { path = "../../crates/rlive-account" }
+rlive-asr = { path = "../../crates/rlive-asr" }
+rlive-checkin = { path = "../../crates/rlive-checkin" }
+rlive-danmaku = { path = "../../crates/rlive-danmaku" }
+rlive-follow = { path = "../../crates/rlive-follow" }
+rlive-db-schema = { path = "../../crates/rlive-db-schema" }
+rlive-diagnostics = { path = "../../crates/rlive-diagnostics" }
+rlive-dlna = { path = "../../crates/rlive-dlna" }
+rlive-history = { path = "../../crates/rlive-history" }
+rlive-image-cache = { path = "../../crates/rlive-image-cache" }
+rlive-lan-sync = { path = "../../crates/rlive-lan-sync" }
+rlive-live = { path = "../../crates/rlive-live" }
+rlive-profile = { path = "../../crates/rlive-profile" }
+rlive-recording = { path = "../../crates/rlive-recording" }
+rlive-settings = { path = "../../crates/rlive-settings" }
+rlive-stream-proxy = { path = "../../crates/rlive-stream-proxy", features = ["flv-remux"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "process"] }
+url = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+nsh-core = { version = "=0.9.0", features = ["declarations"] }
+rlive-history = { path = "../../crates/rlive-history", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Power",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }

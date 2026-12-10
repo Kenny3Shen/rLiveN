@@ -1,0 +1,10 @@
+{
+  "name": "rliven",
+  "private": true,
+  "scripts": {
+    "test:iptv": "bun scripts/test-native-iptv.ts"
+  },
+  "dependencies": {
+    "unicode-segmenter": "0.17.3"
+  }
+}

@@ -1,0 +1,665 @@
+import { expect, open, test, type App } from "nsh/test";
+import type {
+  DanmakuSendHistoryItem,
+  HistoryItem,
+  VideoHistoryItem,
+  VideoHistoryKind,
+} from "./historyModel";
+
+type Calls = {
+  historyRemove: string[][];
+  historyClear: number;
+  videoHistoryRemove: string[][];
+  videoHistoryClear: number;
+  danmakuSendHistoryClearAll: number;
+  creationTarget: number;
+  databaseCreate: string[][];
+  settingsReads: number;
+};
+
+type Fixture = {
+  live?: HistoryItem[];
+  video?: VideoHistoryItem[];
+  danmaku?: DanmakuSendHistoryItem[];
+  disabledSiteIds?: () => Promise<string[]>;
+  historyList?: () => Promise<HistoryItem[]>;
+  databaseCreationTarget?: () => Promise<string | null>;
+  databaseCreate?: (expectedPath: string) => Promise<void>;
+};
+
+const DATABASE_TARGET = "C:\\Users\\tester\\AppData\\Local\\rLive\\rlive.db";
+
+function standIns(fixture: Fixture = {}) {
+  const calls: Calls = {
+    historyRemove: [],
+    historyClear: 0,
+    videoHistoryRemove: [],
+    videoHistoryClear: 0,
+    danmakuSendHistoryClearAll: 0,
+    creationTarget: 0,
+    databaseCreate: [],
+    settingsReads: 0,
+  };
+
+  const modules = {
+    "rlive-native": {
+      "History.historyList": async (_siteId?: string | null) =>
+        fixture.historyList ? await fixture.historyList() : (fixture.live ?? []),
+      "History.historyRemove": async (siteId: string, roomId: string) => {
+        calls.historyRemove.push([siteId, roomId]);
+      },
+      "History.historyClear": async () => {
+        calls.historyClear += 1;
+      },
+      "History.videoHistoryList": async () => fixture.video ?? [],
+      "History.videoHistoryRemove": async (kind: string, oid: string) => {
+        calls.videoHistoryRemove.push([kind, oid]);
+      },
+      "History.videoHistoryClear": async () => {
+        calls.videoHistoryClear += 1;
+      },
+      "History.danmakuSendHistoryListAll": async () => fixture.danmaku ?? [],
+      "History.danmakuSendHistoryClearAll": async () => {
+        calls.danmakuSendHistoryClearAll += 1;
+      },
+      "Settings.getDisabledSiteIds": async () => {
+        calls.settingsReads += 1;
+        return fixture.disabledSiteIds ? await fixture.disabledSiteIds() : [];
+      },
+      "Database.creationTarget": async () => {
+        calls.creationTarget += 1;
+        return fixture.databaseCreationTarget ? await fixture.databaseCreationTarget() : null;
+      },
+      "Database.create": async (expectedPath: string) => {
+        calls.databaseCreate.push([expectedPath]);
+        await fixture.databaseCreate?.(expectedPath);
+      },
+    },
+  };
+
+  return { calls, modules };
+}
+
+function liveItem(roomId: string, title: string, siteId = "bilibili"): HistoryItem {
+  return {
+    siteId,
+    roomId,
+    title,
+    userName: "测试主播",
+    cover: "",
+    watchedAt: Date.now() - 60_000,
+  };
+}
+
+function videoItem(kind: VideoHistoryKind, oid: string, title: string): VideoHistoryItem {
+  return {
+    kind,
+    oid,
+    title,
+    cover: "",
+    author: "测试作者",
+    partTitle: "第一话",
+    bvid: kind === "ugc" ? oid : "",
+    cid: 1,
+    epId: kind === "pgc" ? oid : "",
+    aid: "",
+    partId: "",
+    progress: 30,
+    duration: 120,
+    watchedAt: Date.now() - 120_000,
+  };
+}
+
+function danmakuItem(
+  roomId: string,
+  content: string,
+  siteId = "bilibili",
+): DanmakuSendHistoryItem {
+  return {
+    siteId,
+    content,
+    roomId,
+    roomTitle: "测试直播间",
+    roomUserName: "测试主播",
+    sentAt: Date.now() - 180_000,
+  };
+}
+
+async function waitForGone(app: App, selector: string) {
+  await app.waitUntil(() => !app.shows(selector));
+}
+
+test("历史读取成功时不查询建库位置", async () => {
+  const { calls, modules } = standIns();
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:暂无观看记录");
+  expect(app.shows("id:create-local-database")).toBe(false);
+  expect(calls.creationTarget).toBe(0);
+});
+
+test("历史读取失败时显示建库位置，创建后立即重读并显示空态", async () => {
+  let historyCalls = 0;
+  let created = false;
+  const { calls, modules } = standIns({
+    historyList: async () => {
+      historyCalls += 1;
+      if (!created) throw new Error("history_database_missing");
+      return [];
+    },
+    databaseCreationTarget: async () => (created ? null : DATABASE_TARGET),
+    databaseCreate: async () => {
+      created = true;
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("id:create-local-database");
+  expect(app.shows("text:将使用的位置")).toBe(true);
+  expect(app.texts()).toContain(DATABASE_TARGET);
+  expect(historyCalls).toBe(1);
+  expect(calls.databaseCreate).toEqual([]);
+
+  await app.press("id:create-local-database");
+  await app.waitFor("text:暂无观看记录");
+  await waitForGone(app, "id:create-local-database");
+
+  expect(calls.databaseCreate).toEqual([[DATABASE_TARGET]]);
+  expect(historyCalls).toBeGreaterThanOrEqual(2);
+});
+
+test("并发出现其它数据库时创建失败，保留错误提示与原重试", async () => {
+  let attempted = false;
+  const { calls, modules } = standIns({
+    historyList: async () => {
+      throw new Error("history_database_missing");
+    },
+    databaseCreationTarget: async () => (attempted ? null : DATABASE_TARGET),
+    databaseCreate: async () => {
+      attempted = true;
+      throw new Error("数据库文件已存在，未创建本机数据库");
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("id:create-local-database");
+  await app.press("id:create-local-database");
+  await app.waitFor("id:database-create-error");
+
+  expect(app.shows("text:重试")).toBe(true);
+  expect(app.texts().some((text) => text.includes("数据库文件已存在"))).toBe(true);
+  expect(calls.databaseCreate).toEqual([[DATABASE_TARGET]]);
+
+  await waitForGone(app, "id:create-local-database");
+  expect(app.shows("id:database-create-error")).toBe(true);
+});
+
+test("无法唯一确定建库位置时不显示新建入口", async () => {
+  const { calls, modules } = standIns({
+    historyList: async () => {
+      throw new Error("history_database_ambiguous");
+    },
+    databaseCreationTarget: async () => null,
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:观看历史加载失败");
+  expect(app.shows("id:create-local-database")).toBe(false);
+  expect(app.shows("text:重试")).toBe(true);
+  expect(calls.creationTarget).toBe(1);
+});
+
+test("真实列表渲染、搜索过滤，未注入导航时不显示假打开按钮", async () => {
+  const { modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间"), liveItem("room-game", "游戏直播间")],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:游戏直播间")).toBe(true);
+  expect(app.shows("id:open-watch:bilibili:room-cat")).toBe(false);
+
+  await app.type("id:history-search", "猫");
+  await app.waitFor("text:猫猫直播间");
+  await waitForGone(app, "text:游戏直播间");
+  expect(app.shows("text:猫猫直播间")).toBe(true);
+});
+
+test("直播、视频和弹幕视图按需调用真实列表命令", async () => {
+  const { modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间")],
+    video: [videoItem("ugc", "BV1", "视频一号")],
+    danmaku: [danmakuItem("room-cat", "这是一条已发送弹幕")],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:视频一号");
+  expect(app.shows("id:open-video:video:ugc:BV1")).toBe(false);
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:这是一条已发送弹幕");
+  expect(app.shows("label:打开 测试直播间")).toBe(false);
+});
+
+test("注入导航回调后，直播、视频与弹幕记录都能打开", async () => {
+  const { modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("123456", "抖音直播间", "douyin"),
+    ],
+    video: [videoItem("ugc", "BV1", "视频一号")],
+    danmaku: [danmakuItem("room-cat", "这是一条已发送弹幕")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  await app.press("id:open-watch:bilibili:room-cat");
+  await app.waitFor("text:room:bilibili:room-cat");
+
+  await app.press("id:open-watch:douyin:123456");
+  await app.waitFor("text:room:douyin:123456");
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:视频一号");
+  await app.press("id:open-video:video:ugc:BV1");
+  await app.waitFor("text:video:ugc:BV1");
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:这是一条已发送弹幕");
+  await app.press("label:打开 测试直播间");
+  await app.waitFor("text:room:bilibili:room-cat");
+});
+
+test("空状态入口只在注入对应回调时出现", async () => {
+  const { modules } = standIns();
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:暂无观看记录");
+  expect(app.shows("label:去直播看看")).toBe(false);
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:暂无视频观看记录");
+  expect(app.shows("label:去看视频")).toBe(false);
+});
+
+test("空状态的直播与视频库入口调用注入回调", async () => {
+  const { modules } = standIns();
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:暂无观看记录");
+  await app.press("label:去直播看看");
+  await app.waitFor("text:live");
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:暂无视频观看记录");
+  await app.press("label:去看视频");
+  await app.waitFor("text:video-library");
+});
+
+test("删除与清空都调用真实命令，取消确认时不改动数据", async () => {
+  const { calls, modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间"), liveItem("room-game", "游戏直播间")],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(calls.historyRemove).toEqual([]);
+
+  await app.press("id:delete-watch:bilibili:room-cat");
+  await waitForGone(app, "text:猫猫直播间");
+  expect(calls.historyRemove).toEqual([["bilibili", "room-cat"]]);
+
+  app.onDialog(() => "取消");
+  await app.press("label:清空观看历史");
+  expect(calls.historyClear).toBe(0);
+  expect(app.shows("text:游戏直播间")).toBe(true);
+
+  app.onDialog(() => "清空");
+  await app.press("label:清空观看历史");
+  await app.waitFor("text:已清空观看历史");
+  expect(calls.historyClear).toBe(1);
+  expect(app.shows("text:游戏直播间")).toBe(false);
+});
+
+test("视频和弹幕历史各自删除、清空，不调用其他视图命令", async () => {
+  const { calls, modules } = standIns({
+    video: [videoItem("ugc", "BV1", "视频一号"), videoItem("acfun", "ac1", "视频二号")],
+    danmaku: [danmakuItem("room-cat", "这是一条已发送弹幕")],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:视频一号");
+  await app.press("id:delete-video:video:ugc:BV1");
+  await waitForGone(app, "text:视频一号");
+  expect(calls.videoHistoryRemove).toEqual([["ugc", "BV1"]]);
+
+  app.onDialog(() => "清空");
+  await app.press("label:清空视频历史");
+  await app.waitFor("text:已清空视频历史");
+  expect(calls.videoHistoryClear).toBe(1);
+  expect(app.shows("text:视频二号")).toBe(false);
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:这是一条已发送弹幕");
+  app.onDialog(() => "清空");
+  await app.press("label:清空弹幕历史");
+  await app.waitFor("text:已清空弹幕历史");
+  expect(calls.danmakuSendHistoryClearAll).toBe(1);
+  expect(calls.historyClear).toBe(0);
+});
+
+test("停用平台在直播、视频和弹幕视图都隐藏，平台选项同步收窄", async () => {
+  const { calls, modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("room-dog", "虎牙直播间", "huya"),
+    ],
+    video: [videoItem("ugc", "BV1", "B站视频"), videoItem("acfun", "ac1", "AcFun 视频")],
+    danmaku: [
+      danmakuItem("room-cat", "B站弹幕"),
+      danmakuItem("room-dog", "虎牙弹幕", "huya"),
+    ],
+    disabledSiteIds: async () => ["huya", "acfun"],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:虎牙直播间")).toBe(false);
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:B站视频");
+  expect(app.shows("text:AcFun 视频")).toBe(false);
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:B站弹幕");
+  expect(app.shows("text:虎牙弹幕")).toBe(false);
+
+  await app.press("id:history-platform-filter");
+  expect(app.shows("id:history-platform-filter-option:bilibili")).toBe(true);
+  expect(app.shows("id:history-platform-filter-option:huya")).toBe(false);
+  expect(app.shows("id:history-platform-filter-option:acfun")).toBe(false);
+
+  expect(calls.historyRemove).toEqual([]);
+  expect(calls.videoHistoryRemove).toEqual([]);
+});
+
+test("视频按平台筛选并支持 oid 搜索，筛选与刷新不改动记录", async () => {
+  const { calls, modules } = standIns({
+    video: [
+      videoItem("ugc", "BV123", "B站视频"),
+      videoItem("acfun", "ac999", "AcFun 视频"),
+    ],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:B站视频");
+
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:acfun");
+  await app.waitUntil(() => !app.shows("text:B站视频"));
+  expect(app.shows("text:AcFun 视频")).toBe(true);
+
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:all");
+  await app.waitFor("text:B站视频");
+
+  await app.type("id:history-search", "BV123");
+  await app.waitUntil(() => !app.shows("text:AcFun 视频"));
+  expect(app.shows("text:B站视频")).toBe(true);
+
+  await app.press("label:清除搜索");
+  await app.waitFor("text:AcFun 视频");
+
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:acfun");
+  await app.waitUntil(() => !app.shows("text:B站视频"));
+  await app.press("id:history-refresh");
+  await app.waitFor("text:AcFun 视频");
+  await app.waitUntil(() => !app.shows("text:B站视频"));
+
+  expect(calls.videoHistoryRemove).toEqual([]);
+  expect(calls.videoHistoryClear).toBe(0);
+  expect(calls.historyRemove).toEqual([]);
+  expect(calls.historyClear).toBe(0);
+});
+
+test("平台筛选跨视图保留，刷新后仍只显示所选平台", async () => {
+  const { calls, modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("room-dog", "虎牙直播间", "huya"),
+    ],
+    video: [videoItem("ugc", "BV1", "B站视频"), videoItem("acfun", "ac1", "AcFun 视频")],
+    danmaku: [
+      danmakuItem("room-cat", "B站弹幕"),
+      danmakuItem("room-dog", "虎牙弹幕", "huya"),
+    ],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:bilibili");
+  await app.waitUntil(() => !app.shows("text:虎牙直播间"));
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:B站视频");
+  expect(app.shows("text:AcFun 视频")).toBe(false);
+
+  await app.press("id:history-refresh");
+  await app.waitFor("text:B站视频");
+  expect(app.shows("text:AcFun 视频")).toBe(false);
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:B站弹幕");
+  expect(app.shows("text:虎牙弹幕")).toBe(false);
+
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:all");
+  await app.waitFor("text:虎牙弹幕");
+
+  expect(calls.historyRemove).toEqual([]);
+  expect(calls.videoHistoryRemove).toEqual([]);
+  expect(calls.historyClear).toBe(0);
+  expect(calls.videoHistoryClear).toBe(0);
+});
+
+test("平台偏好读取失败时仍显示可用历史，不误判建库失败", async () => {
+  let historyCalls = 0;
+  const { calls, modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("room-dog", "虎牙直播间", "huya"),
+    ],
+    historyList: async () => {
+      historyCalls += 1;
+      return [
+        liveItem("room-cat", "猫猫直播间"),
+        liveItem("room-dog", "虎牙直播间", "huya"),
+      ];
+    },
+    disabledSiteIds: async () => {
+      throw new Error("settings_schema_unsupported");
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+  expect(app.shows("id:create-local-database")).toBe(false);
+  expect(app.shows("text:观看历史加载失败")).toBe(false);
+  expect(historyCalls).toBe(1);
+  expect(calls.creationTarget).toBe(0);
+  expect(calls.settingsReads).toBe(1);
+});
+
+test("平台偏好读取失败可显式重试，重试成功后隐藏停用平台", async () => {
+  let attempts = 0;
+  const { calls, modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("room-dog", "虎牙直播间", "huya"),
+    ],
+    disabledSiteIds: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("settings_schema_unsupported");
+      return ["huya"];
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+  expect(app.shows("id:history-preferences-error")).toBe(true);
+  expect(app.shows("id:history-preferences-retry")).toBe(true);
+
+  await app.press("id:history-preferences-retry");
+  await app.waitFor("text:猫猫直播间");
+  await app.waitUntil(() => !app.shows("text:虎牙直播间"));
+
+  expect(app.shows("id:history-preferences-error")).toBe(false);
+  expect(calls.settingsReads).toBe(2);
+  expect(calls.creationTarget).toBe(0);
+});
+
+test("平台偏好读取失败且历史库缺失时，首次建库入口照常可用", async () => {
+  const { modules } = standIns({
+    historyList: async () => {
+      throw new Error("history_database_missing");
+    },
+    disabledSiteIds: async () => {
+      throw new Error("history_database_missing");
+    },
+    databaseCreationTarget: async () => DATABASE_TARGET,
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("id:create-local-database");
+  expect(app.shows("text:将使用的位置")).toBe(true);
+  expect(app.shows("id:history-preferences-error")).toBe(false);
+});
+
+test("首次建库后重新读取平台偏好并按停用列表收窄历史", async () => {
+  let created = false;
+  const { calls, modules } = standIns({
+    historyList: async () => {
+      if (!created) throw new Error("history_database_missing");
+      return [
+        liveItem("room-cat", "猫猫直播间"),
+        liveItem("room-dog", "虎牙直播间", "huya"),
+      ];
+    },
+    disabledSiteIds: async () => {
+      if (!created) throw new Error("history_database_missing");
+      return ["huya"];
+    },
+    databaseCreationTarget: async () => (created ? null : DATABASE_TARGET),
+    databaseCreate: async () => {
+      created = true;
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+  });
+
+  await app.waitFor("id:create-local-database");
+  await app.press("id:create-local-database");
+  await app.waitFor("text:猫猫直播间");
+  await app.waitUntil(() => !app.shows("text:虎牙直播间"));
+
+  expect(calls.databaseCreate).toEqual([[DATABASE_TARGET]]);
+  expect(calls.settingsReads).toBeGreaterThanOrEqual(2);
+});

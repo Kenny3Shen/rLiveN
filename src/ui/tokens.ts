@@ -1,0 +1,29 @@
+import { token } from "nsh";
+
+/** Dimensions shared by the Windows shell and its controls. */
+export const layout = {
+  sidebarWidth: 68,
+  titleBarHeight: 36,
+  navItemSize: 40,
+  navIconSize: 20,
+  appearanceButtonSize: 32,
+} as const;
+
+const iconToneTokens = {
+  foreground: "foreground",
+  muted: "muted-foreground",
+  primary: "primary",
+  accent: "accent",
+  "primary-foreground": "primary-foreground",
+  destructive: "destructive",
+  media: "media-controls-foreground",
+  popover: "popover-foreground",
+  sidebar: "sidebar-foreground",
+} as const;
+
+export type IconTone = keyof typeof iconToneTokens;
+
+/** Resolves an icon tone through the active NSH theme. */
+export function iconToneColor(tone: IconTone) {
+  return token(iconToneTokens[tone]);
+}

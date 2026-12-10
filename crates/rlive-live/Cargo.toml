@@ -1,0 +1,26 @@
+[package]
+name = "rlive-live"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rlive-iptv = { path = "../rlive-iptv" }
+rlive-settings = { path = "../rlive-settings", features = ["reqwest"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+async-trait = "0.1.91"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "gzip", "brotli"] }
+futures-util = "0.3"
+base64 = "0.23"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+md-5 = "0.11"
+hex = "0.4"
+percent-encoding = "2"
+regex = "1"
+tokio = { version = "1", features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }

@@ -1,0 +1,366 @@
+use std::path::{Path, PathBuf};
+
+use crate::{HistoryError, Result};
+
+/// 直接指定 rLive 数据库文件的路径；优先于所有默认位置。
+pub const DB_PATH_ENV: &str = "RLIVE_DB_PATH";
+/// 指定包含 `rlive.db` 的 rLive 数据目录；始终按目录处理并追加 `rlive.db`。
+pub const DATA_DIR_ENV: &str = "RLIVE_DATA_DIR";
+
+pub(crate) const DATABASE_FILE: &str = "rlive.db";
+pub(crate) const DATA_DIRECTORY: &str = "rliven";
+const APPLICATION_DIRECTORY: &str = "rLiveN";
+
+/// 解析现有 rLive 数据库。
+///
+/// 顺序是：显式路径、`RLIVE_DB_PATH`、`RLIVE_DATA_DIR`、当前可执行文件目录、
+/// Windows 安装与回退数据目录。显式路径或 `RLIVE_DB_PATH` 指向目录时在其下
+/// 查找 `rlive.db`；`RLIVE_DATA_DIR` 始终按目录处理并追加 `rlive.db`。自动
+/// 候选必须唯一；同时存在多个数据库时返回 `history_database_ambiguous`，
+/// 不会擅自选择一个 profile。所有路径都必须已经存在；本函数不会创建目录或
+/// 数据库。
+pub fn resolve_existing_database(explicit: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = explicit {
+        return required_database(path);
+    }
+    resolve_existing_from(&StorageEnvironment::from_process())
+}
+
+pub(crate) fn resolve_existing_from(environment: &StorageEnvironment) -> Result<PathBuf> {
+    if let Some(path) = &environment.db_path {
+        return required_database(path);
+    }
+    if let Some(path) = &environment.data_dir {
+        return required_database_in_directory(path);
+    }
+
+    let mut candidates = CandidatePaths::default();
+    for path in database_candidates(&environment.candidates) {
+        candidates.push(path);
+    }
+
+    select_existing_database(candidates.0)
+}
+
+fn select_existing_database(candidates: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf> {
+    let mut existing = Vec::new();
+    for candidate in candidates {
+        let database = as_database_path(candidate);
+        if database.is_file() && !existing.contains(&database) {
+            existing.push(database);
+        }
+    }
+
+    match existing.len() {
+        0 => Err(HistoryError::new(
+            "history_database_missing",
+            format!(
+                "未找到现有 rLiveN 数据库。可在历史页创建，或用 {DB_PATH_ENV} / {DATA_DIR_ENV} 指向数据目录"
+            ),
+        )),
+        1 => Ok(existing.remove(0)),
+        _ => {
+            let paths = existing
+                .iter()
+                .map(|path| format!("  {}", path.display()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Err(HistoryError::new(
+                "history_database_ambiguous",
+                format!(
+                    "发现多个现有 rLiveN 数据库，未自动选择，也未执行任何读写。请用 {DB_PATH_ENV} 指定要使用的数据库：\n{paths}"
+                ),
+            ))
+        }
+    }
+}
+
+fn required_database(path: &Path) -> Result<PathBuf> {
+    required_existing_file(as_database_path(path.to_path_buf()))
+}
+
+fn required_database_in_directory(directory: &Path) -> Result<PathBuf> {
+    required_existing_file(directory.join(DATABASE_FILE))
+}
+
+fn required_existing_file(database: PathBuf) -> Result<PathBuf> {
+    if database.is_file() {
+        Ok(database)
+    } else {
+        Err(HistoryError::new(
+            "history_database_missing",
+            format!("未找到现有 rLive 数据库：{}", database.display()),
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StorageEnvironment {
+    pub db_path: Option<PathBuf>,
+    pub data_dir: Option<PathBuf>,
+    pub candidates: CandidateEnvironment,
+}
+
+impl StorageEnvironment {
+    pub(crate) fn from_process() -> Self {
+        Self {
+            db_path: std::env::var_os(DB_PATH_ENV).map(PathBuf::from),
+            data_dir: std::env::var_os(DATA_DIR_ENV).map(PathBuf::from),
+            candidates: CandidateEnvironment::from_process(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CandidateEnvironment {
+    pub executable: Option<PathBuf>,
+    pub local_app_data: Option<PathBuf>,
+    pub program_files: Option<PathBuf>,
+    pub app_data: Option<PathBuf>,
+    pub xdg_data_home: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+}
+
+impl CandidateEnvironment {
+    pub(crate) fn from_process() -> Self {
+        let executable = std::env::current_exe().ok();
+
+        #[cfg(windows)]
+        {
+            Self {
+                executable,
+                local_app_data: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+                program_files: std::env::var_os("ProgramFiles").map(PathBuf::from),
+                app_data: std::env::var_os("APPDATA").map(PathBuf::from),
+                ..Self::default()
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            Self {
+                executable,
+                xdg_data_home: std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+                home: std::env::var_os("HOME").map(PathBuf::from),
+                ..Self::default()
+            }
+        }
+    }
+}
+
+fn as_database_path(path: PathBuf) -> PathBuf {
+    if path.is_dir() {
+        path.join(DATABASE_FILE)
+    } else {
+        path
+    }
+}
+
+#[derive(Default)]
+struct CandidatePaths(Vec<PathBuf>);
+
+impl CandidatePaths {
+    fn push(&mut self, path: PathBuf) {
+        if !path.as_os_str().is_empty() && !self.0.contains(&path) {
+            self.0.push(path);
+        }
+    }
+}
+
+pub(crate) fn database_candidates(environment: &CandidateEnvironment) -> Vec<PathBuf> {
+    candidate_directories(environment)
+        .into_iter()
+        .map(|directory| directory.join(DATABASE_FILE))
+        .collect()
+}
+
+fn candidate_directories(environment: &CandidateEnvironment) -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    if let Some(executable) = &environment.executable
+        && let Some(directory) = executable_data_directory(executable)
+    {
+        directories.push(directory);
+    }
+    if let Some(local) = &environment.local_app_data {
+        directories.push(local.join(APPLICATION_DIRECTORY));
+        directories.push(local.join("Programs").join(APPLICATION_DIRECTORY));
+    }
+    if let Some(program_files) = &environment.program_files {
+        directories.push(program_files.join(APPLICATION_DIRECTORY));
+    }
+    if let Some(app_data) = &environment.app_data {
+        directories.push(app_data.join(DATA_DIRECTORY));
+    }
+    if let Some(xdg_data_home) = &environment.xdg_data_home {
+        directories.push(xdg_data_home.join(DATA_DIRECTORY));
+    }
+    if let Some(home) = &environment.home {
+        directories.push(home.join(".local/share").join(DATA_DIRECTORY));
+    }
+    directories
+}
+
+fn executable_data_directory(executable: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = executable.ancestors().find(|ancestor| {
+        ancestor
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+    }) {
+        return bundle.parent().map(Path::to_path_buf);
+    }
+    executable.parent().map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{TempDir, create_database};
+
+    #[test]
+    fn a_directory_resolves_to_its_database_file() {
+        let directory = TempDir::new();
+        let path = as_database_path(directory.path().to_path_buf());
+        assert_eq!(path, directory.path().join(DATABASE_FILE));
+    }
+
+    #[test]
+    fn a_file_path_is_kept() {
+        let path = as_database_path(PathBuf::from("/tmp/rlive.db"));
+        assert_eq!(path, PathBuf::from("/tmp/rlive.db"));
+    }
+
+    #[test]
+    fn one_existing_database_is_selected() {
+        let directory = TempDir::new();
+        let database = directory.path().join(DATABASE_FILE);
+        create_database(&database).unwrap();
+
+        let selected =
+            select_existing_database([directory.path().to_path_buf(), PathBuf::from("/missing")])
+                .unwrap();
+        assert_eq!(selected, database);
+    }
+
+    #[test]
+    fn multiple_existing_databases_are_never_selected_implicitly() {
+        let first = TempDir::new();
+        let second = TempDir::new();
+        let first_database = first.path().join(DATABASE_FILE);
+        let second_database = second.path().join(DATABASE_FILE);
+        create_database(&first_database).unwrap();
+        create_database(&second_database).unwrap();
+
+        let error = select_existing_database([first_database.clone(), second_database.clone()])
+            .unwrap_err();
+        assert_eq!(error.code(), "history_database_ambiguous");
+        assert!(
+            error
+                .message()
+                .contains(&first_database.display().to_string())
+        );
+        assert!(
+            error
+                .message()
+                .contains(&second_database.display().to_string())
+        );
+    }
+
+    #[test]
+    fn an_uninitialized_database_still_makes_multiple_candidates_ambiguous() {
+        let initialized = TempDir::new();
+        let uninitialized = TempDir::new();
+        let initialized_database = initialized.path().join(DATABASE_FILE);
+        let uninitialized_database = uninitialized.path().join(DATABASE_FILE);
+        create_database(&initialized_database).unwrap();
+        std::fs::write(&uninitialized_database, []).unwrap();
+
+        let error =
+            select_existing_database([initialized_database, uninitialized_database]).unwrap_err();
+        assert_eq!(error.code(), "history_database_ambiguous");
+    }
+
+    #[test]
+    fn an_explicit_database_does_not_fall_back_or_scan_candidates() {
+        let directory = TempDir::new();
+        let database = directory.path().join(DATABASE_FILE);
+        create_database(&database).unwrap();
+        let missing = directory.path().join("missing").join(DATABASE_FILE);
+
+        assert_eq!(
+            resolve_existing_database(Some(&database)).unwrap(),
+            database
+        );
+        assert_eq!(
+            resolve_existing_database(Some(&missing))
+                .unwrap_err()
+                .code(),
+            "history_database_missing"
+        );
+    }
+
+    #[test]
+    fn no_existing_database_reports_missing_without_creating_anything() {
+        let directory = TempDir::new();
+        let error = select_existing_database([directory.path().join(DATABASE_FILE)]).unwrap_err();
+        assert_eq!(error.code(), "history_database_missing");
+        assert!(!directory.path().join(DATABASE_FILE).exists());
+    }
+
+    #[test]
+    fn read_and_creation_share_the_same_windows_candidate_directories() {
+        let environment = CandidateEnvironment {
+            executable: Some(PathBuf::from("/app/rlive.exe")),
+            local_app_data: Some(PathBuf::from("/local")),
+            program_files: Some(PathBuf::from("/programs")),
+            app_data: Some(PathBuf::from("/roaming")),
+            ..CandidateEnvironment::default()
+        };
+
+        assert_eq!(
+            database_candidates(&environment),
+            vec![
+                PathBuf::from("/app").join(DATABASE_FILE),
+                PathBuf::from("/local").join("rLiveN").join(DATABASE_FILE),
+                PathBuf::from("/local")
+                    .join("Programs")
+                    .join("rLiveN")
+                    .join(DATABASE_FILE),
+                PathBuf::from("/programs").join("rLiveN").join(DATABASE_FILE),
+                PathBuf::from("/roaming").join("rliven").join(DATABASE_FILE),
+            ]
+        );
+    }
+
+    #[test]
+    fn data_dir_always_looks_for_rlive_db_inside_the_directory() {
+        let directory = TempDir::new();
+        let data_dir = directory.path().join("profile");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let database = data_dir.join(DATABASE_FILE);
+        create_database(&database).unwrap();
+        let environment = StorageEnvironment {
+            data_dir: Some(data_dir.clone()),
+            ..StorageEnvironment::default()
+        };
+
+        assert_eq!(resolve_existing_from(&environment).unwrap(), database);
+    }
+
+    #[test]
+    fn data_dir_is_never_used_as_the_database_file_itself() {
+        let directory = TempDir::new();
+        let file = directory.path().join(DATABASE_FILE);
+        create_database(&file).unwrap();
+        let environment = StorageEnvironment {
+            data_dir: Some(file.clone()),
+            ..StorageEnvironment::default()
+        };
+
+        assert_eq!(
+            resolve_existing_from(&environment).unwrap_err().code(),
+            "history_database_missing"
+        );
+    }
+}

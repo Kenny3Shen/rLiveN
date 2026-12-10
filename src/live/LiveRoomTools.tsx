@@ -1,0 +1,226 @@
+import { cleanup, signal, Text, View } from "nsh";
+import { Popover } from "nsh/base";
+import { Button, Icon, IconButton } from "../ui";
+import { LiveAutoDanmakuSendPanel, type LiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
+import { LiveRoomCastPanel } from "./LiveRoomCastPanel";
+import { LiveRoomSleepTimerPanel, type LiveRoomSleepTimer } from "./LiveRoomSleepTimer";
+import type { LiveCastApi, LiveCastTarget } from "./types";
+
+type CopyActionsProps = {
+  roomDisabled: boolean;
+  directDisabled: boolean;
+  onCopyRoom: () => void;
+  onCopyDirect: () => void;
+};
+
+type LiveRoomMoreActionsProps = CopyActionsProps & {
+  timer: LiveRoomSleepTimer;
+  cast?: LiveCastApi;
+  castTarget?: LiveCastTarget | null;
+  autoDanmakuSend?: LiveAutoDanmakuSend;
+  onOpenChange: (open: boolean) => void;
+};
+
+const COPY_BUTTON_CLASS = "h-7 w-[87.2px] gap-1 rounded-[9.6px] pl-1.5 pr-2.5";
+const TOOL_BUTTON_CLASS =
+  "h-16 w-full min-w-0 max-w-[120px] flex-col gap-1.5 rounded-[12px] border border-transparent px-1 py-2.5 selected:bg-media-controls-foreground/18 selected:text-media-controls-foreground";
+
+function CopyButton(props: {
+  label: string;
+  accessibleName: string;
+  icon: "link-2" | "share-2";
+  disabled: boolean;
+  testID: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      variant="media"
+      size="compact"
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibleName}
+      testID={props.testID}
+      class={COPY_BUTTON_CLASS}
+      onPress={props.onPress}
+    >
+      <Icon name={props.icon} size={14} tone="media" />
+      <Text class="text-[12.8px] font-medium leading-[19.2px] text-media-controls-foreground">
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
+
+function MoreAction(props: {
+  label: string;
+  accessibleName: string;
+  icon: "link-2" | "share-2" | "timer" | "iptv" | "message-square-text";
+  disabled?: boolean;
+  selected?: boolean;
+  testID: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      variant="media"
+      size="compact"
+      disabled={props.disabled}
+      selected={props.selected}
+      accessibilityLabel={props.accessibleName}
+      testID={props.testID}
+      class={TOOL_BUTTON_CLASS}
+      onPress={props.onPress}
+    >
+      <Icon name={props.icon} size={20} tone="media" />
+      <Text class="max-w-full truncate text-xs leading-4 font-normal text-media-controls-foreground">
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
+
+export function LiveRoomLinkBar(props: CopyActionsProps) {
+  return (
+    <View
+      testID="live-room-link-bar"
+      class="h-[41px] shrink-0 flex-row items-center justify-end gap-1.5 border-t border-border/80 bg-sidebar/90 px-3 py-1.5"
+    >
+      <CopyButton
+        label="复制链接"
+        accessibleName="复制房间链接"
+        icon="link-2"
+        disabled={props.roomDisabled}
+        testID="live-copy-room-url"
+        onPress={props.onCopyRoom}
+      />
+      <CopyButton
+        label="复制直链"
+        accessibleName="复制播放直链"
+        icon="share-2"
+        disabled={props.directDisabled}
+        testID="live-copy-playback-url"
+        onPress={props.onCopyDirect}
+      />
+    </View>
+  );
+}
+
+export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
+  const open = signal(false);
+  const expanded = signal<"timer" | "cast" | "auto-danmaku" | null>(null);
+  let disposed = false;
+
+  cleanup(() => {
+    if (disposed) return;
+    disposed = true;
+    if (open()) props.onOpenChange(false);
+  });
+
+  function setOpen(next: boolean) {
+    if (disposed || open() === next) return;
+    open.set(next);
+    if (!next) expanded.set(null);
+    props.onOpenChange(next);
+  }
+
+  function runAndClose(action: () => void) {
+    action();
+    setOpen(false);
+  }
+
+  const timerLabel = () => (props.timer.active() ? "定时中" : "定时关闭");
+  const timerAccessibleName = () => (props.timer.active() ? "定时关闭，正在计时" : "定时关闭");
+
+  return (
+    <Popover
+      open={open()}
+      placement="bottom"
+      align="end"
+      offset={6}
+      margin={8}
+      closeOnEscape
+      closeOnPressOutside
+      onOpenChange={({ open: next }) => setOpen(next)}
+      popupClass="w-[512px] rounded-[12px] border border-media-controls-foreground/10 bg-media-popover p-1.5 text-media-controls-foreground shadow-lg"
+      trigger={
+        <IconButton
+          icon="ellipsis"
+          label="更多房间操作"
+          accessibilityHint="打开直播间工具"
+          size="media"
+          selected={open()}
+          testID="live-room-more-actions"
+        />
+      }
+    >
+      <View testID="live-room-more-actions-menu" accessibilityLabel="房间操作" class="flex-col">
+        <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">
+          房间操作
+        </Text>
+
+        <View
+          role="group"
+          accessibilityLabel="房间操作"
+          class={`mt-2 grid w-full gap-1.5 ${props.cast && props.autoDanmakuSend ? "grid-cols-5" : "grid-cols-4"}`}
+        >
+          <MoreAction
+            label="复制链接"
+            accessibleName="复制房间链接"
+            icon="link-2"
+            disabled={props.roomDisabled}
+            testID="live-room-more-copy-room-url"
+            onPress={() => runAndClose(props.onCopyRoom)}
+          />
+          <MoreAction
+            label="复制直链"
+            accessibleName="复制播放直链"
+            icon="share-2"
+            disabled={props.directDisabled}
+            testID="live-room-more-copy-playback-url"
+            onPress={() => runAndClose(props.onCopyDirect)}
+          />
+          <MoreAction
+            label={timerLabel()}
+            accessibleName={timerAccessibleName()}
+            icon="timer"
+            selected={expanded() === "timer" || props.timer.active()}
+            testID="live-room-more-sleep-timer"
+            onPress={() => expanded.update((current) => current === "timer" ? null : "timer")}
+          />
+          <If when={props.cast}>
+            <MoreAction
+              label="投屏到电视"
+              accessibleName="投屏到电视"
+              icon="iptv"
+              selected={expanded() === "cast"}
+              testID="live-cast-open"
+              onPress={() => expanded.update((current) => current === "cast" ? null : "cast")}
+            />
+          </If>
+          <If when={props.autoDanmakuSend}>
+            {(autoSend) => (
+              <MoreAction
+                label="自动发送弹幕"
+                accessibleName={autoSend().enabled() ? "自动发送弹幕，已开启" : "自动发送弹幕"}
+                icon="message-square-text"
+                selected={expanded() === "auto-danmaku" || autoSend().enabled()}
+                testID="live-room-more-auto-danmaku"
+                onPress={() => expanded.update((current) => current === "auto-danmaku" ? null : "auto-danmaku")}
+              />
+            )}
+          </If>
+        </View>
+
+        <If when={expanded() === "timer"}>
+          <LiveRoomSleepTimerPanel timer={props.timer} />
+        </If>
+        <If when={expanded() === "cast" ? props.cast : undefined}>
+          {(api) => <LiveRoomCastPanel api={api()} target={props.castTarget} />}
+        </If>
+        <If when={expanded() === "auto-danmaku" ? props.autoDanmakuSend : undefined}>
+          {(autoSend) => <LiveAutoDanmakuSendPanel autoSend={autoSend()} />}
+        </If>
+      </View>
+    </Popover>
+  );
+}

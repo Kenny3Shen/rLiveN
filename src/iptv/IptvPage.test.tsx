@@ -1,0 +1,284 @@
+import { expect, open, test, type App } from "nsh/test";
+
+async function openPage(): Promise<App> {
+  return open("./IptvPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+}
+
+async function waitForGone(app: App, selector: string) {
+  await app.waitFor(selector, { state: "gone" });
+}
+
+test("保存自定义列表后显式选源，清除正在看的地址后返回中文频道", async () => {
+  const app = await openPage();
+  const calls = () => app.texts().join("\n");
+  await app.waitFor("id:iptv-source-custom");
+  expect(calls()).not.toContain("load:https://example.test/first.m3u");
+
+  await app.press("id:iptv-edit-custom-source");
+  await app.waitFor("id:iptv-custom-source-url");
+  expect(app.value("id:iptv-custom-source-url")).toBe("https://example.test/first.m3u");
+  await app.clear("id:iptv-custom-source-url");
+  await app.type("id:iptv-custom-source-url", "file:///tmp/list.m3u");
+  await app.press("role:button[保存地址]");
+  await app.waitFor("text:请输入 HTTP 或 HTTPS 地址");
+  expect(calls()).not.toContain("save:");
+
+  await app.clear("id:iptv-custom-source-url");
+  await app.type("id:iptv-custom-source-url", "https://example.test/updated.m3u");
+  expect(app.value("id:iptv-custom-source-url")).toBe("https://example.test/updated.m3u");
+  await app.press("role:button[保存地址]");
+  await app.waitFor("text:自定义地址已保存");
+  expect(calls()).toContain("save:https://example.test/updated.m3u");
+  expect(calls()).not.toContain("load:https://example.test/updated.m3u");
+
+  await app.press("id:iptv-source-custom");
+  await app.waitFor("text:自定义 M3U 地址");
+  expect(calls()).toContain("load:https://example.test/updated.m3u");
+
+  await app.press("id:iptv-edit-custom-source");
+  await app.press("role:button[清除地址]");
+  await app.waitFor("text:自定义地址已清除");
+  await waitForGone(app, "id:iptv-source-custom");
+  expect(calls()).toContain("save:null");
+  expect(app.accessibility("id:iptv-source-chinese")?.selected).toBe(true);
+}, 15_000);
+
+test("自定义地址保存失败时保留原地址，不提示成功", async () => {
+  const app = await openPage();
+  await app.waitFor("id:iptv-source-custom");
+  await app.press("role:button[模拟保存失败]");
+  await app.press("id:iptv-edit-custom-source");
+  await app.press("role:button[清除地址]");
+  await app.waitFor("text:保存失败，请确认本机数据库可写后重试");
+  expect(app.value("id:iptv-custom-source-url")).toBe("https://example.test/first.m3u");
+  await app.keyboard.press("escape");
+  await waitForGone(app, "id:iptv-custom-source-url");
+  expect(app.shows("id:iptv-source-custom")).toBe(true);
+  expect(app.shows("text:自定义地址已清除")).toBe(false);
+}, 15_000);
+
+test("载入真实列表、搜索过滤，并把检测请求与结果交给页面", async () => {
+  const app = await openPage();
+
+  await app.waitFor("text:新闻直播");
+  expect(app.shows("text:体育直播")).toBe(true);
+  expect(app.shows("text:带请求头的直播")).toBe(true);
+  expect(app.texts().join("\n")).toContain(
+    "load:https://iptv-org.github.io/iptv/languages/zho.m3u",
+  );
+
+  await app.type("id:iptv-search", "体育");
+  await app.waitFor("text:体育直播");
+  await waitForGone(app, "text:新闻直播");
+
+  await app.press("label:清除搜索");
+  await app.waitFor("text:新闻直播");
+  await app.press("id:iptv-check");
+  await app.waitFor("text:已检测 5 个频道");
+  await app.waitFor("text:不可用：HTTP 404");
+
+  const calls = app.texts().join("\n");
+  expect(calls).toContain(
+    "check:https://example.com/headed.m3u8|headers=User-Agent=NativeTest/1.0,Referer=https://example.com/portal",
+  );
+}, 15_000);
+
+test("FLV 和 M4V 显示暂不支持，且不挂载原生 Video", async () => {
+  const app = await openPage();
+
+  await app.waitFor("text:体育直播");
+  await app.press("id:iptv-channel-sports");
+  await app.waitFor("id:iptv-player");
+  expect(app.shows("id:iptv-native-video")).toBe(false);
+
+  await app.press("id:iptv-player-back");
+  await waitForGone(app, "id:iptv-player");
+
+  await app.press("id:iptv-channel-m4v");
+  await app.waitFor("id:iptv-player");
+  expect(app.shows("id:iptv-native-video")).toBe(false);
+}, 15_000);
+
+test("HLS 与 MP4 进入独立播放页，返回或卸载页面后退出播放器", async () => {
+  const app = await openPage();
+
+  await app.waitFor("text:新闻直播");
+  await app.press("id:iptv-channel-news");
+  await app.waitFor("id:iptv-player");
+  expect(app.shows("id:iptv-player")).toBe(true);
+  expect(app.shows("id:iptv-player-stage")).toBe(true);
+
+  await app.press("id:iptv-player-back");
+  await waitForGone(app, "id:iptv-player");
+  expect(app.shows("id:iptv-channel-news")).toBe(true);
+
+  await app.press("id:iptv-channel-movie");
+  await app.waitFor("id:iptv-player-stage");
+  await app.press("id:iptv-player-back");
+  await waitForGone(app, "id:iptv-player");
+
+  await app.press("id:iptv-channel-headed");
+  await app.waitFor("id:iptv-player-stage");
+  await app.press("id:iptv-test-unmount");
+  await waitForGone(app, "id:iptv-page");
+  expect(app.shows("id:iptv-player")).toBe(false);
+}, 30_000);
+
+test("卸载页面会取消检测并阻止后续批次请求", async () => {
+  const app = await open("./IptvPage.cancel-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("text:批次频道 1");
+  await app.press("id:iptv-check");
+  await app.waitFor("id:iptv-cancel-test-first-batch");
+  await app.press("id:iptv-cancel-test-unmount");
+  await waitForGone(app, "id:iptv-page");
+  await app.press("id:iptv-cancel-test-release-batch");
+  await app.waitFor("id:iptv-cancel-test-first-batch-finished");
+
+  const calls = app.texts().join("\n");
+  expect(calls).toContain("batch:24");
+  expect(calls).not.toContain("batch:6");
+}, 15_000);
+
+test("播放列表网络失败时仍可浏览已关注快照并打开频道", async () => {
+  const app = await open("./IptvPage.playlist-error-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("id:iptv-load-error");
+  expect(app.shows("id:iptv-browse-favorites")).toBe(true);
+
+  await app.press("id:iptv-browse-favorites");
+  await app.waitFor("id:iptv-channel-favorite-news");
+  expect(app.texts().join("\n")).toContain("已关注快照频道");
+
+  await app.press("id:iptv-channel-favorite-news");
+  await app.waitFor("id:iptv-player");
+  expect(app.shows("text:已关注快照频道")).toBe(true);
+}, 15_000);
+
+test("关注数据库缺失不阻塞全部频道，并在已关注中给出可重试错误", async () => {
+  const app = await open("./IptvPage.missing-db-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("text:新闻直播");
+  await app.waitFor("id:iptv-favorites-warning");
+  expect(app.texts().join("\n")).toContain("本机关注数据库尚未就绪，仍可浏览全部频道。");
+  expect(app.shows("id:iptv-channel-news")).toBe(true);
+
+  await app.press("id:iptv-browse-favorites");
+  await app.waitFor("id:iptv-favorites-error");
+  expect(app.shows("id:iptv-favorites-retry")).toBe(true);
+
+  await app.press("id:iptv-browse-all");
+  await app.waitFor("id:iptv-channel-news");
+}, 15_000);
+
+test("关注与取消关注使用当前来源，切换自定义源后互不混用", async () => {
+  const app = await open("./IptvPage.favorites-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+  const calls = () => app.texts().join("\n");
+
+  await app.waitFor("text:新闻直播");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  await app.press("id:iptv-favorite-toggle-news");
+  await app.waitFor("label:取消关注 新闻直播");
+  expect(calls()).toContain("add:chinese:https://example.com/news.m3u8");
+
+  await app.press("id:iptv-source-custom");
+  await app.waitFor("text:自定义频道");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-custom-news"));
+  expect(app.accessibility("id:iptv-favorite-toggle-custom-news")?.name).toBe("关注 自定义频道");
+  await app.press("id:iptv-favorite-toggle-custom-news");
+  await app.waitFor("label:取消关注 自定义频道");
+  expect(calls()).toContain("add:custom:");
+
+  await app.press("id:iptv-source-chinese");
+  await app.waitFor("text:新闻直播");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  expect(app.accessibility("id:iptv-favorite-toggle-news")?.name).toBe("取消关注 新闻直播");
+
+  await app.press("id:iptv-browse-favorites");
+  await app.waitFor("id:iptv-channel-news");
+  await app.press("id:iptv-favorite-toggle-news");
+  await app.waitFor("id:iptv-favorites-empty");
+  expect(calls()).toContain("remove:chinese:https://example.com/news.m3u8");
+}, 15_000);
+
+test("关注请求未完成时切换来源，旧失败结果不会覆盖新来源快照", async () => {
+  const app = await open("./IptvPage.favorites-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("text:新闻直播");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  await app.press("id:iptv-favorites-test-hold-add");
+  await app.press("id:iptv-favorite-toggle-news");
+  await app.waitFor("label:取消关注 新闻直播");
+
+  await app.press("id:iptv-source-mainland");
+  await app.waitFor("text:大陆新闻");
+  await app.press("id:iptv-favorites-test-release-add");
+  await app.waitFor("id:iptv-favorites-test-add-finished");
+
+  await app.press("id:iptv-browse-favorites");
+  await app.waitFor("id:iptv-channel-mainland-news");
+  expect(app.shows("id:iptv-channel-news")).toBe(false);
+}, 15_000);
+
+test("切回旧源和手动刷新都会等待该源未完成的关注写入", async () => {
+  const app = await open("./IptvPage.favorites-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("text:新闻直播");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  await app.press("id:iptv-favorites-test-hold-success");
+  await app.press("id:iptv-favorite-toggle-news");
+  await app.waitFor("label:取消关注 新闻直播");
+
+  await app.press("id:iptv-source-mainland");
+  await app.waitFor("text:大陆新闻");
+  await app.press("id:iptv-source-chinese");
+  await app.waitFor("text:新闻直播");
+  expect(app.enabled("id:iptv-favorite-toggle-news")).toBe(false);
+
+  await app.press("id:iptv-favorites-test-release-add");
+  await app.waitFor("id:iptv-favorites-test-add-finished");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  expect(app.accessibility("id:iptv-favorite-toggle-news")?.name).toBe("取消关注 新闻直播");
+
+  await app.press("id:iptv-favorites-test-hold-success");
+  await app.press("id:iptv-favorite-toggle-sports");
+  await app.waitFor("label:取消关注 体育直播");
+  await app.press("id:iptv-browse-favorites");
+  await app.waitFor("id:iptv-channel-sports");
+
+  await app.press("id:iptv-reload");
+  expect(app.shows("id:iptv-channel-sports")).toBe(true);
+
+  await app.press("id:iptv-favorites-test-release-add");
+  await app.waitFor("id:iptv-favorites-test-add-finished");
+  await app.waitFor("id:iptv-channel-sports");
+  expect(app.shows("id:iptv-channel-news")).toBe(true);
+}, 15_000);

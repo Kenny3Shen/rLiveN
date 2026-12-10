@@ -1,0 +1,459 @@
+import {
+  Canvas,
+  Easing,
+  cleanup,
+  computed,
+  createAnimatedValue,
+  effect,
+  reduceMotion,
+  signal,
+  Text,
+  token,
+  untracked,
+  View,
+} from "nsh";
+import type { AnimatedValue, Signal, TextStyle, ViewStyle } from "nsh";
+import type { DanmakuAppearance } from "rlive-native";
+import {
+  createDanmakuContentAggregator,
+  DANMAKU_COUNT_SLOT_CH,
+  danmakuCountSuffix,
+} from "../shared/danmakuAggregation";
+import { safeDanmuColor } from "../shared/danmakuColor";
+import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
+import {
+  DANMAKU_IMAGE_HORIZONTAL_GAP,
+  DANMAKU_IMAGE_SCALE,
+  DanmakuImageAttachment,
+  danmakuContentParts,
+  type DanmakuContentPart,
+} from "./danmakuContent";
+import {
+  DANMAKU_TEXT_SHADOW,
+  danmakuCanvasFont,
+  fitCanvasText,
+  paintCanvasText,
+} from "./danmakuCanvasText";
+import type { LiveChatMessage } from "./types";
+
+const STATIC_MS = 4_000;
+const REMOVE_DELAY_MS = 16;
+
+type DanmakuItem = {
+  id: number;
+  text: string;
+  track: number;
+  readyAt: number;
+  offset: AnimatedValue | null;
+  color: string | null;
+  rowWidth: Signal<number>;
+  textWidth: Signal<number>;
+  parts: readonly DanmakuContentPart[] | null;
+  partWidths: Signal<Readonly<Record<number, number>>>;
+  group: { key: string; count: Signal<number>; slotWidth: number } | null;
+  timer?: number;
+  removed: boolean;
+};
+
+const overlayStyle: ViewStyle = {
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 1,
+  overflow: "hidden",
+  pointerEvents: "none",
+};
+
+function normalizeText(value: string) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function availableTrack(times: readonly number[], start: number, now: number) {
+  for (let distance = 0; distance < times.length; distance += 1) {
+    const track = (start + distance) % times.length;
+    if (times[track]! <= now) return track;
+  }
+  return null;
+}
+
+export function LiveDanmakuOverlay(props: {
+  messages: () => readonly LiveChatMessage[];
+  appearance: () => DanmakuAppearance | undefined;
+  mergeWindowSeconds: () => number;
+}) {
+  const items = signal<readonly DanmakuItem[]>([]);
+  const zeroWidth = signal(0);
+  const appearance = () => props.appearance() ?? DEFAULT_DANMAKU_APPEARANCE;
+  const trackHeight = () => Math.max(16, Math.round(appearance().fontSize * 1.4));
+  const countSlotWidth = () => (zeroWidth() || appearance().fontSize * 0.6) * DANMAKU_COUNT_SLOT_CH;
+  const targets = new Map<string, DanmakuItem>();
+  let aggregator = createDanmakuContentAggregator(false);
+  let overlayWidth = 0;
+  let overlayHeight = 0;
+  let nextTrack = 0;
+  let nextKey = 0;
+  let disposed = false;
+
+  const font = computed<TextStyle>(() => ({
+    fontSize: appearance().fontSize,
+    fontWeight: 700,
+    lineHeight: appearance().fontSize * 1.35,
+  }));
+  const textStyle: TextStyle = {
+    numberOfLines: 1,
+    textOverflow: "ellipsis",
+    textShadow: DANMAKU_TEXT_SHADOW,
+  };
+
+  function clearAll(updateItems = true) {
+    const list = untracked(items);
+    for (const item of list) {
+      item.removed = true;
+      clearTimeout(item.timer);
+      void item.offset?.stop().catch(() => undefined);
+    }
+    targets.clear();
+    aggregator.clear();
+    if (updateItems && list.length > 0) items.set([]);
+    nextTrack = 0;
+  }
+
+  function forgetTarget(key: string) {
+    targets.delete(key);
+    aggregator.forget(key);
+  }
+
+  function startItem(item: DanmakuItem, width: number) {
+    if (disposed || item.removed || item.timer !== undefined || width <= 0) return;
+    const speed = appearance().speed;
+    const duration = item.offset ? ((overlayWidth + width) / speed) * 1_000 : STATIC_MS;
+    if (item.offset) {
+      item.readyAt = performance.now() + ((width + 4) / speed) * 1_000;
+      void item.offset.timing(-width, { duration, easing: Easing.linear }).catch(() => undefined);
+    }
+    item.timer = setTimeout(() => {
+      if (disposed || item.removed) return;
+      item.removed = true;
+      if (item.group && targets.get(item.group.key) === item) forgetTarget(item.group.key);
+      items.update((list) => list.filter((entry) => entry !== item));
+    }, duration + REMOVE_DELAY_MS);
+  }
+
+  function admitBatch(batch: readonly LiveChatMessage[]) {
+    const { area, opacity } = appearance();
+    if (overlayWidth <= 0 || overlayHeight <= 0 || opacity <= 0) return;
+    const reduced = reduceMotion();
+    const trackCount = Math.max(1, Math.floor((overlayHeight * area) / trackHeight()));
+    const cap = reduced ? trackCount : trackCount * 2;
+    const current = items();
+    const times = Array<number>(trackCount).fill(0);
+    for (const item of current) times[item.track] = Math.max(times[item.track]!, item.readyAt);
+    const now = performance.now();
+    const list = current.slice();
+    for (const message of batch) {
+      const text = normalizeText(message.text);
+      const parts = danmakuContentParts(message);
+      if (text.length === 0 && !parts) continue;
+      const { key, count } =
+        message.kind === "chat"
+          ? aggregator.aggregate({ kind: "chat", content: message.text, ts: message.ts })
+          : { key: null, count: 1 };
+      const existing = key ? targets.get(key)?.group : null;
+      if (existing && count > 1) {
+        existing.count.set(count);
+        continue;
+      }
+      const track = list.length < cap ? availableTrack(times, nextTrack, now) : null;
+      if (track === null) {
+        if (key) forgetTarget(key);
+        continue;
+      }
+      const item: DanmakuItem = {
+        id: nextKey++,
+        text,
+        track,
+        readyAt: Number.POSITIVE_INFINITY,
+        offset: reduced ? null : createAnimatedValue(overlayWidth),
+        color: message.color ?? null,
+        rowWidth: signal(0),
+        textWidth: signal(0),
+        parts,
+        partWidths: signal<Readonly<Record<number, number>>>({}),
+        group: key ? { key, count: signal(1), slotWidth: countSlotWidth() } : null,
+        removed: false,
+      };
+      if (key) targets.set(key, item);
+      list.push(item);
+      nextTrack = (track + 1) % trackCount;
+      times[track] = item.readyAt;
+    }
+    if (list.length > current.length) items.set(list);
+  }
+
+  function handleLayout(bounds: { size: { width: number; height: number } }) {
+    const width = Number.isFinite(bounds.size.width) ? Math.max(0, bounds.size.width) : 0;
+    const height = Number.isFinite(bounds.size.height) ? Math.max(0, bounds.size.height) : 0;
+    if (Math.abs(width - overlayWidth) <= 0.5 && Math.abs(height - overlayHeight) <= 0.5) return;
+    overlayWidth = width;
+    overlayHeight = height;
+    clearAll();
+  }
+
+  let layoutFontSize: number | null = null;
+  let layoutArea: number | null = null;
+  effect(() => {
+    const { fontSize, area } = appearance();
+    if (layoutFontSize === fontSize && layoutArea === area) return;
+    const initialized = layoutFontSize !== null;
+    layoutFontSize = fontSize;
+    layoutArea = area;
+    if (initialized) clearAll();
+  });
+
+  effect(() => {
+    reduceMotion();
+    const window = props.mergeWindowSeconds();
+    clearAll();
+    aggregator = createDanmakuContentAggregator(window > 0, window * 1_000);
+  });
+
+  effect(() => {
+    const batch = props.messages();
+    if (batch.length > 0) untracked(() => admitBatch(batch));
+  });
+
+  cleanup(() => {
+    disposed = true;
+    clearAll(false);
+  });
+
+  return (
+    <View
+      testID="live-danmaku-overlay"
+      accessibilityElementsHidden
+      style={overlayStyle}
+      onLayout={(event) => handleLayout(event.bounds)}
+    >
+      <Text
+        style={[font(), { position: "absolute", left: 0, top: 0, opacity: 0 }]}
+        onLayout={({ bounds }) => zeroWidth.set(bounds.size.width)}
+      >
+        0
+      </Text>
+      <Each of={items()} key={(item) => item.id}>
+        {(item) => {
+          const current = item();
+          const stroke = () => appearance().fontStroke;
+          const color = () => safeDanmuColor(current.color, token("media-danmaku-text"));
+          const rowWidth = current.rowWidth;
+          const textWidth = current.textWidth;
+          const imageSize = () => appearance().fontSize * DANMAKU_IMAGE_SCALE;
+          const contentMaxWidth = () =>
+            Math.max(0, overlayWidth - (current.group?.slotWidth ?? 0));
+          const contentWidth = () => {
+            const parts = current.parts;
+            if (!parts) return textWidth();
+            const widths = current.partWidths();
+            let width = 0;
+            for (let index = 0; index < parts.length; index += 1) {
+              const part = parts[index]!;
+              width +=
+                part.type === "text"
+                  ? widths[index] ?? 0
+                  : imageSize() + DANMAKU_IMAGE_HORIZONTAL_GAP;
+            }
+            return Math.min(width, contentMaxWidth());
+          };
+          return (
+            <View
+              class="absolute left-0 flex-row items-center"
+              style={{
+                top: current.track * trackHeight(),
+                height: trackHeight(),
+                maxWidth: overlayWidth,
+                opacity: appearance().opacity,
+                translate: current.offset ?? 0,
+              }}
+              onLayout={({ bounds }) => {
+                rowWidth.set(bounds.size.width);
+                startItem(current, bounds.size.width);
+              }}
+            >
+              <If
+                when={current.parts}
+                else={
+                  <Text
+                    style={[
+                      font(),
+                      textStyle,
+                      { color: color(), flexShrink: 1 },
+                      stroke() > 0 ? { opacity: 0 } : null,
+                    ]}
+                    onLayout={({ bounds }) => textWidth.set(bounds.size.width)}
+                  >
+                    {current.text}
+                  </Text>
+                }
+              >
+                {(parts) => (
+                  <View
+                    class="flex-row items-center overflow-hidden"
+                    style={{ height: trackHeight(), maxWidth: contentMaxWidth() }}
+                  >
+                    <Each of={parts()} key="index">
+                      {(part, index) => {
+                        const value = part();
+                        return value.type === "text" ? (
+                          <Text
+                            style={[
+                              font(),
+                              textStyle,
+                              { color: color(), flexShrink: 1, minWidth: 0 },
+                              stroke() > 0 ? { opacity: 0 } : null,
+                            ]}
+                            onLayout={({ bounds }) => {
+                              const width = bounds.size.width;
+                              const partIndex = index();
+                              current.partWidths.update((previous) =>
+                                previous[partIndex] === width
+                                  ? previous
+                                  : { ...previous, [partIndex]: width },
+                              );
+                            }}
+                          >
+                            {value.text}
+                          </Text>
+                        ) : (
+                          <DanmakuImageAttachment
+                            url={value.url}
+                            size={imageSize()}
+                            fallbackColor={color()}
+                            fallbackTextShadow={DANMAKU_TEXT_SHADOW}
+                            testID={`live-danmaku-image:${current.id}:${index()}`}
+                          />
+                        );
+                      }}
+                    </Each>
+                  </View>
+                )}
+              </If>
+              <If when={current.group}>
+                {(group) => (
+                  <Text
+                    style={[
+                      font(),
+                      textStyle,
+                      {
+                        width: group().slotWidth,
+                        color: color(),
+                        flexShrink: 0,
+                        textOverflow: "clip",
+                      },
+                      stroke() > 0 ? { opacity: 0 } : null,
+                    ]}
+                  >
+                    {danmakuCountSuffix(group().count())}
+                  </Text>
+                )}
+              </If>
+              <If when={stroke() > 0}>
+                <Canvas
+                  accessible={false}
+                  style={{
+                    position: "absolute",
+                    left: -stroke(),
+                    top: 0,
+                    width: Math.max(0, rowWidth() + stroke() * 2),
+                    height: trackHeight(),
+                    pointerEvents: "none",
+                  }}
+                  draw={(context) => {
+                    const strokeWidth = stroke();
+                    if (strokeWidth <= 0) return;
+                    const height = trackHeight();
+                    const baseline = height / 2;
+                    context.font = danmakuCanvasFont(appearance().fontSize);
+                    context.textBaseline = "middle";
+                    context.lineCap = "round";
+                    context.lineJoin = "round";
+                    const parts = current.parts;
+                    if (!parts) {
+                      const availableWidth = textWidth();
+                      if (availableWidth <= 0) return;
+                      const x = strokeWidth;
+                      paintCanvasText(
+                        context,
+                        fitCanvasText(context, current.text, availableWidth),
+                        x,
+                        baseline,
+                        strokeWidth,
+                        color(),
+                      );
+                      if (!current.group) return;
+                      const count = danmakuCountSuffix(current.group.count());
+                      context.save();
+                      context.beginPath();
+                      context.rect(x + availableWidth, 0, current.group.slotWidth, height);
+                      context.clip();
+                      paintCanvasText(
+                        context,
+                        count,
+                        x + availableWidth,
+                        baseline,
+                        strokeWidth,
+                        color(),
+                      );
+                      context.restore();
+                      return;
+                    }
+
+                    const widths = current.partWidths();
+                    for (let index = 0; index < parts.length; index += 1) {
+                      if (parts[index]!.type === "text" && widths[index] === undefined) return;
+                    }
+                    const clipWidth = contentWidth();
+                    if (clipWidth <= 0) return;
+                    context.save();
+                    context.beginPath();
+                    context.rect(strokeWidth, 0, clipWidth, height);
+                    context.clip();
+                    let x = strokeWidth;
+                    for (let index = 0; index < parts.length; index += 1) {
+                      const part = parts[index]!;
+                      if (part.type === "text") {
+                        const width = widths[index]!;
+                        paintCanvasText(
+                          context,
+                          fitCanvasText(context, part.text, width),
+                          x,
+                          baseline,
+                          strokeWidth,
+                          color(),
+                        );
+                        x += width;
+                      } else {
+                        x += imageSize() + DANMAKU_IMAGE_HORIZONTAL_GAP;
+                      }
+                    }
+                    context.restore();
+                    if (!current.group) return;
+                    const count = danmakuCountSuffix(current.group.count());
+                    const groupX = strokeWidth + clipWidth;
+                    context.save();
+                    context.beginPath();
+                    context.rect(groupX, 0, current.group.slotWidth, height);
+                    context.clip();
+                    paintCanvasText(context, count, groupX, baseline, strokeWidth, color());
+                    context.restore();
+                  }}
+                />
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}

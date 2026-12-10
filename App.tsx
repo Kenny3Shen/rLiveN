@@ -1,0 +1,168 @@
+import { cleanup, mount, signal, View } from "nsh";
+import { Application, Window } from "nsh/desktop";
+import { DouyuCheckin, Settings } from "rlive-native";
+import "./assets/geist-latin-wght-normal.woff2";
+import "./assets/GEIST-LICENSE.txt?url";
+import { FollowPage } from "./src/follow/FollowPage";
+import { IptvFollowPage } from "./src/follow/IptvFollowPage";
+import { LiveStartToasts, createLiveStartToasts } from "./src/follow/LiveStartToasts";
+import { createLiveStartNotifications } from "./src/follow/liveStartNotifications";
+import { HistoryPage } from "./src/history/HistoryPage";
+import { IptvPage } from "./src/iptv/IptvPage";
+import {
+  checkChannels,
+  favoriteLibrary,
+  favorites,
+  loadPlaylist,
+  mediaPreview,
+} from "./src/iptvNative";
+import { LivePage } from "./src/live/LivePage";
+import { createAnchorFollowsApi, isNativeLiveSite, liveApi } from "./src/liveNative";
+import { initializePlayerAudioPreference } from "./src/player/playerAudioPreference";
+import { RecordingWindowFeedback } from "./src/recording/RecordingWindowFeedback";
+import { createRecordingController, recordingMessage, type RecordingController } from "./src/recording/recordingController";
+import { initializeThemePreference, proxySettingsApi, SettingsPage } from "./src/settings";
+import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
+import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
+import { AppShell } from "./src/shell/AppShell";
+
+function App(props: { recording: RecordingController }) {
+  initializeThemePreference();
+  initializePlayerAudioPreference();
+  void DouyuCheckin.start().catch(() => {});
+  const toasts = createLiveStartToasts();
+  const liveStartNotifications = createLiveStartNotifications(toasts);
+  const follows = createAnchorFollowsApi(liveStartNotifications);
+  const bilibiliTvExpiryNotice = createBilibiliTvExpiryNotice({
+    show: toasts.showBilibiliTvExpired,
+    dismiss: toasts.dismissBilibiliTvExpired,
+  });
+
+  return (
+    <AppShell
+      overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
+      history={({ openRoom, openLive, state, rememberState }) => (
+        <HistoryPage
+          onOpenLive={openLive}
+          canOpenRoom={isNativeLiveSite}
+          initialState={state}
+          onRememberState={rememberState}
+          onOpenRoom={(siteId, roomId) => {
+            if (isNativeLiveSite(siteId)) openRoom({ siteId, roomId });
+          }}
+        />
+      )}
+      live={(target, onOpen, onBack, onBrowse) => (
+        <LivePage
+          api={liveApi}
+          recording={props.recording}
+          follows={follows}
+          target={target()}
+          onOpen={onOpen}
+          onBack={onBack}
+          onBrowse={onBrowse}
+        />
+      )}
+      follow={(actions) => (
+        <FollowPage
+          view={actions.activeView()}
+          recording={props.recording}
+          onViewChange={actions.selectView}
+          follows={follows}
+          onOpenRoom={actions.openRoom}
+          iptv={(onPlayingChange) => (
+            <IptvFollowPage
+              recording={props.recording}
+              library={favoriteLibrary}
+              mediaPreview={mediaPreview}
+              onBrowse={actions.openIptv}
+              onPlayingChange={onPlayingChange}
+              onWindowFillChange={actions.onWindowFillChange}
+            />
+          )}
+        />
+      )}
+      iptv={(actions) => (
+        <IptvPage
+          recording={props.recording}
+          favorites={favorites}
+          mediaPreview={mediaPreview}
+          loadPlaylist={loadPlaylist}
+          checkChannels={checkChannels}
+          getCustomM3uUrl={() => Settings.getIptvCustomM3uUrl()}
+          setCustomM3uUrl={(url) => Settings.setIptvCustomM3uUrl(url)}
+          onWindowFillChange={actions.onWindowFillChange}
+        />
+      )}
+      settings={({ openHistory, onWindowFillChange, homeEntry }) => (
+        <SettingsWithDirectPlayback
+          mediaPreview={mediaPreview}
+          onWindowFillChange={onWindowFillChange}
+          settings={(onPlayDirect, isActive) => (
+            <SettingsPage
+              recordingEnabled
+              homeEntry={homeEntry}
+              loadProxySettings={proxySettingsApi.load}
+              saveProxySettings={proxySettingsApi.save}
+              liveStartNotifications={liveStartNotifications}
+              onBilibiliTvAuthorizationChanged={bilibiliTvExpiryNotice.authorizationChanged}
+              onOpenHistory={openHistory}
+              onPlayDirect={onPlayDirect}
+              isActive={isActive}
+            />
+          )}
+        />
+      )}
+    />
+  );
+}
+
+function RecordingAppWindow() {
+  const recording = createRecordingController();
+  const askExit = signal(false);
+  const closing = signal(false);
+
+  async function finishExit() {
+    if (closing()) return;
+    closing.set(true);
+    try {
+      await recording.shutdown();
+      Application.quit();
+    } catch (error) {
+      closing.set(false);
+      recording.notify(`录制收尾失败：${recordingMessage(error)}`, true);
+    }
+  }
+
+  function requestExit() {
+    if (closing()) return;
+    if (recording.hasWork()) askExit.set(true);
+    else void finishExit();
+  }
+
+  cleanup(Application.on("quitRequest", requestExit));
+  return (
+    <Window
+      id="main"
+      title="rLiveN"
+      titleBar={{ style: "hidden", height: 36 }}
+      defaultSize={{ width: 1280, height: 720 }}
+      minSize={{ width: 960, height: 600 }}
+      closeOnPress={false}
+      onClosePress={requestExit}
+    >
+      <View class="flex-1 bg-background">
+        <App recording={recording} />
+        <RecordingWindowFeedback
+          controller={recording}
+          exitOpen={askExit()}
+          closing={closing()}
+          onCancelExit={() => askExit.set(false)}
+          onConfirmExit={() => void finishExit()}
+        />
+      </View>
+    </Window>
+  );
+}
+
+mount(RecordingAppWindow);

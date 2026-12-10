@@ -1,0 +1,563 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use reqwest::{Client, Response, Url, header};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio::task::JoinSet;
+
+use crate::hls::{
+    self, HlsDiagnostic, HlsDiagnosticKind, HlsMethod, HlsRequestLog, HlsResources, ManifestPin,
+};
+use crate::{RelaySessions, local_http};
+
+#[cfg(feature = "flv-remux")]
+mod flv;
+
+#[cfg(feature = "flv-remux")]
+pub use self::flv::ffmpeg_path;
+
+const CLOSE_WAIT: Duration = Duration::from_secs(4);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaFormat {
+    Mp4,
+    Hls,
+    Raw,
+}
+
+/// 为原生播放器提供按会话隔离的回环地址。调用方负责构建已配置请求头和路由的客户端。
+#[derive(Default)]
+pub struct MediaRelay {
+    sessions: RelaySessions<RelayEntry>,
+}
+
+#[derive(Clone)]
+pub(super) struct RelayEntry {
+    pub(super) local_url: String,
+    pub(super) source: Option<ShareableSource>,
+}
+
+#[derive(Clone)]
+pub(super) struct ShareableSource {
+    upstream: Arc<Mutex<Option<Url>>>,
+}
+
+impl ShareableSource {
+    fn new(upstream: &Url, enabled: bool) -> Option<Self> {
+        enabled.then(|| Self {
+            upstream: Arc::new(Mutex::new(Some(upstream.clone()))),
+        })
+    }
+
+    #[cfg(feature = "flv-remux")]
+    fn update(&self, upstream: &Url) {
+        if let Ok(mut current) = self.upstream.lock() {
+            *current = Some(upstream.clone());
+        }
+    }
+
+    #[cfg(feature = "flv-remux")]
+    fn invalidate(&self) {
+        if let Ok(mut current) = self.upstream.lock() {
+            *current = None;
+        }
+    }
+
+    fn shareable_upstream(&self) -> Option<String> {
+        let upstream = self.upstream.lock().ok()?;
+        let upstream = upstream.as_ref()?;
+        shareable_url(upstream).then(|| upstream.as_str().to_owned())
+    }
+}
+
+fn shareable_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| {
+            let host = host.trim_end_matches('.');
+            !host.eq_ignore_ascii_case("localhost")
+                && !host.to_ascii_lowercase().ends_with(".localhost")
+                && !host
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
+        })
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+struct HlsState {
+    resources: HlsResources,
+    pin: ManifestPin,
+    diagnostic: Option<Arc<HlsDiagnostic>>,
+}
+
+struct Preview {
+    client: Client,
+    upstream: Url,
+    local_base: String,
+    prefix: String,
+    entry: &'static str,
+    content_type: &'static str,
+    hls: Option<HlsState>,
+}
+
+impl MediaRelay {
+    pub async fn open(
+        &self,
+        client: Client,
+        upstream: Url,
+        format: MediaFormat,
+    ) -> Result<String, String> {
+        self.open_with_shareable_source(client, upstream, format, false)
+            .await
+    }
+
+    pub async fn open_with_shareable_source(
+        &self,
+        client: Client,
+        upstream: Url,
+        format: MediaFormat,
+        share_source: bool,
+    ) -> Result<String, String> {
+        if !matches!(upstream.scheme(), "https" | "http")
+            || (format == MediaFormat::Mp4
+                && !upstream.path().to_ascii_lowercase().ends_with(".mp4"))
+        {
+            return Err("仅支持 HTTP(S) HLS 或 MP4 地址".into());
+        }
+        let prefix = format!("/{}", uuid::Uuid::new_v4());
+        let pending = self
+            .sessions
+            .bind(&prefix)
+            .await
+            .map_err(|_| "本机媒体端口无法打开")?;
+        let (entry, content_type, hls) = match format {
+            MediaFormat::Mp4 => ("/preview.mp4", "video/mp4", None),
+            MediaFormat::Raw => ("/recording-media", "application/octet-stream", None),
+            MediaFormat::Hls => (
+                "/index.m3u8",
+                "application/octet-stream",
+                Some(HlsState {
+                    resources: HlsResources::default(),
+                    pin: ManifestPin::default(),
+                    diagnostic: HlsDiagnostic::open(),
+                }),
+            ),
+        };
+        let local_base = format!("{}{prefix}", pending.origin());
+        let local_url = format!("{local_base}{entry}");
+        let source = ShareableSource::new(&upstream, share_source);
+        let preview = Arc::new(Preview {
+            client,
+            upstream,
+            local_base,
+            prefix: prefix.clone(),
+            entry,
+            content_type,
+            hls,
+        });
+        let metadata = RelayEntry {
+            local_url: local_url.clone(),
+            source,
+        };
+        pending
+            .install(metadata, move |listener, mut shutdown| async move {
+                let mut handlers = JoinSet::new();
+                loop {
+                    tokio::select! {
+                        _ = shutdown.changed() => break,
+                        result = listener.accept(), if handlers.len() < 16 => {
+                            let Ok((socket, _)) = result else { break; };
+                            handlers.spawn(preview.clone().serve(socket));
+                        }
+                        _ = handlers.join_next(), if !handlers.is_empty() => {}
+                    }
+                }
+                drop(listener);
+                handlers.shutdown().await;
+            })
+            .ok_or("预览已关闭")?;
+        Ok(local_url)
+    }
+
+    pub fn shareable_source(&self, local_url: &str) -> Option<String> {
+        let prefix = live_hls_prefix(local_url)?;
+        let entry = self.sessions.active_metadata(&prefix)?;
+        if entry.local_url != local_url {
+            return None;
+        }
+        entry.source?.shareable_upstream()
+    }
+
+    /// 判断地址是否正是当前仍登记在会话表中的本机直播 HLS 入口。
+    ///
+    /// 只接受本进程为中继签发的回环 URL，并同时核对端口、会话路径和入口文件名。
+    pub fn is_active_live_hls(&self, local_url: &str) -> bool {
+        let Some(prefix) = live_hls_prefix(local_url) else {
+            return false;
+        };
+        self.sessions
+            .active_metadata(&prefix)
+            .is_some_and(|entry| entry.local_url == local_url)
+    }
+
+    /// 封口全部本机直播会话，并等待监听任务、FFmpeg 和临时目录释放。
+    ///
+    /// 封口后不再接受新的媒体会话。返回 `false` 表示关闭信号已全部发出，
+    /// 但仍有任务未在等待预算内结束。
+    pub async fn close_all_and_wait(&self) -> bool {
+        let ends = self.sessions.close_all();
+        let wait_all = async {
+            let mut waits = JoinSet::new();
+            for end in ends {
+                waits.spawn(end.wait());
+            }
+            while waits.join_next().await.is_some() {}
+        };
+        tokio::time::timeout(CLOSE_WAIT, wait_all).await.is_ok()
+    }
+
+    #[cfg(feature = "flv-remux")]
+    async fn stop_and_wait(&self, prefix: &str) -> bool {
+        let end = self.sessions.end(prefix);
+        self.sessions.stop(prefix);
+        match end {
+            Some(end) => tokio::time::timeout(CLOSE_WAIT, end.wait()).await.is_ok(),
+            None => true,
+        }
+    }
+
+    pub fn close(&self, local_url: &str) {
+        if let Ok(url) = Url::parse(local_url)
+            && let Some((prefix, entry)) = url.path().rsplit_once('/')
+            && matches!(entry, "index.m3u8" | "preview.mp4" | "recording-media")
+        {
+            self.sessions.stop(prefix);
+        }
+    }
+
+    /// 等待已登记的本机直播 HLS 会话的监听任务结束。
+    ///
+    /// 只接受由 `open` 或 FLV 改封装签发、且仍登记在会话表中的回环 HLS
+    /// 地址。未知或已被显式停止并移出的地址返回 `false`。监听任务自然结束
+    /// 后仍登记时会立即返回 `true`，注册后会话被关闭也返回 `true`。
+    pub async fn wait_until_closed(&self, local_url: &str) -> bool {
+        let Some(prefix) = live_hls_prefix(local_url) else {
+            return false;
+        };
+        let Some(end) = self.sessions.end(&prefix) else {
+            return false;
+        };
+        end.wait().await;
+        true
+    }
+}
+
+fn live_hls_prefix(local_url: &str) -> Option<String> {
+    let url = Url::parse(local_url).ok()?;
+    if url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let id = url.path().strip_suffix("/index.m3u8")?.strip_prefix('/')?;
+    let id = uuid::Uuid::parse_str(id).ok()?;
+    Some(format!("/{id}"))
+}
+
+impl Preview {
+    async fn serve(self: Arc<Self>, mut socket: TcpStream) -> Result<(), String> {
+        let mut diagnostic = HlsRequestLog::new(
+            self.hls.as_ref().and_then(|hls| hls.diagnostic.clone()),
+            HlsDiagnosticKind::Entry,
+            HlsMethod::Other,
+        );
+        let Some(bytes) = tokio::time::timeout(
+            Duration::from_secs(5),
+            local_http::read_request_head(&mut socket, local_http::MAX_REQUEST_HEAD_BYTES),
+        )
+        .await
+        .map_err(|_| "读取超时")?
+        .map_err(|_| "读取失败")?
+        else {
+            return Ok(());
+        };
+        let head = String::from_utf8_lossy(&bytes);
+        let (method, target) = local_http::request_line(&head);
+        diagnostic.set_method(HlsMethod::from_request(method));
+        let target = target.split('?').next().unwrap_or_default();
+        let path = target.strip_prefix(&self.prefix).unwrap_or_default();
+        let primary = path == self.entry;
+        if !primary {
+            diagnostic.set_kind(HlsDiagnosticKind::Resource);
+        }
+        let url = if primary {
+            self.upstream.clone()
+        } else if let Some(url) = self
+            .hls
+            .as_ref()
+            .and_then(|hls| hls.resources.resolve_path(path).ok())
+            .and_then(|url| Url::parse(&url).ok())
+        {
+            url
+        } else {
+            let result = local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
+            diagnostic.record_response(&result, 404, 0);
+            return result;
+        };
+        match local_http::answer_method_preflight(&mut socket, method).await {
+            Ok(true) => {
+                diagnostic.local(if method == "OPTIONS" { 204 } else { 405 });
+                diagnostic.written(0);
+                return Ok(());
+            }
+            Ok(false) => {}
+            Err(_) => {
+                diagnostic.failed(0);
+                return Err("响应失败".into());
+            }
+        }
+
+        let known_manifest = self.hls.is_some() && (primary || hls::is_hls_manifest(&url, ""));
+        let build = |url: String| {
+            let mut request = if method == "HEAD" {
+                self.client.head(url)
+            } else {
+                self.client.get(url)
+            }
+            .header(header::ACCEPT_ENCODING, "identity");
+            if !known_manifest {
+                for line in head.lines().skip(1).take_while(|line| !line.is_empty()) {
+                    if let Some((name, value)) = line.split_once(':')
+                        && (name.eq_ignore_ascii_case("range")
+                            || name.eq_ignore_ascii_case("if-range"))
+                    {
+                        request = request.header(name, value.trim());
+                    }
+                }
+            }
+            request
+        };
+        let response = match self.hls.as_ref().filter(|_| primary) {
+            Some(hls) => hls.pin.send(url.into(), build).await,
+            None => build(url.into()).send().await,
+        };
+        let Ok(mut response) = response else {
+            let result =
+                local_http::write_simple_response(&mut socket, 502, "Bad Gateway", "").await;
+            diagnostic.record_response(&result, 502, 0);
+            return result;
+        };
+        diagnostic.upstream(response.status().as_u16());
+
+        let mut prefix = Vec::new();
+        if method == "GET"
+            && response.status().is_success()
+            && let Some(hls) = self.hls.as_ref()
+        {
+            let mut manifest = known_manifest
+                || hls::is_hls_manifest(
+                    response.url(),
+                    response_header(&response, header::CONTENT_TYPE).unwrap_or_default(),
+                );
+            if !manifest {
+                while prefix.len() < 1_024 {
+                    let Some(chunk) = response.chunk().await.map_err(|_| "媒体读取失败")?
+                    else {
+                        break;
+                    };
+                    prefix.extend_from_slice(&chunk);
+                }
+                manifest = hls::looks_like_hls_manifest(&prefix);
+            }
+            if manifest {
+                let body = hls::read_manifest(&mut response, prefix).await;
+                let body = match body {
+                    Ok(body) => body,
+                    Err(_) => {
+                        let result = local_http::write_simple_response(
+                            &mut socket,
+                            502,
+                            "Bad Gateway",
+                            "无法读取 HLS 清单",
+                        )
+                        .await;
+                        diagnostic.record_response(&result, 502, 0);
+                        return result;
+                    }
+                };
+                if !hls::looks_like_hls_manifest(body.as_bytes()) {
+                    let result = local_http::write_simple_response(
+                        &mut socket,
+                        502,
+                        "Bad Gateway",
+                        "上游没有返回 HLS 清单",
+                    )
+                    .await;
+                    diagnostic.record_response(&result, 502, 0);
+                    return result;
+                }
+                diagnostic.set_manifest_kind(
+                    &body,
+                    if primary {
+                        HlsDiagnosticKind::Entry
+                    } else {
+                        HlsDiagnosticKind::Resource
+                    },
+                );
+                if primary {
+                    hls.pin.remember(response.url());
+                }
+                let missing = format!("{}/unavailable", self.local_base);
+                let body = hls::rewrite_hls_manifest(
+                    &body,
+                    response.url(),
+                    &self.local_base,
+                    &hls.resources,
+                    Some(&missing),
+                );
+                let result = hls::write_manifest_response(&mut socket, 200, "OK", &body, || {
+                    diagnostic.local(200);
+                })
+                .await;
+                diagnostic.record_response(&result, 200, body.len() as u64);
+                return result;
+            }
+        }
+
+        let default_content_type = if known_manifest {
+            "application/vnd.apple.mpegurl"
+        } else {
+            self.content_type
+        };
+        let status = response.status();
+        let status_code = status.as_u16();
+        let header_result = local_http::write_media_headers(
+            &mut socket,
+            status_code,
+            status.canonical_reason().unwrap_or(""),
+            response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
+            response_header(&response, header::CONTENT_LENGTH),
+            response_header(&response, header::CONTENT_RANGE),
+            "no-store",
+        )
+        .await;
+        if let Err(error) = header_result {
+            diagnostic.failed(0);
+            return Err(error);
+        }
+        diagnostic.local(status_code);
+        let mut written = 0_u64;
+        if method == "GET" {
+            if !prefix.is_empty() {
+                if socket.write_all(&prefix).await.is_err() {
+                    diagnostic.failed(written);
+                    return Err("播放连接已关闭".into());
+                }
+                written += prefix.len() as u64;
+                diagnostic.advance(written);
+            }
+            loop {
+                let chunk = match response.chunk().await {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => break,
+                    Err(_) => {
+                        diagnostic.failed(written);
+                        return Err("媒体读取失败".into());
+                    }
+                };
+                if socket.write_all(&chunk).await.is_err() {
+                    diagnostic.failed(written);
+                    return Err("播放连接已关闭".into());
+                }
+                written += chunk.len() as u64;
+                diagnostic.advance(written);
+            }
+        }
+        diagnostic.written(written);
+        Ok(())
+    }
+}
+
+fn response_header(response: &Response, name: header::HeaderName) -> Option<&str> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShareableSource, Url, live_hls_prefix, shareable_url};
+
+    #[test]
+    fn live_hls_prefix_accepts_only_loopback_session_urls() {
+        let id = "00000000-0000-4000-8000-000000000000";
+        let local = format!("http://127.0.0.1:4123/{id}/index.m3u8");
+        assert_eq!(live_hls_prefix(&local), Some(format!("/{id}")));
+        assert_eq!(
+            live_hls_prefix(&format!(
+                "http://127.0.0.1:4123/{}/index.m3u8",
+                id.to_ascii_uppercase()
+            )),
+            Some(format!("/{id}"))
+        );
+        assert!(
+            live_hls_prefix(
+                "https://127.0.0.1:4123/00000000-0000-4000-8000-000000000000/index.m3u8"
+            )
+            .is_none()
+        );
+        assert!(
+            live_hls_prefix(
+                "http://localhost:4123/00000000-0000-4000-8000-000000000000/index.m3u8"
+            )
+            .is_none()
+        );
+        assert!(
+            live_hls_prefix(
+                "http://127.0.0.1:4123/00000000-0000-4000-8000-000000000000/preview.mp4"
+            )
+            .is_none()
+        );
+        assert!(live_hls_prefix("http://127.0.0.1:4123/not-a-uuid/index.m3u8").is_none());
+    }
+
+    #[test]
+    fn shareable_url_rejects_local_and_credentialed_sources() {
+        let public = Url::parse("https://cdn.example.com/live/index.m3u8?token=public").unwrap();
+        assert!(shareable_url(&public));
+        for rejected in [
+            "http://127.0.0.1:4123/live/index.m3u8",
+            "http://[::1]:4123/live/index.m3u8",
+            "http://localhost/live/index.m3u8",
+            "https://user@cdn.example.com/live/index.m3u8",
+            "https://user:secret@cdn.example.com/live/index.m3u8",
+            "rtmp://cdn.example.com/live",
+        ] {
+            assert!(!shareable_url(&Url::parse(rejected).unwrap()), "{rejected}");
+        }
+    }
+
+    #[cfg(feature = "flv-remux")]
+    #[test]
+    fn flv_shareable_source_is_unreadable_until_refreshed() {
+        let first = Url::parse("https://cdn.example.com/live.flv?token=first").unwrap();
+        let source = ShareableSource::new(&first, true).unwrap();
+        assert_eq!(source.shareable_upstream().as_deref(), Some(first.as_str()));
+
+        source.invalidate();
+        assert!(source.shareable_upstream().is_none());
+
+        let second = Url::parse("https://cdn.example.com/live.flv?token=second").unwrap();
+        source.update(&second);
+        assert_eq!(
+            source.shareable_upstream().as_deref(),
+            Some(second.as_str())
+        );
+    }
+}

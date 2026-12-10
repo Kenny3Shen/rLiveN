@@ -1,0 +1,26 @@
+{
+  "name": "rLiveN 播放探针",
+  "id": "com.shenss.rliven.media-probe",
+  "theme": "./theme.json",
+  "capabilities": {
+    "application": true,
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "network": { "hosts": ["*"] },
+    "process": {
+      "env": [
+        "RLIVE_NSH_LIVE_URL",
+        "RLIVE_NSH_LIVE_SECONDS",
+        "RLIVE_NSH_LIVE_SAMPLE_MS",
+        "RLIVE_NSH_LIVE_FIRST_TIMEOUT_MS",
+        "RLIVE_NSH_LIVE_STALE_MS",
+        "RLIVE_NSH_LIVE_SHOT_PREFIX",
+        "RLIVE_NSH_LIVE_CONTINUE_ON_ERROR",
+        "RLIVE_NSH_LIVE_ALLOW_SHORT"
+      ]
+    }
+  },
+  "window": {
+    "defaultSize": { "width": 960, "height": 640 },
+    "minSize": { "width": 640, "height": 420 }
+  }
+}

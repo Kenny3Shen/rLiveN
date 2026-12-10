@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1" Author="rLive diagnostic">
+  <Profiles>
+    <EventCollector Id="RLiveMediaClockCollector" Name="RLiveMediaClockCollector">
+      <BufferSize Value="256" />
+      <Buffers Value="64" />
+    </EventCollector>
+    <EventProvider Id="RLiveMFDS" Name="Microsoft-Windows-MF" Level="5" ProcessExeFilter="rLive.exe">
+      <Keywords>
+        <Keyword Value="0x0400000000000000" />
+      </Keywords>
+      <EventFilters FilterIn="true">
+        <EventId Value="1306" />
+      </EventFilters>
+    </EventProvider>
+    <EventProvider Id="RLiveMFPerformance" Name="Microsoft-Windows-MediaFoundation-Performance" Level="5" ProcessExeFilter="rLive.exe">
+      <Keywords>
+        <Keyword Value="0x8000000000000001" />
+      </Keywords>
+      <EventFilters FilterIn="true">
+        <EventId Value="4010" />
+        <EventId Value="4011" />
+      </EventFilters>
+    </EventProvider>
+    <Profile Id="RLiveMediaClock.Verbose.File" Name="RLiveMediaClock" Description="rLive Media Foundation media clock diagnostics" DetailLevel="Verbose" LoggingMode="File">
+      <Collectors>
+        <EventCollectorId Value="RLiveMediaClockCollector">
+          <EventProviders>
+            <EventProviderId Value="RLiveMFDS" />
+            <EventProviderId Value="RLiveMFPerformance" />
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

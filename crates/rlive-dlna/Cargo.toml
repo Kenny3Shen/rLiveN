@@ -1,0 +1,19 @@
+[package]
+name = "rlive-dlna"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+futures-util = "0.3"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream"] }
+rlive-live = { path = "../rlive-live" }
+rlive-settings = { path = "../rlive-settings", features = ["reqwest"] }
+rlive-stream-proxy = { path = "../rlive-stream-proxy" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+if-addrs = "0.15"

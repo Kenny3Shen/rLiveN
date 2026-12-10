@@ -1,0 +1,33 @@
+[package]
+name = "rlive-recording"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+ffmpeg-static = ["ffmpeg-next/static"]
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+async-trait = "0.1.91"
+chrono = "0.4"
+ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format"] }
+ffmpeg-sys-next = { version = "=9.0.0", default-features = false }
+fs2 = "0.4"
+futures-util = "0.3"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+rlive-fs = { path = "../rlive-fs" }
+rlive-live = { path = "../rlive-live" }
+rlive-settings = { path = "../rlive-settings" }
+rlive-stream-proxy = { path = "../rlive-stream-proxy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+base64 = "0.23"
+flate2 = "1"

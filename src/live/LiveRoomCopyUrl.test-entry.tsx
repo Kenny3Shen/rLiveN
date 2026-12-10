@@ -1,0 +1,92 @@
+import { mount, signal, Text, View } from "nsh";
+import { Button } from "../ui";
+import { LiveRoomView } from "./LiveRoomView";
+import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
+
+const PUBLIC_ONLINE_URL = "https://live.example.com/rooms/100?from=public";
+const PUBLIC_OFFLINE_URL = "https://live.example.com/rooms/100/offline?from=public";
+const RELAY_URL = "https://relay.example.com/private/live.m3u8";
+
+type Scenario = "online" | "offline" | "missing";
+
+function sessionFor(scenario: Scenario): LiveRoomSession {
+  return {
+    room: {
+      roomId: "100",
+      title: "复制房间链接测试",
+      userName: "测试主播",
+      cover: "",
+      online: scenario === "online" ? 1 : 0,
+      liveStatus: scenario === "online",
+    },
+    roomUrl:
+      scenario === "online"
+        ? PUBLIC_ONLINE_URL
+        : scenario === "offline"
+          ? PUBLIC_OFFLINE_URL
+          : null,
+    qualities: [],
+    selectedQuality: null,
+    sources: [],
+    selectedSourceId: null,
+    playbackUrl: scenario === "offline" ? null : RELAY_URL,
+  };
+}
+
+function TestEntry() {
+  const scenario = signal<Scenario>("online");
+  const target = signal<LiveRoomTarget>({ siteId: "twitch", roomId: "online" });
+
+  function switchScenario(next: Scenario) {
+    scenario.set(next);
+    target.set({ siteId: "twitch", roomId: next });
+  }
+
+  const api: LiveApi = {
+    browse: async () => ({ items: [], hasMore: false }),
+    categories: async () => [],
+    categoryRooms: async () => ({ items: [], hasMore: false }),
+    openRoom: async (roomTarget) => {
+      return sessionFor(
+        roomTarget.roomId === "online"
+          ? "online"
+          : roomTarget.roomId === "offline"
+            ? "offline"
+            : scenario(),
+      );
+    },
+    closeRoom: () => {},
+    recordWatch: async () => {},
+  };
+
+  return (
+    <View class="min-h-0 flex-1 flex-col">
+      <View class="flex-row items-center gap-2 border-b border-border px-5 py-2">
+        <Text testID="live-copy-test-scenario" class="min-w-0 flex-1 text-sm text-muted-foreground">
+          当前场景：{scenario()}
+        </Text>
+        <Button
+          label="在播"
+          size="sm"
+          testID="live-copy-test-online"
+          onPress={() => switchScenario("online")}
+        />
+        <Button
+          label="下播"
+          size="sm"
+          testID="live-copy-test-offline"
+          onPress={() => switchScenario("offline")}
+        />
+        <Button
+          label="缺地址"
+          size="sm"
+          testID="live-copy-test-missing"
+          onPress={() => switchScenario("missing")}
+        />
+      </View>
+      <LiveRoomView api={api} target={() => target()} onBack={() => {}} />
+    </View>
+  );
+}
+
+mount(() => <TestEntry />);

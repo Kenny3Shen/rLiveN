@@ -1,0 +1,147 @@
+import { Text, View, type JSX } from "nsh";
+import { Tab, Tabs } from "nsh/base";
+import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { Icon, IconButton } from "../ui";
+import { SiteLogo } from "../ui/SiteLogo";
+import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
+import type { LiveRoomItem, LiveSiteId } from "./types";
+
+const roomTabs = [
+  { id: "chat", label: "弹幕" },
+  { id: "follow", label: "关注" },
+  { id: "settings", label: "设置" },
+] as const;
+
+export type LiveRoomSideTab = (typeof roomTabs)[number]["id"];
+export type LiveRoomSidebarOverlay = () => JSX.Element;
+
+export function LiveRoomSidebar(props: {
+  tab: LiveRoomSideTab;
+  onSelect: (tab: LiveRoomSideTab) => void;
+  onOpenFavorites?: () => void;
+  host: JSX.Element;
+  children: JSX.Element;
+  overlay?: LiveRoomSidebarOverlay | null;
+}) {
+  const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
+
+  return (
+    <View
+      testID="live-room-sidebar"
+      role="group"
+      accessibilityLabel="直播间右栏"
+      class="relative min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-border/80 bg-sidebar lg:w-[340px]"
+    >
+      <View
+        class="min-h-0 flex-1 flex-col overflow-hidden"
+        disabled={overlayOpen()}
+        accessibilityElementsHidden={overlayOpen()}
+        importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
+      >
+        {props.host}
+        <View class="h-11 shrink-0 flex-row items-stretch gap-1 border-b border-border/80 px-2">
+          <Tabs
+            testID="live-room-side-tabs"
+            accessibilityLabel="直播间面板"
+            orientation="horizontal"
+            class="min-w-0 flex-1 flex-row items-stretch gap-1"
+          >
+            {roomTabs.map((tab) => (
+              <Tab
+                selected={props.tab === tab.id}
+                accessibilityLabel={tab.label}
+                testID={`live-room-tab-${tab.id}`}
+                class="group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] focus-visible:ring-2 focus-visible:ring-ring"
+                style={{ flexBasis: tab.id === "chat" ? 12 : 0 }}
+                onPress={() => props.onSelect(tab.id)}
+              >
+                <Text class="text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
+                  {tab.label}
+                </Text>
+                <If when={props.tab === tab.id}>
+                  <View class="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
+                </If>
+              </Tab>
+            ))}
+          </Tabs>
+          <If when={props.onOpenFavorites !== undefined}>
+            <IconButton icon="star" label="弹幕收藏" placement="left" size="iconSm"
+              class="size-7 self-center rounded-[9.6px]" testID="live-danmaku-favorites-open"
+              onPress={props.onOpenFavorites} />
+          </If>
+        </View>
+        <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+      </View>
+      <If when={overlayOpen()}>
+        {() => {
+          const overlay = props.overlay;
+          return overlay ? overlay() : null;
+        }}
+      </If>
+    </View>
+  );
+}
+
+export function LiveRoomHostCard(props: {
+  siteId: LiveSiteId;
+  room: LiveRoomItem;
+  follow?: { label: string; selected: boolean; disabled: boolean; onPress: () => void };
+}) {
+  const name = () => props.room.userName.trim() || "未知主播";
+  const online = () => Number.isFinite(props.room.online) && props.room.online >= 0
+    ? formatOnline(props.room.online)
+    : "—";
+
+  return (
+    <View testID="live-room-host" role="group" accessibilityLabel="主播信息" class="shrink-0 border-b border-border px-2.5 py-2">
+      <View class="flex-row items-center gap-2.5 rounded-xl border border-border-subtle bg-card/75 px-2.5 py-2">
+        <AnchorAvatar
+          testID="live-room-host-avatar"
+          accessibilityLabel={`${name()} 的头像`}
+          class="size-10"
+          name={name}
+          face={() => props.room.userAvatar}
+        />
+        <View class="min-w-0 flex-1 gap-1.5">
+          <Text testID="live-room-host-name" class="truncate text-sm font-semibold leading-5 text-foreground">
+            {name()}
+          </Text>
+          <View class="min-w-0 flex-row items-center gap-2.5">
+            <View class="min-w-0 shrink flex-row items-center gap-1.5">
+              <SiteLogo siteId={props.siteId} className="size-3.5" />
+              <Text
+                testID="live-room-host-id"
+                accessibilityLabel={`${LIVE_SITE_LABELS[props.siteId]}房间号：${props.room.roomId}`}
+                class="min-w-0 shrink truncate text-xs font-semibold leading-4 tabular-nums text-foreground"
+              >
+                {props.room.roomId}
+              </Text>
+            </View>
+            <View class="shrink-0 flex-row items-center gap-1">
+              <Icon name="flame" size={14} tone="accent" />
+              <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-foreground">
+                {online()}
+              </Text>
+            </View>
+          </View>
+        </View>
+        <If when={props.follow}>
+          {(follow) => (
+            <IconButton
+              icon={follow().selected ? "heart-filled" : "follow"}
+              label={follow().label}
+              placement="left"
+              size="iconSm"
+              class="ml-1 size-7 rounded-[9.6px] selected:bg-secondary selected:ring-0"
+              tone="foreground"
+              selected={follow().selected}
+              disabled={follow().disabled}
+              testID="live-room-host-follow"
+              onPress={follow().onPress}
+            />
+          )}
+        </If>
+      </View>
+    </View>
+  );
+}

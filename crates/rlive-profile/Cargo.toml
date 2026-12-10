@@ -1,0 +1,17 @@
+[package]
+name = "rlive-profile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+chrono = "0.4"
+rlive-follow = { path = "../rlive-follow" }
+rlive-history = { path = "../rlive-history" }
+rlive-iptv = { path = "../rlive-iptv" }
+rlive-settings = { path = "../rlive-settings", features = ["store"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

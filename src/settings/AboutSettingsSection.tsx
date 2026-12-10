@@ -1,0 +1,151 @@
+import { appInfo, openUrl, reduceMotion, signal, Text, View } from "nsh";
+import { Dialog } from "nsh/base";
+import {
+  DISCLAIMER_PARAGRAPHS,
+  DISCLAIMER_SUMMARY,
+  PROJECT_HOMEPAGE_URL,
+} from "../shared/about";
+import { Badge, Button, Icon } from "../ui";
+import { AppLogDrawer } from "./AppLogDrawer";
+import { SettingsActionButton } from "./SettingsActionButton";
+import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+
+export function AboutSettingsSection(props: {
+  onDialogOpenChange?: (open: boolean) => void;
+} = {}) {
+  const version = appInfo().version;
+  const dialog = signal<"disclaimer" | "logs" | null>(null);
+  const projectOpenFailed = signal(false);
+
+  function setDialog(next: ReturnType<typeof dialog>) {
+    if (dialog() === next) return;
+    dialog.set(next);
+    props.onDialogOpenChange?.(next !== null);
+  }
+
+  async function openProjectHomepage() {
+    projectOpenFailed.set(false);
+    try {
+      const result = await openUrl(PROJECT_HOMEPAGE_URL);
+      if (!result.opened) projectOpenFailed.set(true);
+    } catch {
+      projectOpenFailed.set(true);
+    }
+  }
+
+  return (
+    <>
+      <SettingsSectionFrame title="关于 rLiveN" testID="about-settings">
+        <SettingsRow
+          testID="about-version-row"
+          class="h-[65px]"
+          title={
+            <View>
+              <Text class="text-sm font-medium leading-5 text-foreground">当前版本</Text>
+              <Text class="text-sm leading-5 text-muted-foreground">原生版暂不支持检查更新</Text>
+            </View>
+          }
+          control={
+            <View class="flex-row items-center gap-2">
+              <Badge label={version ? `v${version}` : "开发版本"} tone="secondary" pill testID="about-version" />
+              <SettingsActionButton
+                testID="about-update-unavailable"
+                label="检查更新"
+                icon="refresh-cw"
+                appearance="compact"
+                disabled
+              />
+            </View>
+          }
+        />
+        <SettingsRow
+          title={<SettingsLabel title="运行日志" hint="只记录失败类型，不含账号凭据、播放地址或弹幕。反馈问题时可复制日志。" />}
+          control={
+            <SettingsActionButton
+              testID="about-log-open"
+              label="查看"
+              icon="scroll-text"
+              accessibilityLabel="查看运行日志"
+              onPress={() => setDialog("logs")}
+            />
+          }
+        />
+        <SettingsRow
+          title="项目主页"
+          description={projectOpenFailed() ? "未能打开浏览器，请稍后重试" : undefined}
+          control={
+            <SettingsActionButton
+              testID="about-project-homepage"
+              label="GitHub"
+              icon="external-link"
+              accessibilityLabel="在浏览器打开 rLiveN GitHub 项目主页"
+              onPress={() => void openProjectHomepage()}
+            />
+          }
+        />
+        <SettingsRow
+          title="免责声明"
+          control={
+            <SettingsActionButton
+              testID="about-disclaimer"
+              label="查看"
+              icon="shield-alert"
+              accessibilityLabel="查看完整免责声明"
+              onPress={() => setDialog("disclaimer")}
+            />
+          }
+          last
+        />
+      </SettingsSectionFrame>
+
+      <If when={dialog() === "logs"}>
+        <AppLogDrawer onClose={() => setDialog(null)} />
+      </If>
+      <Dialog
+        testID="about-disclaimer-dialog"
+        role="alertdialog"
+        open={dialog() === "disclaimer"}
+        accessibilityLabel="免责声明"
+        accessibilityDescription={DISCLAIMER_SUMMARY}
+        animation={reduceMotion() ? "none" : "fade"}
+        backdropClass="bg-overlay backdrop-blur-xs"
+        class="absolute left-1/2 top-1/2 w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+        closeOnBackdropPress={false}
+        closeOnEscape
+        onOpenChange={({ open }) => {
+          if (!open) setDialog(null);
+        }}
+      >
+        <View class="gap-4 p-4">
+          <View class="flex-row items-start gap-4">
+            <View class="size-10 shrink-0 items-center justify-center rounded-[9.6px] bg-muted">
+              <Icon name="shield-alert" size={24} tone="foreground" />
+            </View>
+            <View class="min-w-0 flex-1 gap-1.5">
+              <Text role="header" accessibilityLevel={1} class="text-base font-medium leading-6 text-foreground">
+                免责声明
+              </Text>
+              <Text class="text-sm leading-5 text-muted-foreground">{DISCLAIMER_SUMMARY}</Text>
+            </View>
+          </View>
+          <View class="gap-2">
+            <Each of={DISCLAIMER_PARAGRAPHS} key={(paragraph) => paragraph}>
+              {(paragraph) => (
+                <Text class="text-sm leading-5 text-muted-foreground">{paragraph()}</Text>
+              )}
+            </Each>
+          </View>
+        </View>
+        <View class="flex-row justify-end border-t border-border bg-muted/50 p-4">
+          <Button
+            testID="about-disclaimer-close"
+            label="我已了解"
+            size="sm"
+            class="rounded-(--radius) bg-background px-2.5"
+            onPress={() => setDialog(null)}
+          />
+        </View>
+      </Dialog>
+    </>
+  );
+}

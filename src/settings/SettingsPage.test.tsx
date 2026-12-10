@@ -1,0 +1,405 @@
+import { expect, open, test } from "nsh/test";
+
+function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = {}) {
+  return {
+    "rlive-native": {
+      "Settings.getDisabledSiteIds": async () => [],
+      "Settings.setSiteEnabled": async () => [],
+      "Settings.getQualityLevel": async () => "high",
+      "Settings.setQualityLevel": async (level: string) => level,
+      "Settings.setTheme": async () => undefined,
+      ...overrides,
+    },
+  };
+}
+
+test("平台开关读取共享平台列表，成功后用返回值刷新", async () => {
+  let disabled = ["huya", "youtube"];
+  const calls: { siteId: string; enabled: boolean }[] = [];
+
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getDisabledSiteIds": async () => [...disabled],
+      "Settings.setSiteEnabled": async (siteId: string, enabled: boolean) => {
+        calls.push({ siteId, enabled });
+        disabled = enabled
+          ? disabled.filter((id) => id !== siteId)
+          : ["bilibili", "douyu", "huya", "douyin", "twitch", "youtube", "acfun"].filter(
+              (id) => id === siteId || disabled.includes(id),
+            );
+        return [...disabled];
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  expect(app.accessibility("id:platform-enabled:bilibili")?.checked).toBe("true");
+  expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("false");
+  expect(app.accessibility("id:platform-enabled:youtube")?.checked).toBe("false");
+  expect(app.count("id:platform-enabled:bilibili")).toBe(1);
+  expect(app.count("id:platform-enabled:acfun")).toBe(1);
+
+  await app.press("id:platform-enabled:douyu");
+  await app.waitFor("text:已停用斗鱼直播");
+  expect(calls).toEqual([{ siteId: "douyu", enabled: false }]);
+  expect(app.accessibility("id:platform-enabled:douyu")?.checked).toBe("false");
+  expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("false");
+}, 15_000);
+
+test("最后一个启用平台不能关闭，并给出可访问说明", async () => {
+  const calls: string[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getDisabledSiteIds": async () => [
+        "douyu",
+        "huya",
+        "douyin",
+        "twitch",
+        "youtube",
+        "acfun",
+      ],
+      "Settings.setSiteEnabled": async (siteId: string, enabled: boolean) => {
+        calls.push(`${siteId}:${enabled}`);
+        return [];
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  expect(app.accessibility("id:platform-enabled:bilibili")?.checked).toBe("true");
+  expect(app.accessibility("id:platform-enabled:bilibili")?.description).toBe("需至少保留一个平台");
+  expect(app.enabled("id:platform-enabled:bilibili")).toBe(false);
+  await expect(app.press("id:platform-enabled:bilibili")).rejects.toMatchObject({
+    code: "ERR_NSH_TEST_DISABLED",
+  });
+  expect(calls).toEqual([]);
+}, 15_000);
+
+test("读取平台设置失败后可重试", async () => {
+  let loadCount = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getDisabledSiteIds": async () => {
+        loadCount++;
+        if (loadCount === 1) throw new Error("settings unavailable");
+        return ["huya"];
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  expect(app.shows("id:settings-search")).toBe(true);
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-load-error");
+  expect(app.shows("id:platform-load-retry")).toBe(true);
+
+  await app.press("id:platform-load-retry");
+  await app.waitFor("id:platform-enabled:huya");
+  expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("false");
+}, 15_000);
+
+test("写入失败保留旧状态，并可从错误提示重试", async () => {
+  let failWrites = true;
+  let disabled: string[] = [];
+  const calls: { siteId: string; enabled: boolean }[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getDisabledSiteIds": async () => [...disabled],
+      "Settings.setSiteEnabled": async (siteId: string, enabled: boolean) => {
+        calls.push({ siteId, enabled });
+        if (failWrites) throw new Error("settings read only");
+        disabled = enabled ? [] : [siteId];
+        return [...disabled];
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  await app.press("id:platform-enabled:huya");
+  await app.waitFor("id:platform-save-error");
+  expect(app.texts().join("\n")).toContain("平台设置保存失败，请重试。");
+  expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("true");
+  expect(app.shows("id:platform-save-retry")).toBe(true);
+
+  failWrites = false;
+  await app.press("id:platform-save-retry");
+  await app.waitFor("text:已停用虎牙直播");
+  expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("false");
+  expect(calls).toEqual([
+    { siteId: "huya", enabled: false },
+    { siteId: "huya", enabled: false },
+  ]);
+}, 15_000);
+
+test("保存进行中禁用其他平台开关，避免并发写入", async () => {
+  const gate: { release: (() => void) | null; started: boolean } = {
+    release: null,
+    started: false,
+  };
+  let disabled: string[] = [];
+  const calls: { siteId: string; enabled: boolean }[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getDisabledSiteIds": async () => [...disabled],
+      "Settings.setSiteEnabled": async (siteId: string, enabled: boolean) => {
+        calls.push({ siteId, enabled });
+        if (calls.length === 1) {
+          await new Promise<void>((resolve) => {
+            gate.started = true;
+            gate.release = resolve;
+          });
+        }
+        disabled = enabled ? [] : [siteId];
+        return [...disabled];
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  const firstPress = app.press("id:platform-enabled:huya");
+  await app.waitUntil(() => gate.started);
+  expect(app.enabled("id:platform-enabled:douyu")).toBe(false);
+  await expect(app.press("id:platform-enabled:douyu")).rejects.toMatchObject({
+    code: "ERR_NSH_TEST_DISABLED",
+  });
+
+  gate.release?.();
+  await firstPress;
+  await app.waitFor("text:已停用虎牙直播");
+  expect(calls).toHaveLength(1);
+  expect(app.enabled("id:platform-enabled:douyu")).toBe(true);
+}, 15_000);
+
+test("直播平台子页进入时刷新权限，返回按钮和 Escape 回到设置根页", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 720,
+    modules: nativeModules(),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  expect(app.shows("id:live-start-notifications-section")).toBe(true);
+  expect(app.shows("id:live-start-notifications-toggle")).toBe(true);
+  expect(app.shows("id:live-start-notifications-permission")).toBe(true);
+  await app.waitFor("text:已授权");
+
+  const platform = app.layout("id:platform-settings");
+  const notifications = app.layout("id:live-start-notifications-section");
+  expect(platform).not.toBeNull();
+  expect(notifications).not.toBeNull();
+  const gap = notifications!.y - (platform!.y + platform!.height);
+  expect(gap).toBeGreaterThanOrEqual(15);
+  expect(gap).toBeLessThanOrEqual(17);
+
+  await app.press("id:settings-platform-back");
+  await app.waitFor("id:settings-open-platform");
+  expect(app.shows("id:platform-settings")).toBe(false);
+
+  await app.press("id:settings-open-platform");
+  await app.waitFor("id:platform-settings");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:settings-open-platform");
+  expect(app.shows("id:platform-settings")).toBe(false);
+}, 15_000);
+
+test("960x600 下设置页可滚动，主题和代理仍可操作", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    colorScheme: "dark",
+    modules: nativeModules(),
+  });
+
+  await app.waitFor("id:settings-open-platform");
+  expect(app.layout("id:settings-scroll")).toMatchObject({
+    x: 20,
+    y: 20,
+    width: 920,
+    height: 560,
+  });
+
+  expect(app.enabled("id:settings-open-home")).toBe(false);
+  expect(app.accessibility("id:settings-open-home")?.description).toBe(
+    "主页入口尚未迁移到 Windows",
+  );
+
+  await app.type("id:settings-search", "主题");
+  await app.waitFor("id:settings-open-appearance");
+  expect(app.shows("id:settings-open-home")).toBe(false);
+
+  await app.press("id:settings-open-appearance");
+  await app.waitFor("id:theme-dark");
+  await app.press("id:theme-dark");
+  expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+
+  await app.press("id:settings-appearance-back");
+  expect(app.value("id:settings-search")).toBe("主题");
+  await app.press("id:settings-search-clear");
+  await app.waitFor("id:settings-open-network");
+  await app.press("id:settings-open-network");
+  await app.waitFor("id:proxy-mode-off");
+  await app.press("id:proxy-mode-off");
+  await app.press("id:proxy-save");
+  await app.waitFor("id:proxy-save-success");
+  expect(app.accessibility("id:proxy-save-success")?.name).toBe("代理设置已保存");
+}, 15_000);
+
+test("保存期间禁用质量选项，成功后用桥返回值刷新选中", async () => {
+  const gate: { started: boolean; release: (() => void) | null } = {
+    started: false,
+    release: null,
+  };
+  const calls: string[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getQualityLevel": async () => "high",
+      "Settings.setQualityLevel": async (level: string) => {
+        calls.push(level);
+        await new Promise<void>((resolve) => {
+          gate.started = true;
+          gate.release = resolve;
+        });
+        return "mid";
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-playback");
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-quality-high");
+  const savePress = app.press("id:settings-quality-low");
+  await app.waitUntil(() => gate.started);
+  expect(app.enabled("id:settings-quality-high")).toBe(false);
+  expect(app.enabled("id:settings-quality-mid")).toBe(false);
+  expect(app.enabled("id:settings-quality-low")).toBe(false);
+  expect(app.accessibility("id:settings-quality-high")?.selected).toBe(true);
+  expect(app.accessibility("id:settings-quality-mid")?.selected).toBe(false);
+  expect(app.accessibility("id:settings-quality-low")?.selected).toBe(false);
+  expect(app.shows("id:settings-quality-save-success")).toBe(false);
+
+  gate.release?.();
+  await savePress;
+  await app.waitFor("id:settings-quality-save-success");
+  expect(calls).toEqual(["low"]);
+  expect(app.accessibility("id:settings-quality-mid")?.selected).toBe(true);
+  expect(app.accessibility("id:settings-quality-high")?.selected).toBe(false);
+  expect(app.accessibility("id:settings-quality-low")?.selected).toBe(false);
+  expect(app.enabled("id:settings-quality-high")).toBe(true);
+  expect(app.enabled("id:settings-quality-mid")).toBe(true);
+  expect(app.enabled("id:settings-quality-low")).toBe(true);
+  expect(app.accessibility("id:settings-quality-save-success")?.name).toBe(
+    "优先清晰度已保存",
+  );
+  expect(app.texts().join("\n")).not.toContain("自动回退");
+}, 15_000);
+
+test("播放质量读取失败后隐藏选项并可重试", async () => {
+  let loadCount = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getQualityLevel": async () => {
+        loadCount++;
+        if (loadCount === 1) throw new Error("settings unavailable");
+        return "low";
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-playback");
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-quality-load-error");
+  expect(app.shows("id:settings-quality-high")).toBe(false);
+  expect(app.shows("id:settings-quality-save-success")).toBe(false);
+
+  await app.press("id:settings-quality-load-retry");
+  await app.waitFor("id:settings-quality-low");
+  expect(app.accessibility("id:settings-quality-low")?.selected).toBe(true);
+}, 15_000);
+
+test("播放质量保存失败回到已确认值，不显示成功并可重试", async () => {
+  let failWrites = true;
+  const calls: string[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getQualityLevel": async () => "high",
+      "Settings.setQualityLevel": async (level: string) => {
+        calls.push(level);
+        if (failWrites) throw new Error("settings read only");
+        return level;
+      },
+    }),
+  });
+
+  await app.waitFor("id:settings-open-playback");
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-quality-high");
+  await app.press("id:settings-quality-low");
+  await app.waitFor("id:settings-quality-save-error");
+  expect(app.shows("id:settings-quality-save-success")).toBe(false);
+  expect(app.texts().join("\n")).toContain("优先清晰度保存失败，请重试。");
+  expect(app.accessibility("id:settings-quality-high")?.selected).toBe(true);
+  expect(app.accessibility("id:settings-quality-low")?.selected).toBe(false);
+
+  failWrites = false;
+  await app.press("id:settings-quality-save-retry");
+  await app.waitFor("id:settings-quality-save-success");
+  expect(app.accessibility("id:settings-quality-low")?.selected).toBe(true);
+  expect(calls).toEqual(["low", "low"]);
+}, 15_000);
+
+test("缺少播放质量桥接方法时显示读取失败而非成功", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: {
+      "rlive-native": {
+        "Settings.getDisabledSiteIds": async () => [],
+        "Settings.setSiteEnabled": async () => [],
+        "Settings.setTheme": async () => undefined,
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-open-playback");
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-quality-load-error");
+  expect(app.shows("id:settings-quality-high")).toBe(false);
+  expect(app.shows("id:settings-quality-save-success")).toBe(false);
+}, 15_000);

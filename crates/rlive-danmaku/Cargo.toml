@@ -1,0 +1,33 @@
+[package]
+name = "rlive-danmaku"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rlive-live = { path = "../rlive-live" }
+rlive-settings = { path = "../rlive-settings" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "gzip", "brotli"] }
+futures-util = "0.3"
+base64 = "0.23"
+md-5 = "0.11"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+aes = "0.8"
+cipher = { version = "0.4", features = ["block-padding", "alloc"] }
+cbc = "0.1"
+flate2 = "1"
+tokio = { version = "1", features = ["macros", "sync", "time", "io-util", "net"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+tokio-native-tls = "0.3"
+native-tls = "0.2"
+percent-encoding = "2"
+socket2 = { version = "0.6", features = ["all"] }
+brotli = "9"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }

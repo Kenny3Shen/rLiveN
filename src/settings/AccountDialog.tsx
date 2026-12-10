@@ -1,0 +1,169 @@
+import { cleanup, signal, Text, View } from "nsh";
+import { Dialog, Input } from "nsh/base";
+import { Accounts } from "rlive-native";
+import { SITE_LABELS } from "../shared/siteId";
+import { Button } from "../ui";
+import { QrLoginDialog } from "./QrLoginDialog";
+import type { AccountSite } from "./AccountSettingsSection";
+
+export type AccountEditor = {
+  site: AccountSite;
+  mode: "qr" | "manual" | "clear";
+  onSaved: (message: string) => void;
+};
+
+function accountError(failure: unknown, fallback: string) {
+  const text = failure instanceof Error ? failure.message : String(failure);
+  if (text.includes("history_database_missing:")) return "请先在「观看记录」中创建本机数据库。";
+  if (text.includes("account_invalid_cookie:")) return "请粘贴单行的完整 Cookie。";
+  if (/_qr_expired:/.test(text)) return "二维码已过期，请换一张二维码。";
+  return fallback;
+}
+
+export function AccountDialog(props: { editor: AccountEditor; onClose: () => void }) {
+  const site = props.editor.site;
+  const mode = props.editor.mode;
+  const siteName = SITE_LABELS[site]!;
+  const title = `${siteName}${mode === "manual" ? " Cookie" : "账号"}`;
+  const draft = signal("");
+  const busy = signal(false);
+  const error = signal<string | null>(null);
+  let generation = 0;
+
+  cleanup(() => {
+    generation += 1;
+  });
+
+  function complete(message: string) {
+    props.editor.onSaved(message);
+    props.onClose();
+  }
+
+  async function submitCookie() {
+    if (busy() || (mode === "manual" && !draft().trim())) return;
+    const current = generation;
+    busy.set(true);
+    error.set(null);
+    try {
+      if (mode === "manual") {
+        await Accounts.saveCookie(site, draft());
+        draft.set("");
+      } else {
+        await Accounts.clearCookie(site);
+      }
+      if (current === generation)
+        complete(mode === "manual" ? "Cookie 已保存" : "已移除本机 Cookie");
+    } catch (failure) {
+      if (current === generation)
+        error.set(accountError(failure, "账号修改未保存，请检查本机数据库后重试。"));
+    } finally {
+      if (current === generation) busy.set(false);
+    }
+  }
+
+  function close() {
+    if (busy()) return;
+    draft.set("");
+    props.onClose();
+  }
+
+  if (mode === "qr") {
+    return (
+      <QrLoginDialog
+        title={`${siteName}扫码登录`}
+        description={`请使用${siteName} App 扫描二维码，并在手机上确认登录。`}
+        appName={siteName}
+        actionName="登录"
+        dialogTestID={`account-${site}-qr-dialog`}
+        imageTestID={`account-${site}-qr-image`}
+        statusTestID={`account-${site}-qr-status`}
+        start={() => Accounts.startQr(site)}
+        poll={(handle) => Accounts.pollQr(site, handle)}
+        commit={(handle) => Accounts.commitQr(site, handle)}
+        cancel={(handle) => Accounts.cancelQr(site, handle)}
+        onSaved={() => props.editor.onSaved("扫码登录已保存")}
+        onClose={props.onClose}
+      />
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      testID={`account-${site}-${mode}-dialog`}
+      role={mode === "clear" ? "alertdialog" : "dialog"}
+      accessibilityLabel={title}
+      animation="none"
+      backdropClass="bg-overlay backdrop-blur-xs"
+      class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+      closeOnBackdropPress={false}
+      closeOnEscape={!busy()}
+      onOpenChange={({ open }) => {
+        if (!open) close();
+      }}
+    >
+      <View class="gap-3 p-4">
+        <Text
+          role="header"
+          accessibilityLevel={2}
+          class="text-base font-medium leading-6 text-foreground"
+        >
+          {mode === "clear" ? `移除${siteName}本机账号？` : title}
+        </Text>
+        <If when={mode === "manual"}>
+          <Text class="text-sm leading-5 text-muted-foreground">
+            请粘贴网页端的完整 Cookie。保存后将替换原有 Cookie。
+          </Text>
+          <Input
+            testID={`account-${site}-cookie-input`}
+            accessibilityLabel={`${siteName} Cookie`}
+            masked
+            autoComplete="off"
+            autoCorrect={false}
+            autoCapitalize="none"
+            autoFocus
+            readonly={busy()}
+            value={draft()}
+            onChange={({ value }) => draft.set(value)}
+            onSubmit={() => void submitCookie()}
+            class="h-8 rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </If>
+        <If when={mode === "clear"}>
+          <Text class="text-sm leading-5 text-muted-foreground">
+            只删除本机保存的 Cookie，不退出浏览器或手机上的账号。
+          </Text>
+        </If>
+        <If when={error()}>
+          <Text
+            role="alert"
+            accessibilityLiveRegion="polite"
+            class="text-sm leading-5 text-destructive"
+          >
+            {error()}
+          </Text>
+        </If>
+      </View>
+      <View class="flex-row justify-end gap-2 border-t border-border bg-muted/50 p-4">
+        <Button
+          label="取消"
+          size="sm"
+          disabled={busy()}
+          testID="account-dialog-cancel"
+          onPress={close}
+        />
+        <If when={mode === "manual" || mode === "clear"}>
+          <Button
+            label={busy() ? "正在保存" : mode === "manual" ? "保存 Cookie" : "确认移除"}
+            size="sm"
+            variant={mode === "clear" ? "danger" : "primary"}
+            loading={busy()}
+            disabled={mode === "manual" && !draft().trim()}
+            testID="account-dialog-submit"
+            onPress={() => void submitCookie()}
+          />
+        </If>
+      </View>
+    </Dialog>
+  );
+}
