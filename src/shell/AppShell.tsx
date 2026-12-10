@@ -46,7 +46,7 @@ export function AppShell(props: {
   const liveWindow = currentWindow();
   const destination = signal<ShellDestination>("live");
   const roomTarget = signal<LiveRoomTarget | null>(null);
-  const followView = signal<FollowView>("iptv");
+  const followView = signal<FollowView>("anchors");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
   const historyState = signal<HistoryPageState | null>(null);
   const playerWindowFilled = signal(false);

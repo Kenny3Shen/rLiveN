@@ -32,7 +32,7 @@ import {
   anchorFollowMatchesStatus,
   anchorFollowPlatformOptions,
   anchorFollowSiteLabel,
-  anchorFollowStatusLabel,
+  anchorFollowShortStatusLabel,
   isNativeAnchorSite,
   visibleAnchorFollows,
   type AnchorFollowStatusFilter,
@@ -41,7 +41,7 @@ import { AnchorAvatar } from "./AnchorAvatar";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
-import type { AnchorFollowApi, AnchorFollowItem } from "./types";
+import type { AnchorFollowApi, AnchorFollowItem, AnchorFollowStatusRefresh } from "./types";
 
 const EMPTY_FOLLOWS: AnchorFollowItem[] = [];
 const EMPTY_GROUPS: FollowGroup[] = [];
@@ -56,9 +56,8 @@ const SELECT_ITEM_CLASS =
 const ALL_PLATFORMS_FILTER = "all";
 const STATUS_FILTERS: { value: AnchorFollowStatusFilter; title: string }[] = [
   { value: "all", title: "全部状态" },
-  { value: "live", title: "上次记录：在播" },
-  { value: "offline", title: "上次记录：未在播" },
-  { value: "unknown", title: "上次记录：未知" },
+  { value: "live", title: "直播中" },
+  { value: "offline", title: "未开播" },
 ];
 
 type LoadStatus = "loading" | "ready" | "error";
@@ -111,28 +110,48 @@ export function AnchorFollowPage(props: {
     return fallback;
   }
 
-  async function load(
-    mode: "initial" | "refresh",
-    refreshFailureLabel = "刷新失败",
-  ): Promise<boolean> {
+  async function load(mode: "initial" | "refresh" | "local"): Promise<void> {
+    if (mode === "local" && checkingStatuses()) return;
     const request = ++loadSequence;
+    const isCurrent = () => !disposed && request === loadSequence;
     loadError.set(null);
-    if (mode === "initial" || !loadedOnce) status.set("loading");
+    if (!loadedOnce) status.set("loading");
     else refreshing.set(true);
+
+    let refreshResult: AnchorFollowStatusRefresh | null = null;
+    let refreshError: string | null = null;
+    if (mode !== "local") {
+      checkingStatuses.set(true);
+      try {
+        refreshResult = await (mode === "initial" && props.api.refreshStatusesIfStale
+          ? props.api.refreshStatusesIfStale()
+          : props.api.refreshStatuses());
+      } catch (error) {
+        refreshError = failureText(error, CHECK_STATUSES_FAILURE);
+      } finally {
+        if (isCurrent()) checkingStatuses.set(false);
+      }
+      if (!isCurrent()) return;
+    }
 
     try {
       const [nextFollows, nextGroups] = await Promise.all([
         props.api.list(),
         props.api.listTags(),
       ]);
-      if (disposed || request !== loadSequence) return false;
+      if (!isCurrent()) return;
       loadedOnce = true;
       items.set(nextFollows);
       groups.set(sortFollowGroups(nextGroups));
       status.set("ready");
-      return true;
+      if (refreshError) {
+        notice.set({ kind: "error", text: `刷新开播状态失败：${refreshError}` });
+      } else if (refreshResult && refreshResult.refreshed < refreshResult.attempted) {
+        const { attempted, refreshed } = refreshResult;
+        notice.set({ kind: "error", text: `${attempted - refreshed} 位主播的开播状态未能确认，请稍后刷新。` });
+      }
     } catch (error) {
-      if (disposed || request !== loadSequence) return false;
+      if (!isCurrent()) return;
       const message = failureText(error);
       if (!loadedOnce) {
         status.set("error");
@@ -140,19 +159,18 @@ export function AnchorFollowPage(props: {
       } else {
         notice.set({
           kind: "error",
-          text: `${refreshFailureLabel}：${message}`,
+          text: `刷新失败：${message}`,
         });
       }
-      return false;
     } finally {
-      if (!disposed && request === loadSequence) refreshing.set(false);
+      if (isCurrent()) refreshing.set(false);
     }
   }
 
   effect(() => {
     const revision = props.api.statusRevision?.() ?? 0;
     if (revision === seenRevision) return;
-    const mode = seenRevision === undefined ? "initial" : "refresh";
+    const mode = seenRevision === undefined ? "initial" : "local";
     seenRevision = revision;
     untracked(() => void load(mode));
   });
@@ -162,52 +180,6 @@ export function AnchorFollowPage(props: {
     notice.set(null);
     if (preferencesReadFailed()) void disabledSiteIds.refetch();
     void load("refresh");
-  }
-
-  async function checkStatuses() {
-    if (disposed || !canCheckStatuses()) return;
-    notice.set(null);
-    checkingStatuses.set(true);
-    try {
-      const { attempted, refreshed } = await props.api.refreshStatuses();
-      if (disposed) return;
-      const reloaded = await load(
-        "refresh",
-        "开播状态检查完成，但重新读取关注列表失败",
-      );
-      if (disposed || !reloaded) return;
-
-      if (attempted === 0) {
-        notice.set({
-          kind: "success",
-          text: "没有可检查的主播，请先关注主播并启用其所在平台。",
-        });
-      } else if (refreshed === attempted) {
-        notice.set({
-          kind: "success",
-          text: `已检查 ${refreshed} 位主播的开播状态`,
-        });
-      } else if (refreshed === 0) {
-        notice.set({
-          kind: "error",
-          text: `未能确认 ${attempted} 位主播的开播状态，已保留原有状态`,
-        });
-      } else {
-        notice.set({
-          kind: "error",
-          text: `已检查 ${refreshed} / ${attempted} 位主播，其余未确认，已保留原有状态`,
-        });
-      }
-    } catch (error) {
-      if (!disposed) {
-        notice.set({
-          kind: "error",
-          text: `检查开播失败：${failureText(error, CHECK_STATUSES_FAILURE)}`,
-        });
-      }
-    } finally {
-      if (!disposed) checkingStatuses.set(false);
-    }
   }
 
   function retryPreferences() {
@@ -246,7 +218,7 @@ export function AnchorFollowPage(props: {
       loadedOnce = true;
       status.set("ready");
       notice.set({ kind: "success", text: `已取消关注 ${name}` });
-      void load("refresh");
+      void load("local");
     } catch (error) {
       if (!disposed) {
         notice.set({
@@ -287,7 +259,7 @@ export function AnchorFollowPage(props: {
       loadedOnce = true;
       status.set("ready");
       notice.set({ kind: "success", text: `已将 ${anchorFollowDisplayName(item)} 移至${targetName}` });
-      void load("refresh");
+      void load("local");
     } catch (error) {
       if (!disposed) {
         notice.set({
@@ -361,7 +333,7 @@ export function AnchorFollowPage(props: {
         kind: "success",
         text: `已删除分组“${group.name}”，相关主播仍保持关注`,
       });
-      void load("refresh");
+      void load("local");
       return true;
     } catch (error) {
       if (!disposed) {
@@ -391,8 +363,6 @@ export function AnchorFollowPage(props: {
   const contentReady = computed(
     () => status() === "ready" && !preferencesLoading(),
   );
-  const canCheckStatuses = () =>
-    contentReady() && !interactionBlocked() && !refreshing() && !managerOpen();
   const filterItems = computed(() => [
     { value: ALL_FOLLOW_GROUP_ID, title: "全部关注" },
     ...visibleGroups().map((group) => ({ value: group.id, title: group.name })),
@@ -494,7 +464,7 @@ export function AnchorFollowPage(props: {
                   statusFilter.set(value as AnchorFollowStatusFilter);
                 }
               }}
-              accessibilityLabel="按上次记录状态筛选主播关注"
+              accessibilityLabel="按直播状态筛选主播关注"
               testID="anchor-follow-status-filter"
               offset={4}
               popupClass={SELECT_POPUP_CLASS}
@@ -640,7 +610,7 @@ export function AnchorFollowPage(props: {
           <EmptyState
             testID="anchor-follow-filter-empty"
             title="当前筛选下还没有主播"
-            description="调整平台、上次记录状态或分组筛选后再试。"
+            description="调整平台、直播状态或分组筛选后再试。"
             icon="follow"
             action={
               <Button
@@ -668,7 +638,7 @@ export function AnchorFollowPage(props: {
             {(item) => (
               <AnchorFollowRow
                 recording={props.recording}
-                onRecordingChange={refresh}
+                onRecordingChange={() => void load("local")}
                 item={item}
                 groups={visibleGroups}
                 busy={busy}
@@ -683,18 +653,10 @@ export function AnchorFollowPage(props: {
         </If>
       </CollectionLayout>
 
-      <View class="absolute bottom-5 right-5 z-10 gap-1">
-        <FloatingAction
-          icon="activity"
-          label="联网检查全部启用平台主播的开播状态"
-          disabled={!canCheckStatuses()}
-          loading={checkingStatuses()}
-          testID="anchor-follow-refresh-statuses"
-          onPress={() => void checkStatuses()}
-        />
+      <View class="absolute bottom-5 right-5 z-10">
         <FloatingAction
           icon="refresh-cw"
-          label="刷新主播关注列表"
+          label="刷新直播关注"
           disabled={interactionBlocked()}
           loading={refreshing() || contentLoading()}
           testID="anchor-follow-reload"
@@ -785,7 +747,7 @@ function AnchorFollowRow(props: {
     >
       <Badge
         testID={`anchor-follow-live-status:${itemID()}`}
-        label={anchorFollowStatusLabel(liveStatus())}
+        label={anchorFollowShortStatusLabel(liveStatus())}
         tone={liveStatus() === true ? "success" : liveStatus() === false ? "secondary" : "outline"}
         class="pointer-events-none shrink-0"
         pill

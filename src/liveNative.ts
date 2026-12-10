@@ -2,7 +2,7 @@ import * as rliveNative from "rlive-native";
 import type { AnchorFollowLiveStarted, LiveRoomItem as NativeRoomItem } from "rlive-native";
 import { diagnose } from "./diagnostics";
 import { isNativeAnchorSite } from "./follow/anchorFollowModel";
-import type { AnchorFollowApi } from "./follow/types";
+import type { AnchorFollowApi, AnchorFollowStatusRefresh } from "./follow/types";
 import type {
   LiveApi,
   LiveCategory,
@@ -22,6 +22,7 @@ const nativeLiveDanmakuSend = (
 ).LiveDanmakuSend;
 
 const CATEGORY_ALL_ID = "0";
+const FOLLOW_REFRESH_INTERVAL_MS = 60_000;
 
 /** 共享站点客户端支持用 id "0" + parentId 聚合父分区的平台。 */
 const CATEGORY_ALL_SITES: ReadonlySet<LiveSiteId> = new Set([
@@ -175,6 +176,18 @@ export function createAnchorFollowsApi(notifications: {
   publish: (started: AnchorFollowLiveStarted[]) => void;
   followStatusRevision: () => number;
 }): AnchorFollowApi {
+  let lastRefresh: { at: number; result: AnchorFollowStatusRefresh } | undefined;
+  let pending: Promise<AnchorFollowStatusRefresh> | null = null;
+
+  function refreshStatuses() {
+    pending ??= AnchorFollows.refreshStatuses().then((result) => {
+      lastRefresh = { at: Date.now(), result };
+      notifications.publish(result.started);
+      return result;
+    }).finally(() => { pending = null; });
+    return pending;
+  }
+
   return {
     list: async () =>
       (await AnchorFollows.list()).map((item) => ({
@@ -188,10 +201,14 @@ export function createAnchorFollowsApi(notifications: {
     saveTag: (name, id) => AnchorFollows.saveTag(name, id),
     removeTag: (id) => AnchorFollows.removeTag(id),
     setTags: (siteId, roomId, tagIds) => AnchorFollows.setTags(siteId, roomId, tagIds),
-    async refreshStatuses() {
-      const result = await AnchorFollows.refreshStatuses();
-      notifications.publish(result.started);
-      return result;
+    refreshStatuses,
+    async refreshStatusesIfStale() {
+      if (pending) return pending;
+      if (lastRefresh) {
+        const elapsed = Date.now() - lastRefresh.at;
+        if (elapsed >= 0 && elapsed < FOLLOW_REFRESH_INTERVAL_MS) return lastRefresh.result;
+      }
+      return refreshStatuses();
     },
     statusRevision: notifications.followStatusRevision,
   };

@@ -15,11 +15,8 @@ test("从主播关注进房后，live-back 返回原来的主播列表", async (
 
   await app.press("id:nav-follow");
   await app.waitFor("id:follow-page");
-  expect(app.texts()).toContain("iptv");
-  expect(app.accessibility("id:nav-follow")?.selected).toBe(true);
-
-  await app.press("id:follow-test-select-anchors");
   await app.waitFor("text:anchors");
+  expect(app.accessibility("id:nav-follow")?.selected).toBe(true);
 
   await app.press("id:follow-test-open-room");
   await app.waitFor("id:live-page");

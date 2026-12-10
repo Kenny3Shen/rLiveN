@@ -77,20 +77,13 @@ export function anchorFollowBelongsToGroup(
   return followBelongsToGroup({ tag_ids: item.tagIds }, groupID, groups);
 }
 
-export type AnchorFollowStatusFilter = "all" | "live" | "offline" | "unknown";
+export type AnchorFollowStatusFilter = "all" | "live" | "offline";
 
-/** 读取上次记录中的直播状态；缺失或非布尔值一律视为未知。 */
+/** 缺失的直播状态视为未知。 */
 export function anchorFollowLiveStatus(item: AnchorFollowItem): boolean | null {
   return item.liveStatus ?? null;
 }
 
-export function anchorFollowStatusLabel(status: boolean | null): string {
-  if (status === true) return "上次记录：在播";
-  if (status === false) return "上次记录：未在播";
-  return "上次记录：未知";
-}
-
-/** 房间侧栏空间有限，状态角标使用旧版短文案。 */
 export function anchorFollowShortStatusLabel(status: boolean | null): string {
   if (status === true) return "直播中";
   if (status === false) return "未开播";
@@ -104,8 +97,7 @@ export function anchorFollowMatchesStatus(
   if (filter === "all") return true;
   const status = anchorFollowLiveStatus(item);
   if (filter === "live") return status === true;
-  if (filter === "offline") return status === false;
-  return status === null;
+  return status === false;
 }
 
 /** 与旧版房间关注侧栏一致：在播、未播、未知依次排列，同状态按名称排序。 */

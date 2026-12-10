@@ -42,6 +42,7 @@ export type AnchorFollowApi = {
   removeTag: (id: string) => Promise<void>;
   setTags: (siteId: string, roomId: string, tagIds: string[]) => Promise<void>;
   refreshStatuses: () => Promise<AnchorFollowStatusRefresh>;
+  refreshStatusesIfStale?: () => Promise<AnchorFollowStatusRefresh>;
   statusRevision?: () => number;
 };
 

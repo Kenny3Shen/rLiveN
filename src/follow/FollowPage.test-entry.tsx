@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { FollowPage } from "./FollowPage";
 import { IptvFollowPage } from "./IptvFollowPage";
@@ -33,6 +33,7 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 }];
 
 function TestEntry() {
+  const { checkLiveStatus } = host.params as { checkLiveStatus?: boolean };
   const view = signal<FollowView>("iptv");
   const rows = signal<AnchorFollowItem[]>(INITIAL_FOLLOWS);
   const groups = signal<AnchorTag[]>(INITIAL_GROUPS);
@@ -48,6 +49,7 @@ function TestEntry() {
   const listCalls = signal(0);
   let nextTagNumber = 1;
   let releaseList: (() => void) | null = null;
+  let refreshCalls = 0;
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
@@ -133,7 +135,16 @@ function TestEntry() {
         ),
       );
     },
-    refreshStatuses: async () => ({ attempted: 0, refreshed: 0 }),
+    refreshStatuses: async () => {
+      if (!checkLiveStatus) return { attempted: 0, refreshed: 0 };
+      refreshCalls++;
+      record(`refreshStatuses:${refreshCalls}`);
+      if (refreshCalls === 3) throw new Error("模拟网络失败");
+      rows.update((current) => current.map((item) => item.roomId === "alpha"
+        ? { ...item, liveStatus: refreshCalls === 2 }
+        : item));
+      return { attempted: 1, refreshed: 1 };
+    },
   };
 
   return (

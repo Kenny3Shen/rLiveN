@@ -11,7 +11,7 @@ function settingsModule(disabledSiteIds: () => Promise<string[]>) {
 
 async function openPage(
   disabledSiteIds: () => Promise<string[]> = async () => [],
-  options: Pick<OpenOptions, "width" | "height" | "colorScheme" | "reducedMotion"> = {},
+  options: Pick<OpenOptions, "width" | "height" | "colorScheme" | "reducedMotion" | "host"> = {},
 ) {
   return open("./FollowPage.test-entry.tsx", {
     platform: "windows",
@@ -22,7 +22,29 @@ async function openPage(
   });
 }
 
-test("默认显示 IPTV，主播页列出旧版已知平台并只允许支持平台进房", async () => {
+test("首次进入及手动刷新先确认开播状态，网络失败保留关注", async () => {
+  const app = await openPage(undefined, { host: { params: { checkLiveStatus: true } } });
+  await app.waitFor("id:iptv-follow-list");
+  expect(app.texts().join("\n")).not.toContain("refreshStatuses:");
+
+  await app.press("id:follow-tab-anchors");
+  const status = "id:anchor-follow-live-status:twitch:alpha";
+  await app.waitFor(status);
+  expect(app.accessibility(status)?.name).toBe("未开播");
+  expect(app.texts().join("\n")).toContain("refreshStatuses:1 || list:6");
+  expect(app.shows("id:anchor-follow-refresh-statuses")).toBe(false);
+
+  await app.press("id:anchor-follow-reload");
+  await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
+  expect(app.texts().join("\n")).toContain("refreshStatuses:2 || list:6");
+
+  await app.press("id:anchor-follow-reload");
+  await app.waitFor("text:刷新开播状态失败：模拟网络失败");
+  expect(app.accessibility(status)?.name).toBe("直播中");
+  expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(true);
+}, 15_000);
+
+test("从 IPTV 切到主播页时列出旧版已知平台，并只允许支持平台进房", async () => {
   const app = await openPage();
 
   await app.waitFor("id:iptv-follow-page");

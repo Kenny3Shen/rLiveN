@@ -18,7 +18,6 @@ export function FollowPage(props: {
 }) {
   const iptvPlaying = signal(false);
   const recordingPlaying = signal(false);
-  const iptv = props.iptv(iptvPlaying.set);
 
   return (
     <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
@@ -59,7 +58,7 @@ export function FollowPage(props: {
       <If when={props.view === "anchors"}>
         <AnchorFollowPage api={props.follows} recording={props.recording} onOpenRoom={props.onOpenRoom} onBrowse={props.onBrowseLive} />
       </If>
-      <If when={props.view === "iptv"}>{iptv}</If>
+      <If when={props.view === "iptv"}>{() => props.iptv(iptvPlaying.set)}</If>
       <If when={props.view === "recording" ? props.recording : undefined}>
         {(recording) => <RecordingsPage controller={recording()} onPlayingChange={recordingPlaying.set} />}
       </If>

@@ -19,10 +19,6 @@ const baseNativeModules = {
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
 
-const emptyHistoryModules = {
-  "rlive-native": baseNativeModules,
-};
-
 test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   let playlistRequests = 0;
   let favoriteRequests = 0;
@@ -32,7 +28,12 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
     height: 720,
     colorScheme: "dark",
     modules: {
-      ...emptyHistoryModules,
+      "rlive-native": {
+        ...baseNativeModules,
+        "AnchorFollows.list": async () => [],
+        "AnchorFollows.listTags": async () => [],
+        "Settings.getDisabledSiteIds": async () => [],
+      },
       "rlive-iptv-native": {
         "Iptv.listFavoriteLibrary": async () => {
           favoriteRequests++;
@@ -66,10 +67,12 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.keyboard.press("tab");
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
-  await app.waitFor("id:iptv-follow-page");
-  await app.waitUntil(() => favoriteRequests === 1);
+  await app.waitFor("id:anchor-follow-page");
+  expect(app.accessibility("id:follow-tab-anchors")?.selected).toBe(true);
   expect(app.accessibility("id:nav-follow")?.selected).toBe(true);
+  expect(app.shows("id:iptv-follow-page")).toBe(false);
   expect(playlistRequests).toBe(0);
+  expect(favoriteRequests).toBe(0);
 
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
@@ -113,6 +116,11 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   expect(app.layout("id:shell-titlebar")).toMatchObject({ height: 36 });
   expect(app.layout("id:app-sidebar")).toMatchObject({ width: 68 });
   expect(app.layout("id:history-route")).toMatchObject({ width: 892, height: 564 });
+
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-iptv");
+  await app.waitFor("id:iptv-follow-page");
+  await app.waitUntil(() => favoriteRequests === 1);
 }, 25_000);
 
 test("设置页可重试读取，保存时同时提交模式与地址且不泄露凭证", async () => {
