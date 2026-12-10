@@ -10,6 +10,7 @@
       "media-controls-foreground": "#ffffff",
       "media-control-hover": "#ffffff26",
       "media-popover": "oklch(0.16 0.012 265 / 0.94)",
+      "media-popover-glass": "oklch(0.16 0.012 265 / 0.44)",
       "media-heat": "#ff8904",
       "media-title-shadow": "#000000bf",
       "media-danmaku-text": "var(--media-controls-foreground)",

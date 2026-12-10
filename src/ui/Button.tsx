@@ -4,7 +4,7 @@ import { Button as BaseButton } from "nsh/base";
 import { colorMotion, controlMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
-export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "fab";
+export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
 
 function variantClass(variant: ButtonVariant) {
   switch (variant) {
@@ -41,6 +41,8 @@ function sizeClass(size: ButtonSize) {
       return "size-6 rounded-lg p-0";
     case "media":
       return "size-[32.4px] rounded-full p-0";
+    case "mediaCompact":
+      return "size-7 rounded-md p-0";
     case "fab":
       return "size-11 rounded-full p-0 shadow-md shadow-media-stage/30";
   }

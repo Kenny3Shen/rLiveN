@@ -4,7 +4,7 @@ import { Icon, type IconName, type IconSize } from "./Icon";
 import { TooltipHint, type TooltipPlacement } from "./Tooltip";
 import type { IconTone } from "./tokens";
 
-const iconSizes = { icon: 20, iconSm: 16, iconXs: 16, media: 24 } as const;
+const iconSizes = { icon: 20, iconSm: 16, iconXs: 16, media: 24, mediaCompact: 16 } as const;
 
 export function IconButton(props: {
   icon: IconName;
@@ -23,7 +23,7 @@ export function IconButton(props: {
   viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
 }) {
-  const media = () => props.size === "media";
+  const media = () => props.size === "media" || props.size === "mediaCompact";
   const tone = () => {
     if (media()) return props.tone ?? "media";
     if (props.disabled) return "muted";

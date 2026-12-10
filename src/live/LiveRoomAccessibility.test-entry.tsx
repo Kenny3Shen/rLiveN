@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 import { LiveRoomView } from "./LiveRoomView";
 import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
 
@@ -23,6 +23,7 @@ function sessionFor(
       liveStatus,
     },
     qualities,
+    chatRoomId: "100",
     selectedQuality,
     sources: [],
     selectedSourceId: null,
@@ -31,6 +32,8 @@ function sessionFor(
 }
 
 function TestEntry() {
+  const params = host.params as { composer?: boolean; mediaUrl?: string };
+  const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
 
@@ -47,7 +50,7 @@ function TestEntry() {
       attempt.set(next);
       record(`open:${quality ?? "initial"}:${next}`);
       if (next === 1) {
-        return sessionFor(OLD_PLAYBACK_URL, true, "720p", QUALITIES);
+        return sessionFor(params.mediaUrl ?? OLD_PLAYBACK_URL, true, "720p", QUALITIES);
       }
       if (next === 2) {
         return sessionFor(null, false, null, []);
@@ -61,6 +64,19 @@ function TestEntry() {
     },
     closeRoom: (playbackUrl) => record(`close:${playbackUrl}`),
     recordWatch: async () => {},
+    danmakuSend: params.composer ? {
+      status: async () => ({ available: true, message: "可发送" }),
+      send: async (_siteId, _roomId, message) => record(`send:${message}`),
+    } : undefined,
+    danmakuFavorites: params.composer ? {
+      list: async () => [{ content: "收藏样例", addedAt: 1 }],
+      add: async (_siteId, content) => record(`favorite:${content}`),
+      remove: async () => {},
+    } : undefined,
+    danmakuSendHistory: params.composer ? {
+      list: async () => [{ ...target, roomTitle: "", roomUserName: "", content: "历史样例", sentAt: 1 }],
+      clear: async () => record("clear-history"),
+    } : undefined,
   };
 
   return (
@@ -73,7 +89,7 @@ function TestEntry() {
       </Text>
       <LiveRoomView
         api={api}
-        target={() => TARGET}
+        target={() => target}
         onBack={() => {}}
       />
     </View>

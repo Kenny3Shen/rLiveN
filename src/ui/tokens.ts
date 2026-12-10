@@ -17,6 +17,7 @@ const iconToneTokens = {
   "primary-foreground": "primary-foreground",
   destructive: "destructive",
   media: "media-controls-foreground",
+  "media-inverse": "media-stage",
   "media-heat": "media-heat",
   popover: "popover-foreground",
   sidebar: "sidebar-foreground",

@@ -51,8 +51,8 @@ export function LiveDurationClock(props: {
         accessibilityLabel={label() ?? undefined}
         accessibilityLiveRegion="none"
         tooltip={<TooltipHint label={label() ?? ""} />}
-        class="shrink-0 text-media-controls-foreground tabular-nums"
-        style={{ fontSize: 14.58, lineHeight: 32.4 }}
+        class="min-w-0 shrink truncate text-sm text-media-controls-foreground tabular-nums"
+        style={{ lineHeight: 32.4 }}
       >
         {clock()}
       </Text>

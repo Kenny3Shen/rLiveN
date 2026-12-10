@@ -17,11 +17,47 @@ async function feedbackForClipboardResult(
     },
   });
 
-  await app.waitFor("id:live-copy-room-url");
+  await app.waitUntil(() => app.enabled("id:live-copy-room-url"));
   await app.press("id:live-copy-room-url");
   await app.waitFor("id:live-copy-room-url-feedback");
   return app.accessibility("id:live-copy-room-url-feedback")?.name;
 }
+
+test("首次进房即显示底部横栏，等待房间资料不改变布局", async () => {
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    reducedMotion: true,
+    clock: {},
+    host: { params: { openDelayMs: 3000 } },
+  });
+  const bar = "id:live-room-link-bar";
+  const roomLink = "id:live-copy-room-url";
+  const directLink = "id:live-copy-playback-url";
+  const controls = "id:live-player-controls";
+
+  await app.waitFor("id:live-room-loading");
+  const bounds = app.layout(bar);
+  expect(bounds?.height).toBe(41);
+  expect(app.shows(roomLink)).toBe(true);
+  expect(app.shows(directLink)).toBe(true);
+  expect(app.enabled(roomLink)).toBe(false);
+  expect(app.enabled(directLink)).toBe(false);
+  expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
+  expect(app.shows("id:live-playback-status")).toBe(false);
+
+  await app.wait(2500);
+  expect(app.layout(bar)).toEqual(bounds);
+  expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
+  await app.waitUntil(() => app.enabled(roomLink));
+  expect(app.layout(bar)).toEqual(bounds);
+
+  await app.press("id:live-window-fill");
+  await app.waitFor(bar, { state: "gone" });
+  await app.press("id:live-back");
+  expect(app.layout(bar)).toEqual(bounds);
+}, 15_000);
 
 test("复制房间链接只写公开地址，并在换房后清除旧反馈", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
@@ -31,8 +67,7 @@ test("复制房间链接只写公开地址，并在换房后清除旧反馈", as
     clipboard: "旧的剪贴板内容",
   });
 
-  await app.waitFor("id:live-copy-room-url");
-  expect(app.enabled("id:live-copy-room-url")).toBe(true);
+  await app.waitUntil(() => app.enabled("id:live-copy-room-url"));
   await app.press("id:live-copy-room-url");
   await app.waitFor("id:live-copy-room-url-feedback");
   expect(app.accessibility("id:live-copy-room-url-feedback")?.name).toBe(

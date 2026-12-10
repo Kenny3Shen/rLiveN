@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { LiveRoomView } from "./LiveRoomView";
 import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
@@ -34,6 +34,7 @@ function sessionFor(scenario: Scenario): LiveRoomSession {
 }
 
 function TestEntry() {
+  const { openDelayMs = 0 } = host.params as { openDelayMs?: number };
   const scenario = signal<Scenario>("online");
   const target = signal<LiveRoomTarget>({ siteId: "twitch", roomId: "online" });
 
@@ -47,6 +48,7 @@ function TestEntry() {
     categories: async () => [],
     categoryRooms: async () => ({ items: [], hasMore: false }),
     openRoom: async (roomTarget) => {
+      if (openDelayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, openDelayMs));
       return sessionFor(
         roomTarget.roomId === "online"
           ? "online"

@@ -94,6 +94,7 @@ type CopyFeedback = {
 
 const AUTO_RECONNECT_STABLE_SECONDS = 5;
 const PLAYER_VOLUME_KEY_STEP = 5;
+const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
 
 function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback {
   switch (result) {
@@ -953,7 +954,10 @@ export function LiveRoomView(props: {
 
     mediaPosition.update((position) => nextLiveMediaPosition(position, { currentTime }));
     if (lastProgressTime !== null && currentTime > lastProgressTime) {
-      playbackConfirmed.set(true);
+      batch(() => {
+        playbackConfirmed.set(true);
+        buffering.set(false);
+      });
       progressAdvanceSeconds += currentTime - lastProgressTime;
       if (rememberSourceOnProgress) {
         rememberSourceOnProgress = false;
@@ -1043,22 +1047,19 @@ export function LiveRoomView(props: {
       ? `${formatOnline(room.online)} 人观看`
       : null;
   };
-  const statusText = () => {
-    if (status() === "preparing") return "正在读取房间资料";
-    if (status() === "opening") return "正在加载直播流";
-    if (requestError()) return "请求失败";
-    const room = currentRoom();
-    if (!room) return "正在读取房间资料";
-    if (room.liveStatus === false) return "未开播";
+  const loadingText = () => status() === "preparing" ? "正在读取房间资料" : "正在加载直播流";
+  const controlStatus = () => {
+    if (status() === "request-error") return "请求失败";
+    if (status() !== "ready") return null;
+    if (offline()) return "未开播";
     if (!playbackUrl()) return "无可用流";
     if (pendingKind() === "quality") return "正在切换画质";
     if (pendingKind() === "source") return "正在切换线路";
     if (pendingKind() === "reconnect") return "正在重新连接";
     if (playerError()) return "播放失败";
     if (paused()) return "已暂停";
-    if (buffering()) return "正在缓冲";
-    if (playbackConfirmed()) return "播放中";
-    return "等待播放";
+    if (!playbackConfirmed()) return null;
+    return buffering() ? "正在缓冲" : "播放中";
   };
   const settingsSession = () => {
     const current = session();
@@ -1200,7 +1201,7 @@ export function LiveRoomView(props: {
   const chrome = createPlayerChrome({
     windowMode,
     canAutoHide: () =>
-      !!playableUrl() && (mediaLoaded() || playbackConfirmed()) &&
+      !!playableUrl() && playbackConfirmed() &&
       !paused() && !buffering() && !playerError() && pendingKind() === null && !popupOpen(),
   });
   effect(() => {
@@ -1267,11 +1268,11 @@ export function LiveRoomView(props: {
         <If when={status() === "preparing" || status() === "opening"}>
           <View
             testID="live-room-loading"
-            accessibilityLabel={statusText()}
+            accessibilityLabel={loadingText()}
             accessibilityLiveRegion="polite"
             class="absolute inset-0 items-center justify-center"
           >
-            <Text class="text-sm text-muted-foreground">{statusText()}</Text>
+            <Text class="text-sm text-muted-foreground">{loadingText()}</Text>
           </View>
         </If>
 
@@ -1564,7 +1565,7 @@ export function LiveRoomView(props: {
 
         <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-controls">
           <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
-            <View class="min-w-0 shrink-0 flex-row items-center gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
+            <View class="flex-1 flex-row items-center gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
               <IconButton
                 icon={paused() ? "play" : "pause"}
                 label={paused() ? "继续播放" : "暂停播放"}
@@ -1583,16 +1584,20 @@ export function LiveRoomView(props: {
               />
               <PlayerAudioControls scope="live" onOpenChange={volumePopoverOpen.set} />
               <LiveDurationClock liveStartedAt={session()?.liveStartedAt ?? prepared()?.liveStartedAt} />
-              <Text
-                testID="live-playback-status"
-                accessibilityLabel={`播放状态：${statusText()}`}
-                accessibilityLiveRegion="polite"
-                class="ml-1 min-w-0 shrink truncate text-xs text-media-controls-foreground/80"
-              >
-                {statusText() === "等待播放" && mediaLoaded() ? "已载入" : statusText()}
-              </Text>
+              <If when={controlStatus()}>
+                {(label) => (
+                  <Text
+                    testID="live-playback-status"
+                    accessibilityLabel={`播放状态：${label()}`}
+                    accessibilityLiveRegion="polite"
+                    class="shrink-0 text-xs text-media-controls-foreground/90"
+                  >
+                    {label()}
+                  </Text>
+                )}
+              </If>
             </View>
-            <View class="min-w-0 flex-1 flex-row items-center justify-center" style={{ pointerEvents: "box-none" }}>
+            <View class="min-w-0 w-full max-w-xl shrink items-center" style={{ pointerEvents: "box-none" }}>
               <If when={danmakuSend.supported()}>
                 <LiveDanmakuComposer
                   session={danmakuSend}
@@ -1608,11 +1613,10 @@ export function LiveRoomView(props: {
                     else if (!stageFocused()) chrome.setFocused(false);
                   }}
                   onActivity={chrome.reveal}
-                  class="w-full max-w-[420px]"
                 />
               </If>
             </View>
-            <View class="min-w-0 shrink-0 flex-row items-center justify-end gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
+            <View class="flex-1 flex-row items-center justify-end gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
               <If when={settingsSession()}>
                 {(current) => (
                   <LivePlaybackSettings
@@ -1748,7 +1752,7 @@ export function LiveRoomView(props: {
       <If when={favoritesOpen() ? favoritesApi : undefined}>
         {(api) => <LiveDanmakuFavoritesDialog api={api()} siteId={props.target().siteId} onClose={() => favoritesOpen.set(false)} />}
       </If>
-      <If when={!immersive() && currentRoom() !== null}>
+      <If when={!immersive()}>
         <LiveRoomLinkBar
           roomDisabled={copyRoomDisabled()}
           directDisabled={copyDirectDisabled()}

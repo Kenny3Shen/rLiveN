@@ -29,6 +29,7 @@ export type LiveDanmakuSendSession = {
   supported: () => boolean;
   ready: () => boolean;
   busy: () => boolean;
+  availabilityPending: () => boolean;
   availabilityMessage: () => string;
   maxLength: () => number;
   /** 当前发送目标的代次；切房或销毁时推进，用于围栏异步回执。 */
@@ -235,6 +236,7 @@ export function createLiveDanmakuSendSession(props: {
     supported,
     ready,
     busy: () => sending(),
+    availabilityPending: () => checking() || status() === null || currentKey !== targetKey(),
     availabilityMessage,
     maxLength,
     revision: () => revision,

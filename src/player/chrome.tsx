@@ -94,7 +94,7 @@ export function PlayerChromeBand(props: {
         class={
           top()
             ? "flex-row items-center gap-2 pb-3 pl-3 pr-1.5 pt-[3px]"
-            : "flex-row items-center justify-between gap-2 px-[10.8px] py-[3.6px]"
+            : "flex-row items-center justify-between gap-2 px-3 py-1"
         }
         style={{ pointerEvents: "box-none" }}
       >

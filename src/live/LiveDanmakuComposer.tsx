@@ -1,7 +1,7 @@
 import { batch, cleanup, effect, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh/types";
 import { Input } from "nsh/base";
-import { Button } from "../ui";
+import { Button, Icon } from "../ui";
 import { errorMessage, LIVE_SITE_LABELS } from "./liveModel";
 import {
   LiveDanmakuPicker,
@@ -39,7 +39,6 @@ export function LiveDanmakuComposer(props: {
   onPickerOpenChange?: (open: boolean) => void;
   onFocusChange?: (focused: boolean) => void;
   onActivity?: () => void;
-  class?: string;
 }) {
   const draft = signal("");
   const feedback = signal<Feedback | null>(null);
@@ -62,28 +61,9 @@ export function LiveDanmakuComposer(props: {
     );
   }
 
-  function feedbackText(): string | null {
-    const result = feedback();
-    if (result) return result.text;
-    if (props.session.busy()) return "正在发送…";
-    if (props.session.ready()) return null;
-    return props.session.availabilityMessage();
-  }
-
-  function inputPlaceholder(): string {
-    if (props.session.busy()) return "正在发送…";
-    if (props.session.ready()) return "输入弹幕…";
-    const message = props.session.availabilityMessage();
-    if (
-      message === "正在读取直播间资料…"
-      || message === "正在检查登录状态…"
-      || message === "主播尚未开播，暂不能发送弹幕。"
-    ) {
-      return message;
-    }
-    return "暂不可发送";
-  }
-
+  const unavailableReason = () => canEdit() || props.session.availabilityPending()
+    ? undefined
+    : props.session.availabilityMessage();
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
   const feedbackKind = () => feedback()?.kind ?? null;
 
@@ -109,16 +89,24 @@ export function LiveDanmakuComposer(props: {
   });
 
   function selectStoredMessage(content: string) {
+    if (!canEdit() || props.session.busy()) return;
     const next = truncateContent(content, props.session.maxLength());
     batch(() => {
       draft.set(next);
       feedback.set(null);
     });
+    const key = currentRoomKey;
     setTimeout(() => {
-      if (disposed) return;
+      if (disposed || key !== currentRoomKey) return;
       inputRef?.focus();
       inputRef?.setSelection(next.length, next.length);
     }, 0);
+  }
+
+  function insertEmoji(content: string) {
+    if (!canEdit() || props.session.busy()) return;
+    inputRef?.focus();
+    inputRef?.insertText(content);
   }
 
   async function submit(messageOverride?: string) {
@@ -166,7 +154,7 @@ export function LiveDanmakuComposer(props: {
   return (
     <View
       testID="live-danmaku-composer"
-      class={`min-w-0 flex-col gap-1 ${props.class ?? ""}`}
+      class="relative h-[32.4px] w-full min-w-0"
       onFocusIn={() => {
         focused.set(true);
         props.onActivity?.();
@@ -174,10 +162,12 @@ export function LiveDanmakuComposer(props: {
       onFocusOut={() => focused.set(false)}
     >
       <View
-        class={`h-[32.4px] min-w-0 flex-row items-center rounded-[9.6px] border bg-media-stage/55 pl-1 pr-1 focus-within:ring-2 focus-within:ring-ring ${
+        class={`size-full min-w-0 flex-row items-center rounded-lg border px-1 focus-within:ring-2 focus-within:ring-ring ${
+          canEdit() ? "bg-media-stage/30" : "bg-media-stage/20"
+        } ${
           feedbackKind() === "error"
             ? "border-destructive/70"
-            : "border-media-controls-foreground/20"
+            : "border-media-controls-foreground/25"
         }`}
       >
         <If when={props.picker}>
@@ -185,10 +175,11 @@ export function LiveDanmakuComposer(props: {
             <LiveDanmakuPicker
               siteId={props.siteId}
               roomKey={props.roomKey}
-              disabled={!canEdit()}
+              disabled={!canEdit() || props.session.busy()}
               draft={() => draft()}
               picker={picker()}
               onSelect={selectStoredMessage}
+              onSelectEmoji={insertEmoji}
               onOpenChange={(open) => {
                 if (open) props.onActivity?.();
                 props.onPickerOpenChange?.(open);
@@ -203,10 +194,10 @@ export function LiveDanmakuComposer(props: {
           testID="live-danmaku-send-input"
           accessibilityLabel={`${siteLabel()}弹幕内容`}
           accessibilityHint="按 Enter 发送单条普通弹幕"
-          accessibilityDescription={feedbackText() ?? undefined}
+          accessibilityDescription={unavailableReason()}
           accessibilityState={{ disabled: !canEdit() }}
           value={draft()}
-          placeholder={inputPlaceholder()}
+          placeholder={unavailableReason() ?? "输入弹幕…"}
           disabled={!canEdit()}
           readonly={props.session.busy()}
           maxLength={props.session.maxLength()}
@@ -220,39 +211,45 @@ export function LiveDanmakuComposer(props: {
             feedback.set(null);
           }}
           onSubmit={({ text }) => void submit(text)}
-          class="h-full min-w-0 flex-1 bg-transparent pl-2 text-sm text-media-controls-foreground placeholder:text-media-controls-foreground/60 focus-visible:outline-none disabled:opacity-60"
+          class="h-full min-w-0 flex-1 bg-transparent px-1.5 text-sm text-media-controls-foreground placeholder:text-media-controls-foreground/60 focus-visible:outline-none"
         />
         <Button
           testID="live-danmaku-send-submit"
-          label={props.session.busy() ? "发送中" : "发送"}
           variant="media"
-          size="sm"
+          size="mediaCompact"
           loading={props.session.busy()}
           disabled={!canSubmit()}
           accessibilityLabel={
             props.session.busy() ? "正在发送弹幕" : `发送${siteLabel()}弹幕`
           }
           accessibilityHint={
-            feedbackText() ?? "发送当前输入的单条普通弹幕"
+            unavailableReason() ?? "发送当前输入的单条普通弹幕"
           }
-          class="ml-1 h-7 rounded-[9.6px] border border-media-controls-foreground/15 bg-media-controls-foreground/12 px-2.5 hover:bg-media-controls-foreground/20 active:bg-media-controls-foreground/25 disabled:opacity-45"
+          class={canSubmit() ? "bg-media-controls-foreground hover:bg-media-controls-foreground/90 active:bg-media-controls-foreground/80" : ""}
           onPress={() => void submit()}
-        />
+        >
+          <Icon
+            name={props.session.busy() ? "loader-circle" : "send-horizontal"}
+            tone={canSubmit() ? "media-inverse" : "media"}
+            size={16}
+            class={props.session.busy() ? "animate-spin motion-reduce:animate-none" : ""}
+          />
+        </Button>
       </View>
-      <Text
-        testID="live-danmaku-send-feedback"
-        role={feedbackKind() === "error" ? "alert" : undefined}
-        accessibilityLiveRegion="polite"
-        class={`min-h-4 w-full truncate text-[12.8px] leading-4 ${
-          feedbackKind() === "error"
-            ? "text-destructive"
-            : feedbackKind() === "success"
-              ? "text-media-controls-foreground"
-              : "text-media-controls-foreground/75"
-        }`}
-      >
-        {feedbackText() ?? ""}
-      </Text>
+      <If when={feedback()}>
+        {(result) => (
+          <View class="absolute inset-x-0 bottom-full mb-1" style={{ pointerEvents: "none" }}>
+            <Text
+              testID="live-danmaku-send-feedback"
+              role={result().kind === "error" ? "alert" : undefined}
+              accessibilityLiveRegion="polite"
+              class={`rounded-md bg-media-popover px-2 py-1 text-xs ${result().kind === "error" ? "text-destructive" : "text-media-controls-foreground"}`}
+            >
+              {result().text}
+            </Text>
+          </View>
+        )}
+      </If>
     </View>
   );
 }

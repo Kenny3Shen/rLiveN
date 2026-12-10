@@ -63,10 +63,12 @@ import refreshCwIcon from "./icons/refresh-cw.svg";
 import scrollTextIcon from "./icons/scroll-text.svg";
 import searchIcon from "./icons/search.svg";
 import searchXIcon from "./icons/search-x.svg";
+import sendHorizontalIcon from "./icons/send-horizontal.svg";
 import settingsIcon from "./icons/settings.svg";
 import shieldAlertIcon from "./icons/shield-alert.svg";
 import share2Icon from "./icons/share-2.svg";
 import shrinkIcon from "./icons/shrink.svg";
+import smilePlusIcon from "./icons/smile-plus.svg";
 import squareIcon from "./icons/square.svg";
 import starIcon from "./icons/star.svg";
 import sunIcon from "./icons/sun.svg";
@@ -146,10 +148,12 @@ const sources = {
   "scroll-text": scrollTextIcon,
   search: searchIcon,
   "search-x": searchXIcon,
+  "send-horizontal": sendHorizontalIcon,
   settings: settingsIcon,
   "shield-alert": shieldAlertIcon,
   "share-2": share2Icon,
   shrink: shrinkIcon,
+  "smile-plus": smilePlusIcon,
   square: squareIcon,
   star: starIcon,
   sun: sunIcon,

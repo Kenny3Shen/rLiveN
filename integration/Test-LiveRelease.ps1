@@ -413,8 +413,7 @@ function Wait-Room([switch] $Reopened) {
     $expected = if ($ExpectOffline) { '播放状态：未开播' } else { '播放状态：播放中' }
     $terminal = @('播放状态：播放中', '播放状态：未开播', '播放状态：请求失败', '播放状态：播放失败', '播放状态：无可用流')
     if ($WakeDisplay -and !$ExpectOffline) {
-        $playerStates = $terminal + @('播放状态：等待播放', '播放状态：正在缓冲')
-        $ready = Wait-Control { $args[0].Name -in $playerStates } '原生播放器就绪'
+        $ready = Wait-Control { $args[0].AutomationId -eq 'live-native-video' -or $args[0].Name -in $terminal } '原生播放器就绪'
         if ($ready.Current.Name -notin $terminal) { Request-DisplayOn }
     }
     $status = Wait-Control { $args[0].Name -in $terminal } "房间达到 $expected"

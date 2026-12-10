@@ -1,11 +1,21 @@
-import { batch, cleanup, effect, signal, List, resource, Text, View } from "nsh";
-import { Popover, Tab, Tabs } from "nsh/base";
+import { batch, cleanup, computed, effect, Image, signal, List, resource, Text, View } from "nsh";
+import { Tab, Tabs } from "nsh/base";
+import smileImage from "../../assets/danmaku-emoji/smile.svg";
+import laughImage from "../../assets/danmaku-emoji/laugh.svg";
+import heartImage from "../../assets/danmaku-emoji/heart.svg";
+import likeImage from "../../assets/danmaku-emoji/like.svg";
+import wowImage from "../../assets/danmaku-emoji/wow.svg";
+import partyImage from "../../assets/danmaku-emoji/party.svg";
+import clapImage from "../../assets/danmaku-emoji/clap.svg";
+import dogeImage from "../../assets/danmaku-emoji/doge.svg";
 import {
   errorMessage,
   isHistoryDatabaseMissingError,
   LIVE_SITE_LABELS,
 } from "./liveModel";
-import { Button, IconButton } from "../ui";
+import { Button, Icon, IconButton } from "../ui";
+import { colorMotion } from "../ui/motion";
+import { Popover } from "../ui/Popover";
 import type { DanmakuFavoritesApi, LiveSiteId } from "./types";
 
 export type LiveDanmakuHistoryEntry = {
@@ -19,7 +29,7 @@ export type LiveDanmakuPickerApi = {
   clearHistory: (siteId: LiveSiteId) => Promise<void>;
 };
 
-type PickerTab = "favorites" | "history";
+type PickerTab = "emoji" | "favorites" | "history";
 
 type PickerFeedback = {
   text: string;
@@ -27,7 +37,22 @@ type PickerFeedback = {
 };
 
 const CHOICE_ROW_CLASS =
-  "h-8 min-w-0 flex-1 justify-start rounded-[8px] px-2 text-left hover:bg-media-control-hover active:bg-media-control-hover";
+  "h-8 min-w-0 flex-1 justify-start px-2 text-left";
+const PICKER_TABS: readonly { id: PickerTab; label: string }[] = [
+  { id: "emoji", label: "表情" },
+  { id: "favorites", label: "收藏" },
+  { id: "history", label: "历史" },
+];
+const EMOJIS = [
+  { label: "微笑", value: "😀", source: smileImage },
+  { label: "笑哭", value: "😆", source: laughImage },
+  { label: "爱心", value: "❤️", source: heartImage },
+  { label: "点赞", value: "👍", source: likeImage },
+  { label: "惊讶", value: "😮", source: wowImage },
+  { label: "庆祝", value: "🎉", source: partyImage },
+  { label: "鼓掌", value: "👏", source: clapImage },
+  { label: "Doge", value: "🐶", source: dogeImage },
+];
 
 /**
  * 底栏输入框的快捷填充。
@@ -42,13 +67,13 @@ export function LiveDanmakuPicker(props: {
   disabled: boolean;
   draft: () => string;
   onSelect: (content: string) => void;
+  onSelectEmoji: (emoji: string) => void;
   onOpenChange?: (open: boolean) => void;
-  onActivity?: () => void;
   picker: LiveDanmakuPickerApi;
 }) {
   const favoritesApi = props.picker.favorites;
   const open = signal(false);
-  const activeTab = signal<PickerTab>(favoritesApi ? "favorites" : "history");
+  const activeTab = signal<PickerTab>("emoji");
   const favoriteBusy = signal(false);
   const clearing = signal(false);
   const clearArmed = signal(false);
@@ -59,10 +84,11 @@ export function LiveDanmakuPicker(props: {
   let reportedOpen = false;
   let favoriteOperation = 0;
   let clearOperation = 0;
+  let pendingSelection: (() => void) | undefined;
 
   const favorites = resource(
     () =>
-      open() && activeTab() === "favorites" && favoritesApi !== undefined
+      open() && activeTab() !== "emoji" && favoritesApi !== undefined
         ? props.siteId()
         : null,
     async (siteId) => ({ siteId, items: (await favoritesApi?.list(siteId)) ?? [] }),
@@ -80,6 +106,7 @@ export function LiveDanmakuPicker(props: {
     return result?.siteId === props.siteId() ? result.items : [];
   };
   const currentDraft = () => props.draft().trim();
+  const favoriteContents = computed(() => new Set(favoriteItems().map((item) => item.content)));
 
   function reportOpen(next: boolean) {
     if (reportedOpen === next) return;
@@ -97,16 +124,16 @@ export function LiveDanmakuPicker(props: {
       }
     });
     reportOpen(next);
-    if (next) props.onActivity?.();
   }
 
   function resetForTarget() {
     lifecycle++;
     favoriteOperation++;
     clearOperation++;
+    pendingSelection = undefined;
     batch(() => {
       open.set(false);
-      activeTab.set(favoritesApi ? "favorites" : "history");
+      activeTab.set("emoji");
       clearArmed.set(false);
       feedback.set(null);
       favoriteBusy.set(false);
@@ -242,8 +269,8 @@ export function LiveDanmakuPicker(props: {
     }
   }
 
-  function selectContent(content: string) {
-    props.onSelect(content);
+  function selectContent(content: string, emoji = false) {
+    pendingSelection = () => (emoji ? props.onSelectEmoji : props.onSelect)(content);
     setOpen(false);
   }
 
@@ -255,6 +282,7 @@ export function LiveDanmakuPicker(props: {
 
   return (
     <Popover
+      variant="media"
       open={open()}
       placement="top"
       align="start"
@@ -263,17 +291,23 @@ export function LiveDanmakuPicker(props: {
       closeOnEscape
       closeOnPressOutside
       onOpenChange={({ open: next }) => setOpen(next)}
-      popupClass="h-[320px] w-[320px] overflow-hidden rounded-[12px] border border-media-controls-foreground/10 bg-media-popover p-2 text-media-controls-foreground shadow-lg"
+      onClose={() => {
+        const selection = pendingSelection;
+        pendingSelection = undefined;
+        if (!disposed && !open() && !props.disabled) selection?.();
+      }}
+      popupStyle={{ width: 320, height: 320 }}
       trigger={
         <IconButton
-          icon="message-square-plus"
+          icon="smile-plus"
           label="快捷弹幕"
-          accessibilityHint="从收藏和发送历史填入弹幕，不直接发送"
-          size="iconSm"
+          tooltip="表情、收藏和发送历史"
+          accessibilityHint="从表情、收藏和发送历史填入弹幕，不直接发送"
+          size="mediaCompact"
           selected={open()}
           disabled={props.disabled}
           testID="live-danmaku-picker-open"
-          class="size-7 shrink-0 rounded-[9.6px]"
+          class="selected:bg-media-control-hover"
         />
       }
     >
@@ -282,65 +316,62 @@ export function LiveDanmakuPicker(props: {
         accessibilityLabel={`${siteLabel()}快捷弹幕`}
         class="min-h-0 flex-1 flex-col gap-2"
       >
-        <View class="h-7 shrink-0 flex-row items-center justify-between gap-2">
-          <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">
-            快捷弹幕
-          </Text>
-          <IconButton
-            icon="x"
-            label="关闭快捷弹幕"
-            size="iconSm"
-            testID="live-danmaku-picker-close"
-            class="size-7 rounded-[9.6px]"
-            onPress={() => setOpen(false)}
-          />
-        </View>
+        <Text role="header" class="px-0.5 text-sm font-semibold leading-5 text-media-controls-foreground">
+          快捷弹幕
+        </Text>
 
         <Tabs
           orientation="horizontal"
           accessibilityLabel="快捷弹幕来源"
-          indicatorClass="mx-1 bottom-0 h-0.5 rounded-full bg-media-controls-foreground/70"
-          class="h-8 shrink-0 flex-row items-stretch gap-1 border-b border-media-controls-foreground/10"
+          indicatorClass="bottom-0 h-0.5 bg-media-controls-foreground"
+          class="h-7 shrink-0 flex-row items-stretch border-b border-media-controls-foreground/15"
         >
-          <Tab
-            selected={activeTab() === "favorites"}
-            disabled={favoritesApi === undefined}
-            testID="live-danmaku-picker-favorites"
-            class="group relative min-w-0 items-center justify-center rounded-[8px] px-2 focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => {
-              activeTab.set("favorites");
-              clearArmed.set(false);
-              feedback.set(null);
-            }}
-          >
-            <Text class="text-sm font-medium leading-5 text-media-controls-foreground/65 group-hover:text-media-controls-foreground group-selected:text-media-controls-foreground">
-              收藏
-            </Text>
-          </Tab>
-          <Tab
-            selected={activeTab() === "history"}
-            testID="live-danmaku-picker-history"
-            class="group relative min-w-0 items-center justify-center rounded-[8px] px-2 focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => {
-              activeTab.set("history");
-              clearArmed.set(false);
-              feedback.set(null);
-            }}
-          >
-            <Text class="text-sm font-medium leading-5 text-media-controls-foreground/65 group-hover:text-media-controls-foreground group-selected:text-media-controls-foreground">
-              发送历史
-            </Text>
-          </Tab>
+          <Each of={PICKER_TABS} key={(tab) => tab.id}>
+            {(tab) => (
+              <Tab
+                selected={activeTab() === tab().id}
+                disabled={tab().id === "favorites" && favoritesApi === undefined}
+                testID={`live-danmaku-picker-${tab().id}`}
+                class="group min-w-0 items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onPress={() => {
+                  activeTab.set(tab().id);
+                  clearArmed.set(false);
+                  feedback.set(null);
+                }}
+              >
+                <Text class={`text-sm font-medium leading-5 text-media-controls-foreground/70 group-hover:text-media-controls-foreground group-selected:text-media-controls-foreground ${colorMotion}`}>
+                  {tab().label}
+                </Text>
+              </Tab>
+            )}
+          </Each>
         </Tabs>
+
+        <If when={activeTab() === "emoji"}>
+          <View class="grid grid-cols-4 gap-1">
+            <Each of={EMOJIS} key={(emoji) => emoji.value}>
+              {(emoji) => (
+                <Button
+                  variant="media"
+                  size="icon"
+                  class="size-12"
+                  accessibilityLabel={`插入表情 ${emoji().label}`}
+                  onPress={() => selectContent(emoji().value, true)}
+                >
+                  <Image src={emoji().source} accessible={false} accessibilityElementsHidden class="size-7 object-contain" />
+                </Button>
+              )}
+            </Each>
+          </View>
+        </If>
 
         <If when={activeTab() === "favorites"}>
           <View class="min-h-0 flex-1 flex-col gap-1.5">
             <View class="h-7 shrink-0 flex-row items-center justify-between gap-2 px-0.5">
-              <Text class="text-sm text-media-controls-foreground/65">收藏弹幕</Text>
+              <Text class="text-xs text-media-controls-foreground/70">收藏弹幕</Text>
               <Button
-                label={favoriteBusy() ? "处理中" : "收藏当前"}
-                variant="ghost"
-                size="sm"
+                variant="media"
+                size="compact"
                 disabled={!canAddCurrent()}
                 accessibilityHint={
                   currentDraft().length > 0
@@ -348,9 +379,12 @@ export function LiveDanmakuPicker(props: {
                     : "先输入要收藏的弹幕"
                 }
                 testID="live-danmaku-picker-favorite-add"
-                class="h-7 rounded-[8px] px-2 text-media-controls-foreground/75"
+                class="gap-1 px-2"
                 onPress={() => void addFavorite(currentDraft())}
-              />
+              >
+                <Icon name="star" size={14} tone="media" />
+                <Text class="text-xs text-media-controls-foreground">收藏当前</Text>
+              </Button>
             </View>
 
             <If when={favorites.loading() && favoriteItems().length === 0}>
@@ -367,9 +401,8 @@ export function LiveDanmakuPicker(props: {
                 </Text>
                 <Button
                   label="重试"
-                  variant="ghost"
-                  size="sm"
-                  class="h-7 rounded-[8px] px-2"
+                  variant="media"
+                  size="compact"
                   onPress={favorites.refetch}
                 />
               </View>
@@ -391,13 +424,13 @@ export function LiveDanmakuPicker(props: {
                 accessibilityLabel="收藏弹幕"
                 each={favoriteItems()}
                 keyExtractor={(item) => item.content}
-                estimatedItemSize={40}
+                estimatedItemSize={34}
                 class="min-h-0 flex-1"
               >
                 {(item, index) => (
-                  <View class="flex-row items-center gap-1">
+                  <View class="h-[34px] flex-row items-center gap-1">
                     <Button
-                      variant="ghost"
+                      variant="media"
                       size="sm"
                       class={CHOICE_ROW_CLASS}
                       accessibilityLabel={`填入收藏弹幕：${item().content}`}
@@ -411,10 +444,9 @@ export function LiveDanmakuPicker(props: {
                     <IconButton
                       icon="trash"
                       label={`移除收藏 ${item().content}`}
-                      size="iconXs"
+                      size="mediaCompact"
                       disabled={favoriteBusy()}
                       testID={`live-danmaku-picker-favorite-remove:${index()}`}
-                      class="size-7 shrink-0 rounded-[8px]"
                       onPress={() => void removeFavorite(item().content)}
                     />
                   </View>
@@ -427,12 +459,11 @@ export function LiveDanmakuPicker(props: {
         <If when={activeTab() === "history"}>
           <View class="min-h-0 flex-1 flex-col gap-1.5">
             <View class="h-7 shrink-0 flex-row items-center justify-between gap-2 px-0.5">
-              <Text class="text-sm text-media-controls-foreground/65">发送历史</Text>
+              <Text class="text-xs text-media-controls-foreground/70">发送历史</Text>
               <If when={historyItems().length > 0}>
                 <Button
-                  label={clearing() ? "清空中" : clearArmed() ? "确认清空" : "清空"}
-                  variant={clearArmed() ? "danger" : "ghost"}
-                  size="sm"
+                  variant={clearArmed() ? "danger" : "media"}
+                  size="compact"
                   loading={clearing()}
                   disabled={clearing()}
                   accessibilityHint={
@@ -441,9 +472,14 @@ export function LiveDanmakuPicker(props: {
                       : "再次点击确认清空当前平台的发送历史"
                   }
                   testID="live-danmaku-picker-history-clear"
-                  class="h-7 rounded-[8px] px-2"
+                  class="gap-1 px-2"
                   onPress={() => void clearHistory()}
-                />
+                >
+                  <Icon name="trash" size={14} tone={clearArmed() ? "destructive" : "media"} />
+                  <Text class={`text-xs ${clearArmed() ? "text-destructive" : "text-media-controls-foreground"}`}>
+                    {clearing() ? "清空中" : clearArmed() ? "确认清空" : "清空"}
+                  </Text>
+                </Button>
               </If>
             </View>
 
@@ -461,9 +497,8 @@ export function LiveDanmakuPicker(props: {
                 </Text>
                 <Button
                   label="重试"
-                  variant="ghost"
-                  size="sm"
-                  class="h-7 rounded-[8px] px-2"
+                  variant="media"
+                  size="compact"
                   onPress={history.refetch}
                 />
               </View>
@@ -485,22 +520,33 @@ export function LiveDanmakuPicker(props: {
                 accessibilityLabel="发送历史"
                 each={historyItems()}
                 keyExtractor={(item) => `${item.sentAt}:${item.content}`}
-                estimatedItemSize={40}
+                estimatedItemSize={34}
                 class="min-h-0 flex-1"
               >
                 {(item, index) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class={CHOICE_ROW_CLASS}
-                    accessibilityLabel={`填入发送历史：${item().content}`}
-                    testID={`live-danmaku-picker-choice:${index()}`}
-                    onPress={() => selectContent(item().content)}
-                  >
-                    <Text class="min-w-0 truncate text-left text-sm leading-5 text-media-controls-foreground">
-                      {item().content}
-                    </Text>
-                  </Button>
+                  <View class="h-[34px] flex-row items-center gap-1">
+                    <Button
+                      variant="media"
+                      size="sm"
+                      class={CHOICE_ROW_CLASS}
+                      accessibilityLabel={`填入发送历史：${item().content}`}
+                      testID={`live-danmaku-picker-choice:${index()}`}
+                      onPress={() => selectContent(item().content)}
+                    >
+                      <Text class="min-w-0 truncate text-left text-sm leading-5 text-media-controls-foreground">
+                        {item().content}
+                      </Text>
+                    </Button>
+                    <If when={favoritesApi}>
+                      <IconButton
+                        icon="star"
+                        label={favoriteContents().has(item().content) ? "已收藏" : `收藏 ${item().content}`}
+                        size="mediaCompact"
+                        disabled={favoriteBusy() || favoriteContents().has(item().content)}
+                        onPress={() => void addFavorite(item().content)}
+                      />
+                    </If>
+                  </View>
                 )}
               </List>
             </If>
