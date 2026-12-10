@@ -20,6 +20,6 @@ bun install --frozen-lockfile
 pwsh -NoProfile -File scripts/nsh-windows.ps1 -Mode All
 ```
 
-便携版在 `.nsh/out/rLiveN/`，ZIP 在 `.nsh/out/rLiveN.zip`。不要只移动 EXE；同目录的 NSH 资源和 FFmpeg DLL 也是运行所需文件。首次启动不自动读写旧应用的默认数据库，使用方法见[用户指南](docs/zh/用户指南.md)。
+便携版在 `.nsh/out/rLiveN/`，ZIP 在 `.nsh/out/rLiveN.zip`。不要只移动 EXE；同目录的 NSH 资源和 FFmpeg DLL 也是运行所需文件。应用不共用旧库，可按[数据库迁移说明](docs/zh/用户指南.md#从-rlive-迁移数据库)将 rLive 的数据导入独立的新库。
 
 开发前阅读 [AGENTS.md](AGENTS.md)、[NSH 官方 Skill](.agents/skills/nsh/SKILL.md) 和[界面契约](DESIGN.md)。
