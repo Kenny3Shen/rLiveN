@@ -16,6 +16,7 @@ export type LiveRoomSideTab = (typeof roomTabs)[number]["id"];
 export type LiveRoomSidebarOverlay = () => JSX.Element;
 
 export function LiveRoomSidebar(props: {
+  visible: boolean;
   tab: LiveRoomSideTab;
   onSelect: (tab: LiveRoomSideTab) => void;
   onOpenFavorites?: () => void;
@@ -30,7 +31,10 @@ export function LiveRoomSidebar(props: {
       testID="live-room-sidebar"
       role="group"
       accessibilityLabel="直播间右栏"
-      class="relative min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-border/80 bg-sidebar lg:w-[340px]"
+      accessibilityElementsHidden={!props.visible}
+      importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
+      style={{ display: props.visible ? "flex" : "none" }}
+      class="relative min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-border/80 bg-sidebar xl:w-[340px]"
     >
       <View
         class="min-h-0 flex-1 flex-col overflow-hidden"
@@ -98,7 +102,7 @@ export function LiveRoomHostCard(props: {
         <AnchorAvatar
           testID="live-room-host-avatar"
           accessibilityLabel={`${name()} 的头像`}
-          class="size-10"
+          class="size-11"
           name={name}
           face={() => props.room.userAvatar}
         />
@@ -136,7 +140,7 @@ export function LiveRoomHostCard(props: {
               tone="foreground"
               selected={follow().selected}
               disabled={follow().disabled}
-              testID="live-room-host-follow"
+              testID="live-room-follow-toggle"
               onPress={follow().onPress}
             />
           )}

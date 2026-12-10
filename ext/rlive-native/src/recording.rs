@@ -56,6 +56,7 @@ pub struct LiveRecordingRequest {
     pub source_id: Option<String>,
     pub remembered_index: Option<u32>,
     pub include_danmaku: Option<bool>,
+    pub continue_on_leave: Option<bool>,
     pub automatic: Option<bool>,
 }
 
@@ -68,6 +69,7 @@ pub struct IptvRecordingRequest {
     pub protocol: String,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
+    pub continue_on_leave: Option<bool>,
 }
 
 #[derive(JsObject)]
@@ -78,11 +80,15 @@ pub struct NativeRecordingItem {
     pub room_id: Option<String>,
     pub title: String,
     pub user_name: String,
+    pub cover: String,
+    pub user_avatar: String,
+    pub protocol: String,
     pub status: String,
     pub started_at: i64,
     pub duration_ms: u64,
     pub size_bytes: u64,
     pub include_danmaku: bool,
+    pub continue_on_leave: bool,
     pub danmaku_count: u64,
     pub error: Option<String>,
 }
@@ -96,6 +102,15 @@ impl From<RecordingItem> for NativeRecordingItem {
             room_id: item.room_id,
             title: item.title,
             user_name: item.user_name,
+            cover: item.cover,
+            user_avatar: item.user_avatar,
+            protocol: match item.protocol {
+                PlaybackProtocol::Flv => "flv",
+                PlaybackProtocol::Hls => "hls",
+                PlaybackProtocol::MpegTs => "mpeg_ts",
+                PlaybackProtocol::Native => "native",
+                PlaybackProtocol::Unknown => "unknown",
+            }.into(),
             status: match item.status {
                 RecordingStatus::Recording => "recording",
                 RecordingStatus::Completed => "completed",
@@ -106,6 +121,7 @@ impl From<RecordingItem> for NativeRecordingItem {
             duration_ms: item.duration_ms,
             size_bytes: item.size_bytes,
             include_danmaku: item.include_danmaku,
+            continue_on_leave: item.continue_on_leave,
             danmaku_count: item.danmaku_count,
             error: item.error,
         }
@@ -191,7 +207,7 @@ impl Recording {
                 cover: detail.cover,
                 user_avatar: detail.user_avatar,
                 include_danmaku: Some(include_danmaku),
-                continue_on_leave: Some(true),
+                continue_on_leave: request.continue_on_leave,
             }).await?;
             if include_danmaku && let Some(chat_id) = chat_id {
                 let chat_cookie = matches!(site, SiteId::Bilibili | SiteId::Douyin).then_some(cookie).flatten();
@@ -232,7 +248,7 @@ impl Recording {
             cover: request.cover.unwrap_or_default(),
             user_avatar: String::new(),
             include_danmaku: Some(false),
-            continue_on_leave: Some(true),
+            continue_on_leave: request.continue_on_leave,
         };
         run_network(async move { start(&manager, &settings, input).await.map(Into::into) }).await
     }
@@ -240,6 +256,14 @@ impl Recording {
     pub async fn stop(id: String) -> Result<NativeRecordingItem, String> {
         let manager = MANAGER.get().ok_or("没有正在进行的录制")?;
         run_network(async move { manager.stop(id.trim()).await.map(Into::into).map_err(message) }).await
+    }
+
+    /// 将当前录制切换为离页后继续。
+    pub async fn continue_after_leave(id: String) -> Result<NativeRecordingItem, String> {
+        let manager = MANAGER.get().ok_or("没有正在进行的录制")?;
+        run_network(async move {
+            manager.set_continue_on_leave(id.trim(), true).map(Into::into).map_err(message)
+        }).await
     }
 
     pub async fn delete(id: String) -> Result<(), String> {
@@ -401,7 +425,9 @@ impl NativeRecordingHost {
         room_id: &str, public_room_id: Option<String>, route: ProxyRoute, cookie: Option<String>,
     ) {
         let mut captures = self.chat.lock().unwrap_or_else(|error| error.into_inner());
-        if !manager.has_background_danmaku_recording(&source) { return; }
+        if !manager.active_items().iter().any(|item| {
+            item.source_key == source && item.include_danmaku && item.status == RecordingStatus::Recording
+        }) { return; }
         let (messages, mut inbox) = mpsc::channel(512);
         let seen = Mutex::new(MessageIdCache::default());
         let chat = room_chat_task(site_id, room_id, public_room_id, route, cookie, move |update| {

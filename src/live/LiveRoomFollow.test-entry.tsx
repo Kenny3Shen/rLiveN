@@ -1,6 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
-import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
+import type { AnchorFollowApi, AnchorFollowItem, AnchorTag } from "../follow/types";
 import { LiveRoomView } from "./LiveRoomView";
 import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
 
@@ -42,6 +42,7 @@ function TestEntry() {
     { siteId: "twitch", roomId: "100", userName: "主播甲", liveStatus: null, tagIds: [] },
   ]);
   const calls = signal<string[]>([]);
+  const tags = signal<AnchorTag[]>([]);
   const holdAdd = signal(false);
   let releaseAdd: (() => void) | null = null;
 
@@ -68,16 +69,17 @@ function TestEntry() {
       record(`list:${openedRoom()}`);
       return [...followedRows()];
     },
-    add: async (siteId, roomId, userName) => {
-      record(`add:${siteId}:${roomId}:${userName}`);
+    add: async (siteId, roomId, userName, _face, groupId) => {
+      record(`add:${siteId}:${roomId}:${userName}:${groupId ?? "未分组"}`);
       if (holdAdd()) {
         holdAdd.set(false);
         await new Promise<void>((resolve) => {
           releaseAdd = resolve;
+          target.set({ siteId: "twitch", roomId: "beta" });
         });
       }
       followedRows.update((current) => [
-        { siteId, roomId, userName, liveStatus: null, tagIds: [] },
+        { siteId, roomId, userName, liveStatus: null, tagIds: groupId ? [groupId] : [] },
         ...current.filter(
           (item) => item.siteId !== siteId || item.roomId !== roomId,
         ),
@@ -92,8 +94,12 @@ function TestEntry() {
         ),
       );
     },
-    listTags: async () => [],
-    saveTag: async (name, id) => ({ id: id ?? name, name }),
+    listTags: async () => tags(),
+    saveTag: async (name, id) => {
+      const tag = { id: id ?? name, name };
+      tags.update((current) => [...current, tag]);
+      return tag;
+    },
     removeTag: async () => {},
     setTags: async () => {},
     refreshStatuses: async () => ({ attempted: 0, refreshed: 0 }),
@@ -122,12 +128,6 @@ function TestEntry() {
             releaseAdd?.();
             releaseAdd = null;
           }}
-        />
-        <Button
-          label="切换主播"
-          size="sm"
-          testID="live-follow-test-switch-target"
-          onPress={() => target.set({ siteId: "twitch", roomId: "beta" })}
         />
         <Button
           label="切换 AcFun"

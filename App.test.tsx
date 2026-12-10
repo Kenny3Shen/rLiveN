@@ -357,3 +357,104 @@ test("历史记录按原生直播能力标记 B站与抖音可进房", async () 
   expect(app.shows("id:open-watch:douyin:100")).toBe(true);
   expect(app.enabled("id:open-watch:douyin:100")).toBe(true);
 }, 15_000);
+
+test("关闭默认续录后先等待录制操作，再换台或离页", async () => {
+  const channels = [
+    { id: "parity-a", name: "测试频道甲", url: "https://example.test/a.m3u8" },
+    { id: "parity-b", name: "测试频道乙", url: "https://example.test/b.m3u8" },
+  ].map((channel) => ({ ...channel, protocol: "hls", group: "测试", logo: null, headers: {} }));
+  const items = channels.map(({ id, name }) => ({
+    id, sourceKey: `iptv:${id}`, title: name, status: "recording", includeDanmaku: false,
+    continueOnLeave: false, startedAt: 0, sizeBytes: 1024, durationMs: 1000, danmakuCount: 0,
+    userName: name, cover: "", userAvatar: "", protocol: "hls",
+  }));
+  const findItem = (id: string) => items.find((item) => item.id === id)!;
+  let startChoice: boolean | undefined;
+  let continued: string | undefined;
+  let stopped: string | undefined;
+  let finishContinue: (() => void) | undefined;
+  let finishStop: (() => void) | undefined;
+  let noteContinue: (() => void) | undefined;
+  let noteStop: (() => void) | undefined;
+  const continuing = new Promise<void>((resolve) => { noteContinue = resolve; });
+  const stopping = new Promise<void>((resolve) => { noteStop = resolve; });
+  let stopAttempts = 0;
+  const app = await open("./App.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 720,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Recording.active": items,
+        "Recording.pollAutoTargets": async () => [],
+        "Recording.startIptv": async (request: { channelId: string; continueOnLeave: boolean }) => {
+          startChoice = request.continueOnLeave;
+          return findItem(request.channelId);
+        },
+        "Recording.continueAfterLeave": async (id: string) => {
+          await new Promise<void>((resolve) => { finishContinue = resolve; noteContinue?.(); });
+          continued = id;
+          return { ...findItem(id), continueOnLeave: true };
+        },
+        "Recording.stop": async (id: string) => {
+          if (++stopAttempts === 1) throw new Error("测试收尾失败");
+          await new Promise<void>((resolve) => { finishStop = resolve; noteStop?.(); });
+          stopped = id;
+          return { ...findItem(id), status: "completed" };
+        },
+      },
+      "rlive-iptv-native": {
+        "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
+        "Iptv.loadPlaylist": async () => channels,
+        "Iptv.openPreview": async () => "http://127.0.0.1:43210/iptv",
+        "Iptv.closePreview": () => undefined,
+      },
+    },
+  });
+
+  const stage = () => app.accessibility("id:iptv-player-stage")?.name;
+  const startRecording = async () => {
+    await app.press("id:iptv-recording");
+    const keep = "id:iptv-recording-continue-on-leave";
+    await app.waitFor(keep);
+    expect(app.accessibility(keep)?.checked).toBe("true");
+    expect(app.enabled("id:iptv-recording-danmaku")).toBe(false);
+    await app.press(keep);
+    await app.press("id:iptv-recording-start");
+    await app.waitFor("label:停止录制并保存");
+  };
+
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-parity-a");
+  await app.press("id:iptv-channel-parity-a");
+  await startRecording();
+  expect(startChoice).toBe(false);
+
+  await app.press("id:nav-settings");
+  await app.waitFor("id:recording-leave-dialog");
+  await app.press("role:button[留在频道]");
+  await app.waitFor("id:recording-leave-dialog", { state: "gone" });
+  expect(stage()).toBe("测试频道甲 播放器");
+
+  await app.press("id:iptv-player-channel-parity-b");
+  const continuePress = app.press("role:button[继续录制并离开]");
+  await continuing;
+  expect(stage()).toBe("测试频道甲 播放器");
+  finishContinue?.();
+  await continuePress;
+  await app.waitUntil(() => stage() === "测试频道乙 播放器");
+  expect(continued).toBe("parity-a");
+
+  await app.press("id:nav-settings");
+  await app.press("role:button[停止录制并离开]");
+  await app.waitFor("text:停止录制失败：测试收尾失败");
+  expect(stage()).toBe("测试频道乙 播放器");
+  const stopPress = app.press("role:button[停止录制并离开]");
+  await stopping;
+  expect(stage()).toBe("测试频道乙 播放器");
+  finishStop?.();
+  await stopPress;
+  await app.waitFor("id:settings-route");
+  expect(stopped).toBe("parity-b");
+}, 15_000);

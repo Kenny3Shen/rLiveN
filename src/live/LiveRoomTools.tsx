@@ -14,6 +14,7 @@ type CopyActionsProps = {
 };
 
 type LiveRoomMoreActionsProps = CopyActionsProps & {
+  follow?: { label: string; selected: boolean; disabled: boolean; onPress: () => void };
   timer: LiveRoomSleepTimer;
   cast?: LiveCastApi;
   castTarget?: LiveCastTarget | null;
@@ -35,7 +36,7 @@ function CopyButton(props: {
 }) {
   return (
     <Button
-      variant="media"
+      variant="ghost"
       size="compact"
       disabled={props.disabled}
       accessibilityLabel={props.accessibleName}
@@ -43,8 +44,8 @@ function CopyButton(props: {
       class={COPY_BUTTON_CLASS}
       onPress={props.onPress}
     >
-      <Icon name={props.icon} size={14} tone="media" />
-      <Text class="text-[12.8px] font-medium leading-[19.2px] text-media-controls-foreground">
+      <Icon name={props.icon} size={14} />
+      <Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">
         {props.label}
       </Text>
     </Button>
@@ -54,7 +55,7 @@ function CopyButton(props: {
 function MoreAction(props: {
   label: string;
   accessibleName: string;
-  icon: "link-2" | "share-2" | "timer" | "iptv" | "message-square-text";
+  icon: "link-2" | "share-2" | "timer" | "iptv" | "message-square-text" | "follow" | "heart-filled";
   disabled?: boolean;
   selected?: boolean;
   testID: string;
@@ -124,8 +125,8 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
   }
 
   function runAndClose(action: () => void) {
-    action();
     setOpen(false);
+    action();
   }
 
   const timerLabel = () => (props.timer.active() ? "定时中" : "定时关闭");
@@ -161,7 +162,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
         <View
           role="group"
           accessibilityLabel="房间操作"
-          class={`mt-2 grid w-full gap-1.5 ${props.cast && props.autoDanmakuSend ? "grid-cols-5" : "grid-cols-4"}`}
+          class="mt-2 grid w-full grid-cols-4 gap-1.5"
         >
           <MoreAction
             label="复制链接"
@@ -179,6 +180,23 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
             testID="live-room-more-copy-playback-url"
             onPress={() => runAndClose(props.onCopyDirect)}
           />
+          <If when={props.follow}>
+            {(follow) => (
+              <MoreAction
+                label={follow().selected ? "取消关注" : "关注"}
+                accessibleName={follow().label}
+                icon={follow().selected ? "heart-filled" : "follow"}
+                selected={follow().selected}
+                disabled={follow().disabled}
+                testID="live-room-more-follow"
+                onPress={() => runAndClose(follow().onPress)}
+              />
+            )}
+          </If>
+        </View>
+
+        <View class="my-2 h-px w-full bg-media-controls-foreground/15" />
+        <View class="grid w-full grid-cols-4 gap-1.5">
           <MoreAction
             label={timerLabel()}
             accessibleName={timerAccessibleName()}

@@ -43,6 +43,7 @@ export type LivePageProps = {
   onOpen: (target: LiveRoomTarget) => void;
   onBack: () => void;
   onBrowse?: () => void;
+  onWindowFillChange?: (filled: boolean) => void;
 };
 
 type LoadMode = "clear" | "keep" | "append";
@@ -461,6 +462,7 @@ export function LivePage(props: LivePageProps) {
           onOpenRoom={props.onOpen}
           onBack={props.onBack}
           onBrowse={props.onBrowse}
+          onWindowFillChange={props.onWindowFillChange}
         />
       </If>
     </View>

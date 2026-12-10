@@ -51,15 +51,11 @@ export function createPlayerFullscreen(options: {
   const handleWindowed = () => options.onEscape !== undefined && (options.canEscapeWindowed?.() ?? true);
   effect(() => {
     if (options.popupOpen() || (!fullScreen() && !handleWindowed())) return;
-    return keymap.bind(
-      "escape",
-      () => {
-        if (options.popupOpen()) return;
-        if (fullScreen()) restoreWindowMode(true);
-        else if (handleWindowed()) options.onEscape?.();
-      },
-      { scope: "window" },
-    );
+    return keymap.bind("escape", () => {
+      if (options.popupOpen()) return;
+      if (fullScreen()) restoreWindowMode(true);
+      else if (handleWindowed()) options.onEscape?.();
+    });
   });
 
   cleanup(() => {

@@ -1,4 +1,4 @@
-import { cleanup, signal } from "nsh";
+import { cleanup, effect, signal } from "nsh";
 import { AnchorFollows, Recording, type NativeRecordingItem } from "rlive-native";
 import type { AnchorFollowItem } from "../follow/types";
 import type { IptvChannel } from "../iptv/types";
@@ -13,6 +13,15 @@ const AUTO_REFRESH_MS = 60_000;
 export type RecordingTarget =
   | { kind: "live"; room: LiveRoomTarget; canonicalRoomId?: string; quality?: string; sourceId?: string }
   | { kind: "iptv"; channel: IptvChannel };
+
+type RecordingStartOptions = {
+  includeDanmaku?: boolean;
+  continueOnLeave?: boolean;
+  automatic?: boolean;
+};
+
+type RecordingLeave = { target: RecordingTarget; navigate: () => void };
+type LeaveChoice = "continue" | "stop";
 
 export function recordingMessage(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error.trim();
@@ -32,7 +41,11 @@ export function createRecordingController() {
   const revision = signal(0);
   const notices = signal<{ text: string; error: boolean } | null>(null);
   const exiting = signal(false);
+  const leaveRequest = signal<RecordingLeave | null>(null);
+  const leaveChoice = signal<LeaveChoice | null>(null);
+  const leaveError = signal<string | null>(null);
   const attempted = new Map<string, number | null>();
+  let playbackTarget: (() => RecordingTarget | null) | undefined;
   let activeTimer: ReturnType<typeof setTimeout> | undefined;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -60,6 +73,46 @@ export function createRecordingController() {
     ));
   }
 
+  function trackPlayback(readTarget: () => RecordingTarget | null) {
+    playbackTarget = readTarget;
+    cleanup(() => {
+      if (playbackTarget !== readTarget) return;
+      playbackTarget = undefined;
+      leaveRequest.set(null);
+    });
+  }
+
+  function guardLeave(navigate: () => void) {
+    if (leaveRequest() || exiting()) return;
+    const target = playbackTarget?.();
+    if (!target || activeFor(target)?.continueOnLeave !== false) {
+      navigate();
+      return;
+    }
+    leaveError.set(null);
+    leaveRequest.set({ target, navigate });
+  }
+
+  function cancelLeave() {
+    if (!leaveChoice()) leaveRequest.set(null);
+  }
+
+  function finishLeave(request: RecordingLeave) {
+    if (leaveRequest() !== request) return;
+    leaveRequest.set(null);
+    request.navigate();
+  }
+
+  function leaveItem() {
+    const request = leaveRequest();
+    return request ? activeFor(request.target) : undefined;
+  }
+
+  effect(() => {
+    const request = leaveRequest();
+    if (request && !leaveChoice() && !leaveError() && !activeFor(request.target)) finishLeave(request);
+  });
+
   function notify(text: string, error = false) {
     if (disposed) return;
     clearTimeout(noticeTimer);
@@ -80,7 +133,7 @@ export function createRecordingController() {
     }
   }
 
-  async function start(target: RecordingTarget, includeDanmaku?: boolean, automatic = false) {
+  async function start(target: RecordingTarget, options: RecordingStartOptions = {}) {
     if (activeFor(target)) return null;
     return recordingAction(sourceKey(target), async () => {
       if (target.kind === "iptv") {
@@ -92,6 +145,7 @@ export function createRecordingController() {
           url: channel.url,
           protocol: channel.protocol,
           ...playbackHeaders(channel.headers),
+          continueOnLeave: options.continueOnLeave,
         });
       }
       const remembered = target.quality === undefined ? await readLivePlaybackLine(target.room) : null;
@@ -100,18 +154,45 @@ export function createRecordingController() {
         quality: target.quality,
         sourceId: target.sourceId ?? remembered?.sourceId,
         rememberedIndex: remembered?.index,
-        includeDanmaku,
-        automatic,
+        includeDanmaku: options.includeDanmaku,
+        continueOnLeave: options.continueOnLeave,
+        automatic: options.automatic,
       });
     });
   }
 
+  async function saveRecording(item: NativeRecordingItem) {
+    const saved = await recordingAction(item.sourceKey, () => Recording.stop(item.id));
+    if (saved) notify(saved.sizeBytes > 0 ? `已保存「${saved.title}」` : (saved.error ?? "录制未生成文件"), saved.sizeBytes === 0);
+    return saved;
+  }
+
   async function stop(item: NativeRecordingItem) {
     try {
-      const saved = await recordingAction(item.sourceKey, () => Recording.stop(item.id));
-      if (saved) notify(saved.sizeBytes > 0 ? `已保存「${saved.title}」` : (saved.error ?? "录制未生成文件"), saved.sizeBytes === 0);
+      await saveRecording(item);
     } catch (error) {
       notify(`停止录制失败：${recordingMessage(error)}`, true);
+    }
+  }
+
+  async function confirmLeave(choice: LeaveChoice) {
+    const request = leaveRequest();
+    const item = leaveItem();
+    if (!request || !item || leaveChoice() || pending().has(item.sourceKey)) return;
+    leaveChoice.set(choice);
+    leaveError.set(null);
+    try {
+      const changed = choice === "stop"
+        ? await saveRecording(item)
+        : await recordingAction(item.sourceKey, () => Recording.continueAfterLeave(item.id));
+      if (changed) finishLeave(request);
+    } catch (error) {
+      if (leaveRequest() === request) {
+        const action = choice === "stop" ? "停止录制" : "切换后台录制";
+        leaveError.set(`${action}失败：${recordingMessage(error)}`);
+      }
+    } finally {
+      leaveChoice.set(null);
     }
   }
 
@@ -165,7 +246,7 @@ export function createRecordingController() {
           continue;
         }
         try {
-          const result = await start(target, undefined, true);
+          const result = await start(target, { automatic: true });
           if (result) {
             attempted.set(key, startedAt);
             notify(`已自动开始录制「${result.title}」`);
@@ -210,6 +291,7 @@ export function createRecordingController() {
   return {
     active, activeFor, pending, revision, notices, notify, start, stop, shutdown,
     targetForFollow, startFollow, toggleAuto,
+    trackPlayback, guardLeave, leaveRequest, leaveItem, leaveChoice, leaveError, cancelLeave, confirmLeave,
     busy: (target: RecordingTarget) => pending().has(activeFor(target)?.sourceKey ?? sourceKey(target)),
     hasWork: () => pending().size > 0 || Recording.active().some((item) => item.status === "recording"),
   };

@@ -1283,10 +1283,12 @@ impl RecordingManager {
                     "录制已结束，无法切换后台继续录制",
                 ));
             }
+            let mut updated = stored.clone();
+            updated.continue_on_leave = continue_on_leave;
+            write_metadata(&state.bundle, &updated)?;
             stored.continue_on_leave = continue_on_leave;
-            stored.clone()
+            updated
         };
-        write_metadata(&state.bundle, &stored)?;
         state
             .library
             .lock()
@@ -4295,6 +4297,11 @@ mod tests {
             session(&state, watch::channel(false).0, tokio::spawn(async {})),
         );
         assert!(!lib.has_background_danmaku_recording(SOURCE));
+        let blocked_metadata_write = state.bundle.join("metadata.json.tmp");
+        std::fs::create_dir(&blocked_metadata_write).unwrap();
+        assert!(lib.set_continue_on_leave(ID, true).is_err());
+        assert!(!lib.has_background_danmaku_recording(SOURCE));
+        std::fs::remove_dir(blocked_metadata_write).unwrap();
         assert!(
             lib.set_continue_on_leave(ID, true)
                 .unwrap()

@@ -17,9 +17,11 @@ import { currentWindow } from "nsh/desktop";
 import { Settings } from "rlive-native";
 import { reportFailure } from "../diagnostics";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
+import { AnchorAvatar } from "../follow/AnchorAvatar";
 import type { AnchorFollowApi } from "../follow/types";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { holdDisplayAwake } from "../player/displayAwake";
@@ -52,7 +54,7 @@ import {
   nextLiveMediaPosition,
   targetKey,
 } from "./liveModel";
-import { Button, EmptyState, IconButton } from "../ui";
+import { Button, EmptyState, Icon, IconButton } from "../ui";
 import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveChatSession } from "./liveChatSession";
@@ -69,6 +71,7 @@ import {
   hasLiveCaptionConsent,
 } from "./liveCaptionSession";
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
+import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
 import { LiveRoomSettingsPanel } from "./LiveRoomSettingsPanel";
 import {
@@ -148,6 +151,7 @@ export function LiveRoomView(props: {
   onOpenRoom?: (target: LiveRoomTarget) => void;
   onBack: () => void;
   onBrowse?: () => void;
+  onWindowFillChange?: (filled: boolean) => void;
 }) {
   const session = signal<LiveRoomSession | null>(null);
   const prepared = signal<LivePreparedRoom | null>(null);
@@ -162,6 +166,7 @@ export function LiveRoomView(props: {
   const failedSourceId = signal<string | null>(null);
   const pendingKind = signal<"quality" | "source" | "reconnect" | null>(null);
   const playerError = signal<string | null>(null);
+  const failureDismissed = signal(false);
   const paused = signal(false);
   const stageFocused = signal(false);
   const audioOnly = signal(false);
@@ -173,6 +178,7 @@ export function LiveRoomView(props: {
   const followError = signal<string | null>(null);
   const followPending = signal(false);
   const followChecking = signal(false);
+  const followDialog = signal<"add" | "remove" | null>(null);
   const followRevision = signal(0);
   const copyFeedback = signal<CopyFeedback | null>(null);
   const copyPending = signal(false);
@@ -203,15 +209,25 @@ export function LiveRoomView(props: {
       quality: current.selectedQuality, sourceId: current.selectedSourceId,
     };
   };
+  props.recording?.trackPlayback(() => ({
+    kind: "live",
+    room: props.target(),
+    canonicalRoomId: (session() ?? prepared())?.room.roomId,
+  }));
   const exiting = signal(false);
+  const windowFill = signal(false);
   const window = currentWindow();
   const popupOpen = () =>
     volumePopoverOpen() || settingsPopoverOpen() || sidebarDialogOpen() || favoritesOpen() || moreActionsOpen()
-    || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || recordingDialogOpen();
+    || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || recordingDialogOpen() || followDialog() !== null
+    || Boolean(props.recording?.leaveRequest());
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => !!playableUrl(),
     popupOpen,
+    canEscapeWindowed: windowFill,
+    onEscape: () => setWindowFill(false),
   });
+  const immersive = () => fullScreen() || windowFill();
   const danmakuOpen = signal(false);
   const danmakuMessages = signal<readonly LiveChatMessage[]>([]);
   const superChatMessages = signal<readonly LiveChatMessage[]>([]);
@@ -395,18 +411,40 @@ export function LiveRoomView(props: {
     sideTab.set(tab);
   }
 
-  function toggleSidebar() {
+  function closeSidebarOverlays() {
     sidebarDialogOpen.set(false);
     sidebarOverlay.set(null);
     favoritesOpen.set(false);
+  }
+
+  function toggleSidebar() {
+    closeSidebarOverlays();
     sidebarOpen.update((open) => !open);
+  }
+
+  function setWindowFill(filled: boolean) {
+    if (filled === windowFill()) return;
+    closeSidebarOverlays();
+    windowFill.set(filled);
+    props.onWindowFillChange?.(filled);
+    chrome.reveal();
+  }
+
+  function handlePlayerBack() {
+    if (fullScreen()) restoreWindowMode(true);
+    else if (windowFill()) setWindowFill(false);
+    else leaveRoom();
   }
 
   function openFollowRoom(next: LiveRoomTarget) {
     const key = targetKey(next);
     if (exiting() || key === currentTargetKey || !props.onOpenRoom) return;
-    followSwitchKey = key;
-    props.onOpenRoom(next);
+    const open = () => {
+      followSwitchKey = key;
+      props.onOpenRoom?.(next);
+    };
+    if (props.recording) props.recording.guardLeave(open);
+    else open();
   }
 
   function clearDanmakuMessages() {
@@ -578,6 +616,7 @@ export function LiveRoomView(props: {
     automaticReconnect = false,
   ) {
     if (disposed || exiting()) return;
+    failureDismissed.set(false);
     const target = currentTarget;
     const request = ++requestSequence;
     const preparation = mode === "open" ? props.api.roomPreparation : undefined;
@@ -721,6 +760,8 @@ export function LiveRoomView(props: {
     const chosenTab = followSwitchKey === key ? "follow" : "chat";
     followSwitchKey = null;
     selectSideTab(chosenTab);
+    setWindowFill(false);
+    followDialog.set(null);
     danmakuOpen.set(false);
     dismissLiveCaptionConsent();
     liveCaptions.disable();
@@ -760,6 +801,7 @@ export function LiveRoomView(props: {
 
   cleanup(() => {
     disposed = true;
+    if (windowFill()) props.onWindowFillChange?.(false);
     requestSequence++;
     followReadSequence++;
     followWriteSequence++;
@@ -774,7 +816,7 @@ export function LiveRoomView(props: {
     releaseActiveUrl();
   });
 
-  async function toggleFollow() {
+  async function toggleFollow(groupId: string | null) {
     const follows = props.follows;
     const current = followed();
     const room = followRoom;
@@ -793,7 +835,7 @@ export function LiveRoomView(props: {
       if (current) {
         await follows.remove(room.siteId, room.roomId);
       } else {
-        await follows.add(room.siteId, room.roomId, detail?.userName ?? "", detail?.userAvatar);
+        await follows.add(room.siteId, room.roomId, detail?.userName ?? "", detail?.userAvatar, groupId);
       }
       if (!disposed) followRevision.update((value) => value + 1);
       if (
@@ -805,6 +847,7 @@ export function LiveRoomView(props: {
         return;
       }
       followed.set(next);
+      followDialog.set(null);
     } catch (error) {
       if (
         disposed ||
@@ -832,11 +875,24 @@ export function LiveRoomView(props: {
   }
 
   function pressFollow() {
-    if (followed() === null) retryFollowRead();
-    else void toggleFollow();
+    const current = followed();
+    if (current === null) {
+      retryFollowRead();
+      return;
+    }
+    if (fullScreen()) restoreWindowMode(true);
+    if (windowFill()) setWindowFill(false);
+    followError.set(null);
+    followDialog.set(current ? "remove" : "add");
   }
 
   function leaveRoom(onLeave = props.onBack) {
+    if (disposed || exiting()) return;
+    if (props.recording) props.recording.guardLeave(() => finishLeavingRoom(onLeave));
+    else finishLeavingRoom(onLeave);
+  }
+
+  function finishLeavingRoom(onLeave: () => void) {
     if (disposed || exiting()) return;
     autoDanmakuSend.stop();
     restoreWindowMode();
@@ -1039,7 +1095,13 @@ export function LiveRoomView(props: {
       sourceId: current.selectedSourceId,
     };
   };
-  const sidebarVisible = () => sidebarOpen() && !fullScreen();
+  const sidebarVisible = () => sidebarOpen() && !immersive();
+  const followControl = () => props.follows ? {
+    label: followAccessibilityLabel(),
+    selected: followed() === true,
+    disabled: followDisabled(),
+    onPress: pressFollow,
+  } : undefined;
   const sidebarButtonLabel = () => (sidebarOpen() ? "收起侧栏" : "打开侧栏");
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
   const liveCaptionToggleDisabled = () =>
@@ -1141,6 +1203,9 @@ export function LiveRoomView(props: {
       !!playableUrl() && (mediaLoaded() || playbackConfirmed()) &&
       !paused() && !buffering() && !playerError() && pendingKind() === null && !popupOpen(),
   });
+  effect(() => {
+    if (immersive()) closeSidebarOverlays();
+  });
 
   const playbackUnavailable = () => !playableUrl() || playerError() !== null;
 
@@ -1197,7 +1262,7 @@ export function LiveRoomView(props: {
         onMouseMove={chrome.reveal}
         onMouseLeave={chrome.leaveStage}
         onMouseUp={() => chrome.setFocused(false)}
-        class={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${playableUrl() ? "bg-media-stage" : "bg-muted"}`}
+        class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       >
         <If when={status() === "preparing" || status() === "opening"}>
           <View
@@ -1238,19 +1303,18 @@ export function LiveRoomView(props: {
               />
             )}
           </If>
-          <EmptyState
-            testID={offline() ? "live-room-offline" : "live-room-no-stream"}
-            title={offline() ? "主播当前未开播" : "没有可播放的直播流"}
-            action={
-              <Button
-                label="重新载入"
-                size="sm"
-                accessibilityLabel={offline() ? "重新载入直播间" : "重新载入直播间直播流"}
-                testID="live-room-reload"
-                onPress={() => reconnectPlayer()}
-              />
-            }
-          />
+          <If when={!failureDismissed()}>
+            <PlayerFailureCard
+              testID={offline() ? "live-room-offline" : "live-room-no-stream"}
+              title="播放不可用"
+              message={offline() ? "该直播间当前未开播，无法获取播放地址。" : "没有可播放的直播流。"}
+              retryLabel={offline() ? "重新载入直播间" : "重新载入直播间直播流"}
+              retryTestID="live-room-reload"
+              retryDisabled={pendingKind() !== null}
+              onRetry={() => reconnectPlayer()}
+              onClose={() => failureDismissed.set(true)}
+            />
+          </If>
         </If>
 
         <If when={playableUrl()}>
@@ -1347,11 +1411,11 @@ export function LiveRoomView(props: {
         <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-hud">
           <IconButton
             icon="chevron-left"
-            label={fullScreen() ? "退出全屏" : "返回"}
+            label={fullScreen() ? "退出全屏" : windowFill() ? "退出窗口全屏" : "返回"}
             size="media"
             placement="bottom"
             testID="live-back"
-            onPress={() => (fullScreen() ? restoreWindowMode(true) : leaveRoom())}
+            onPress={handlePlayerBack}
           />
           <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "none" }}>
             <Text
@@ -1366,6 +1430,12 @@ export function LiveRoomView(props: {
             <If when={currentRoom()}>
               {(room) => (
                 <View class="min-w-0 shrink flex-row items-center gap-2">
+                  <AnchorAvatar
+                    class="size-6"
+                    name={() => room().userName}
+                    face={() => room().userAvatar}
+                    accessibilityLabel={`${room().userName.trim() || "未知主播"} 的头像`}
+                  />
                   <Text class="min-w-0 shrink truncate text-sm font-medium text-media-controls-foreground/80">
                     {room().userName.trim() || "未知主播"}
                   </Text>
@@ -1377,35 +1447,16 @@ export function LiveRoomView(props: {
                   </View>
                   <If when={audience()}>
                     {(label) => (
-                      <Text class="shrink-0 border-l border-media-controls-foreground/20 pl-2 text-xs text-media-controls-foreground/80">
-                        {label()}
-                      </Text>
+                      <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-2">
+                        <Icon name="flame" size={14} tone="accent" />
+                        <Text class="text-xs tabular-nums text-media-controls-foreground/80" accessibilityLabel={`当前热度：${label()}`}>{label()}</Text>
+                      </View>
                     )}
                   </If>
                 </View>
               )}
             </If>
           </View>
-          <If when={props.follows !== undefined}>
-            <IconButton
-              icon="follow"
-              label={followAccessibilityLabel()}
-              size="media"
-              placement="bottom"
-              selected={followed() === true}
-              tone={followed() ? "primary" : "media"}
-              disabled={followDisabled()}
-              testID="live-room-follow-toggle"
-              onPress={pressFollow}
-            />
-          </If>
-          <If when={playableUrl() !== null}>
-            <PlayerAudioOnlyButton
-              active={audioOnly()}
-              testID="live-audio-only-toggle"
-              onPress={toggleAudioOnly}
-            />
-          </If>
           <If when={props.recording}>
             {(recording) => (
               <RecordingButton
@@ -1416,12 +1467,20 @@ export function LiveRoomView(props: {
               />
             )}
           </If>
+          <If when={playableUrl() !== null}>
+            <PlayerAudioOnlyButton
+              active={audioOnly()}
+              testID="live-audio-only-toggle"
+              onPress={toggleAudioOnly}
+            />
+          </If>
           <If when={currentRoom() !== null}>
             <LiveRoomMoreActions
               roomDisabled={copyRoomDisabled()}
               directDisabled={copyDirectDisabled()}
               onCopyRoom={copyRoomUrl}
               onCopyDirect={copyPlaybackUrl}
+              follow={followControl()}
               timer={sleepTimer}
               cast={props.api.cast}
               castTarget={castTarget()}
@@ -1441,7 +1500,7 @@ export function LiveRoomView(props: {
               />
             )}
           </If>
-          <If when={followError()}>
+          <If when={followDialog() === null ? followError() : null}>
             {(message) => (
               <RoomNotice
                 testID="live-room-follow-error"
@@ -1488,33 +1547,24 @@ export function LiveRoomView(props: {
           </If>
         </View>
 
-        <If when={playerError()}>
+        <If when={failureDismissed() ? null : playerError()}>
           {(message) => (
-            <View class="absolute inset-0 z-10 items-center justify-center px-6" style={{ pointerEvents: "box-none" }}>
-              <View
-                testID="live-player-error"
-                class="max-w-[420px] items-center gap-3 rounded-xl bg-media-popover px-5 py-4"
-              >
-                <Text role="alert" class="text-center text-base font-semibold text-media-controls-foreground">
-                  播放失败
-                </Text>
-                <Text class="text-center text-sm text-media-controls-foreground/80">{message()}</Text>
-                <Button
-                  label="重新连接"
-                  size="sm"
-                  disabled={pendingKind() !== null}
-                  accessibilityLabel="重新连接直播流"
-                  testID="live-player-retry"
-                  onPress={() => reconnectPlayer()}
-                />
-              </View>
-            </View>
+            <PlayerFailureCard
+              testID="live-player-error"
+              title="播放不可用"
+              message={message()}
+              retryLabel="重新连接直播流"
+              retryTestID="live-player-retry"
+              retryDisabled={pendingKind() !== null}
+              onRetry={() => reconnectPlayer()}
+              onClose={() => failureDismissed.set(true)}
+            />
           )}
         </If>
 
         <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-controls">
-          <View class="grid min-w-0 flex-1 grid-cols-3 items-center gap-2">
-            <View class="min-w-0 flex-row items-center gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
+          <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
+            <View class="min-w-0 shrink-0 flex-row items-center gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
               <IconButton
                 icon={paused() ? "play" : "pause"}
                 label={paused() ? "继续播放" : "暂停播放"}
@@ -1542,7 +1592,7 @@ export function LiveRoomView(props: {
                 {statusText() === "等待播放" && mediaLoaded() ? "已载入" : statusText()}
               </Text>
             </View>
-            <View class="min-w-0 flex-row items-center justify-center">
+            <View class="min-w-0 flex-1 flex-row items-center justify-center" style={{ pointerEvents: "box-none" }}>
               <If when={danmakuSend.supported()}>
                 <LiveDanmakuComposer
                   session={danmakuSend}
@@ -1562,12 +1612,11 @@ export function LiveRoomView(props: {
                 />
               </If>
             </View>
-            <View class="min-w-0 flex-row items-center justify-end gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
+            <View class="min-w-0 shrink-0 flex-row items-center justify-end gap-[3.6px]" style={{ pointerEvents: "box-none" }}>
               <If when={settingsSession()}>
                 {(current) => (
                   <LivePlaybackSettings
                     session={current()}
-                    siteLabel={siteLabel()}
                     disabled={status() !== "ready" || pendingKind() !== null}
                     onChooseQuality={chooseQuality}
                     onChooseSource={chooseSource}
@@ -1600,6 +1649,16 @@ export function LiveRoomView(props: {
                 testID="live-captions-toggle"
                 onPress={toggleLiveCaptions}
               />
+              <If when={!fullScreen()}>
+                <IconButton
+                  icon={windowFill() ? "shrink" : "expand"}
+                  label={windowFill() ? "退出窗口全屏" : "窗口全屏"}
+                  size="media"
+                  disabled={!windowFill() && !playableUrl()}
+                  testID="live-window-fill"
+                  onPress={() => setWindowFill(!windowFill())}
+                />
+              </If>
               <IconButton
                 icon={fullScreen() ? "minimize-2" : "maximize-2"}
                 label={fullScreenLabel()}
@@ -1608,7 +1667,7 @@ export function LiveRoomView(props: {
                 testID="live-fullscreen-toggle"
                 onPress={toggleFullScreen}
               />
-              <If when={!fullScreen()}>
+              <If when={!immersive()}>
                 <IconButton
                   icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"}
                   label={sidebarButtonLabel()}
@@ -1622,8 +1681,8 @@ export function LiveRoomView(props: {
           </View>
         </PlayerChromeBand>
       </View>
-      <If when={sidebarVisible()}>
         <LiveRoomSidebar
+          visible={sidebarVisible()}
           tab={sideTab()}
           onSelect={selectSideTab}
           onOpenFavorites={favoritesApi ? () => favoritesOpen.set(true) : undefined}
@@ -1634,12 +1693,7 @@ export function LiveRoomView(props: {
                 <LiveRoomHostCard
                   siteId={props.target().siteId}
                   room={room()}
-                  follow={props.follows ? {
-                    label: followAccessibilityLabel(),
-                    selected: followed() === true,
-                    disabled: followDisabled(),
-                    onPress: pressFollow,
-                  } : undefined}
+                  follow={followControl()}
                 />
               )}
             </If>
@@ -1648,7 +1702,7 @@ export function LiveRoomView(props: {
           <If when={chatAvailable()}>
             <LiveChatPanel
               connection={chatSession}
-              visible={sideTab() === "chat"}
+              visible={sidebarVisible() && sideTab() === "chat"}
               onFavorite={favoritesApi ? (content) => favoritesApi.add(props.target().siteId, content) : undefined}
               onRepeat={danmakuSend.supported() ? danmakuSend.send : undefined}
               repeatReady={danmakuSend.ready() && !danmakuSend.busy()}
@@ -1685,7 +1739,6 @@ export function LiveRoomView(props: {
             />
           </If>
         </LiveRoomSidebar>
-      </If>
     </View>
   );
 
@@ -1695,13 +1748,24 @@ export function LiveRoomView(props: {
       <If when={favoritesOpen() ? favoritesApi : undefined}>
         {(api) => <LiveDanmakuFavoritesDialog api={api()} siteId={props.target().siteId} onClose={() => favoritesOpen.set(false)} />}
       </If>
-      <If when={!fullScreen() && currentRoom() !== null}>
+      <If when={!immersive() && currentRoom() !== null}>
         <LiveRoomLinkBar
           roomDisabled={copyRoomDisabled()}
           directDisabled={copyDirectDisabled()}
           onCopyRoom={copyRoomUrl}
           onCopyDirect={copyPlaybackUrl}
         />
+      </If>
+      <If when={followDialog()}>
+        {(kind) => <LiveRoomFollowDialog
+          kind={kind()}
+          name={currentRoom()?.userName || "主播"}
+          api={props.follows!}
+          pending={followPending()}
+          error={followError()}
+          onCancel={() => { followError.set(null); followDialog.set(null); }}
+          onConfirm={(groupId) => void toggleFollow(groupId)}
+        />}
       </If>
       <LiveCaptionConsentDialog
         open={liveCaptionConsentOpen()}

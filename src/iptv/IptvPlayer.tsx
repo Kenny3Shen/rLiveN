@@ -1,9 +1,10 @@
-import { cleanup, effect, keymap, signal, Text, token, Video, View } from "nsh";
+import { cleanup, effect, keymap, signal, Text, token, Video, View, type ViewRef } from "nsh";
 import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController } from "../recording/recordingController";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { holdDisplayAwake } from "../player/displayAwake";
 import {
@@ -51,6 +52,7 @@ export function IptvPlayer(props: {
   const sourceLabel = () => props.sourceLabel;
   const favorite = () => props.favorite;
   const direct = () => props.direct === true;
+  props.recording?.trackPlayback(() => direct() ? null : { kind: "iptv", channel: channel() });
   const support = () =>
     direct() ? directPlaybackSupport(channel().url) : iptvPlaybackSupport(channel());
   const playable = () => support().playable;
@@ -104,16 +106,19 @@ export function IptvPlayer(props: {
   const audioPopoverOpen = signal(false);
   const windowFill = signal(false);
   const stageFocused = signal(false);
+  const failureDismissed = signal(false);
+  let stageRef: ViewRef | undefined;
   const recordingDialogOpen = signal(false);
-  const popupOpen = () => audioPopoverOpen() || captionConsentOpen() || recordingDialogOpen();
+  const popupOpen = () => audioPopoverOpen() || captionConsentOpen() || recordingDialogOpen() ||
+    Boolean(props.recording?.leaveRequest());
   const mediaNodes = () => {
     const current = media();
     return current ? [current] : [];
   };
-  const channelError = () => !direct() && status() === "error";
-  const channelErrorMessage = () => {
+  const connectionErrorText = () => {
+    if (status() !== "error") return null;
     const reason = mediaIssue() === "open" ? "无法打开媒体连接" : "播放失败";
-    return `${reason}，自动重连失败，请手动重连`;
+    return direct() ? `${reason}，请手动重试` : `${reason}，自动重连失败，请手动重连`;
   };
   const loadingText = () => {
     switch (status()) {
@@ -248,8 +253,15 @@ export function IptvPlayer(props: {
     } else if (windowFill()) {
       setWindowFill(false);
     } else {
-      props.onBack();
+      if (props.recording) props.recording.guardLeave(props.onBack);
+      else props.onBack();
     }
+  }
+
+  function selectChannel(next: IptvChannel) {
+    if (captionChannelKey(next) === captionChannelKey(channel())) return;
+    if (props.recording) props.recording.guardLeave(() => props.onSelect(next));
+    else props.onSelect(next);
   }
 
   const fullscreen = createPlayerFullscreen({
@@ -309,6 +321,12 @@ export function IptvPlayer(props: {
       : "relative w-full shrink-0 aspect-video max-h-[70%] overflow-hidden bg-media-stage lg:aspect-auto lg:h-full lg:max-h-full lg:min-w-0 lg:flex-1";
   const windowedChrome = () => !immersive();
 
+  effect(() => {
+    channel();
+    mediaIssue();
+    failureDismissed.set(false);
+  });
+
   return (
     <View
       testID={playerTestIDRoot()}
@@ -320,16 +338,13 @@ export function IptvPlayer(props: {
         <View
           testID={playerTestID("stage")}
           accessibilityLabel={direct() ? "直链播放器" : `${channelName()} 播放器`}
-          accessibilityHint="聚焦后可用 Tab 浏览播放器控件"
+          accessibilityHint="按空格或 K 暂停或继续，M 静音，F 全屏"
+          ref={(node) => { stageRef = node; }}
           focusable
-          onFocusIn={() => {
-            stageFocused.set(true);
-            chrome.setFocused(true);
-          }}
-          onFocusOut={() => {
-            stageFocused.set(false);
-            chrome.setFocused(false);
-          }}
+          onFocus={() => stageFocused.set(true)}
+          onBlur={() => stageFocused.set(false)}
+          onFocusIn={() => chrome.setFocused(true)}
+          onFocusOut={() => chrome.setFocused(false)}
           onMouseEnter={chrome.reveal}
           onMouseMove={chrome.reveal}
           onMouseLeave={chrome.leaveStage}
@@ -367,6 +382,19 @@ export function IptvPlayer(props: {
             }}
           </Each>
 
+          <View
+            testID={playerTestID("surface")}
+            class="absolute inset-0"
+            accessible={false}
+            focusable={false}
+            onPress={({ clickCount }) => {
+              if (clickCount === 0 || popupOpen()) return;
+              stageRef?.focus();
+              if (clickCount === 2) fullscreen.toggleFullScreen();
+              chrome.reveal();
+            }}
+          />
+
           <If when={liveCaptions.enabled() && !audioOnly() && captionsAvailable()}>
             <LiveCaptionOverlay
               phase={liveCaptions.phase}
@@ -389,7 +417,7 @@ export function IptvPlayer(props: {
                 class="absolute inset-0 items-center justify-center gap-[7.2px]"
                 style={{ pointerEvents: "none" }}
               >
-                <If when={!direct() && status() !== "buffering"}>
+                <If when={status() !== "buffering"}>
                   <Icon name="loader-circle" size={18} tone="media" class="animate-spin motion-reduce:animate-none" />
                 </If>
                 <Text
@@ -416,49 +444,30 @@ export function IptvPlayer(props: {
             </View>
           </If>
 
-          <If when={channelError()}>
-            <View
-              testID="iptv-player-connection-error"
-              role="alert"
-              accessibilityLabel={channelErrorMessage()}
-              class="absolute inset-x-[10.8px] bottom-[57.6px] z-10 flex-row items-start gap-[7.2px] rounded-(--radius) bg-background/90 p-[10.8px] shadow-lg backdrop-blur-sm"
-            >
-              <Icon name="circle-alert" size={14.4} tone="destructive" class="mt-[1.8px]" />
-              <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">
-                {channelErrorMessage()}
-              </Text>
-            </View>
-          </If>
-
-          <If when={channelError() ? null : mediaIssue()}>
-            {(issue) => (
-              <View class="absolute inset-0 items-center justify-center px-6">
-                <View class="max-w-[420px] items-center gap-3 rounded-xl bg-media-popover px-5 py-4">
-                  <Text
-                    role="alert"
-                    class="text-center text-base font-semibold text-media-controls-foreground"
-                  >
-                    {issue() === "ended"
-                      ? "播放已结束"
-                      : direct()
-                        ? "直链播放失败"
-                        : "频道播放失败"}
-                  </Text>
-                  <If when={issue() === "open"}>
-                    <Text class="text-center text-sm text-media-controls-foreground/80">
-                      无法打开媒体连接
-                    </Text>
-                  </If>
-                  <Button
-                    label="重试"
-                    size="sm"
-                    accessibilityLabel={direct() ? "重新播放直链" : "重新播放频道"}
-                    testID={playerTestID("retry")}
-                    onPress={playback.retry}
-                  />
-                </View>
+          <If when={connectionErrorText()}>
+            {(message) => (
+              <View
+                testID={playerTestID("connection-error")}
+                role="alert"
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={message()}
+                class="absolute inset-x-[10.8px] bottom-[57.6px] z-10 flex-row items-start gap-[7.2px] rounded-(--radius) bg-background/90 p-[10.8px] shadow-lg backdrop-blur-sm"
+                style={{ pointerEvents: "none" }}
+              >
+                <Icon name="circle-alert" size={14.4} tone="destructive" class="mt-[1.8px]" />
+                <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{message()}</Text>
               </View>
             )}
+          </If>
+
+          <If when={mediaIssue() === "ended" && !failureDismissed()}>
+            <PlayerFailureCard
+              title="播放已结束"
+              retryLabel={direct() ? "重新播放直链" : "重新播放频道"}
+              retryTestID={playerTestID("retry")}
+              onClose={() => failureDismissed.set(true)}
+              onRetry={playback.retry}
+            />
           </If>
 
           <PlayerChromeBand
@@ -469,7 +478,7 @@ export function IptvPlayer(props: {
           >
             <IconButton
               icon="chevron-left"
-              label={direct() ? "返回设置" : "返回频道列表"}
+              label={fullScreen() ? "退出全屏" : windowFill() ? "退出窗口全屏" : direct() ? "返回设置" : "返回频道列表"}
               size="media"
               placement="bottom"
               testID={playerTestID("back")}
@@ -512,14 +521,6 @@ export function IptvPlayer(props: {
                 />
               )}
             </If>
-            <If when={!direct()}>
-              <PlayerAudioOnlyButton
-                active={audioOnly()}
-                disabled={!canControl()}
-                testID={playerTestID("audio-only-toggle")}
-                onPress={toggleAudioOnly}
-              />
-            </If>
             <If when={!direct() ? props.recording : undefined}>
               {(recording) => (
                 <RecordingButton
@@ -529,6 +530,14 @@ export function IptvPlayer(props: {
                   onDialogOpenChange={recordingDialogOpen.set}
                 />
               )}
+            </If>
+            <If when={!direct()}>
+              <PlayerAudioOnlyButton
+                active={audioOnly()}
+                disabled={!canControl()}
+                testID={playerTestID("audio-only-toggle")}
+                onPress={toggleAudioOnly}
+              />
             </If>
           </PlayerChromeBand>
 
@@ -552,10 +561,10 @@ export function IptvPlayer(props: {
               />
               <IconButton
                 icon="refresh-cw"
-                label={channelError() ? "重新播放频道" : "刷新播放"}
+                label={connectionErrorText() ? direct() ? "重新播放直链" : "重新播放频道" : "刷新播放"}
                 size="media"
                 disabled={!canRetry()}
-                testID={playerTestID(channelError() ? "retry" : "refresh")}
+                testID={playerTestID(connectionErrorText() ? "retry" : "refresh")}
                 onPress={playback.retry}
               />
               <PlayerAudioControls scope="iptv" onOpenChange={audioPopoverOpen.set} />
@@ -612,7 +621,7 @@ export function IptvPlayer(props: {
               channels={channels}
               current={channel}
               sourceLabel={sourceLabel}
-              onSelect={props.onSelect}
+              onSelect={selectChannel}
             />
           </View>
         </If>
@@ -625,8 +634,8 @@ export function IptvPlayer(props: {
           accessibilityLabel={direct() ? "直链播放状态" : "频道信息"}
           class="h-[37px] shrink-0 flex-row items-center gap-2 border-t border-border/80 bg-sidebar px-3"
         >
+          <Badge label={sourceLabel()} tone="outline" pill />
           <If when={!direct()}>
-            <Badge label={sourceLabel()} tone="outline" pill />
             <If when={channel().group}>
               <Badge label={channel().group} tone="secondary" pill />
             </If>

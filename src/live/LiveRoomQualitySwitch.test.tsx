@@ -10,28 +10,14 @@ test("画质切换返回空会话时保留原流，重试成功后才释放旧�
     height: 800,
   });
   const callLog = () => app.texts().join("\n");
-  const playbackSettingsOpen = () =>
-    app.shows("id:live-quality-select") || app.shows("id:live-source-select");
-  const openPlaybackSettings = async () => {
-    if (!playbackSettingsOpen()) {
-      await app.press("id:live-playback-settings");
-    }
-    await app.waitFor("id:live-quality-select");
-  };
-  const closePlaybackSettings = async () => {
-    if (!playbackSettingsOpen()) return;
-    await app.press("id:live-playback-settings");
-    await app.waitUntil(() => !playbackSettingsOpen());
-  };
-
   await app.waitFor("id:live-native-video");
   expect(callLog()).toContain("open:initial:1");
 
-  await openPlaybackSettings();
-  await app.press("label:选择 Twitch 直播画质");
-  await app.waitFor("role:option[1080p]");
-  await app.press("role:option[1080p]");
-  await closePlaybackSettings();
+  await app.press("id:live-playback-settings");
+  await app.waitFor("id:live-quality-options");
+  expect(app.accessibility("role:menuitemradio[720p]")?.checked).toBe("true");
+  await app.press("role:menuitemradio[1080p]");
+  await app.waitFor("id:live-quality-options", { state: "gone" });
 
   await app.waitFor("id:live-quality-error");
   await app.waitFor("id:live-quality-retry");

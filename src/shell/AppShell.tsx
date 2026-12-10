@@ -13,6 +13,7 @@ import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
 
 export function AppShell(props: {
+  guardNavigation?: (navigate: () => void) => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
     openLive: () => void;
@@ -39,6 +40,7 @@ export function AppShell(props: {
     openRoom: (target: LiveRoomTarget) => void,
     back: () => void,
     browse: () => void,
+    onWindowFillChange: (filled: boolean) => void,
   ) => JSX.Element;
 }) {
   const liveWindow = currentWindow();
@@ -54,27 +56,40 @@ export function AppShell(props: {
     return liveWindow.state()?.mode === "fullScreen";
   }
 
+  function navigate(action: () => void) {
+    if (props.guardNavigation) props.guardNavigation(action);
+    else action();
+  }
+
   function select(next: ShellDestination) {
-    playerWindowFilled.set(false);
-    roomTarget.set(null);
-    historyState.set(null);
-    destination.set(next);
+    navigate(() => {
+      playerWindowFilled.set(false);
+      roomTarget.set(null);
+      historyState.set(null);
+      destination.set(next);
+    });
   }
 
   function openRoom(target: LiveRoomTarget, origin: "live" | "history" | "follow") {
-    playerWindowFilled.set(false);
-    if (origin !== "history") historyState.set(null);
-    roomOrigin.set(origin);
-    roomTarget.set(target);
-    destination.set("live");
+    const current = roomTarget();
+    if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
+    navigate(() => {
+      playerWindowFilled.set(false);
+      if (origin !== "history") historyState.set(null);
+      roomOrigin.set(origin);
+      roomTarget.set(target);
+      destination.set("live");
+    });
   }
 
   function backFromRoom() {
-    playerWindowFilled.set(false);
-    const origin = roomOrigin();
-    roomTarget.set(null);
-    if (origin !== "history") historyState.set(null);
-    destination.set(origin);
+    navigate(() => {
+      playerWindowFilled.set(false);
+      const origin = roomOrigin();
+      roomTarget.set(null);
+      if (origin !== "history") historyState.set(null);
+      destination.set(origin);
+    });
   }
 
   return (
@@ -105,7 +120,7 @@ export function AppShell(props: {
           <If when={destination() === "follow"}>
             {props.follow({
               activeView: followView,
-              selectView: followView.set,
+              selectView: (view) => { if (view !== followView()) navigate(() => followView.set(view)); },
               openIptv: () => select("iptv"),
               openLive: () => select("live"),
               openRoom: (target) => openRoom(target, "follow"),
@@ -125,6 +140,7 @@ export function AppShell(props: {
               (target) => openRoom(target, roomTarget() ? roomOrigin() : "live"),
               backFromRoom,
               () => select("live"),
+              playerWindowFilled.set,
             )}
           </If>
         </View>

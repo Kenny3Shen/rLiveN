@@ -1,8 +1,18 @@
-import { cleanup, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
+import { Popover, Switch } from "nsh/base";
 import { Recording } from "rlive-native";
-import { Button, IconButton } from "../ui";
+import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
+import { Button, Icon } from "../ui";
+import { popupMotion } from "../ui/motion";
 import { type RecordingController, type RecordingTarget, recordingMessage } from "./recordingController";
+
+function sameTarget(current: RecordingTarget | null, target: RecordingTarget) {
+  if (current?.kind === "live" && target.kind === "live") {
+    return current.room.siteId === target.room.siteId && current.room.roomId === target.room.roomId;
+  }
+  return current?.kind === "iptv" && target.kind === "iptv" &&
+    current.channel.id === target.channel.id && current.channel.url === target.channel.url;
+}
 
 export function RecordingButton(props: {
   controller: RecordingController;
@@ -12,47 +22,55 @@ export function RecordingButton(props: {
 }) {
   const selection = signal<RecordingTarget | null>(null);
   const includeDanmaku = signal(true);
+  const continueOnLeave = signal(true);
   const loading = signal(false);
   const active = () => props.target ? props.controller.activeFor(props.target) : undefined;
   const busy = () => loading() || Boolean(props.target && props.controller.busy(props.target));
   const label = () => active() ? "停止录制并保存" : busy() ? "正在开始录制" : "开始录制";
-  cleanup(() => props.onDialogOpenChange(false));
-
-  function dismiss() {
-    selection.set(null);
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
     props.onDialogOpenChange(false);
-  }
+  });
+
+  effect(() => {
+    const target = selection();
+    if (target && (active() || !sameTarget(props.target, target))) selection.set(null);
+  });
 
   async function press() {
+    if (busy()) return;
     const item = active();
     if (item) {
       void props.controller.stop(item);
       return;
     }
     const target = props.target;
-    if (!target || busy()) return;
+    if (!target) return;
     loading.set(true);
     try {
-      if (target.kind === "live") includeDanmaku.set(await Recording.defaultIncludeDanmaku());
-      if (props.target?.kind !== target.kind) return;
-      if (target.kind === "live" && props.target.kind === "live" && (
-        props.target.room.siteId !== target.room.siteId || props.target.room.roomId !== target.room.roomId
-      )) return;
+      const defaults = target.kind === "live" && await Recording.defaultIncludeDanmaku();
+      if (disposed || !sameTarget(props.target, target)) return;
+      includeDanmaku.set(defaults);
+      continueOnLeave.set(true);
       selection.set(target);
       props.onDialogOpenChange(true);
     } catch (error) {
       props.controller.notify(`无法读取录制设置：${recordingMessage(error)}`, true);
     } finally {
-      loading.set(false);
+      if (!disposed) loading.set(false);
     }
   }
 
   async function confirm() {
     const target = selection();
-    if (!target) return;
-    dismiss();
+    if (!target || !sameTarget(props.target, target)) return;
+    selection.set(null);
     try {
-      const saved = await props.controller.start(target, target.kind === "live" && includeDanmaku());
+      const saved = await props.controller.start(target, {
+        includeDanmaku: target.kind === "live" && includeDanmaku(),
+        continueOnLeave: continueOnLeave(),
+      });
       if (saved) props.controller.notify(`正在录制「${saved.title}」`);
     } catch (error) {
       props.controller.notify(`开始录制失败：${recordingMessage(error)}`, true);
@@ -60,48 +78,65 @@ export function RecordingButton(props: {
   }
 
   return (
-    <>
-      <IconButton
-        icon={active() ? "square" : "circle-dot"}
-        label={label()}
-        size="media"
-        tone="media"
-        selected={Boolean(active())}
-        placement="bottom"
-        disabled={!props.target || busy()}
-        testID={props.testID}
-        onPress={() => void press()}
-      />
-      <Dialog
-        open={selection() !== null}
-        accessibilityLabel="开始录制"
-        testID={`${props.testID}-dialog`}
-        animation="none"
-        backdropClass="bg-overlay backdrop-blur-xs"
-        class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
-        closeOnEscape
-        onOpenChange={({ open }) => { if (!open) dismiss(); }}
-      >
-        <View class="gap-3 p-4">
-          <Text role="header" accessibilityLevel={2} class="text-base font-semibold text-foreground">开始录制</Text>
-          <Text class="text-sm leading-5 text-muted-foreground">切换页面后仍会继续录制，可在「关注 → 录制」停止。</Text>
-          <If when={selection()?.kind === "live"}>
-            <Button
-              label="包含弹幕"
-              variant={includeDanmaku() ? "primary" : "secondary"}
-              size="sm"
-              selected={includeDanmaku()}
-              class="self-start"
-              testID={`${props.testID}-danmaku`}
-              onPress={() => includeDanmaku.update((value) => !value)}
-            />
-          </If>
+    <Popover
+      open={selection() !== null}
+      placement="bottom"
+      align="end"
+      offset={6}
+      margin={12}
+      popupClass={`w-80 rounded-xl border border-media-controls-foreground/10 bg-media-popover shadow-lg ${popupMotion}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      onOpenChange={({ open }) => {
+        if (open) void press();
+        else selection.set(null);
+      }}
+      onClose={() => { if (!selection()) props.onDialogOpenChange(false); }}
+      trigger={
+        <Button
+          variant="media"
+          size="media"
+          accessibilityLabel={label()}
+          selected={Boolean(active())}
+          class={selection() ? "bg-media-control-hover" : undefined}
+          disabled={!props.target || busy()}
+          testID={props.testID}
+        >
+          <Icon name={active() ? "square" : "circle-dot"} size={24} tone={active() ? "destructive" : "media"} />
+        </Button>
+      }
+    >
+      <View testID={`${props.testID}-dialog`} class="gap-3 p-3">
+        <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-media-controls-foreground">开始录制</Text>
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm text-media-controls-foreground">包含弹幕</Text>
+          <Switch
+            {...settingsSwitchStyle}
+            accessibilityLabel="包含弹幕"
+            checked={selection()?.kind === "live" && includeDanmaku()}
+            disabled={selection()?.kind !== "live"}
+            testID={`${props.testID}-danmaku`}
+            onChange={({ checked }) => includeDanmaku.set(checked)}
+          />
         </View>
-        <View class="flex-row justify-end gap-2 border-t border-border bg-muted/50 p-4">
-          <Button label="取消" size="sm" onPress={dismiss} />
-          <Button label="开始录制" size="sm" variant="primary" testID={`${props.testID}-start`} onPress={() => void confirm()} />
+        <If when={selection()?.kind === "iptv"}>
+          <Text class="text-xs text-media-controls-foreground/70">IPTV 频道没有应用内弹幕。</Text>
+        </If>
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm text-media-controls-foreground">离开页面后继续录制</Text>
+          <Switch
+            {...settingsSwitchStyle}
+            accessibilityLabel="离开页面后继续录制"
+            checked={continueOnLeave()}
+            testID={`${props.testID}-continue-on-leave`}
+            onChange={({ checked }) => continueOnLeave.set(checked)}
+          />
         </View>
-      </Dialog>
-    </>
+        <Button class="self-end" accessibilityLabel="开始录制" size="compact" variant="primary" testID={`${props.testID}-start`} onPress={() => void confirm()}>
+          <Icon name="circle-dot" size={14} tone="primary-foreground" />
+          <Text class="text-sm font-medium text-primary-foreground">开始录制</Text>
+        </Button>
+      </View>
+    </Popover>
   );
 }

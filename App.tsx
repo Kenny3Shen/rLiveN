@@ -40,6 +40,7 @@ function App(props: { recording: RecordingController }) {
 
   return (
     <AppShell
+      guardNavigation={props.recording.guardLeave}
       overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
       history={({ openRoom, openLive, state, rememberState }) => (
         <HistoryPage
@@ -52,7 +53,7 @@ function App(props: { recording: RecordingController }) {
           }}
         />
       )}
-      live={(target, onOpen, onBack, onBrowse) => (
+      live={(target, onOpen, onBack, onBrowse, onWindowFillChange) => (
         <LivePage
           api={liveApi}
           recording={props.recording}
@@ -61,6 +62,7 @@ function App(props: { recording: RecordingController }) {
           onOpen={onOpen}
           onBack={onBack}
           onBrowse={onBrowse}
+          onWindowFillChange={onWindowFillChange}
         />
       )}
       follow={(actions) => (
@@ -136,7 +138,8 @@ function RecordingAppWindow() {
   }
 
   function requestExit() {
-    if (closing()) return;
+    if (closing() || recording.leaveChoice()) return;
+    recording.cancelLeave();
     if (recording.hasWork()) askExit.set(true);
     else void finishExit();
   }

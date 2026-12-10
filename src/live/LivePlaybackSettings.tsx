@@ -1,113 +1,78 @@
-import { cleanup, Text, View } from "nsh";
-import { Popover, Select } from "nsh/base";
+import { cleanup, reduceMotion, signal, Text } from "nsh";
+import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon } from "../ui";
+import { colorMotion, popupMotion } from "../ui/motion";
 import type { LiveRoomSession } from "./types";
 
-const POPUP_CLASS =
-  "rounded-xl border border-media-controls-foreground/10 bg-media-popover text-media-controls-foreground shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-lg px-2.5 py-2 text-sm text-media-controls-foreground hover:bg-media-control-hover focus:bg-media-control-hover selected:bg-media-control-hover selected:font-medium";
-
-function PlaybackSelect(props: {
-  label: string;
-  testID: string;
-  accessibilityLabel: string;
-  items: { value: string; title: string }[];
-  value: string | null;
-  disabled: boolean;
-  onChoose: (value: string | null) => void;
-}) {
+function PlaybackOption(props: { label: string; selected: boolean; onSelect: () => void }) {
   return (
-    <View class="flex-row items-center justify-between gap-3">
-      <Text class="text-sm font-medium text-media-controls-foreground">{props.label}</Text>
-      <Select
-        items={props.items}
-        value={props.value}
-        onChange={({ value }) => props.onChoose(value)}
-        disabled={props.disabled}
-        accessibilityLabel={props.accessibilityLabel}
-        testID={props.testID}
-        placement="top"
-        align="end"
-        offset={4}
-        popupClass={`${POPUP_CLASS} min-w-36 p-1`}
-        itemClass={SELECT_ITEM_CLASS}
-        trigger={
-          <View class="h-8 w-36 flex-row items-center gap-1.5 rounded-lg border border-media-controls-foreground/15 px-2.5 hover:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
-            <Text class="min-w-0 flex-1 truncate text-sm text-media-controls-foreground">
-              {props.items.find((item) => item.value === props.value)?.title ?? "自动"}
-            </Text>
-            <Icon name="chevron-down" size={14} tone="media" />
-          </View>
-        }
-      />
-    </View>
+    <MenuItem
+      accessibilityLabel={props.label}
+      role="menuitemradio"
+      checked={props.selected}
+      onSelect={props.onSelect}
+      class={`h-7 flex-row items-center justify-between gap-2 rounded-lg px-2.5 checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
+    >
+      <Text class="min-w-0 flex-1 truncate text-sm font-medium text-media-controls-foreground">{props.label}</Text>
+      <If when={props.selected}>
+        <Icon name="check" size={14} tone="media" />
+      </If>
+    </MenuItem>
   );
 }
 
 export function LivePlaybackSettings(props: {
   session: LiveRoomSession;
-  siteLabel: string;
   disabled: boolean;
-  onChooseQuality: (value: string | null) => void;
-  onChooseSource: (value: string | null) => void;
+  onChooseQuality: (value: string) => void;
+  onChooseSource: (value: string) => void;
   onOpenChange?: (open: boolean) => void;
 }) {
-  let disposed = false;
-  let reportedOpen = false;
-
-  const reportOpen = (open: boolean) => {
-    if (disposed || reportedOpen === open) return;
-    reportedOpen = open;
-    props.onOpenChange?.(open);
-  };
-
+  const open = signal(false);
   cleanup(() => {
-    disposed = true;
-    if (!reportedOpen) return;
-    reportedOpen = false;
-    props.onOpenChange?.(false);
+    if (open()) props.onOpenChange?.(false);
   });
 
+  const qualities = () => props.session.qualities;
+  const sources = () => props.session.sources;
+  const heading = "px-2.5 py-1 text-xs text-media-controls-foreground/70";
+
   return (
-    <Popover
+    <Menu
+      presentation="popover"
       placement="top"
       align="end"
       offset={6}
       margin={8}
-      popupClass={`${POPUP_CLASS} p-2`}
-      onOpen={() => reportOpen(true)}
-      onClose={() => reportOpen(false)}
+      accessibilityLabel="播放设置"
+      popupClass={`w-44 gap-0.5 rounded-xl border border-media-controls-foreground/10 bg-media-popover p-1 shadow-lg ${popupMotion}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      onOpenChange={({ open: next }) => {
+        open.set(next);
+        props.onOpenChange?.(next);
+      }}
       trigger={
-        <Button variant="media" size="media" accessibilityLabel="播放设置" testID="live-playback-settings">
+        <Button variant="media" size="media" accessibilityLabel="播放设置" disabled={props.disabled} class={open() ? "bg-media-control-hover" : undefined} testID="live-playback-settings">
           <Icon name="media-settings" size={24} tone="media" />
         </Button>
       }
     >
-      <View class="gap-2">
-        <If when={props.session.qualities.length > 0}>
-          <PlaybackSelect
-            label="画质"
-            testID="live-quality-select"
-            accessibilityLabel={`选择 ${props.siteLabel} 直播画质`}
-            items={props.session.qualities.map((quality) => ({ value: quality, title: quality }))}
-            value={props.session.selectedQuality}
-            disabled={props.disabled}
-            onChoose={props.onChooseQuality}
-          />
-        </If>
-        <If when={props.session.sources.length > 1}>
-          <PlaybackSelect
-            label="线路"
-            testID="live-source-select"
-            accessibilityLabel={`选择 ${props.siteLabel} 直播线路`}
-            items={props.session.sources.map((source) => ({ value: source.id, title: source.label }))}
-            value={props.session.selectedSourceId}
-            disabled={props.disabled}
-            onChoose={props.onChooseSource}
-          />
-        </If>
-      </View>
-    </Popover>
+      <If when={qualities().length > 0}>
+        <Text testID="live-quality-options" role="header" class={heading}>清晰度</Text>
+        <Each of={qualities()} key={(quality) => quality}>
+          {(quality) => <PlaybackOption label={quality()} selected={quality() === props.session.selectedQuality} onSelect={() => props.onChooseQuality(quality())} />}
+        </Each>
+      </If>
+      <If when={qualities().length > 0 && sources().length > 0}>
+        <MenuSeparator class="my-1 h-px bg-media-controls-foreground/15" />
+      </If>
+      <If when={sources().length > 0}>
+        <Text testID="live-line-options" role="header" class={heading}>线路</Text>
+        <Each of={sources()} key={(source) => source.id}>
+          {(source) => <PlaybackOption label={source().label} selected={source().id === props.session.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
+        </Each>
+      </If>
+    </Menu>
   );
 }
