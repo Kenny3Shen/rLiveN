@@ -5,7 +5,7 @@
 ## 基础约束
 
 - 以 [theme.json](theme.json) 为明暗主题的唯一数值来源；组件只用语义 token，不写原始色值。
-- SVG 的黑色描边是 tint 遮罩数据，由 `Icon` 的语义 tone 注入；拉丁字符使用 Geist，缺失时回退系统字体。
+- SVG 的黑色描边是 tint 遮罩数据，由 `Icon` 的语义 tone 注入。界面沿用 rLive 的 Geist 拉丁可变字体及其回退顺序，Windows 中文以可用的系统字体补齐，其中包括 Microsoft YaHei。启动时通过原生 token 应用完整字体栈，兼容 NSH 0.9 的主题读取行为。
 
 ## 旧版桌面对齐
 

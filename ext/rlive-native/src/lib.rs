@@ -62,6 +62,16 @@ pub struct Settings;
 
 #[module]
 impl Settings {
+    /// 为 NSH 0.9 的主题 token 恢复完整的字体回退列表。
+    pub fn apply_theme_fonts(sans: String, mono: String, _cx: &mut ModuleCx) {
+        use nsh_core::element::{FONT_MONO, FONT_SANS, set_tokens, tokens};
+
+        let mut theme = (*tokens()).clone();
+        theme.set_font(FONT_SANS, sans);
+        theme.set_font(FONT_MONO, mono);
+        set_tokens(theme);
+    }
+
     /// 读取已配置的自定义频道列表地址。
     pub async fn get_iptv_custom_m3u_url() -> Result<Option<String>, String> {
         run(|| store::read(None, settings::get_custom_url)).await

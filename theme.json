@@ -2,7 +2,7 @@
   "cssVars": {
     "theme": {
       "radius": "0.75rem",
-      "font-sans": "Geist, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif",
+      "font-sans": "Geist, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif",
       "font-mono": "Consolas, 'Courier New', monospace",
       "overlay": "oklch(0 0 0 / 0.44)",
       "card-shadow": "oklch(0 0 0)",

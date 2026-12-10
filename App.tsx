@@ -3,6 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
 import "./assets/GEIST-LICENSE.txt?url";
+import theme from "./theme.json";
 import { FollowPage } from "./src/follow/FollowPage";
 import { IptvFollowPage } from "./src/follow/IptvFollowPage";
 import { LiveStartToasts, createLiveStartToasts } from "./src/follow/LiveStartToasts";
@@ -121,6 +122,7 @@ function App(props: { recording: RecordingController }) {
 }
 
 function RecordingAppWindow() {
+  Settings.applyThemeFonts(theme.cssVars.theme["font-sans"], theme.cssVars.theme["font-mono"]);
   const recording = createRecordingController();
   const askExit = signal(false);
   const closing = signal(false);
