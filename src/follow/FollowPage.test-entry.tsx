@@ -1,7 +1,8 @@
 import { mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { FollowPage } from "./FollowPage";
-import type { AnchorFollowApi, AnchorFollowItem, AnchorTag, FollowView } from "./types";
+import { IptvFollowPage } from "./IptvFollowPage";
+import type { AnchorFollowApi, AnchorFollowItem, AnchorTag, FollowView, IptvFavorite } from "./types";
 
 const INITIAL_FOLLOWS: AnchorFollowItem[] = [
   { siteId: "twitch", roomId: "alpha", userName: "主播甲", liveStatus: true, tagIds: ["favorite", "music"] },
@@ -18,10 +19,24 @@ const INITIAL_GROUPS: AnchorTag[] = [
   { id: "game", name: "游戏" },
 ];
 
+const INITIAL_CHANNELS: IptvFavorite[] = [{
+  id: "sample",
+  source_id: "chinese",
+  name: "测试频道",
+  group: "测试分类",
+  url: "https://example.invalid/sample.m3u8",
+  logo: null,
+  protocol: "hls",
+  headers: {},
+  favorite_group_id: null,
+  updated_at: 0,
+}];
+
 function TestEntry() {
   const view = signal<FollowView>("iptv");
   const rows = signal<AnchorFollowItem[]>(INITIAL_FOLLOWS);
   const groups = signal<AnchorTag[]>(INITIAL_GROUPS);
+  const channels = signal<IptvFavorite[]>(INITIAL_CHANNELS);
   const calls = signal<string[]>([]);
   const opened = signal("");
   const holdNextList = signal(false);
@@ -126,7 +141,7 @@ function TestEntry() {
       <View class="flex-row items-center gap-2 border-b border-border px-5 py-2">
         <Text
           testID="follow-test-state"
-          class="min-w-0 flex-1 text-sm text-muted-foreground"
+          class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
         >
           {calls().join(" || ")} | opened={opened()} | lists={listCalls()}
         </Text>
@@ -184,10 +199,25 @@ function TestEntry() {
         onOpenRoom={(target) => {
           opened.set(`${target.siteId}:${target.roomId}`);
         }}
-        iptv={() => (
-          <View testID="iptv-follow-page" class="flex-1 p-4">
-            <Text>IPTV 关注内容</Text>
-          </View>
+        iptv={(onPlayingChange) => (
+          <IptvFollowPage
+            onBrowse={() => {}}
+            onPlayingChange={onPlayingChange}
+            library={{
+              load: async () => ({ favorites: channels(), groups: [{ id: "favorite", name: "常看频道" }] }),
+              saveGroup: async (name, id) => ({ id: id ?? "new-group", name }),
+              removeGroup: async () => {},
+              move: async (sourceId, url, groupId) => {
+                channels.update((current) => current.map((item) => item.source_id === sourceId && item.url === url
+                  ? { ...item, favorite_group_id: groupId }
+                  : item));
+              },
+              remove: async (sourceId, url) => {
+                channels.update((current) => current.filter((item) => item.source_id !== sourceId || item.url !== url));
+              },
+            }}
+            mediaPreview={{ open: async () => { throw new Error("本测试不播放媒体"); }, close: () => {} }}
+          />
         )}
       />
     </View>

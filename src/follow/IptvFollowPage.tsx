@@ -17,6 +17,7 @@ import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
 import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
 import { IptvFollowGroupDialog } from "./IptvFollowGroupDialog";
@@ -28,7 +29,7 @@ const ALL_SOURCES = "__iptv_follow_all_sources__";
 const SELECT_POPUP_CLASS =
   "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  "rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+  "rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 const LOAD_FAILURE = "无法读取本机保存的关注频道，请确认 rLive 数据库可用后重试。";
 
 function favoriteKey(favorite: Pick<IptvFavorite, "source_id" | "url">): string {
@@ -472,8 +473,8 @@ export function IptvFollowPage(props: {
                   each={filteredFavorites()}
                   keyExtractor={favoriteKey}
                   numColumns={collectionColumns()}
-                  estimatedItemSize={96}
-                  class="min-h-0 flex-1"
+                  estimatedItemSize={followCardHeight}
+                  class={followCardListClass}
                   contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
                 >
                   {(favorite) => (
@@ -570,67 +571,53 @@ function IptvFollowRow(props: {
     ["打开保存频道", name(), `来源 ${source()}`, `分组 ${groupName()}`].join("，");
 
   return (
-    <View class="h-24 gap-2 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle hover:bg-muted/40">
-      <View class="h-10 flex-row items-center gap-1">
-        <Button
-          variant="ghost"
-          size="compact"
-          disabled={removing()}
-          accessibilityLabel={accessibilityLabel()}
-          testID={favoriteTestID("iptv-follow-open", favorite())}
-          class="h-10 min-w-0 flex-1 justify-start gap-2.5 px-0"
-          onPress={() => props.onOpen(favorite())}
-        >
-          <IptvChannelLogo
-            url={() => favorite().logo}
-            class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-border-subtle"
-            iconSize={20}
-            imageClass="size-full object-contain p-1"
-          />
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
-            <Text class="truncate text-xs leading-4 text-muted-foreground">{source()}</Text>
+    <FollowCard
+      kind="iptv"
+      itemID={controlSuffix()}
+      avatar={
+        <IptvChannelLogo
+          url={() => favorite().logo}
+          class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-border-subtle"
+          iconSize={20}
+          imageClass="size-full object-contain p-1"
+        />
+      }
+      name={name()}
+      detail={source()}
+      openDisabled={removing()}
+      openLabel={accessibilityLabel()}
+      removeDisabled={busy()}
+      removeLabel={`取消关注 ${name()}`}
+      removing={removing()}
+      onOpen={() => props.onOpen(favorite())}
+      onRemove={() => props.onRemove(favorite())}
+    >
+      <View class="pointer-events-none h-5 min-w-0 max-w-[45%] shrink justify-center rounded-full border border-border px-2">
+        <Text class="truncate text-xs text-muted-foreground">{iptvM3uGroupName(favorite())}</Text>
+      </View>
+      <Select
+        items={moveItems()}
+        value={groupID()}
+        onChange={({ value }) => {
+          if (value === null || value === groupID()) return;
+          props.onMove(favorite(), value === IPTV_FOLLOW_UNGROUPED_ID ? null : value);
+        }}
+        disabled={busy()}
+        accessibilityLabel={`移动 ${name()} 到分组`}
+        testID={favoriteTestID("iptv-follow-move", favorite())}
+        offset={4}
+        popupClass={SELECT_POPUP_CLASS}
+        backdropClass="bg-background/45"
+        itemClass={SELECT_ITEM_CLASS}
+        trigger={
+          <View class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}>
+            <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
+              {moving() ? "正在移动" : groupName()}
+            </Text>
+            <Icon name="chevron-down" size={14} />
           </View>
-        </Button>
-        <IconButton
-          icon={removing() ? "loader-circle" : "trash"}
-          size="iconXs"
-          class="size-7 hover:bg-destructive/10"
-          disabled={busy()}
-          label={`取消关注 ${name()}`}
-          testID={favoriteTestID("iptv-follow-remove", favorite())}
-          onPress={() => props.onRemove(favorite())}
-        />
-      </View>
-
-      <View class="h-6 min-w-0 flex-row items-center gap-1.5">
-        <View class="h-5 min-w-0 max-w-[45%] shrink justify-center rounded-full border border-border px-2">
-          <Text class="truncate text-xs text-muted-foreground">{iptvM3uGroupName(favorite())}</Text>
-        </View>
-        <Select
-          items={moveItems()}
-          value={groupID()}
-          onChange={({ value }) => {
-            if (value === null || value === groupID()) return;
-            props.onMove(favorite(), value === IPTV_FOLLOW_UNGROUPED_ID ? null : value);
-          }}
-          disabled={busy()}
-          accessibilityLabel={`移动 ${name()} 到分组`}
-          testID={favoriteTestID("iptv-follow-move", favorite())}
-          offset={4}
-          popupClass={SELECT_POPUP_CLASS}
-          backdropClass="bg-background/45"
-          itemClass={SELECT_ITEM_CLASS}
-          trigger={
-            <View class="h-6 max-w-32 flex-row items-center gap-1 rounded-md px-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
-                {moving() ? "正在移动" : groupName()}
-              </Text>
-              <Icon name="chevron-down" size={14} />
-            </View>
-          }
-        />
-      </View>
-    </View>
+        }
+      />
+    </FollowCard>
   );
 }

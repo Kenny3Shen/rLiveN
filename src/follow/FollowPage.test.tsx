@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App, type OpenOptions } from "nsh/test";
+import { iptvUrlFingerprint } from "../features/iptv/playlistSource";
 
 function settingsModule(disabledSiteIds: () => Promise<string[]>) {
   return {
@@ -10,12 +11,14 @@ function settingsModule(disabledSiteIds: () => Promise<string[]>) {
 
 async function openPage(
   disabledSiteIds: () => Promise<string[]> = async () => [],
+  options: Pick<OpenOptions, "width" | "height" | "colorScheme" | "reducedMotion"> = {},
 ) {
   return open("./FollowPage.test-entry.tsx", {
     platform: "windows",
     width: 1200,
     height: 800,
     modules: settingsModule(disabledSiteIds),
+    ...options,
   });
 }
 
@@ -118,8 +121,7 @@ test("平台偏好读取失败时回退全部平台并可重试，IPTV 不受缺
     return ["huya"];
   });
 
-  await app.waitFor("id:iptv-follow-page");
-  expect(app.texts().join("\n")).toContain("IPTV 关注内容");
+  await app.waitFor("id:iptv-follow-list");
   expect(attempts).toBe(0);
 
   await app.press("id:follow-tab-anchors");
@@ -135,6 +137,72 @@ test("平台偏好读取失败时回退全部平台并可重试，IPTV 不受缺
   expect(app.shows("id:anchor-follow-preferences-error")).toBe(false);
   expect(app.texts().join("\n")).not.toContain("remove:");
   expect(attempts).toBe(2);
+}, 15_000);
+
+async function verifyCardHover(app: App, kind: "anchor" | "iptv", itemID: string, moveID: string) {
+  const card = `id:${kind}-follow-card:${itemID}`;
+  const open = `id:${kind}-follow-open:${itemID}`;
+  const remove = `id:${kind}-follow-remove:${itemID}`;
+  await app.waitFor(open);
+  const bounds = app.layout(card);
+  if (!bounds) throw new Error("关注卡片未布局");
+  expect(bounds.height).toBe(96);
+  expect(app.layout(open)).toEqual(bounds);
+  expect(app.layout(remove)).toMatchObject({
+    x: bounds.x + bounds.width - 40,
+    y: bounds.y + 20,
+    width: 28,
+    height: 28,
+  });
+  expect(app.layout(moveID)).toMatchObject({ y: bounds.y + 62, height: 24 });
+
+  const rest = app.viewStyle(card)?.backgroundColor;
+  const openBackground = app.viewStyle(open)?.backgroundColor;
+  const removeBackground = app.viewStyle(remove)?.backgroundColor;
+  await app.hover(open);
+  const hovered = app.viewStyle(card)?.backgroundColor;
+  expect(hovered).not.toBe(rest);
+  expect(app.viewStyle(open)?.backgroundColor).toBe(openBackground);
+  expect(app.viewStyle(remove)?.backgroundColor).toBe(removeBackground);
+
+  await app.hover(remove);
+  expect(app.viewStyle(card)?.backgroundColor).toBe(hovered);
+  expect(app.viewStyle(open)?.backgroundColor).toBe(openBackground);
+  expect(app.viewStyle(remove)?.backgroundColor).not.toBe(removeBackground);
+  expect(app.layout(open)).toEqual(bounds);
+
+  await app.hover(`id:follow-tab-${kind === "anchor" ? "anchors" : "iptv"}`);
+  expect(app.viewStyle(card)?.backgroundColor).toBe(rest);
+  return { open, remove, bounds };
+}
+
+test("关注卡片共用悬停轮廓与稳定热区，辅助动作不打开卡片", async () => {
+  const channelID = `chinese:${iptvUrlFingerprint("https://example.invalid/sample.m3u8")}`;
+  for (const options of [
+    { width: 1280, height: 720, colorScheme: "light" },
+    { width: 960, height: 600, colorScheme: "dark", reducedMotion: true },
+  ] as const) {
+    const app = await openPage(undefined, options);
+    const iptvMove = `id:iptv-follow-move:${channelID}`;
+    const iptv = await verifyCardHover(app, "iptv", channelID, iptvMove);
+    await app.press(iptvMove);
+    await app.press("role:option[常看频道]");
+    await app.waitFor("text:已移至常看频道");
+    await app.press(iptv.remove);
+    await app.waitFor(iptv.open, { state: "gone" });
+    expect(app.shows("id:follow-tab-iptv")).toBe(true);
+
+    await app.press("id:follow-test-hold-next-list");
+    await app.press("id:follow-tab-anchors");
+    await app.waitFor("id:anchor-follow-loading");
+    const loadingTop = app.layout("id:anchor-follow-loading")?.y;
+    await app.press("id:follow-test-release-list");
+    const anchor = await verifyCardHover(app, "anchor", "twitch:alpha", "id:anchor-follow-group-select:twitch:alpha");
+    expect(anchor.bounds.y).toBe(loadingTop);
+    expect(anchor.bounds.y).toBe(iptv.bounds.y);
+    await app.press(anchor.open, { position: { x: 7, y: 80 } });
+    expect(app.texts().join("\n")).toContain("opened=twitch:alpha");
+  }
 }, 15_000);
 
 test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分组和未分组", async () => {

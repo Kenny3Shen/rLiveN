@@ -19,6 +19,7 @@ export function IconButton(props: {
   accessibilityHint?: string;
   testID?: string;
   class?: string;
+  iconClass?: string;
   viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
 }) {
@@ -52,6 +53,7 @@ export function IconButton(props: {
         name={props.icon}
         size={props.iconSize ?? iconSizes[props.size ?? "icon"]}
         tone={tone()}
+        class={props.iconClass}
       />
     </Button>
   );

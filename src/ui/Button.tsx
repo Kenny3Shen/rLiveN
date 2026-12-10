@@ -1,9 +1,9 @@
 import type { ContextMenuEvent, JSX, ViewRef } from "nsh";
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { controlMotion } from "./motion";
+import { colorMotion, controlMotion } from "./motion";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
 export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "fab";
 
 function variantClass(variant: ButtonVariant) {
@@ -20,6 +20,8 @@ function variantClass(variant: ButtonVariant) {
       return "border border-transparent text-foreground hover:bg-muted active:bg-muted selected:bg-secondary selected:text-secondary-foreground";
     case "media":
       return "bg-transparent text-media-controls-foreground hover:bg-media-control-hover active:bg-media-control-hover";
+    case "card":
+      return "bg-transparent focus-visible:ring-inset";
   }
 }
 
@@ -55,6 +57,7 @@ function labelClass(variant: ButtonVariant) {
     case "secondary":
     case "ghost":
     case "row":
+    case "card":
       return "text-sm font-medium text-foreground";
   }
 }
@@ -78,10 +81,11 @@ export function Button(props: {
 }) {
   const variant = () => props.variant ?? "secondary";
   const size = () => props.size ?? "md";
+  const motion = () => variant() === "card" ? colorMotion : controlMotion;
   return (
     <BaseButton
       ref={(node) => props.viewRef?.(node)}
-      class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${controlMotion} ${props.class ?? ""}`}
+      class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${motion()} ${props.class ?? ""}`}
       selected={props.selected}
       disabled={!!props.disabled || !!props.loading}
       busy={props.loading}

@@ -24,7 +24,6 @@ import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
 import {
-  anchorDisplayName,
   anchorFollowBelongsToGroup,
   anchorFollowDisplayName,
   anchorFollowGroupId,
@@ -39,6 +38,7 @@ import {
   type AnchorFollowStatusFilter,
 } from "./anchorFollowModel";
 import { AnchorAvatar } from "./AnchorAvatar";
+import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
 import type { AnchorFollowApi, AnchorFollowItem } from "./types";
@@ -661,8 +661,8 @@ export function AnchorFollowPage(props: {
             each={filteredFollows()}
             keyExtractor={anchorFollowKey}
             numColumns={collectionColumns()}
-            estimatedItemSize={96}
-            class="min-h-0 flex-1"
+            estimatedItemSize={followCardHeight}
+            class={followCardListClass}
             contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
           >
             {(item) => (
@@ -733,6 +733,7 @@ function AnchorFollowRow(props: {
 }) {
   const item = () => props.item();
   const key = () => anchorFollowKey(item());
+  const itemID = () => `${item().siteId}:${item().roomId}`;
   const supported = () => isNativeAnchorSite(item().siteId);
   const name = () => anchorFollowDisplayName(item());
   const site = () => anchorFollowSiteLabel(item().siteId);
@@ -754,87 +755,73 @@ function AnchorFollowRow(props: {
       : `${site()} 直播间 ${name()} 暂不可进入`;
 
   return (
-    <View class="h-24 gap-2 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle hover:bg-muted/40">
-      <View class="h-10 flex-row items-center gap-1">
-        <Button
-          variant="ghost"
-          size="compact"
-          disabled={!supported() || props.busy()}
-          accessibilityLabel={openLabel()}
-          accessibilityHint={supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"}
-          testID={`anchor-follow-open:${item().siteId}:${item().roomId}`}
-          class="h-10 min-w-0 flex-1 justify-start gap-2.5 px-0"
-          onPress={() => props.onOpen(item())}
-          onContextMenu={(event) => {
-            const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
-            if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
-          }}
-        >
-          <AnchorAvatar
-            testID={`anchor-follow-avatar:${item().siteId}:${item().roomId}`}
-            imageTestID={`anchor-follow-avatar-image:${item().siteId}:${item().roomId}`}
-            name={name}
-            face={() => item().face ?? ""}
-            class="size-10"
-          />
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
-            <Text class="truncate text-xs leading-4 text-muted-foreground">{site()} {item().roomId}</Text>
+    <FollowCard
+      kind="anchor"
+      itemID={itemID()}
+      avatar={
+        <AnchorAvatar
+          testID={`anchor-follow-avatar:${itemID()}`}
+          imageTestID={`anchor-follow-avatar-image:${itemID()}`}
+          name={name}
+          face={() => item().face ?? ""}
+          class="size-10"
+        />
+      }
+      name={name()}
+      detail={`${site()} ${item().roomId}`}
+      live={liveStatus() === true}
+      openDisabled={!supported() || props.busy()}
+      openLabel={openLabel()}
+      openHint={supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"}
+      removeDisabled={props.busy() || props.checking()}
+      removeLabel={`取消关注 ${name()}`}
+      removing={removing()}
+      onOpen={() => props.onOpen(item())}
+      onRemove={() => props.onRemove(item())}
+      onContextMenu={(event) => {
+        const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
+        if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
+      }}
+    >
+      <Badge
+        testID={`anchor-follow-live-status:${itemID()}`}
+        label={anchorFollowStatusLabel(liveStatus())}
+        tone={liveStatus() === true ? "success" : liveStatus() === false ? "secondary" : "outline"}
+        class="pointer-events-none shrink-0"
+        pill
+      />
+      <Select
+        items={groupItems()}
+        value={groupID()}
+        disabled={props.busy() || props.checking()}
+        onChange={({ value }) => {
+          if (value !== null) props.onMove(item(), value);
+        }}
+        accessibilityLabel={`移动 ${name()} 到分组`}
+        testID={`anchor-follow-group-select:${itemID()}`}
+        offset={4}
+        popupClass={SELECT_POPUP_CLASS}
+        backdropClass="bg-background/45"
+        itemClass={SELECT_ITEM_CLASS}
+        renderItem={(entry) => (
+          <View testID={`anchor-follow-group-move-option:${itemID()}:${entry.value}`}>
+            <Text class="text-sm text-popover-foreground">{entry.title}</Text>
           </View>
-        </Button>
-        <IconButton
-          icon={removing() ? "loader-circle" : "trash"}
-          size="iconXs"
-          class="size-7 hover:bg-destructive/10"
-          disabled={props.busy() || props.checking()}
-          label={`取消关注 ${anchorDisplayName(item().userName, item().roomId)}`}
-          testID={`anchor-follow-remove:${item().siteId}:${item().roomId}`}
-          onPress={() => props.onRemove(item())}
-        />
-      </View>
-
-      <View class="h-6 min-w-0 flex-row items-center gap-1">
-        <Badge
-          testID={`anchor-follow-live-status:${item().siteId}:${item().roomId}`}
-          label={anchorFollowStatusLabel(liveStatus())}
-          tone={liveStatus() === true ? "primary" : "secondary"}
-          pill
-        />
-        <Text
-          testID={`anchor-follow-group-badge:${item().siteId}:${item().roomId}`}
-          class="min-w-0 shrink truncate text-xs text-muted-foreground"
-        >
-          {groupName()}
-        </Text>
-        <Select
-          items={groupItems()}
-          value={groupID()}
-          disabled={props.busy() || props.checking()}
-          onChange={({ value }) => {
-            if (value !== null) props.onMove(item(), value);
-          }}
-          accessibilityLabel={`移动 ${name()} 到分组`}
-          testID={`anchor-follow-group-select:${item().siteId}:${item().roomId}`}
-          offset={4}
-          popupClass={SELECT_POPUP_CLASS}
-          backdropClass="bg-background/45"
-          itemClass={SELECT_ITEM_CLASS}
-          renderItem={(entry) => (
-            <View
-              testID={`anchor-follow-group-move-option:${item().siteId}:${item().roomId}:${entry.value}`}
+        )}
+        trigger={
+          <View class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}>
+            <Text
+              testID={`anchor-follow-group-badge:${itemID()}`}
+              class="min-w-0 shrink truncate text-xs text-muted-foreground"
             >
-              <Text class="text-sm text-popover-foreground">{entry.title}</Text>
-            </View>
-          )}
-          trigger={
-            <View class="size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-              <Icon name="chevron-down" size={14} />
-            </View>
-          }
-        />
-        <If when={!supported()}><Badge label="暂不能进房" tone="muted" pill /></If>
-        <If when={props.recording && item().autoRecord}><Badge label="自动录制" tone="outline" pill /></If>
-      </View>
-    </View>
+              {groupName()}
+            </Text>
+            <Icon name="chevron-down" size={14} />
+          </View>
+        }
+      />
+      <If when={!supported()}><Badge label="暂不能进房" tone="muted" class="pointer-events-none shrink-0" pill /></If>
+      <If when={props.recording && item().autoRecord}><Badge label="自动录制" tone="outline" class="pointer-events-none shrink-0" pill /></If>
+    </FollowCard>
   );
 }
