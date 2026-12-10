@@ -34,6 +34,7 @@ import {
   anchorFollowSiteLabel,
   anchorFollowShortStatusLabel,
   isNativeAnchorSite,
+  sortAnchorFollowsByStatus,
   visibleAnchorFollows,
   type AnchorFollowStatusFilter,
 } from "./anchorFollowModel";
@@ -402,9 +403,11 @@ export function AnchorFollowPage(props: {
         anchorFollowMatchesStatus(item, statusFilter()),
     ),
   );
-  const filteredFollows = computed(() => matchingFollows().filter((item) =>
-    anchorFollowBelongsToGroup(item, effectiveFilter(), visibleGroups()),
-  ));
+  const filteredFollows = computed(() =>
+    sortAnchorFollowsByStatus(matchingFollows().filter((item) =>
+      anchorFollowBelongsToGroup(item, effectiveFilter(), visibleGroups()),
+    )),
+  );
   const hasActiveFilters = computed(
     () =>
       effectivePlatform() !== ALL_PLATFORMS_FILTER ||

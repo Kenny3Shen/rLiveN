@@ -29,13 +29,25 @@ test("首次进入及手动刷新先确认开播状态，网络失败保留关�
 
   await app.press("id:follow-tab-anchors");
   const status = "id:anchor-follow-live-status:twitch:alpha";
+  function cardPrecedes(first: string, second: string) {
+    const firstBounds = app.layout(`id:anchor-follow-card:${first}`);
+    const secondBounds = app.layout(`id:anchor-follow-card:${second}`);
+    return !!firstBounds && !!secondBounds && (
+      firstBounds.y < secondBounds.y ||
+      (firstBounds.y === secondBounds.y && firstBounds.x < secondBounds.x)
+    );
+  }
   await app.waitFor(status);
   expect(app.accessibility(status)?.name).toBe("未开播");
+  expect(cardPrecedes("douyin:123456", "twitch:alpha")).toBe(true);
   expect(app.texts().join("\n")).toContain("refreshStatuses:1 || list:6");
   expect(app.shows("id:anchor-follow-refresh-statuses")).toBe(false);
 
   await app.press("id:anchor-follow-reload");
   await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
+  expect(cardPrecedes("twitch:alpha", "huya:beta")).toBe(true);
+  expect(cardPrecedes("douyin:123456", "huya:beta")).toBe(true);
+  expect(cardPrecedes("huya:beta", "acfun:23682490")).toBe(true);
   expect(app.texts().join("\n")).toContain("refreshStatuses:2 || list:6");
 
   await app.press("id:anchor-follow-reload");
