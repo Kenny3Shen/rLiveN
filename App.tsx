@@ -4,6 +4,7 @@ import { DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
 import "./assets/GEIST-LICENSE.txt?url";
 import theme from "./theme.json";
+import { DownloadsPage } from "./src/downloads";
 import { FollowPage } from "./src/follow/FollowPage";
 import { IptvFollowPage } from "./src/follow/IptvFollowPage";
 import { LiveStartToasts, createLiveStartToasts } from "./src/follow/LiveStartToasts";
@@ -20,6 +21,7 @@ import {
 import { LivePage } from "./src/live/LivePage";
 import { createLiveRoomPrefetch } from "./src/live/liveRoomPrefetch";
 import { createAnchorFollowsApi, isNativeLiveSite, liveApi } from "./src/liveNative";
+import { MultiRoomPage } from "./src/multiRoom";
 import { initializePlayerAudioPreference } from "./src/player/playerAudioPreference";
 import { RecordingWindowFeedback } from "./src/recording/RecordingWindowFeedback";
 import { createRecordingController, recordingMessage, type RecordingController } from "./src/recording/recordingController";
@@ -27,6 +29,9 @@ import { initializeLiveRoomPrefetchPreference, initializeThemePreference, liveRo
 import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { AppShell } from "./src/shell/AppShell";
+import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
+import { VideoPage } from "./src/video/VideoPage";
+import { videoWorkKind } from "./src/video/routes";
 
 function App(props: { recording: RecordingController }) {
   initializeThemePreference();
@@ -37,6 +42,7 @@ function App(props: { recording: RecordingController }) {
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts);
   const follows = createAnchorFollowsApi(liveStartNotifications);
+  const videoFollowGroup = signal<string | null>(null);
   const bilibiliTvExpiryNotice = createBilibiliTvExpiryNotice({
     show: toasts.showBilibiliTvExpired,
     dismiss: toasts.dismissBilibiliTvExpired,
@@ -47,10 +53,16 @@ function App(props: { recording: RecordingController }) {
       guardNavigation={props.recording.guardLeave}
       onOpeningRoom={prefetch.retain}
       overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
-      history={({ openRoom, openLive, state, rememberState }) => (
+      history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState }) => (
         <HistoryPage
           prefetch={prefetch}
           onOpenLive={openLive}
+          onOpenVideoLibrary={openVideoBrowse}
+          onOpenVideo={(item) => {
+            if (!videoWorkKind(item.kind)) return;
+            const partId = item.kind === "acfun" ? item.partId : item.epId || (item.cid ? String(item.cid) : "");
+            openVideo({ kind: item.kind, id: item.oid, partId: partId || undefined });
+          }}
           canOpenRoom={isNativeLiveSite}
           initialState={state}
           onRememberState={rememberState}
@@ -72,6 +84,8 @@ function App(props: { recording: RecordingController }) {
           onWindowFillChange={onWindowFillChange}
         />
       )}
+      video={({ entry, hasBack, back }) => <VideoPage entry={entry()} onExit={hasBack() ? back : undefined} />}
+      multiRoom={({ onWindowFillChange }) => <MultiRoomPage api={liveApi} follows={follows} onWindowFillChange={onWindowFillChange} />}
       follow={(actions) => (
         <FollowPage
           view={actions.activeView()}
@@ -81,6 +95,15 @@ function App(props: { recording: RecordingController }) {
           follows={follows}
           onOpenRoom={actions.openRoom}
           onBrowseLive={actions.openLive}
+          video={() => (
+            <VideoFollowsPage
+              initialState={videoFollowGroup()}
+              onGroupChange={videoFollowGroup.set}
+              onOpenAuthor={(id, title) => actions.openVideo({ kind: "author", id, title })}
+              onBrowseVideos={actions.openVideoBrowse}
+            />
+          )}
+          downloads={(onPlayingChange) => <DownloadsPage onPlayingChange={onPlayingChange} />}
           iptv={(onPlayingChange) => (
             <IptvFollowPage
               recording={props.recording}

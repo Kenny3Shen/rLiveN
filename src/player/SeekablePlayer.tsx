@@ -1,0 +1,243 @@
+import { batch, cleanup, computed, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { Button, IconButton, LoadingIndicator } from "../ui";
+import { MediaPopover } from "../ui/MediaPopup";
+import { MediaTimeline } from "../ui/MediaTimeline";
+import { createPlayerChrome, PlayerChromeBand } from "./chrome";
+import { holdDisplayAwake } from "./displayAwake";
+import { createPlayerFullscreen } from "./fullscreen";
+import { PlayerAudioControls } from "./PlayerAudioControls";
+import { PlayerFailureCard } from "./PlayerFailureCard";
+import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
+
+export type PlaybackClock = { position: number; duration: number; advanced: boolean; running: boolean };
+
+const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
+const START_TIMEOUT = 30_000;
+
+export function SeekablePlayer(props: {
+  title: string;
+  src?: string;
+  resume?: number;
+  duration?: number;
+  error?: string | null;
+  onBack: () => void;
+  onRetry: (position: number) => void;
+  onClock?: (clock: PlaybackClock) => void;
+  onEnded?: () => void;
+  renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
+  actions?: JSX.Element;
+  onSeekReady?: (seek: (position: number) => void) => void;
+  repeat?: boolean;
+}) {
+  const position = signal(0);
+  const length = signal(0);
+  const preview = signal<number | null>(null);
+  const paused = signal(false);
+  const ended = signal(false);
+  const advanced = signal(false);
+  const loaded = signal(false);
+  const buffering = signal(false);
+  const nativeFailure = signal<string | null>(null);
+  const rate = signal(1);
+  const audioOpen = signal(false);
+  const rateOpen = signal(false);
+  const focused = signal(false);
+  const duration = () => length() || props.duration || 0;
+  const failure = () => props.error || nativeFailure();
+  const available = () => Boolean(props.src && !failure());
+  const popupOpen = () => audioOpen() || rateOpen();
+  const clock = computed((): PlaybackClock => ({
+    position: position(), duration: duration(), advanced: advanced(),
+    running: advanced() && !paused() && !buffering() && available(),
+  }));
+  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+    canEnter: available, popupOpen, onEscape: () => props.onBack(),
+  });
+  const chrome = createPlayerChrome({
+    windowMode,
+    canAutoHide: () => clock().running && !popupOpen() && preview() === null,
+  });
+  holdDisplayAwake(() => clock().running);
+
+  let video: VideoRef | undefined;
+  let stage: ViewRef | undefined;
+  let lastClock: number | null = null;
+  let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  let seeking: number | null = null;
+  let seekUntil = 0;
+  const sources = () => props.src && !failure() ? [props.src] : [];
+
+  function seek(seconds: number) {
+    if (!video || !loaded() || !available() || !Number.isFinite(seconds)) return;
+    const target = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
+    seeking = target;
+    seekUntil = Date.now() + 2000;
+    lastClock = null;
+    video.seek(target);
+    ended.set(false);
+  }
+
+  function togglePause() {
+    if (!available()) return;
+    if (ended()) {
+      seek(0);
+      paused.set(false);
+    } else paused.update((value) => !value);
+    chrome.reveal();
+  }
+
+  function startSource() {
+    lastClock = null;
+    seeking = null;
+    batch(() => {
+      loaded.set(false);
+      advanced.set(false);
+      nativeFailure.set(null);
+      ended.set(false);
+      buffering.set(false);
+      length.set(0);
+      position.set(0);
+      preview.set(null);
+    });
+  }
+
+  function updateLength(seconds: number) {
+    if (Number.isFinite(seconds) && seconds > 0) length.set(seconds);
+  }
+
+  function updateClock(seconds: number, total: number) {
+    if (!loaded() || !Number.isFinite(seconds) || seconds < 0) return;
+    updateLength(total);
+    if (seeking !== null) {
+      if (Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+      seeking = null;
+    }
+    if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
+    lastClock = seconds;
+    position.set(seconds);
+  }
+
+  function clearTap() {
+    if (tapTimer !== undefined) clearTimeout(tapTimer);
+    tapTimer = undefined;
+  }
+
+  function pressStage(clickCount: number) {
+    if (!clickCount || popupOpen()) return;
+    stage?.focus();
+    chrome.reveal();
+    clearTap();
+    if (clickCount === 2) toggleFullScreen();
+    else if (clickCount === 1) tapTimer = setTimeout(() => {
+      tapTimer = undefined;
+      if (focused() && !popupOpen()) togglePause();
+    }, 220);
+  }
+
+  effect(() => {
+    props.src;
+    startSource();
+  });
+  effect(() => {
+    if (!available() || advanced() || paused()) return;
+    const timer = setTimeout(() => nativeFailure.set("媒体时钟未推进，请重试。"), START_TIMEOUT);
+    return () => clearTimeout(timer);
+  });
+  effect(() => { props.onClock?.(clock()); });
+  effect(() => { props.onSeekReady?.(seek); });
+  effect(() => {
+    if (!focused() || popupOpen()) return;
+    const buttons = keymap.bind({ space: togglePause, k: togglePause, m: togglePlayerAudioMute, f: toggleFullScreen }, { when: "notEditing" });
+    const arrows = keymap.bind({ left: () => seek(position() - 5), right: () => seek(position() + 5) }, { when: "notEditing", repeat: true });
+    return () => { buttons(); arrows(); };
+  });
+  cleanup(clearTap);
+
+  return (
+    <View
+      testID="seekable-player"
+      ref={(node) => { stage = node; }}
+      focusable
+      accessibilityLabel="视频播放画面"
+      accessibilityHint="空格暂停，方向键跳转，M 静音，F 全屏"
+      class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onMouseMove={chrome.reveal}
+      onMouseLeave={chrome.leaveStage}
+      onFocusIn={() => chrome.setFocused(true)}
+      onFocusOut={() => { chrome.setFocused(false); preview.set(null); }}
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
+    >
+      <Each of={sources()} key={(url) => url}>
+        {(url) => {
+          const src = url();
+          let didLoad = false;
+          const current = () => props.src === src && !failure();
+          return (
+            <Video
+              ref={(ref) => { if (ref || props.src === src) video = ref; }}
+              testID="seekable-video"
+              class="absolute inset-0 size-full object-contain"
+              src={src}
+              controls={false}
+              focusable={false}
+              paused={paused()}
+              muted={playerAudioMuted()}
+              volume={playerAudioVolume()}
+              rate={rate()}
+              onLoad={({ duration: seconds }) => {
+                if (!current()) return;
+                updateLength(seconds);
+                loaded.set(true);
+                if (!didLoad && props.resume && props.resume > 0 && (duration() <= 0 || props.resume < duration() - 1)) seek(props.resume);
+                didLoad = true;
+              }}
+              onProgress={({ currentTime, duration: seconds }) => { if (current()) updateClock(currentTime, seconds); }}
+              onBuffer={({ isBuffering }) => { if (current()) buffering.set(isBuffering); }}
+              onEnd={() => {
+                if (!current() || !advanced()) return;
+                if (props.repeat) { seek(0); return; }
+                batch(() => { ended.set(true); paused.set(true); position.set(duration() || position()); });
+                props.onEnded?.();
+              }}
+              onError={() => { if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。"); }}
+            />
+          );
+        }}
+      </Each>
+      {props.renderOverlay?.(clock)}
+      <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
+      <If when={!failure() && (!props.src || buffering() || (!paused() && !advanced()))}>
+        <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+          <LoadingIndicator label={buffering() ? "正在缓冲" : "正在加载视频"} tone="media" size={24} />
+        </View>
+      </If>
+      <If when={failure()}>
+        {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} onRetry={() => props.onRetry(position())} />}
+      </If>
+      <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
+        <IconButton icon="arrow-left" label="返回" size="media" tone="media" onPress={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} />
+        <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-media-controls-foreground">{props.title}</Text>
+        {props.actions}
+      </PlayerChromeBand>
+      <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
+        <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
+        <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+        <MediaTimeline position={preview() ?? position()} duration={duration()} disabled={!loaded() || !available()} onPreview={preview.set} onSeek={(seconds) => { preview.set(null); seek(seconds); }} />
+        <MediaPopover
+          open={rateOpen()}
+          onOpenChange={({ open }) => rateOpen.set(open)}
+          placement="top"
+          radiusClass="rounded-xl"
+          popupClass="w-32 gap-1 p-2"
+          trigger={<Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" />}
+        >
+          <Each of={RATES} key={(value) => value}>
+            {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
+          </Each>
+        </MediaPopover>
+        <IconButton icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleFullScreen} />
+      </PlayerChromeBand>
+    </View>
+  );
+}

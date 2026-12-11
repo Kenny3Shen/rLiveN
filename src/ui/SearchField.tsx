@@ -1,0 +1,22 @@
+import { Input } from "nsh/base";
+
+export function SearchField(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  testID?: string;
+}) {
+  return (
+    <Input
+      accessibilityLabel={props.label}
+      placeholder={props.label}
+      testID={props.testID}
+      value={props.value}
+      maxLength={300}
+      class="h-8 min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+      onChange={({ value }) => props.onChange(value)}
+      onSubmit={props.onSubmit}
+    />
+  );
+}

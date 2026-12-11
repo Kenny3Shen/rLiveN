@@ -1,0 +1,28 @@
+[package]
+name = "rlive-download"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["ffmpeg"]
+ffmpeg = ["dep:ffmpeg-next", "dep:ffmpeg-sys-next"]
+
+[dependencies]
+async-trait = "0.1.91"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+rlive-fs = { path = "../rlive-fs" }
+rlive-stream-proxy = { path = "../rlive-stream-proxy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format"], optional = true }
+ffmpeg-sys-next = { version = "=9.0.0", default-features = false, optional = true }
+
+[dev-dependencies]
+tempfile = "3"

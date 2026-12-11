@@ -2,7 +2,7 @@ import type { IptvFavorite, IptvFavoriteGroup } from "../features/iptv/types";
 
 export type { IptvFavorite, IptvFavoriteGroup } from "../features/iptv/types";
 
-export type FollowView = "anchors" | "iptv" | "recording";
+export type FollowView = "anchors" | "iptv" | "recording" | "video" | "downloads";
 
 export type AnchorTag = {
   id: string;

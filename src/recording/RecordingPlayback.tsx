@@ -2,6 +2,7 @@ import { batch, cleanup, effect, keymap, List, reduceMotion, resource, signal, T
 import type { VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
+import { DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT } from "../shared/danmakuAggregation";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
@@ -15,8 +16,10 @@ import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../
 import { MediaPopover } from "../ui/MediaPopup";
 import { colorMotion, popupMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
+import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { recordingMessage } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
+import { RecordedDanmakuOverlay } from "./RecordedDanmakuOverlay";
 import { rememberReplayPosition, replayPosition } from "./replayPosition";
 
 const TRACK_BYTE_LIMIT = 32 * 1024 * 1024;
@@ -81,7 +84,9 @@ export function RecordingPlayback(props: {
     canEnter: canControl,
     popupOpen,
   });
-  const track = resource(() => !fullScreen() && showTrack() && props.item.includeDanmaku, async (_, { signal: abortSignal }) => {
+  const danmakuAppearance = resource(() => Settings.getDanmakuAppearance());
+  const danmakuFilter = resource(() => Settings.getDanmakuFilter());
+  const track = resource(() => props.item.includeDanmaku, async (_, { signal: abortSignal }) => {
     const [url, filter] = await Promise.all([Recording.replayDanmakuUrl(id), Settings.getDanmakuFilter()]);
     if (!url) return [];
     const response = await fetch(url, { signal: abortSignal });
@@ -272,6 +277,20 @@ export function RecordingPlayback(props: {
               );
             }}
           </Each>
+          <If when={track.state() === "ready" && Boolean(track()?.length)}>
+            <RecordedDanmakuOverlay
+              entries={() => track() ?? []}
+              appearance={() => danmakuAppearance() ?? DEFAULT_DANMAKU_APPEARANCE}
+              mergeWindowSeconds={() =>
+                danmakuFilter()?.mergeWindowSeconds ?? DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT
+              }
+              mediaTime={position}
+              playing={() =>
+                advanced() && !paused() && !buffering() && !ended() && !error()
+              }
+              playbackRate={rate}
+            />
+          </If>
           <View testID="recording-playback-surface" class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
           <If when={!error() && (media.loading() || (!advanced() && !paused()) || buffering())}>
             <View class="absolute inset-0 items-center justify-center gap-[7.2px]" style={{ pointerEvents: "none" }}>

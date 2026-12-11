@@ -11,8 +11,12 @@ use crate::hls::{
 };
 use crate::{RelaySessions, local_http};
 
+mod dash;
+
 #[cfg(feature = "flv-remux")]
 mod flv;
+
+pub use self::dash::DashTrack;
 
 #[cfg(feature = "flv-remux")]
 pub use self::flv::ffmpeg_path;

@@ -53,11 +53,19 @@ export function Sidebar(props: {
   destination: ShellDestination;
   onSelect: (destination: ShellDestination) => void;
   homeEntry: HomeEntryControls;
+  multiRoomAvailable?: boolean;
 }) {
   const primaryItems = computed(() =>
-    primaryNavigation.filter(
-      (item) => item.id !== "iptv" || props.homeEntry.iptvVisible(),
-    ),
+    primaryNavigation
+      .filter((item) => (
+        (item.id !== "iptv" || props.homeEntry.iptv.visible()) &&
+        (item.id !== "video" || (props.homeEntry.video?.visible() ?? true))
+      ))
+      .map((item) => (
+        (item.id === "multi-room" && !props.multiRoomAvailable) || (item.id === "video" && !props.homeEntry.video)
+          ? { ...item, available: false, destination: undefined }
+          : item
+      )),
   );
 
   return (

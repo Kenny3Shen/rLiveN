@@ -8,67 +8,43 @@ import {
   settingsSwitchStyle,
 } from "./SettingsSectionFrame";
 
-export function HomeEntrySettingsSection(props: {
-  homeEntry: HomeEntryControls;
+function HomeEntrySetting(props: {
+  id: "video" | "iptv";
+  label: string;
+  entry?: HomeEntryControls["iptv"];
+  last?: boolean;
 }) {
-  const loading = () => props.homeEntry.state() === "loading";
-  const loadFailed = () => props.homeEntry.state() === "error";
-  const error = () => props.homeEntry.error();
-  const iptvDisabled = () =>
-    props.homeEntry.pending() || props.homeEntry.state() !== "ready";
+  const loadFailed = () => props.entry?.state() === "error";
+  const prefix = props.id === "iptv" ? "home-entry" : "home-entry-video";
 
   return (
-    <SettingsSectionFrame title="主页入口" testID="home-entry-settings">
+    <>
       <SettingsRow
-        testID="home-entry-video"
+        testID={props.id === "video" ? "home-entry-video" : undefined}
         title={
           <View class="flex-row items-center gap-2">
-            <Icon name="video" size={20} tone="muted" />
-            <Text class="text-sm font-medium leading-5 text-foreground">视频</Text>
+            <Icon name={props.id} size={20} tone="muted" />
+            <Text class="text-sm font-medium leading-5 text-foreground">{props.label}</Text>
           </View>
         }
         control={
           <Switch
-            testID="home-entry-video-switch"
-            disabled
-            accessibilityLabel="视频"
-            accessibilityDescription="视频入口尚未接入 Windows"
+            testID={props.id === "iptv" ? "home-entry-iptv" : "home-entry-video-switch"}
+            checked={props.entry?.visible() ?? false}
+            disabled={!props.entry || props.entry.pending() || props.entry.state() !== "ready"}
+            accessibilityLabel={props.label}
+            accessibilityDescription={loadFailed() ? "主页入口设置读取失败，暂时无法修改" : undefined}
             {...settingsSwitchStyle}
+            onChange={({ checked }) => props.entry?.setVisible(checked)}
           />
         }
+        last={props.last}
       />
 
-      <SettingsRow
-        title={
-          <View class="flex-row items-center gap-2">
-            <Icon name="iptv" size={20} tone="muted" />
-            <Text class="text-sm font-medium leading-5 text-foreground">IPTV</Text>
-          </View>
-        }
-        control={
-          <Switch
-            testID="home-entry-iptv"
-            checked={props.homeEntry.iptvVisible()}
-            disabled={iptvDisabled()}
-            accessibilityLabel="IPTV"
-            accessibilityDescription={
-              loadFailed()
-                ? "主页入口设置读取失败，暂时无法修改"
-                : props.homeEntry.iptvVisible()
-                  ? "已显示，关闭后从侧栏隐藏 IPTV"
-                  : "已隐藏，打开后在侧栏显示 IPTV"
-            }
-            {...settingsSwitchStyle}
-            onChange={({ checked }) => props.homeEntry.setIptvVisible(checked)}
-          />
-        }
-        last
-      />
-
-      <If when={loading()}>
+      <If when={props.entry?.state() === "loading"}>
         <View class="px-4 pb-3">
           <Text
-            testID="home-entry-loading"
+            testID={`${prefix}-loading`}
             accessibilityLiveRegion="polite"
             class="text-sm text-muted-foreground"
           >
@@ -77,11 +53,11 @@ export function HomeEntrySettingsSection(props: {
         </View>
       </If>
 
-      <If when={error()}>
+      <If when={props.entry?.error()}>
         {(message) => (
           <View class="flex-row items-center justify-between gap-3 px-4 pb-3">
             <Text
-              testID={loadFailed() ? "home-entry-load-error" : "home-entry-save-error"}
+              testID={`${prefix}-${loadFailed() ? "load" : "save"}-error`}
               role="alert"
               accessibilityLiveRegion="polite"
               accessibilityLabel={message()}
@@ -92,18 +68,25 @@ export function HomeEntrySettingsSection(props: {
             <Button
               label="重试"
               size="sm"
-              disabled={props.homeEntry.pending()}
+              disabled={props.entry?.pending()}
               accessibilityLabel={
                 loadFailed() ? "重试读取主页入口设置" : "重试保存主页入口设置"
               }
-              testID={
-                loadFailed() ? "home-entry-load-retry" : "home-entry-save-retry"
-              }
-              onPress={props.homeEntry.retry}
+              testID={`${prefix}-${loadFailed() ? "load" : "save"}-retry`}
+              onPress={() => props.entry?.retry()}
             />
           </View>
         )}
       </If>
+    </>
+  );
+}
+
+export function HomeEntrySettingsSection(props: { homeEntry: HomeEntryControls }) {
+  return (
+    <SettingsSectionFrame title="主页入口" testID="home-entry-settings">
+      <HomeEntrySetting id="video" label="视频" entry={props.homeEntry.video} />
+      <HomeEntrySetting id="iptv" label="IPTV" entry={props.homeEntry.iptv} last />
     </SettingsSectionFrame>
   );
 }

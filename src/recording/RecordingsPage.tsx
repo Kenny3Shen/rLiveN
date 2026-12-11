@@ -4,6 +4,7 @@ import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { LIVE_SITE_IDS, SITE_LABELS } from "../shared/siteId";
 import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, Separator } from "../ui";
+import { AssExportDialog } from "./AssExportDialog";
 import { type RecordingController, recordingMessage } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
 import { RecordingPlayback } from "./RecordingPlayback";
@@ -29,6 +30,7 @@ export function RecordingsPage(props: {
   const platform = signal("all");
   const group = signal<string | null>(null);
   const deleting = signal<NativeRecordingItem | null>(null);
+  const assItem = signal<NativeRecordingItem | null>(null);
   const playing = signal<NativeRecordingItem | null>(null);
   const busy = signal<string | null>(null);
   const saved = resource(props.controller.revision, () => Recording.list());
@@ -86,6 +88,7 @@ export function RecordingsPage(props: {
   }
 
   return (
+    <>
     <If when={playing()} else={
     <View testID="recordings-page" class="relative min-h-0 flex-1">
       <CollectionLayout
@@ -178,7 +181,7 @@ export function RecordingsPage(props: {
                   <Button label="定位文件" size="sm" disabled={busy() !== null} onPress={() => void action(read(), () => Recording.reveal(read().id))} />
                 </If>
                 <If when={read().includeDanmaku && read().danmakuCount > 0}>
-                  <Button label="导出 ASS" size="sm" testID="recording-export-ass" disabled={busy() !== null} onPress={() => void action(read(), () => Recording.exportAss(read().id), "ASS 字幕已保存到录制目录")} />
+                  <Button label="导出 ASS" size="sm" testID="recording-export-ass" disabled={busy() !== null} onPress={() => assItem.set(read())} />
                 </If>
                 <Button label="删除" variant="danger" size="sm" disabled={busy() !== null} onPress={() => deleting.set(read())} />
               </If>
@@ -214,9 +217,19 @@ export function RecordingsPage(props: {
           busy={busy() !== null}
           onBack={() => changePlayback(null)}
           onReveal={() => void action(item(), () => Recording.reveal(item().id))}
-          onExportAss={() => void action(item(), () => Recording.exportAss(item().id), "ASS 字幕已保存到录制目录")}
+          onExportAss={() => assItem.set(item())}
         />
       )}
     </If>
+    <If when={assItem()}>
+      {(item) => (
+        <AssExportDialog
+          item={item()}
+          notify={(message, error) => props.controller.notify(message, error)}
+          onClose={() => assItem.set(null)}
+        />
+      )}
+    </If>
+    </>
   );
 }

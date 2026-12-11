@@ -1,0 +1,21 @@
+[package]
+name = "rlive-video"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+chrono = "0.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "gzip", "brotli"] }
+rlive-danmaku = { path = "../rlive-danmaku" }
+rlive-live = { path = "../rlive-live" }
+rlive-settings = { path = "../rlive-settings" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -9,14 +9,20 @@ use nsh_core::element::{open_path, reveal_path};
 use nsh_core::prelude::*;
 use reqwest::Url;
 use rlive_danmaku::{ChatUpdate, message_id_cache::MessageIdCache};
+use rlive_history::{HistoryError, Result as HistoryResult};
 use rlive_live::error::{AppError, AppResult};
 use rlive_live::models::live::{DanmakuEvent, PlayUrl, PlaybackProtocol, SiteId};
 use rlive_recording::{
     AssExportOptions, FfmpegRecordingOptions, RecordingHost, RecordingInput, RecordingItem,
     RecordingManager, RecordingStartInput, RecordingStatus, RecordingStorageInfo,
 };
-use rlive_settings::{model::AppSettings, proxy::ProxyRoute};
+use rlive_settings::{
+    SETTINGS_KEY, decode_saved_settings,
+    model::{AppSettings, BACKFILLED_SETTINGS_FIELDS, RecordingAssSettings},
+    proxy::ProxyRoute,
+};
 use rlive_stream_proxy::{MediaFormat, MediaRelay};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -25,7 +31,7 @@ use crate::chat::room_chat_task;
 use crate::follow::{AutoRecordingTarget, poll_auto_recording};
 use crate::live::{resolve_recording_source, source_headers};
 use crate::network::media_client;
-use crate::{native_data_directory, run_network, settings};
+use crate::{native_data_directory, run_network, settings, store};
 
 static MANAGER: OnceLock<Arc<RecordingManager>> = OnceLock::new();
 static INITIALIZE: Mutex<()> = Mutex::new(());
@@ -158,6 +164,52 @@ impl From<AppSettings> for NativeRecordingPreferences {
             timeout_seconds: settings.ffmpeg_rw_timeout_seconds.clamp(3, 60),
             reconnect_seconds: settings.ffmpeg_reconnect_delay_max_seconds.clamp(1, 60),
             hls_retries: settings.ffmpeg_hls_segment_retry_count.min(20),
+        }
+    }
+}
+
+/// 录制弹幕导出 ASS 时使用的画布、排版与过滤样式。
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct NativeAssPreferences {
+    pub resolution_width: u32,
+    pub resolution_height: u32,
+    pub font_name: String,
+    pub font_size: u32,
+    pub opacity_percent: u32,
+    pub outline: f32,
+    pub shadow: f32,
+    pub bold: bool,
+    pub scroll_duration_seconds: u32,
+    pub display_area_percent: u32,
+    pub overflow_policy: String,
+    pub max_delay_seconds: u32,
+    pub merge_window_seconds: u32,
+    pub filter_gifts: bool,
+    pub show_super_chat: bool,
+    pub shield_rules: Vec<String>,
+    pub shield_regex: bool,
+}
+
+impl From<RecordingAssSettings> for NativeAssPreferences {
+    fn from(settings: RecordingAssSettings) -> Self {
+        Self {
+            resolution_width: settings.resolution_width,
+            resolution_height: settings.resolution_height,
+            font_name: settings.font_name,
+            font_size: settings.font_size,
+            opacity_percent: settings.opacity_percent,
+            outline: settings.outline,
+            shadow: settings.shadow,
+            bold: settings.bold,
+            scroll_duration_seconds: settings.scroll_duration_seconds,
+            display_area_percent: settings.display_area_percent,
+            overflow_policy: settings.overflow_policy,
+            max_delay_seconds: settings.max_delay_seconds,
+            merge_window_seconds: settings.merge_window_seconds,
+            filter_gifts: settings.filter_gifts,
+            show_super_chat: settings.show_super_chat,
+            shield_rules: settings.shield_rules,
+            shield_regex: settings.shield_regex,
         }
     }
 }
@@ -447,6 +499,37 @@ impl Recording {
         .await
     }
 
+    /// 返回当前平台的 ASS 导出默认样式。
+    pub fn default_ass_preferences() -> NativeAssPreferences {
+        RecordingAssSettings::default().into()
+    }
+
+    /// 读取已保存的 ASS 导出样式；没有数据库时返回默认值。
+    pub async fn ass_preferences() -> Result<NativeAssPreferences, String> {
+        crate::run(|| match store::read(None, read_ass_preferences) {
+            Err(error) if error.code() == "history_database_missing" => {
+                Ok(RecordingAssSettings::default())
+            }
+            result => result,
+        })
+        .await
+        .map(Into::into)
+    }
+
+    /// 规范化并保存 ASS 导出样式，只改动 `recording_ass` 字段。
+    pub async fn save_ass_preferences(
+        preferences: NativeAssPreferences,
+    ) -> Result<NativeAssPreferences, String> {
+        let preferences = normalize_ass_preferences(preferences);
+        crate::run(move || {
+            crate::store::write(None, |connection| {
+                write_ass_preferences(connection, preferences)
+            })
+        })
+        .await
+        .map(Into::into)
+    }
+
     pub async fn poll_auto_targets() -> Result<Vec<AutoRecordingTarget>, String> {
         poll_auto_recording().await
     }
@@ -472,6 +555,166 @@ impl Recording {
         }
         Ok(())
     }
+}
+
+const ASS_RESOLUTION_WIDTH_MIN: u32 = 320;
+const ASS_RESOLUTION_WIDTH_MAX: u32 = 7_680;
+const ASS_RESOLUTION_HEIGHT_MIN: u32 = 240;
+const ASS_RESOLUTION_HEIGHT_MAX: u32 = 4_320;
+const ASS_FONT_SIZE_MIN: u32 = 8;
+const ASS_FONT_SIZE_MAX: u32 = 160;
+const ASS_STYLE_WIDTH_MAX: f32 = 4.0;
+const ASS_SCROLL_DURATION_MIN: u32 = 1;
+const ASS_SCROLL_DURATION_MAX: u32 = 60;
+const ASS_DISPLAY_AREA_MIN: u32 = 10;
+const ASS_DISPLAY_AREA_MAX: u32 = 100;
+const ASS_MAX_DELAY_MAX: u32 = 30;
+const ASS_MERGE_WINDOW_MAX: u32 = 30;
+const ASS_FONT_NAME_MAX_CHARS: usize = 80;
+const ASS_SHIELD_RULE_MAX_CHARS: usize = 200;
+const ASS_SHIELD_RULE_MAX_COUNT: usize = 100;
+
+fn read_ass_preferences(connection: &Connection) -> HistoryResult<RecordingAssSettings> {
+    let Some(raw) = saved_settings(connection)? else {
+        return Ok(RecordingAssSettings::default());
+    };
+    Ok(decode_preserved_settings(&raw)?.recording_ass)
+}
+
+fn write_ass_preferences(
+    connection: &Connection,
+    preferences: RecordingAssSettings,
+) -> HistoryResult<RecordingAssSettings> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if let Some(raw) = saved_settings(&transaction)? {
+        decode_preserved_settings(&raw)?;
+        let encoded = serde_json::to_string(&preferences)
+            .map_err(|_| HistoryError::new("settings_encode_error", "无法保存 ASS 导出样式"))?;
+        transaction.execute(
+            "UPDATE settings_kv
+             SET value = json_set(value, '$.recording_ass', json(?1))
+             WHERE key = ?2",
+            params![encoded, SETTINGS_KEY],
+        )?;
+    } else {
+        let settings = AppSettings {
+            recording_ass: preferences.clone(),
+            ..AppSettings::default()
+        };
+        insert_settings(&transaction, &settings)?;
+    }
+    transaction.commit()?;
+    Ok(preferences)
+}
+
+fn saved_settings(connection: &Connection) -> HistoryResult<Option<String>> {
+    Ok(connection
+        .query_row(
+            "SELECT value FROM settings_kv WHERE key = ?1",
+            [SETTINGS_KEY],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn insert_settings(connection: &Connection, settings: &AppSettings) -> HistoryResult<()> {
+    let raw = serde_json::to_string(settings)
+        .map_err(|_| HistoryError::new("settings_encode_error", "无法保存 ASS 导出样式"))?;
+    connection.execute(
+        "INSERT INTO settings_kv (key,value) VALUES (?1,?2)",
+        params![SETTINGS_KEY, raw],
+    )?;
+    Ok(())
+}
+
+/// 与设置存储一致：只校验已知字段，保留更新版本写入的额外字段。
+fn decode_preserved_settings(raw: &str) -> HistoryResult<AppSettings> {
+    let unsupported = || HistoryError::new("settings_schema_unsupported", "无法读取已有设置格式");
+    let mut value: serde_json::Value = serde_json::from_str(raw).map_err(|_| unsupported())?;
+    let object = value.as_object_mut().ok_or_else(unsupported)?;
+    let defaults = serde_json::to_value(AppSettings::default()).map_err(|_| unsupported())?;
+    let default_fields = defaults.as_object().ok_or_else(unsupported)?;
+    object.retain(|key, _| {
+        default_fields.contains_key(key) || BACKFILLED_SETTINGS_FIELDS.contains(&key.as_str())
+    });
+    let filtered = serde_json::to_string(&value).map_err(|_| unsupported())?;
+    decode_saved_settings(&filtered)
+        .map_err(|_| HistoryError::new("settings_schema_unsupported", "无法读取已有设置格式"))
+}
+
+fn normalize_ass_preferences(preferences: NativeAssPreferences) -> RecordingAssSettings {
+    let defaults = RecordingAssSettings::default();
+    let font_name = preferences
+        .font_name
+        .chars()
+        .filter(|character| !character.is_control() && *character != ',')
+        .take(ASS_FONT_NAME_MAX_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    let mut seen = HashSet::new();
+    let mut shield_rules = preferences
+        .shield_rules
+        .into_iter()
+        .map(|rule| {
+            rule.chars()
+                .filter(|character| !character.is_control() || *character == '\t')
+                .take(ASS_SHIELD_RULE_MAX_CHARS)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|rule| !rule.is_empty() && seen.insert(rule.clone()))
+        .collect::<Vec<_>>();
+    shield_rules.truncate(ASS_SHIELD_RULE_MAX_COUNT);
+
+    RecordingAssSettings {
+        resolution_width: preferences
+            .resolution_width
+            .clamp(ASS_RESOLUTION_WIDTH_MIN, ASS_RESOLUTION_WIDTH_MAX),
+        resolution_height: preferences
+            .resolution_height
+            .clamp(ASS_RESOLUTION_HEIGHT_MIN, ASS_RESOLUTION_HEIGHT_MAX),
+        font_name: if font_name.is_empty() {
+            defaults.font_name
+        } else {
+            font_name
+        },
+        font_size: preferences
+            .font_size
+            .clamp(ASS_FONT_SIZE_MIN, ASS_FONT_SIZE_MAX),
+        opacity_percent: preferences.opacity_percent.min(100),
+        outline: normalize_ass_style_width(preferences.outline),
+        shadow: normalize_ass_style_width(preferences.shadow),
+        bold: preferences.bold,
+        scroll_duration_seconds: preferences
+            .scroll_duration_seconds
+            .clamp(ASS_SCROLL_DURATION_MIN, ASS_SCROLL_DURATION_MAX),
+        display_area_percent: preferences
+            .display_area_percent
+            .clamp(ASS_DISPLAY_AREA_MIN, ASS_DISPLAY_AREA_MAX),
+        overflow_policy: if matches!(
+            preferences.overflow_policy.as_str(),
+            "overlap" | "drop" | "delay"
+        ) {
+            preferences.overflow_policy
+        } else {
+            defaults.overflow_policy
+        },
+        max_delay_seconds: preferences.max_delay_seconds.min(ASS_MAX_DELAY_MAX),
+        merge_window_seconds: preferences.merge_window_seconds.min(ASS_MERGE_WINDOW_MAX),
+        filter_gifts: preferences.filter_gifts,
+        show_super_chat: preferences.show_super_chat,
+        shield_rules,
+        shield_regex: preferences.shield_regex,
+    }
+}
+
+fn normalize_ass_style_width(value: f32) -> f32 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    (value.clamp(0.0, ASS_STYLE_WIDTH_MAX) * 2.0).round() / 2.0
 }
 
 async fn saved_media_path(id: String) -> Result<PathBuf, String> {

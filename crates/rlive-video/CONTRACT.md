@@ -1,0 +1,393 @@
+# rlive-video 工作区契约
+
+本文说明 `Video` 原生模块与 `rlive-video` crate 的集成边界。类型以 Rust 导出和
+NSH 生成声明为准；行为变更需同步更新本文。
+
+## TS 形状
+
+```ts
+export interface VideoSite {
+  id: string;
+  label: string;
+  sections: VideoSection[];
+}
+
+export interface VideoSection {
+  id: string;
+  label: string;
+}
+
+export interface VideoPage {
+  items: VideoCard[];
+  hasMore: boolean;
+  /** 仅用于需要真实游标的分区；普通页码分区为 null。 */
+  nextCursor: string | null;
+}
+
+export interface VideoCard {
+  kind: string;
+  siteId: string;
+  id: string;
+  title: string;
+  cover: string;
+  author: string;
+  authorId: string | null;
+  authorAvatar: string | null;
+  /** 秒。 */
+  duration: number;
+  /** Unix 秒；未知为 0。 */
+  publishedAt: number;
+  playCount: number;
+  danmakuCount: number | null;
+  commentCount: number | null;
+  badge: string | null;
+  reason: string | null;
+  orientation: "landscape" | "portrait" | "square" | "unknown";
+  /** 竖屏短视频流直接用它决定舞台与裁切；列表未给时为 null。 */
+  dimension: VideoDimension | null;
+  channelId: string | null;
+  channelName: string | null;
+}
+
+export interface VideoDimension {
+  width: number;
+  height: number;
+  /** 非 0 时宽高互换才是实际画幅。 */
+  rotate: number;
+}
+
+export interface VideoPart {
+  /** UI 原样回传给 open/danmaku/subtitles。 */
+  id: string;
+  /** 站点原始分 P 标识：UGC 为 cid，PGC 为 epId，AcFun 为内部 videoId。 */
+  partId: string;
+  /** 从 1 开始。 */
+  index: number;
+  title: string;
+  /** 秒。 */
+  duration: number;
+  cover: string | null;
+  bvid: string | null;
+  aid: string | null;
+  cid: number | null;
+  epId: string | null;
+  seasonId: string | null;
+}
+
+export interface VideoDetail {
+  kind: string;
+  siteId: string;
+  id: string;
+  title: string;
+  cover: string;
+  description: string;
+  author: string;
+  authorId: string | null;
+  authorAvatar: string | null;
+  /** Unix 秒；未知为 0。 */
+  publishedAt: number;
+  playCount: number;
+  danmakuCount: number;
+  commentCount: number;
+  tags: string[];
+  dimension: VideoDimension | null;
+  parts: VideoPart[];
+  related: VideoCard[];
+  /** AcFun 文章使用；视频为空数组。 */
+  articleBlocks: VideoArticleBlock[];
+}
+
+export interface VideoQuality {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
+export interface VideoPlayback {
+  /** 传给 Video.close 的幂等会话标识。 */
+  sessionId: string;
+  /**
+   * native：把 url 交给 NSH <Video>。
+   * dash：url 为空，需要独立 DASH 渲染/中继消费 mpdUrl 与轨道。
+   */
+  mode: "native" | "dash";
+  protocol: "mp4" | "hls" | "dash";
+  url: string;
+  /**
+   * 后端合成或上游 DASH MPD 地址。NSH Windows <Video> 不支持 MPD，
+   * 不得把该值直接交给 <Video>。
+   */
+  mpdUrl: string;
+  videoUrl: string;
+  audioUrl: string;
+  /** 秒；未知为 0。 */
+  duration: number;
+  quality: string;
+  qualityLabel: string;
+  qualities: VideoQuality[];
+  dimension: VideoDimension | null;
+  audioOnly: boolean;
+  /** DASH/独立中继需要的上游请求头。 */
+  headers: Record<string, string>;
+  /** 独立 DASH 中继/下载可直接消费的轨道；native 模式可为空。 */
+  tracks: VideoPlaybackTrack[];
+}
+
+export interface VideoPlaybackTrack {
+  role: "video" | "audio";
+  /** 上游直链；`Video.open` 返回前会清空 tracks，不把认证地址暴露给 TS。 */
+  url: string;
+  backupUrls: string[];
+  codecs: string;
+  bandwidth: number;
+  width: number | null;
+  height: number | null;
+  /** 旧版 SegmentBase 初始化段 range，如 `0-999`（含端点）。 */
+  initialization: string;
+  /** 旧版 SegmentBase 的 sidx range，如 `1000-1200`（含端点）。 */
+  indexRange: string;
+}
+
+export interface VideoComment {
+  id: string;
+  parentId: string | null;
+  author: string;
+  authorId: string | null;
+  avatar: string | null;
+  content: string;
+  /** Unix 秒。 */
+  createdAt: number;
+  likeCount: number;
+  isUploader: boolean;
+  pictures: string[];
+  replies: VideoComment[];
+  replyCount: number;
+}
+
+export interface VideoCommentPage {
+  items: VideoComment[];
+  hasMore: boolean;
+  total: number;
+  /** 下一页页码；评论回复等游标接口为 null。 */
+  nextPage: number | null;
+}
+
+export interface VideoDanmakuItem {
+  id: string;
+  /** 相对视频开头的毫秒。 */
+  progressMs: number;
+  mode: number;
+  fontSize: number;
+  color: number;
+  content: string;
+  weight: number;
+  pool: number;
+}
+
+export interface VideoDanmakuPage {
+  items: VideoDanmakuItem[];
+  hasMore: boolean;
+  /** 下一段号；Bilibili 为 6 分钟一段，AcFun 一次返回全部。 */
+  nextSegment: number | null;
+}
+
+export interface VideoSubtitle {
+  lan: string;
+  label: string;
+  url: string;
+}
+
+export interface VideoArticleInline {
+  kind: "text" | "link";
+  text: string;
+  url: string | null;
+  bold: boolean;
+  italic: boolean;
+}
+
+export interface VideoArticleBlock {
+  kind:
+    | "paragraph"
+    | "heading"
+    | "image"
+    | "link"
+    | "quote"
+    | "list"
+    | "code"
+    | "divider";
+  text: string;
+  level: number;
+  url: string;
+  alt: string | null;
+  ordered: boolean;
+  items: string[];
+  language: string | null;
+  inlines: VideoArticleInline[];
+}
+
+export interface VideoModule {
+  sites(): Promise<VideoSite[]>;
+  sections(siteId: string): Promise<VideoSection[]>;
+  browse(
+    siteId: string,
+    section: string,
+    query: string | null,
+    page: number,
+  ): Promise<VideoPage>;
+  /** 竖屏短视频流；seed 为当前 bvid，更多时传 true。 */
+  shorts(siteId: string, seed: string | null, more: boolean): Promise<VideoPage>;
+  detail(kind: string, id: string): Promise<VideoDetail>;
+  comments(
+    kind: string,
+    id: string,
+    page: number,
+    sort?: "hot" | "time" | null,
+  ): Promise<VideoCommentPage>;
+  commentReplies(
+    kind: string,
+    id: string,
+    rootId: string,
+    page: number,
+  ): Promise<VideoCommentPage>;
+  danmaku(
+    kind: string,
+    id: string,
+    partId: string | null,
+    segment?: number | null,
+  ): Promise<VideoDanmakuPage>;
+  subtitles(
+    kind: string,
+    id: string,
+    partId: string | null,
+  ): Promise<VideoSubtitle[]>;
+  subtitle(url: string): Promise<string>;
+  open(
+    kind: string,
+    id: string,
+    partId: string | null,
+    quality: string | null,
+  ): Promise<VideoPlayback>;
+  close(sessionId: string): void;
+}
+```
+
+`kind` 取值：`ugc`、`pgc`、`acfun`、`acfun-article`。
+
+`browse` 的 `section`：
+
+- Bilibili：`recommend`、`popular`、`zone`、`search`、`author`、`bangumi`、
+  `movie`、`vertical`。`zone` 使用分区 id，`search` 使用关键词，`author`
+  使用 UP 主 mid。
+- AcFun：`recommend`、`zone`、`search`、`article`。`zone` 使用 `query`
+  作为分区 id，`search` 使用关键词，`article` 可用 `query` 作为文章分区 id，
+  `article-search` 使用关键词。
+
+多级 `section` 可用冒号分隔参数，例如 `zone:1005`、`search:原神`、
+`author:123456`、`article:1`、`article-search:原神`；UI 也可继续走单独的
+`query` 参数，二者等价。
+
+## Rust 公开接口
+
+```rust
+use std::collections::BTreeMap;
+
+pub struct DownloadRequest {
+    pub kind: String,
+    pub id: String,
+    pub part_id: Option<String>,
+    pub quality: Option<String>,
+}
+
+pub enum MediaProtocol {
+    Mp4,
+    Hls,
+    Dash,
+}
+
+pub struct MediaTrack {
+    pub role: String,      // "video" | "audio"
+    pub url: String,
+    pub backup_urls: Vec<String>,
+    pub codecs: String,
+    pub bandwidth: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub initialization: String, // 旧版 SegmentBase，含端点，如 "0-999"
+    pub index_range: String,    // 旧版 SegmentBase，含端点，如 "1000-1200"
+}
+
+pub struct DownloadSource {
+    pub protocol: MediaProtocol,
+    pub url: String,
+    pub backup_urls: Vec<String>,
+    pub headers: BTreeMap<String, String>,
+    pub duration: f64,
+    pub quality: String,
+    pub quality_label: String,
+    pub tracks: Vec<MediaTrack>,
+    pub audio_only: bool,
+}
+
+pub async fn resolve_download_source(
+    request: DownloadRequest,
+    route: &rlive_settings::proxy::ProxyRoute,
+    cookie: Option<&str>,
+) -> Result<DownloadSource, VideoError>;
+```
+
+下载约定：
+
+- `DownloadSource.url` 与 `tracks[].url` 是上游直链，不经本机媒体中继。
+- `headers` 至少包含 Bilibili 媒体所需的 `User-Agent`、`Referer`。
+- `protocol == Dash` 时由下载方按 `tracks` 独立下载/合并；NSH `<Video>` 不参与。
+- 该接口不负责视频关注、播放历史或下载持久化。
+
+下载方按以下模式处理媒体：
+
+```text
+Mp4  -> GET source.url with source.headers, Range 可用
+Hls  -> GET source.url with source.headers，跟随 m3u8 子播放列表
+Dash -> source.url 为空；按 tracks[].role 分别下载 video/audio 后自行合并
+```
+
+## 独立 DASH 中继接口
+
+Windows SDK 已启用 mov demuxer 与 MP4 muxer，外部 `ffmpeg.exe` 不随发布包
+提供。DASH 由现有 `rlive-stream-proxy` 转成本机 HLS，桥接层直接调用：
+
+```rust
+pub struct DashTrack {
+    pub url: reqwest::Url,
+    pub backup_urls: Vec<reqwest::Url>,
+    pub initialization: String, // 含端点，如 "0-999"
+    pub index_range: String,    // 含端点，如 "1000-1200"
+}
+
+impl MediaRelay {
+    pub async fn open_dash(
+        &self,
+        client: reqwest::Client,
+        video: DashTrack,
+        audio: DashTrack,
+    ) -> Result<String, String>;
+}
+```
+
+`open_dash` 返回本机 HLS 主清单地址。`Video.open` 只返回该本机地址并复用
+`Video.close` 关闭；返回给 TS 的 `headers` 与 `tracks` 均为空，认证 URL 仅
+保留在 Rust 侧 `MediaTrack`/`DashTrack`。不要假设 NSH `<Video>` 能接 MPD。
+
+## 首版可播放链路与限制
+
+- Bilibili UGC：`x/player/wbi/playurl` 的 html5 渐进式 `durl` 首段，经现有
+  MP4 中继交给 NSH `<Video>`。仅当 `durl` 只有一段时成立；多段长视频返回
+  `mode = "dash"`，不静默只播首段。
+- Bilibili PGC：优先 html5 渐进式单段；否则 DASH 转本机 HLS。
+- AcFun：`ksPlayJson` 的 HLS 地址，经现有 HLS 中继交给 NSH `<Video>`。
+- NSH Windows `<Video>` 只接受单一 `src`，没有 WinRT `AdaptiveMediaSource`
+  或 MPD 接口；`rlive-stream-proxy::MediaFormat` 也不支持 DASH。
+  因此 `mpdUrl` 不能直接交给 `<Video>`。
+- 无声 DASH 暂不支持：当前 `open_dash` 需要同时提供 video 与 audio 轨。
+- Bilibili 作者投稿接口对共享的 `Edg/126` UA 会返回 412，视频 crate 使用独立
+  Chrome UA，并在签名请求前补齐 `buvid3/buvid4`。
+- 不迁移抖音已下线能力；不绕过付费、登录或地区访问控制。

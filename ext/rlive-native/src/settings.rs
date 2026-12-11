@@ -150,6 +150,7 @@ const DANMAKU_AREA_MIN: f32 = 0.1;
 const DANMAKU_AREA_MAX: f32 = 1.0;
 const DANMAKU_BLOCKED_USERS_MAX: usize = 500;
 const IPTV_HOME_ENTRY_ID: &str = "iptv";
+const VIDEO_HOME_ENTRY_ID: &str = "video";
 const HOME_ENTRY_WRITE_ERROR: &str = "无法保存主页入口";
 
 fn saved(connection: &Connection) -> Result<Option<String>> {
@@ -207,18 +208,34 @@ pub(crate) fn get_custom_url(connection: &Connection) -> Result<Option<String>> 
 }
 
 pub(crate) fn get_iptv_entry_visible(connection: &Connection) -> Result<bool> {
-    let settings = read_preserved_settings(connection)?;
-    Ok(iptv_entry_visible(&settings))
+    get_home_entry_visible(connection, IPTV_HOME_ENTRY_ID)
 }
 
-fn iptv_entry_visible(settings: &AppSettings) -> bool {
+pub(crate) fn get_video_entry_visible(connection: &Connection) -> Result<bool> {
+    get_home_entry_visible(connection, VIDEO_HOME_ENTRY_ID)
+}
+
+fn get_home_entry_visible(connection: &Connection, id: &str) -> Result<bool> {
+    let settings = read_preserved_settings(connection)?;
+    Ok(home_entry_visible(&settings, id))
+}
+
+fn home_entry_visible(settings: &AppSettings, id: &str) -> bool {
     !settings
         .hidden_home_entry_ids
         .iter()
-        .any(|entry_id| entry_id == IPTV_HOME_ENTRY_ID)
+        .any(|entry_id| entry_id == id)
 }
 
 pub(crate) fn set_iptv_entry_visible(connection: &Connection, visible: bool) -> Result<bool> {
+    set_home_entry_visible(connection, IPTV_HOME_ENTRY_ID, visible)
+}
+
+pub(crate) fn set_video_entry_visible(connection: &Connection, visible: bool) -> Result<bool> {
+    set_home_entry_visible(connection, VIDEO_HOME_ENTRY_ID, visible)
+}
+
+fn set_home_entry_visible(connection: &Connection, id: &str, visible: bool) -> Result<bool> {
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     let raw = saved(&transaction)?;
     let mut settings = if let Some(raw) = raw.as_deref() {
@@ -226,17 +243,17 @@ pub(crate) fn set_iptv_entry_visible(connection: &Connection, visible: bool) -> 
     } else {
         AppSettings::default()
     };
-    if iptv_entry_visible(&settings) == visible {
+    if home_entry_visible(&settings, id) == visible {
         return Ok(visible);
     }
     if visible {
         settings
             .hidden_home_entry_ids
-            .retain(|entry_id| entry_id != IPTV_HOME_ENTRY_ID);
+            .retain(|entry_id| entry_id != id);
     } else {
         settings
             .hidden_home_entry_ids
-            .push(IPTV_HOME_ENTRY_ID.into());
+            .push(id.into());
     }
 
     if raw.is_some() {

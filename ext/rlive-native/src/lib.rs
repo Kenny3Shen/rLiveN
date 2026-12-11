@@ -31,6 +31,9 @@ mod recording;
 mod settings;
 mod store;
 mod types;
+mod video;
+mod video_download;
+mod video_library;
 
 use std::path::{Path, PathBuf};
 
@@ -99,6 +102,27 @@ impl Settings {
         run(move || {
             store::write(None, |connection| {
                 settings::set_iptv_entry_visible(connection, visible)
+            })
+        })
+        .await
+    }
+
+    /// 读取视频侧栏入口偏好；新安装默认显示。
+    pub async fn get_video_entry_visible() -> Result<bool, String> {
+        run(
+            || match store::read(None, settings::get_video_entry_visible) {
+                Err(error) if error.code() == "history_database_missing" => Ok(true),
+                result => result,
+            },
+        )
+        .await
+    }
+
+    /// 保存视频入口偏好，不影响 IPTV 和旧版的其他设置。
+    pub async fn set_video_entry_visible(visible: bool) -> Result<bool, String> {
+        run(move || {
+            store::write(None, |connection| {
+                settings::set_video_entry_visible(connection, visible)
             })
         })
         .await
@@ -452,6 +476,8 @@ fn native(registry: &mut Registry) {
     registry.module::<AnchorFollows>();
     registry.module::<Database>();
     registry.module::<History>();
+    registry.module::<video_library::VideoLibrary>();
+    registry.module::<video_download::VideoDownloads>();
     registry.module::<images::ImageCache>();
     registry.module::<profile::Profile>();
     registry.module::<recording::Recording>();
@@ -461,4 +487,5 @@ fn native(registry: &mut Registry) {
     registry.module::<live_cast::LiveCast>();
     registry.module::<LiveChat>();
     registry.module::<chat_send::LiveDanmakuSend>();
+    registry.module::<video::Video>();
 }

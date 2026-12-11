@@ -330,6 +330,12 @@ export function HistoryPage(props: HistoryPageProps) {
     props.onOpenRoom(siteId, roomId);
   }
 
+  function openHistoryVideo(item: VideoHistoryItem) {
+    if (!props.onOpenVideo) return;
+    props.onRememberState?.(currentState());
+    props.onOpenVideo(item);
+  }
+
   function setDateFilter(next: HistoryDateFilter) {
     animateLayout();
     dateFilter.set(next);
@@ -617,7 +623,10 @@ export function HistoryPage(props: HistoryPageProps) {
                   title="暂无视频观看记录"
                   description="播放视频后，观看进度会保存在这里。"
                   action={props.onOpenVideoLibrary ? (
-                    <HistoryButton label="去看视频" onPress={props.onOpenVideoLibrary} />
+                    <HistoryButton label="去看视频" onPress={() => {
+                      props.onRememberState?.(currentState());
+                      props.onOpenVideoLibrary?.();
+                    }} />
                   ) : undefined}
                 />
               }
@@ -643,7 +652,7 @@ export function HistoryPage(props: HistoryPageProps) {
                   row={row}
                   index={index}
                   removingKey={removingKey}
-                  onOpen={props.onOpenVideo}
+                  onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
                   onRemove={(item) => void removeVideoHistory(item)}
                 />
               )}

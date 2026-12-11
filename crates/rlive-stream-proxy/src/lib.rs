@@ -6,5 +6,5 @@ mod sessions;
 
 #[cfg(feature = "flv-remux")]
 pub use media::ffmpeg_path;
-pub use media::{MediaFormat, MediaRelay};
+pub use media::{DashTrack, MediaFormat, MediaRelay};
 pub use sessions::{PendingListener, RelaySessions};

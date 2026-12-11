@@ -1,0 +1,724 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nsh_core::prelude::*;
+use reqwest::Url;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use rlive_live::models::live::SiteId;
+use rlive_settings::proxy::ProxyRoute;
+use rlive_stream_proxy::{DashTrack, MediaFormat};
+use rlive_video as source;
+
+use crate::account::configured_site_session;
+use crate::network::{RELAY, media_client, open_media};
+use crate::{close_media, run_network};
+
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+static SESSIONS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(JsObject)]
+pub struct VideoSite {
+    pub id: String,
+    pub label: String,
+    pub sections: Vec<VideoSection>,
+}
+
+#[derive(JsObject)]
+pub struct VideoSection {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(JsObject)]
+pub struct VideoPage {
+    pub items: Vec<VideoCard>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(JsObject)]
+pub struct VideoCard {
+    pub kind: String,
+    pub site_id: String,
+    pub id: String,
+    pub title: String,
+    pub cover: String,
+    pub author: String,
+    pub author_id: Option<String>,
+    pub author_avatar: Option<String>,
+    pub duration: i64,
+    pub published_at: i64,
+    pub play_count: i64,
+    pub danmaku_count: Option<i64>,
+    pub comment_count: Option<i64>,
+    pub badge: Option<String>,
+    pub reason: Option<String>,
+    pub orientation: String,
+    pub dimension: Option<VideoDimension>,
+    pub channel_id: Option<String>,
+    pub channel_name: Option<String>,
+}
+
+#[derive(JsObject)]
+pub struct VideoDimension {
+    pub width: i64,
+    pub height: i64,
+    pub rotate: i64,
+}
+
+#[derive(JsObject)]
+pub struct VideoPart {
+    pub id: String,
+    pub part_id: String,
+    pub index: i64,
+    pub title: String,
+    pub duration: i64,
+    pub cover: Option<String>,
+    pub bvid: Option<String>,
+    pub aid: Option<String>,
+    pub cid: Option<i64>,
+    pub ep_id: Option<String>,
+    pub season_id: Option<String>,
+}
+
+#[derive(JsObject)]
+pub struct VideoDetail {
+    pub kind: String,
+    pub site_id: String,
+    pub id: String,
+    pub title: String,
+    pub cover: String,
+    pub description: String,
+    pub author: String,
+    pub author_id: Option<String>,
+    pub author_avatar: Option<String>,
+    pub published_at: i64,
+    pub play_count: i64,
+    pub danmaku_count: i64,
+    pub comment_count: i64,
+    pub tags: Vec<String>,
+    pub dimension: Option<VideoDimension>,
+    pub parts: Vec<VideoPart>,
+    pub related: Vec<VideoCard>,
+    pub article_blocks: Vec<VideoArticleBlock>,
+}
+
+#[derive(JsObject)]
+pub struct VideoQuality {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+}
+
+#[derive(JsObject)]
+pub struct VideoPlaybackTrack {
+    pub role: String,
+    pub url: String,
+    pub backup_urls: Vec<String>,
+    pub codecs: String,
+    pub bandwidth: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub initialization: String,
+    pub index_range: String,
+}
+
+#[derive(JsObject)]
+pub struct VideoPlayback {
+    pub session_id: String,
+    pub mode: String,
+    pub protocol: String,
+    pub url: String,
+    pub mpd_url: String,
+    pub video_url: String,
+    pub audio_url: String,
+    pub duration: f64,
+    pub quality: String,
+    pub quality_label: String,
+    pub qualities: Vec<VideoQuality>,
+    pub dimension: Option<VideoDimension>,
+    pub audio_only: bool,
+    pub headers: BTreeMap<String, String>,
+    pub tracks: Vec<VideoPlaybackTrack>,
+}
+
+#[derive(JsObject)]
+pub struct VideoComment {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub author: String,
+    pub author_id: Option<String>,
+    pub avatar: Option<String>,
+    pub content: String,
+    pub created_at: i64,
+    pub like_count: i64,
+    pub is_uploader: bool,
+    pub pictures: Vec<String>,
+    pub replies: Vec<VideoComment>,
+    pub reply_count: i64,
+}
+
+#[derive(JsObject)]
+pub struct VideoCommentPage {
+    pub items: Vec<VideoComment>,
+    pub has_more: bool,
+    pub total: i64,
+    pub next_page: Option<i64>,
+}
+
+#[derive(JsObject)]
+pub struct VideoDanmakuItem {
+    pub id: String,
+    pub progress_ms: i64,
+    pub mode: i32,
+    pub font_size: i32,
+    pub color: u32,
+    pub content: String,
+    pub weight: i32,
+    pub pool: i32,
+}
+
+#[derive(JsObject)]
+pub struct VideoDanmakuPage {
+    pub items: Vec<VideoDanmakuItem>,
+    pub has_more: bool,
+    pub next_segment: Option<i64>,
+}
+
+#[derive(JsObject)]
+pub struct VideoSubtitle {
+    pub lan: String,
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(JsObject)]
+pub struct VideoArticleInline {
+    pub kind: String,
+    pub text: String,
+    pub url: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+#[derive(JsObject)]
+pub struct VideoArticleBlock {
+    pub kind: String,
+    pub text: String,
+    pub level: i32,
+    pub url: String,
+    pub alt: Option<String>,
+    pub ordered: bool,
+    pub items: Vec<String>,
+    pub language: Option<String>,
+    pub inlines: Vec<VideoArticleInline>,
+}
+
+/// 视频浏览、播放与配套元数据。
+#[module]
+pub struct Video;
+
+#[module]
+impl Video {
+    /// 返回内置视频站点及其栏目。
+    pub async fn sites() -> Result<Vec<VideoSite>, String> {
+        Ok(source::sites().into_iter().map(site).collect())
+    }
+
+    /// 返回指定站点的栏目。
+    pub async fn sections(site_id: String) -> Result<Vec<VideoSection>, String> {
+        source::sections(&site_id)
+            .map(|sections| sections.into_iter().map(section).collect())
+            .map_err(error)
+    }
+
+    /// 浏览推荐、热门、分区、搜索、作者投稿、PGC 或竖屏流。
+    pub async fn browse(
+        site_id: String,
+        section: String,
+        query: Option<String>,
+        page: u32,
+    ) -> Result<VideoPage, String> {
+        run_network(async move {
+            let (route, cookie) = session(&site_id).await?;
+            source::browse(
+                &site_id,
+                &section,
+                query.as_deref(),
+                page,
+                &route,
+                cookie.as_deref(),
+            )
+            .await
+            .map(page_view)
+            .map_err(error)
+        })
+        .await
+    }
+
+    /// 拉取一页竖屏短视频。
+    pub async fn shorts(
+        site_id: String,
+        seed: Option<String>,
+        more: bool,
+    ) -> Result<VideoPage, String> {
+        run_network(async move {
+            let (route, cookie) = session(&site_id).await?;
+            source::shorts(&site_id, seed.as_deref(), more, &route, cookie.as_deref())
+                .await
+                .map(page_view)
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 读取视频、剧集或文章详情。
+    pub async fn detail(kind: String, id: String) -> Result<VideoDetail, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::detail(&kind, &id, &route, cookie.as_deref())
+                .await
+                .map(detail)
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 读取只读评论；`page` 对接接口游标或页码。
+    pub async fn comments(
+        kind: String,
+        id: String,
+        page: u32,
+        sort: Option<String>,
+    ) -> Result<VideoCommentPage, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::comments(&kind, &id, page, sort.as_deref(), &route, cookie.as_deref())
+                .await
+                .map(comment_page)
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 读取一级评论的回复。
+    pub async fn comment_replies(
+        kind: String,
+        id: String,
+        root_id: String,
+        page: u32,
+    ) -> Result<VideoCommentPage, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::comment_replies(&kind, &id, &root_id, page, &route, cookie.as_deref())
+                .await
+                .map(comment_page)
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 读取一段弹幕；Bilibili 以 6 分钟为一段。
+    pub async fn danmaku(
+        kind: String,
+        id: String,
+        part_id: Option<String>,
+        segment: Option<i64>,
+    ) -> Result<VideoDanmakuPage, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::danmaku(
+                &kind,
+                &id,
+                part_id.as_deref(),
+                segment,
+                &route,
+                cookie.as_deref(),
+            )
+            .await
+            .map(danmaku_page)
+            .map_err(error)
+        })
+        .await
+    }
+
+    /// 读取字幕轨道列表。
+    pub async fn subtitles(
+        kind: String,
+        id: String,
+        part_id: Option<String>,
+    ) -> Result<Vec<VideoSubtitle>, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::subtitles(&kind, &id, part_id.as_deref(), &route, cookie.as_deref())
+                .await
+                .map(|items| items.into_iter().map(subtitle).collect())
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 代拉字幕原文；返回原始 JSON 或 WebVTT body。
+    pub async fn subtitle(url: String) -> Result<String, String> {
+        run_network(async move {
+            let (route, cookie) = session("ugc").await?;
+            source::subtitle(&url, &route, cookie.as_deref())
+                .await
+                .map_err(error)
+        })
+        .await
+    }
+
+    /// 打开播放会话，只返回可关闭的本机地址。
+    pub async fn open(
+        kind: String,
+        id: String,
+        part_id: Option<String>,
+        quality: Option<String>,
+    ) -> Result<VideoPlayback, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            let play = source::playback(
+                &kind,
+                &id,
+                part_id.as_deref(),
+                quality.as_deref(),
+                &route,
+                cookie.as_deref(),
+            )
+            .await
+            .map_err(error)?;
+            if play.mode == "dash" {
+                open_dash(play, &route).await
+            } else {
+                open_native(play, &route).await
+            }
+        })
+        .await
+    }
+
+    /// 关闭播放会话及其全部本机中继。
+    pub fn close(session_id: String) {
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let urls = SESSIONS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&session_id);
+        if let Some(urls) = urls {
+            for url in urls {
+                close_media(&url);
+            }
+        }
+    }
+}
+
+async fn session(kind: &str) -> Result<(ProxyRoute, Option<String>), String> {
+    let account_site = match kind {
+        "ugc" | "pgc" => Some(SiteId::Bilibili),
+        "acfun" | "acfun-article" => Some(SiteId::Acfun),
+        _ => None,
+    };
+    let (settings, cookie) = configured_site_session(account_site).await?;
+    Ok((settings.proxy_route(), cookie))
+}
+
+async fn open_native(
+    play: source::VideoPlayback,
+    route: &ProxyRoute,
+) -> Result<VideoPlayback, String> {
+    let url = Url::parse(&play.url).map_err(|_| "视频源地址无效".to_string())?;
+    let format = match play.protocol.as_str() {
+        "hls" => MediaFormat::Hls,
+        _ => MediaFormat::Mp4,
+    };
+    let local_url = open_media(route, url, format, header_map(&play.headers)?).await?;
+    let session_id = new_session_id();
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session_id.clone(), vec![local_url.clone()]);
+    Ok(VideoPlayback {
+        session_id,
+        mode: "native".into(),
+        protocol: play.protocol,
+        url: local_url.clone(),
+        mpd_url: String::new(),
+        video_url: local_url,
+        audio_url: String::new(),
+        duration: play.duration,
+        quality: play.quality,
+        quality_label: play.quality_label,
+        qualities: play.qualities.into_iter().map(quality).collect(),
+        dimension: play.dimension.map(dimension),
+        audio_only: play.audio_only,
+        headers: BTreeMap::new(),
+        tracks: Vec::new(),
+    })
+}
+
+async fn open_dash(play: source::VideoPlayback, route: &ProxyRoute) -> Result<VideoPlayback, String> {
+    let video = play
+        .tracks
+        .iter()
+        .find(|track| track.role == "video")
+        .ok_or_else(|| "DASH 视频缺少视频轨".to_string())
+        .and_then(dash_track)?;
+    let audio = play
+        .tracks
+        .iter()
+        .find(|track| track.role == "audio")
+        .ok_or_else(|| "DASH 视频缺少音频轨，暂不支持无声 DASH 播放".to_string())
+        .and_then(dash_track)?;
+    let client = media_client(route, header_map(&play.headers)?)?;
+    let local_url = RELAY.open_dash(client, video, audio).await?;
+    let session_id = new_session_id();
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session_id.clone(), vec![local_url.clone()]);
+    Ok(VideoPlayback {
+        session_id,
+        mode: "native".into(),
+        protocol: "hls".into(),
+        url: local_url.clone(),
+        mpd_url: String::new(),
+        video_url: local_url,
+        audio_url: String::new(),
+        duration: play.duration,
+        quality: play.quality,
+        quality_label: play.quality_label,
+        qualities: play.qualities.into_iter().map(quality).collect(),
+        dimension: play.dimension.map(dimension),
+        audio_only: false,
+        headers: BTreeMap::new(),
+        tracks: Vec::new(),
+    })
+}
+
+fn dash_track(track: &source::VideoPlaybackTrack) -> Result<DashTrack, String> {
+    let url = Url::parse(&track.url).map_err(|_| "DASH 轨道地址无效".to_string())?;
+    let mut backup_urls = Vec::new();
+    for backup in &track.backup_urls {
+        if let Ok(url) = Url::parse(backup) {
+            backup_urls.push(url);
+        }
+    }
+    Ok(DashTrack {
+        url,
+        backup_urls,
+        initialization: track.initialization.clone(),
+        index_range: track.index_range.clone(),
+    })
+}
+
+fn new_session_id() -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    format!(
+        "video-{millis}-{}",
+        NEXT_SESSION.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn header_map(headers: &BTreeMap<String, String>) -> Result<HeaderMap, String> {
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| format!("视频请求头名称无效：{name}"))?;
+        let value = HeaderValue::from_str(value).map_err(|_| "视频请求头内容无效".to_string())?;
+        map.insert(name, value);
+    }
+    Ok(map)
+}
+
+fn error(error: source::VideoError) -> String {
+    error.message
+}
+
+fn site(value: source::VideoSite) -> VideoSite {
+    VideoSite {
+        id: value.id,
+        label: value.label,
+        sections: value.sections.into_iter().map(section).collect(),
+    }
+}
+
+fn section(value: source::VideoSection) -> VideoSection {
+    VideoSection {
+        id: value.id,
+        label: value.label,
+    }
+}
+
+fn page_view(value: source::VideoPage) -> VideoPage {
+    VideoPage {
+        items: value.items.into_iter().map(card).collect(),
+        has_more: value.has_more,
+        next_cursor: value.next_cursor,
+    }
+}
+
+fn card(value: source::VideoCard) -> VideoCard {
+    VideoCard {
+        kind: value.kind,
+        site_id: value.site_id,
+        id: value.id,
+        title: value.title,
+        cover: value.cover,
+        author: value.author,
+        author_id: value.author_id,
+        author_avatar: value.author_avatar,
+        duration: value.duration,
+        published_at: value.published_at,
+        play_count: value.play_count,
+        danmaku_count: value.danmaku_count,
+        comment_count: value.comment_count,
+        badge: value.badge,
+        reason: value.reason,
+        orientation: value.orientation,
+        dimension: value.dimension.map(dimension),
+        channel_id: value.channel_id,
+        channel_name: value.channel_name,
+    }
+}
+
+fn dimension(value: source::VideoDimension) -> VideoDimension {
+    VideoDimension {
+        width: value.width,
+        height: value.height,
+        rotate: value.rotate,
+    }
+}
+
+fn part(value: source::VideoPart) -> VideoPart {
+    VideoPart {
+        id: value.id,
+        part_id: value.part_id,
+        index: value.index,
+        title: value.title,
+        duration: value.duration,
+        cover: value.cover,
+        bvid: value.bvid,
+        aid: value.aid,
+        cid: value.cid,
+        ep_id: value.ep_id,
+        season_id: value.season_id,
+    }
+}
+
+fn detail(value: source::VideoDetail) -> VideoDetail {
+    VideoDetail {
+        kind: value.kind,
+        site_id: value.site_id,
+        id: value.id,
+        title: value.title,
+        cover: value.cover,
+        description: value.description,
+        author: value.author,
+        author_id: value.author_id,
+        author_avatar: value.author_avatar,
+        published_at: value.published_at,
+        play_count: value.play_count,
+        danmaku_count: value.danmaku_count,
+        comment_count: value.comment_count,
+        tags: value.tags,
+        dimension: value.dimension.map(dimension),
+        parts: value.parts.into_iter().map(part).collect(),
+        related: value.related.into_iter().map(card).collect(),
+        article_blocks: value.article_blocks.into_iter().map(article_block).collect(),
+    }
+}
+
+fn quality(value: source::VideoQuality) -> VideoQuality {
+    VideoQuality {
+        id: value.id,
+        label: value.label,
+        available: value.available,
+    }
+}
+
+fn comment_page(value: source::VideoCommentPage) -> VideoCommentPage {
+    VideoCommentPage {
+        items: value.items.into_iter().map(comment).collect(),
+        has_more: value.has_more,
+        total: value.total,
+        next_page: value.next_page,
+    }
+}
+
+fn comment(value: source::VideoComment) -> VideoComment {
+    VideoComment {
+        id: value.id,
+        parent_id: value.parent_id,
+        author: value.author,
+        author_id: value.author_id,
+        avatar: value.avatar,
+        content: value.content,
+        created_at: value.created_at,
+        like_count: value.like_count,
+        is_uploader: value.is_uploader,
+        pictures: value.pictures,
+        replies: value.replies.into_iter().map(comment).collect(),
+        reply_count: value.reply_count,
+    }
+}
+
+fn danmaku_page(value: source::VideoDanmakuPage) -> VideoDanmakuPage {
+    VideoDanmakuPage {
+        items: value
+            .items
+            .into_iter()
+            .map(|item| VideoDanmakuItem {
+                id: item.id,
+                progress_ms: item.progress_ms,
+                mode: item.mode,
+                font_size: item.font_size,
+                color: item.color,
+                content: item.content,
+                weight: item.weight,
+                pool: item.pool,
+            })
+            .collect(),
+        has_more: value.has_more,
+        next_segment: value.next_segment,
+    }
+}
+
+fn subtitle(value: source::VideoSubtitle) -> VideoSubtitle {
+    VideoSubtitle {
+        lan: value.lan,
+        label: value.label,
+        url: value.url,
+    }
+}
+
+fn article_block(value: source::VideoArticleBlock) -> VideoArticleBlock {
+    VideoArticleBlock {
+        kind: value.kind,
+        text: value.text,
+        level: value.level,
+        url: value.url,
+        alt: value.alt,
+        ordered: value.ordered,
+        items: value.items,
+        language: value.language,
+        inlines: value
+            .inlines
+            .into_iter()
+            .map(|inline| VideoArticleInline {
+                kind: inline.kind,
+                text: inline.text,
+                url: inline.url,
+                bold: inline.bold,
+                italic: inline.italic,
+            })
+            .collect(),
+    }
+}

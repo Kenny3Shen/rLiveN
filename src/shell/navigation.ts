@@ -1,6 +1,6 @@
 import type { IconName } from "../ui";
 
-export type ShellDestination = "history" | "iptv" | "follow" | "live" | "settings";
+export type ShellDestination = "history" | "iptv" | "follow" | "live" | "settings" | "video" | "multi-room";
 
 export type SidebarNavigationItem = {
   id: string;
@@ -14,9 +14,9 @@ export type SidebarNavigationItem = {
 export const primaryNavigation: SidebarNavigationItem[] = [
   { id: "live", label: "直播", icon: "live", available: true, destination: "live" },
   { id: "follow", label: "关注", icon: "follow", available: true, destination: "follow" },
-  { id: "video", label: "视频", icon: "video", available: false },
+  { id: "video", label: "视频", icon: "video", available: true, destination: "video" },
   { id: "iptv", label: "IPTV", icon: "iptv", available: true, destination: "iptv" },
-  { id: "multi-room", label: "多画面", icon: "panels", available: false },
+  { id: "multi-room", label: "多画面", icon: "panels", available: true, destination: "multi-room" },
 ];
 
 export const historyNavigation: SidebarNavigationItem = {

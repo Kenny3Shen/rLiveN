@@ -3,21 +3,25 @@ import { Settings } from "rlive-native";
 
 type HomeEntryState = "loading" | "ready" | "error";
 
-export type HomeEntryControls = {
-  iptvVisible(): boolean;
+type EntryPreference = {
+  visible(): boolean;
   state(): HomeEntryState;
   pending(): boolean;
   error(): string | null;
   retry(): void;
   reload(): void;
-  setIptvVisible(visible: boolean): void;
+  setVisible(visible: boolean): void;
 };
 
-export function createHomeEntryControls(): HomeEntryControls {
-  const saved = resource(async () => Settings.getIptvEntryVisible());
+export type HomeEntryControls = { iptv: EntryPreference; video?: EntryPreference; reload(): void };
+
+function createEntryPreference(
+  load: () => Promise<boolean>, save: (visible: boolean) => Promise<boolean>,
+): EntryPreference {
+  const saved = resource(async () => load());
   const pending = signal(false);
   const failedWrite = signal<boolean | null>(null);
-  const iptvVisible = () => saved() ?? true;
+  const visible = () => saved() ?? true;
   const state = (): HomeEntryState => {
     if (saved.state() === "errored") return "error";
     return saved() === undefined ? "loading" : "ready";
@@ -29,7 +33,7 @@ export function createHomeEntryControls(): HomeEntryControls {
       return;
     }
     const next = failedWrite();
-    if (next !== null) void setIptvVisible(next);
+    if (next !== null) void setVisible(next);
   }
 
   function reload() {
@@ -37,12 +41,12 @@ export function createHomeEntryControls(): HomeEntryControls {
     void saved.refetch();
   }
 
-  async function setIptvVisible(next: boolean) {
-    if (pending() || state() !== "ready" || next === iptvVisible()) return;
+  async function setVisible(next: boolean) {
+    if (pending() || state() !== "ready" || next === visible()) return;
     pending.set(true);
     failedWrite.set(null);
     try {
-      saved.mutate(await Settings.setIptvEntryVisible(next));
+      saved.mutate(await save(next));
     } catch {
       failedWrite.set(next);
     } finally {
@@ -51,7 +55,7 @@ export function createHomeEntryControls(): HomeEntryControls {
   }
 
   return {
-    iptvVisible,
+    visible,
     state,
     pending,
     error: () => {
@@ -60,6 +64,18 @@ export function createHomeEntryControls(): HomeEntryControls {
     },
     retry,
     reload,
-    setIptvVisible,
+    setVisible,
+  };
+}
+
+export function createHomeEntryControls(video: boolean): HomeEntryControls {
+  const iptv = createEntryPreference(() => Settings.getIptvEntryVisible(), (value) => Settings.setIptvEntryVisible(value));
+  const videoEntry = video
+    ? createEntryPreference(() => Settings.getVideoEntryVisible(), (value) => Settings.setVideoEntryVisible(value))
+    : undefined;
+  return {
+    iptv,
+    video: videoEntry,
+    reload: () => { iptv.reload(); videoEntry?.reload(); },
   };
 }

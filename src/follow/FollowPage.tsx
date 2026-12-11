@@ -17,13 +17,16 @@ export function FollowPage(props: {
   onOpenRoom: (target: LiveRoomTarget) => void;
   onBrowseLive?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
+  video?: () => JSX.Element;
+  downloads?: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
 }) {
   const iptvPlaying = signal(false);
   const recordingPlaying = signal(false);
+  const downloadPlaying = signal(false);
 
   return (
     <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
-      <If when={!iptvPlaying() && !recordingPlaying()}>
+      <If when={!iptvPlaying() && !recordingPlaying() && !downloadPlaying()}>
         <PageHeader>
           <PageTabs label="关注类型">
             <PageTab
@@ -33,7 +36,14 @@ export function FollowPage(props: {
               testID="follow-tab-anchors"
               onPress={() => props.onViewChange("anchors")}
             />
-            <PageTab label="视频" icon={<Icon name="video" size={16} />} selected={false} disabled accessibilityDescription="视频关注尚未迁移" />
+            <PageTab
+              label="视频"
+              icon={<Icon name="video" size={16} tone={props.view === "video" ? "foreground" : "muted"} />}
+              selected={props.view === "video"}
+              disabled={!props.video}
+              testID="follow-tab-video"
+              onPress={() => props.onViewChange("video")}
+            />
             <PageTab
               label="IPTV"
               icon={<Icon name="iptv" size={16} tone={props.view === "iptv" ? "foreground" : "muted"} />}
@@ -52,7 +62,14 @@ export function FollowPage(props: {
                 />
               )}
             </If>
-            <PageTab label="下载" icon={<Icon name="download" size={16} />} selected={false} disabled accessibilityDescription="下载尚未迁移" />
+            <PageTab
+              label="下载"
+              icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
+              selected={props.view === "downloads"}
+              disabled={!props.downloads}
+              testID="follow-tab-downloads"
+              onPress={() => props.onViewChange("downloads")}
+            />
           </PageTabs>
         </PageHeader>
       </If>
@@ -66,6 +83,8 @@ export function FollowPage(props: {
           onBrowse={props.onBrowseLive}
         />
       </If>
+      <If when={props.view === "video"}>{() => props.video?.()}</If>
+      <If when={props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
       <If when={props.view === "iptv"}>{() => props.iptv(iptvPlaying.set)}</If>
       <If when={props.view === "recording" ? props.recording : undefined}>
         {(recording) => <RecordingsPage controller={recording()} onPlayingChange={recordingPlaying.set} />}

@@ -8,6 +8,7 @@ import {
   createHomeEntryControls,
   type HomeEntryControls,
 } from "../settings/homeEntryPreference";
+import type { VideoRoute } from "../video/routes";
 import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
@@ -19,6 +20,8 @@ export function AppShell(props: {
   history: (actions: {
     openLive: () => void;
     openRoom: (target: LiveRoomTarget) => void;
+    openVideo: (target: VideoRoute) => void;
+    openVideoBrowse: () => void;
     state: () => HistoryPageState | null;
     rememberState: (state: HistoryPageState) => void;
   }) => JSX.Element;
@@ -29,8 +32,17 @@ export function AppShell(props: {
     openIptv: () => void;
     openLive: () => void;
     openRoom: (target: LiveRoomTarget) => void;
+    openVideo: (target: VideoRoute) => void;
+    openVideoBrowse: () => void;
     onWindowFillChange: (filled: boolean) => void;
   }) => JSX.Element;
+  video?: (actions: {
+    entry: () => VideoRoute | null;
+    hasBack: () => boolean;
+    back: () => void;
+    onWindowFillChange: (filled: boolean) => void;
+  }) => JSX.Element;
+  multiRoom?: (actions: { onWindowFillChange: (filled: boolean) => void }) => JSX.Element;
   settings: (actions: {
     openHistory: () => void;
     onWindowFillChange: (filled: boolean) => void;
@@ -50,8 +62,10 @@ export function AppShell(props: {
   const followView = signal<FollowView>("anchors");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
   const historyState = signal<HistoryPageState | null>(null);
+  const videoEntry = signal<VideoRoute | null>(null);
+  const videoOrigin = signal<"history" | "follow" | "video">("video");
   const playerWindowFilled = signal(false);
-  const homeEntry = createHomeEntryControls();
+  const homeEntry = createHomeEntryControls(Boolean(props.video));
 
   function nativeFullScreen() {
     return liveWindow.state()?.mode === "fullScreen";
@@ -67,6 +81,8 @@ export function AppShell(props: {
       playerWindowFilled.set(false);
       roomTarget.set(null);
       historyState.set(null);
+      videoEntry.set(null);
+      videoOrigin.set("video");
       destination.set(next);
     });
   }
@@ -94,6 +110,24 @@ export function AppShell(props: {
     });
   }
 
+  function openVideo(entry: VideoRoute | null, origin: "history" | "follow") {
+    if (!props.video) return;
+    navigate(() => {
+      playerWindowFilled.set(false);
+      videoEntry.set(entry);
+      videoOrigin.set(origin);
+      destination.set("video");
+    });
+  }
+
+  function backFromVideo() {
+    navigate(() => {
+      playerWindowFilled.set(false);
+      destination.set(videoOrigin());
+      videoEntry.set(null);
+    });
+  }
+
   return (
     <View class="flex-1 bg-background">
       <If when={!nativeFullScreen()}>
@@ -105,6 +139,7 @@ export function AppShell(props: {
             destination={destination()}
             onSelect={select}
             homeEntry={homeEntry}
+            multiRoomAvailable={Boolean(props.multiRoom)}
           />
         </If>
         <View testID={`${destination()}-route`} class="min-h-0 min-w-0 flex-1">
@@ -112,6 +147,8 @@ export function AppShell(props: {
             {props.history({
               openLive: () => select("live"),
               openRoom: (target) => openRoom(target, "history"),
+              openVideo: (target) => openVideo(target, "history"),
+              openVideoBrowse: () => openVideo(null, "history"),
               state: historyState,
               rememberState: historyState.set,
             })}
@@ -126,8 +163,16 @@ export function AppShell(props: {
               openIptv: () => select("iptv"),
               openLive: () => select("live"),
               openRoom: (target) => openRoom(target, "follow"),
+              openVideo: (target) => openVideo(target, "follow"),
+              openVideoBrowse: () => openVideo(null, "follow"),
               onWindowFillChange: playerWindowFilled.set,
             })}
+          </If>
+          <If when={destination() === "video"}>
+            {props.video?.({ entry: videoEntry, hasBack: () => videoOrigin() !== "video", back: backFromVideo, onWindowFillChange: playerWindowFilled.set })}
+          </If>
+          <If when={destination() === "multi-room"}>
+            {props.multiRoom?.({ onWindowFillChange: playerWindowFilled.set })}
           </If>
           <If when={destination() === "settings"}>
             {props.settings({

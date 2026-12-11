@@ -1,0 +1,313 @@
+//! Bilibili 与 AcFun 视频点播业务。
+//!
+//! 该 crate 只负责站点请求、解析与可播放源解析。NSH 桥接、本机媒体中继和
+//! 账号/代理设置留在 `ext/rlive-native`；下载持久化与视频关注历史不属于这里。
+
+mod acfun;
+mod bilibili;
+mod http;
+mod model;
+
+pub use model::{
+    DownloadRequest, DownloadSource, MediaProtocol, MediaTrack, VideoArticleBlock,
+    VideoArticleInline, VideoCard, VideoComment, VideoCommentPage, VideoDanmakuItem,
+    VideoDanmakuPage, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
+    VideoPlaybackTrack, VideoQuality, VideoSection, VideoSite, VideoSubtitle,
+};
+
+pub use rlive_live::error::AppError as VideoError;
+pub type VideoResult<T> = Result<T, VideoError>;
+
+use rlive_settings::proxy::ProxyRoute;
+
+use crate::acfun::AcfunClient;
+use crate::bilibili::BilibiliClient;
+
+pub const SITE_BILIBILI: &str = "bilibili";
+pub const SITE_ACFUN: &str = "acfun";
+
+/// 站点与栏目静态表。
+pub fn sites() -> Vec<VideoSite> {
+    vec![
+        VideoSite {
+            id: SITE_BILIBILI.into(),
+            label: "哔哩哔哩".into(),
+            sections: bilibili::sections(),
+        },
+        VideoSite {
+            id: SITE_ACFUN.into(),
+            label: "AcFun".into(),
+            sections: acfun::sections(),
+        },
+    ]
+}
+
+pub fn sections(site_id: &str) -> VideoResult<Vec<VideoSection>> {
+    match site_id {
+        SITE_BILIBILI => Ok(bilibili::sections()),
+        SITE_ACFUN => Ok(acfun::sections()),
+        _ => Err(VideoError::new("video_site_invalid", "不支持的视频站点")),
+    }
+}
+
+fn route_client(route: &ProxyRoute, cookie: Option<&str>) -> VideoResult<reqwest::Client> {
+    let _ = cookie;
+    rlive_live::http_client::client_for_route(route)
+        .map_err(|error| VideoError::new("video_http_client", error.message))
+}
+
+pub async fn browse(
+    site_id: &str,
+    section: &str,
+    query: Option<&str>,
+    page: u32,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPage> {
+    match site_id {
+        SITE_BILIBILI => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .browse(section, query, page)
+            .await
+        }
+        SITE_ACFUN => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .browse(section, query, page)
+                .await
+        }
+        _ => Err(VideoError::new("video_site_invalid", "不支持的视频站点")),
+    }
+}
+
+pub async fn shorts(
+    site_id: &str,
+    seed: Option<&str>,
+    more: bool,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPage> {
+    match site_id {
+        SITE_BILIBILI => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .shorts(seed, more)
+            .await
+        }
+        _ => Err(VideoError::new(
+            "video_shorts_unsupported",
+            "该站点暂不支持竖屏短视频",
+        )),
+    }
+}
+
+pub async fn detail(
+    kind: &str,
+    id: &str,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoDetail> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .detail(kind, id)
+            .await
+        }
+        "acfun" | "acfun-article" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .detail(kind, id)
+                .await
+        }
+        _ => Err(VideoError::new("video_kind_invalid", "不支持的视频类型")),
+    }
+}
+
+pub async fn comments(
+    kind: &str,
+    id: &str,
+    page: u32,
+    sort: Option<&str>,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoCommentPage> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .comments(kind, id, page, sort)
+            .await
+        }
+        "acfun" | "acfun-article" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .comments(kind, id, page, sort)
+                .await
+        }
+        _ => Err(VideoError::new(
+            "video_comments_unsupported",
+            "该视频类型暂不支持评论",
+        )),
+    }
+}
+
+pub async fn comment_replies(
+    kind: &str,
+    id: &str,
+    root_id: &str,
+    page: u32,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoCommentPage> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .comment_replies(kind, id, root_id, page)
+            .await
+        }
+        "acfun" | "acfun-article" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .comment_replies(kind, id, root_id, page)
+                .await
+        }
+        _ => Err(VideoError::new(
+            "video_comments_unsupported",
+            "该视频类型暂不支持评论回复",
+        )),
+    }
+}
+
+pub async fn danmaku(
+    kind: &str,
+    id: &str,
+    part_id: Option<&str>,
+    segment: Option<i64>,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoDanmakuPage> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .danmaku(kind, id, part_id, segment)
+            .await
+        }
+        "acfun" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .danmaku(id, part_id)
+                .await
+        }
+        _ => Err(VideoError::new(
+            "video_danmaku_unsupported",
+            "该视频类型暂不支持弹幕",
+        )),
+    }
+}
+
+pub async fn subtitles(
+    kind: &str,
+    id: &str,
+    part_id: Option<&str>,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<Vec<VideoSubtitle>> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .subtitles(kind, id, part_id)
+            .await
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub async fn subtitle(url: &str, route: &ProxyRoute, cookie: Option<&str>) -> VideoResult<String> {
+    BilibiliClient::new(
+        route_client(route, cookie)?,
+        cookie.unwrap_or_default(),
+        route,
+    )
+    .fetch_subtitle(url)
+    .await
+}
+
+/// 解析可播放源。播放器桥接只使用本机地址；下载方使用直链。
+pub async fn playback(
+    kind: &str,
+    id: &str,
+    part_id: Option<&str>,
+    quality: Option<&str>,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPlayback> {
+    match kind {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .playback(kind, id, part_id, quality)
+            .await
+        }
+        "acfun" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .playback(id, part_id, quality)
+                .await
+        }
+        _ => Err(VideoError::new(
+            "video_playback_unsupported",
+            "该视频类型暂不支持播放",
+        )),
+    }
+}
+
+/// 下载 Agent 的稳定直链接口。URL 不经过本机媒体中继。
+pub async fn resolve_download_source(
+    request: DownloadRequest,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<DownloadSource> {
+    match request.kind.as_str() {
+        "ugc" | "pgc" => {
+            BilibiliClient::new(
+                route_client(route, cookie)?,
+                cookie.unwrap_or_default(),
+                route,
+            )
+            .download_source(request)
+            .await
+        }
+        "acfun" => {
+            AcfunClient::new(route_client(route, cookie)?)
+                .download_source(request)
+                .await
+        }
+        _ => Err(VideoError::new(
+            "video_download_unsupported",
+            "该视频类型暂不支持下载",
+        )),
+    }
+}

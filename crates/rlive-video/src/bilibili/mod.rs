@@ -1,0 +1,1994 @@
+mod danmaku;
+
+use std::collections::{BTreeMap, HashSet};
+
+use reqwest::Client;
+use rlive_settings::proxy::ProxyRoute;
+use serde_json::Value;
+
+use crate::VideoResult;
+use crate::http::{
+    BiliHttp, VIDEO_REFERER, avatar, json_i64, json_i64_opt, json_string, strip_tags, video_cover,
+};
+use crate::model::{
+    BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
+    BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
+    VideoCard, VideoComment, VideoCommentPage, VideoDanmakuPage, VideoDetail, VideoDimension,
+    VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoQuality, VideoSection,
+    VideoSubtitle, media_error, orientation, visual_dimension,
+};
+
+const SEARCH_ORDERS: &[&str] = &["", "click", "pubdate", "dm", "stow", "scores"];
+const ZONES: &[(&str, i64)] = &[
+    ("全站", 0),
+    ("动画", 1005),
+    ("音乐", 1003),
+    ("舞蹈", 1004),
+    ("游戏", 1008),
+    ("知识", 1010),
+    ("科技", 1012),
+    ("运动", 1018),
+    ("汽车", 1013),
+    ("美食", 1020),
+    ("动物", 1024),
+    ("鬼畜", 1007),
+    ("时尚", 1014),
+    ("娱乐", 1002),
+    ("影视", 1001),
+];
+
+pub(crate) fn sections() -> Vec<VideoSection> {
+    let mut sections = [
+        ("recommend", "推荐"),
+        ("popular", "热门"),
+        ("zone", "分区"),
+        ("search", "搜索"),
+        ("author", "作者投稿"),
+        ("bangumi", "番剧"),
+        ("movie", "影视"),
+        ("vertical", "竖屏"),
+    ]
+    .into_iter()
+    .map(|(id, label)| VideoSection {
+        id: id.into(),
+        label: label.into(),
+    })
+    .collect::<Vec<_>>();
+    sections.extend(ZONES.iter().skip(1).map(|(name, rid)| VideoSection {
+        id: format!("zone:{rid}"),
+        label: format!("分区 · {name}"),
+    }));
+    sections
+}
+
+pub(crate) struct BilibiliClient {
+    http: BiliHttp,
+}
+
+impl BilibiliClient {
+    pub fn new(client: Client, cookie: &str, _route: &ProxyRoute) -> Self {
+        Self {
+            http: BiliHttp::new(client, cookie),
+        }
+    }
+
+    pub async fn browse(
+        &self,
+        section: &str,
+        query: Option<&str>,
+        page: u32,
+    ) -> VideoResult<VideoPage> {
+        let (section, inline) = section
+            .split_once(':')
+            .map_or((section, None), |(name, value)| (name, Some(value)));
+        let query = query
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or(inline);
+        match section {
+            "recommend" => self.recommend(page).await,
+            "popular" => self.popular(page).await,
+            "zone" => {
+                let rid = query
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(0);
+                self.zone(rid).await
+            }
+            "search" => {
+                let keyword = query.unwrap_or_default();
+                self.search(keyword, page).await
+            }
+            "author" => {
+                let mid = query.unwrap_or_default();
+                self.author(mid, page).await
+            }
+            "bangumi" => self.pgc_index(None, page).await,
+            "movie" => self.pgc_index(Some(102), page).await,
+            "vertical" => self.shorts(query, false).await,
+            _ => Err(media_error("bilibili_section_invalid", "不支持的视频栏目")),
+        }
+    }
+
+    async fn recommend(&self, page: u32) -> VideoResult<VideoPage> {
+        let page = page.max(1);
+        let mut params = BTreeMap::new();
+        params.insert("version".into(), "1".into());
+        params.insert("feed_version".into(), "V8".into());
+        params.insert("homepage_ver".into(), "1".into());
+        params.insert("ps".into(), "20".into());
+        params.insert("fresh_idx".into(), page.to_string());
+        params.insert("brush".into(), page.to_string());
+        params.insert("fresh_type".into(), "4".into());
+        let root = self
+            .http
+            .signed_json(
+                "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd",
+                params,
+            )
+            .await?;
+        parse_web_recommend(&root)
+    }
+
+    async fn popular(&self, page: u32) -> VideoResult<VideoPage> {
+        let root = self
+            .http
+            .json(
+                "https://api.bilibili.com/x/web-interface/popular",
+                &[
+                    ("pn".into(), page.max(1).to_string()),
+                    ("ps".into(), "20".into()),
+                ],
+            )
+            .await?;
+        parse_popular(&root)
+    }
+
+    async fn zone(&self, rid: i64) -> VideoResult<VideoPage> {
+        let mut params = BTreeMap::new();
+        params.insert("rid".into(), rid.to_string());
+        params.insert("type".into(), "all".into());
+        let root = self
+            .http
+            .signed_json(
+                "https://api.bilibili.com/x/web-interface/ranking/v2",
+                params,
+            )
+            .await?;
+        parse_zone(&root)
+    }
+
+    async fn search(&self, keyword: &str, page: u32) -> VideoResult<VideoPage> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            return Err(media_error("bilibili_search_empty", "搜索缺少关键词"));
+        }
+        let root = self
+            .http
+            .json(
+                "https://api.bilibili.com/x/web-interface/search/type",
+                &[
+                    ("search_type".into(), "video".into()),
+                    ("keyword".into(), keyword.into()),
+                    ("page".into(), page.max(1).to_string()),
+                    ("order".into(), SEARCH_ORDERS[0].into()),
+                    ("duration".into(), "0".into()),
+                    ("tids".into(), "0".into()),
+                ],
+            )
+            .await?;
+        parse_search(&root, page)
+    }
+
+    async fn author(&self, mid: &str, page: u32) -> VideoResult<VideoPage> {
+        let mid = mid.trim();
+        if mid.is_empty() || !mid.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(media_error("bilibili_author_invalid", "UP 主 UID 无效"));
+        }
+        let mut params = BTreeMap::new();
+        params.insert("mid".into(), mid.into());
+        params.insert("ps".into(), "30".into());
+        params.insert("tid".into(), "0".into());
+        params.insert("pn".into(), page.max(1).to_string());
+        params.insert("keyword".into(), String::new());
+        params.insert("order".into(), "pubdate".into());
+        let root = self
+            .http
+            .signed_json("https://api.bilibili.com/x/space/wbi/arc/search", params)
+            .await?;
+        parse_author(&root)
+    }
+
+    async fn pgc_index(&self, index_type: Option<i64>, page: u32) -> VideoResult<VideoPage> {
+        let mut query = vec![
+            ("st".into(), "1".into()),
+            ("season_type".into(), "1".into()),
+            ("order".into(), "3".into()),
+            ("sort".into(), "0".into()),
+            ("pagesize".into(), "20".into()),
+            ("type".into(), "1".into()),
+            ("page".into(), page.max(1).to_string()),
+        ];
+        for key in [
+            "season_version",
+            "spoken_language_type",
+            "area",
+            "is_finish",
+            "copyright",
+            "season_status",
+            "season_month",
+            "year",
+            "style_id",
+            "producer_id",
+            "is_hd",
+        ] {
+            query.push((key.into(), "-1".into()));
+        }
+        if let Some(index_type) = index_type {
+            query.push(("index_type".into(), index_type.to_string()));
+        }
+        let root = self
+            .http
+            .json("https://api.bilibili.com/pgc/season/index/result", &query)
+            .await?;
+        parse_pgc_index(&root)
+    }
+
+    pub async fn shorts(&self, seed: Option<&str>, more: bool) -> VideoResult<VideoPage> {
+        let batches = if more { 6 } else { 2 };
+        let seed = seed
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "0");
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let mut last_error = None;
+        for _ in 0..batches {
+            let mut query = vec![("pull".into(), "1".into())];
+            if let Some(seed) = seed {
+                query.push(("bvid".into(), seed.into()));
+                query.push(("display_id".into(), "1".into()));
+            }
+            let result = self
+                .http
+                .json_with_buvid("https://app.bilibili.com/x/v2/feed/index/story", &query)
+                .await
+                .and_then(|root| parse_story(&root));
+            match result {
+                Ok(page) => {
+                    for item in page.items {
+                        if seen.insert(item.id.clone()) {
+                            items.push(item);
+                        }
+                    }
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if items.is_empty() {
+            return Err(last_error
+                .unwrap_or_else(|| media_error("bilibili_shorts_empty", "短视频流未返回内容")));
+        }
+        Ok(VideoPage {
+            items,
+            has_more: true,
+            next_cursor: None,
+        })
+    }
+
+    pub async fn detail(&self, kind: &str, id: &str) -> VideoResult<VideoDetail> {
+        match kind {
+            "ugc" => self.detail_ugc(id).await,
+            "pgc" => self.detail_pgc(id).await,
+            _ => Err(media_error("bilibili_kind_invalid", "不支持的视频类型")),
+        }
+    }
+
+    async fn detail_ugc(&self, bvid: &str) -> VideoResult<VideoDetail> {
+        let archive = self.archive(bvid).await?;
+        let related = self
+            .related(bvid)
+            .await
+            .map(|page| page.items)
+            .unwrap_or_default();
+        let mut parts = archive
+            .pages
+            .iter()
+            .map(|page| VideoPart {
+                id: page.cid.to_string(),
+                part_id: page.cid.to_string(),
+                index: page.page,
+                title: if page.part.trim().is_empty() {
+                    format!("P{}", page.page)
+                } else {
+                    page.part.clone()
+                },
+                duration: page.duration,
+                cover: (!archive.cover.is_empty()).then(|| archive.cover.clone()),
+                bvid: Some(archive.bvid.clone()),
+                aid: Some(archive.aid.clone()),
+                cid: Some(page.cid),
+                ep_id: None,
+                season_id: None,
+            })
+            .collect::<Vec<_>>();
+        if parts.is_empty() {
+            parts.push(VideoPart {
+                id: archive.cid.to_string(),
+                part_id: archive.cid.to_string(),
+                index: 1,
+                title: archive.title.clone(),
+                duration: 0,
+                cover: (!archive.cover.is_empty()).then(|| archive.cover.clone()),
+                bvid: Some(archive.bvid.clone()),
+                aid: Some(archive.aid.clone()),
+                cid: Some(archive.cid),
+                ep_id: None,
+                season_id: None,
+            });
+        }
+        if let Some(season) = &archive.ugc_season
+            && season.episodes.len() > 1
+        {
+            let known = parts
+                .iter()
+                .filter_map(|part| part.cid)
+                .collect::<HashSet<_>>();
+            for (index, episode) in season.episodes.iter().enumerate() {
+                if known.contains(&episode.cid) {
+                    continue;
+                }
+                parts.push(VideoPart {
+                    id: episode.cid.to_string(),
+                    part_id: episode.cid.to_string(),
+                    index: (index + 1) as i64,
+                    title: episode.title.clone(),
+                    duration: episode.duration,
+                    cover: (!episode.cover.is_empty()).then(|| episode.cover.clone()),
+                    bvid: Some(episode.bvid.clone()),
+                    aid: Some(episode.aid.clone()),
+                    cid: Some(episode.cid),
+                    ep_id: None,
+                    season_id: None,
+                });
+            }
+        }
+        Ok(VideoDetail {
+            kind: "ugc".into(),
+            site_id: "bilibili".into(),
+            id: archive.bvid.clone(),
+            title: archive.title,
+            cover: archive.cover,
+            description: archive.desc,
+            author: archive.author,
+            author_id: archive.author_mid,
+            author_avatar: archive.author_face,
+            published_at: archive.pubdate,
+            play_count: archive.view,
+            danmaku_count: archive.danmaku,
+            comment_count: archive.reply,
+            tags: archive.tags,
+            dimension: archive.dimension,
+            parts,
+            related,
+            article_blocks: Vec::new(),
+        })
+    }
+
+    async fn detail_pgc(&self, id: &str) -> VideoResult<VideoDetail> {
+        let season = match self.season(Some(id), None).await {
+            Ok(season) if !season.episodes.is_empty() => season,
+            _ => self.season(None, Some(id)).await?,
+        };
+        let parts = season
+            .episodes
+            .iter()
+            .enumerate()
+            .map(|(index, episode)| VideoPart {
+                id: episode.ep_id.clone(),
+                part_id: episode.ep_id.clone(),
+                index: (index + 1) as i64,
+                title: if episode.long_title.trim().is_empty() {
+                    episode.title.clone()
+                } else {
+                    episode.long_title.clone()
+                },
+                duration: episode.duration,
+                cover: (!episode.cover.is_empty()).then(|| episode.cover.clone()),
+                bvid: (!episode.bvid.is_empty()).then(|| episode.bvid.clone()),
+                aid: (!episode.aid.is_empty()).then(|| episode.aid.clone()),
+                cid: Some(episode.cid),
+                ep_id: Some(episode.ep_id.clone()),
+                season_id: Some(season.season_id.clone()),
+            })
+            .collect();
+        Ok(VideoDetail {
+            kind: "pgc".into(),
+            site_id: "bilibili".into(),
+            id: season.season_id.clone(),
+            title: season.title,
+            cover: season.cover,
+            description: season.evaluate,
+            author: String::new(),
+            author_id: None,
+            author_avatar: None,
+            published_at: 0,
+            play_count: 0,
+            danmaku_count: 0,
+            comment_count: 0,
+            tags: Vec::new(),
+            dimension: None,
+            parts,
+            related: Vec::new(),
+            article_blocks: Vec::new(),
+        })
+    }
+
+    async fn related(&self, bvid: &str) -> VideoResult<VideoPage> {
+        let root = self
+            .http
+            .json(
+                "https://api.bilibili.com/x/web-interface/archive/related",
+                &[("bvid".into(), bvid.into())],
+            )
+            .await?;
+        let items = root
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(card_from_item).collect())
+            .unwrap_or_default();
+        Ok(VideoPage {
+            items,
+            has_more: false,
+            next_cursor: None,
+        })
+    }
+
+    async fn archive(&self, bvid: &str) -> VideoResult<BiliArchive> {
+        if bvid.trim().is_empty() {
+            return Err(media_error("bilibili_archive_missing", "稿件详情缺少 bvid"));
+        }
+        let mut params = BTreeMap::new();
+        params.insert("bvid".into(), bvid.into());
+        let detail = self
+            .http
+            .signed_json("https://api.bilibili.com/x/web-interface/view", params)
+            .await?;
+        let mut archive = parse_archive(&detail)?;
+        let tags = self
+            .http
+            .public_json(
+                "https://api.bilibili.com/x/tag/archive/tags",
+                &[("bvid".into(), bvid.into())],
+            )
+            .await;
+        if let Ok(tags) = tags {
+            archive.tags = parse_archive_tags(&tags);
+        }
+        Ok(archive)
+    }
+
+    async fn season(
+        &self,
+        season_id: Option<&str>,
+        ep_id: Option<&str>,
+    ) -> VideoResult<BiliSeason> {
+        let query = match (season_id, ep_id) {
+            (Some(season_id), _) if !season_id.trim().is_empty() => {
+                vec![("season_id".into(), season_id.trim().into())]
+            }
+            (_, Some(ep_id)) if !ep_id.trim().is_empty() => {
+                vec![("ep_id".into(), ep_id.trim().into())]
+            }
+            _ => {
+                return Err(media_error(
+                    "bilibili_season_missing",
+                    "season 查询缺少 season_id 与 ep_id",
+                ));
+            }
+        };
+        let root = self
+            .http
+            .json("https://api.bilibili.com/pgc/view/web/season", &query)
+            .await?;
+        parse_season(&root)
+    }
+
+    pub async fn playback(
+        &self,
+        kind: &str,
+        id: &str,
+        part_id: Option<&str>,
+        quality: Option<&str>,
+    ) -> VideoResult<VideoPlayback> {
+        let request = self.play_request(kind, id, part_id, quality).await?;
+        let selection = self.play_selection(&request).await?;
+        let headers = media_headers();
+        let tracks = tracks_from_selection(&selection);
+        let is_dash = selection.video.index_range != "" || selection.audio.is_some();
+        let url = if !is_dash {
+            selection.video.url.clone()
+        } else {
+            String::new()
+        };
+        Ok(VideoPlayback {
+            session_id: String::new(),
+            mode: if is_dash {
+                "dash".into()
+            } else {
+                "native".into()
+            },
+            protocol: if is_dash { "dash".into() } else { "mp4".into() },
+            url,
+            mpd_url: String::new(),
+            video_url: selection.video.url.clone(),
+            audio_url: selection
+                .audio
+                .as_ref()
+                .map(|track| track.url.clone())
+                .unwrap_or_default(),
+            duration: selection.duration,
+            quality: selection.quality,
+            quality_label: selection.quality_label,
+            qualities: selection.qualities,
+            dimension: selection.dimension,
+            audio_only: request.audio_only,
+            headers,
+            tracks,
+        })
+    }
+
+    async fn play_request(
+        &self,
+        kind: &str,
+        id: &str,
+        part_id: Option<&str>,
+        quality: Option<&str>,
+    ) -> VideoResult<BiliPlayRequest> {
+        let qn = quality
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| *value > 0);
+        match kind {
+            "ugc" => {
+                let mut cid = part_id
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(0);
+                if cid <= 0 {
+                    cid = self.archive(id).await?.cid;
+                }
+                Ok(BiliPlayRequest {
+                    bvid: Some(id.into()),
+                    cid,
+                    ep_id: None,
+                    qn,
+                    audio_only: false,
+                })
+            }
+            "pgc" => {
+                let requested = part_id.map(str::trim).filter(|value| !value.is_empty());
+                let season = match requested {
+                    Some(ep) => self.season(None, Some(ep.trim_start_matches("ep"))).await?,
+                    None => self.season(Some(id), None).await?,
+                };
+                let requested_ep = requested.map(|value| value.trim_start_matches("ep"));
+                let episode = season
+                    .episodes
+                    .iter()
+                    .find(|episode| {
+                        requested_ep.is_some_and(|requested| episode.ep_id == requested)
+                    })
+                    .or_else(|| season.episodes.first())
+                    .ok_or_else(|| media_error("bilibili_pgc_empty", "该剧集没有可播放分集"))?;
+                Ok(BiliPlayRequest {
+                    bvid: (!episode.bvid.is_empty()).then(|| episode.bvid.clone()),
+                    cid: episode.cid,
+                    ep_id: Some(episode.ep_id.clone()),
+                    qn,
+                    audio_only: false,
+                })
+            }
+            _ => Err(media_error("bilibili_kind_invalid", "不支持的视频类型")),
+        }
+    }
+
+    async fn play_selection(&self, request: &BiliPlayRequest) -> VideoResult<BiliPlaySelection> {
+        if request.cid <= 0 {
+            return Err(media_error("bilibili_cid_missing", "播放请求缺少 cid"));
+        }
+        let html5 = self.play_url(request, true).await?;
+        if let Some(durl) = html5.get("durl").and_then(Value::as_array) {
+            if durl.len() == 1
+                && let Some(urls) = durl.first().map(durl_urls).filter(|urls| !urls.is_empty())
+            {
+                let duration = durl
+                    .first()
+                    .and_then(|item| item.get("length"))
+                    .and_then(Value::as_f64)
+                    .map(|millis| millis / 1000.0)
+                    .unwrap_or(0.0);
+                return Ok(BiliPlaySelection {
+                    video: MediaTrack {
+                        role: "video".into(),
+                        url: urls[0].clone(),
+                        backup_urls: urls.into_iter().skip(1).collect(),
+                        ..MediaTrack::default()
+                    },
+                    audio: None,
+                    quality: request.qn.unwrap_or(64).to_string(),
+                    quality_label: quality_label(request.qn.unwrap_or(64)),
+                    qualities: Vec::new(),
+                    duration,
+                    dimension: None,
+                });
+            }
+        }
+        let dash = self.play_url(request, false).await?;
+        parse_dash_selection(&dash, request)
+    }
+
+    async fn play_url(&self, request: &BiliPlayRequest, html5: bool) -> VideoResult<Value> {
+        let mut params = BTreeMap::new();
+        params.insert("cid".into(), request.cid.to_string());
+        params.insert(
+            "qn".into(),
+            request
+                .qn
+                .unwrap_or(if html5 { 64 } else { 112 })
+                .to_string(),
+        );
+        params.insert("fnver".into(), "0".into());
+        if html5 {
+            params.insert("fnval".into(), "1".into());
+            params.insert("platform".into(), "html5".into());
+            params.insert("high_quality".into(), "1".into());
+        } else {
+            params.insert("fnval".into(), "4048".into());
+            params.insert("fourk".into(), "1".into());
+        }
+        let (url, data) = match request.ep_id.as_deref().filter(|value| !value.is_empty()) {
+            Some(ep_id) => {
+                params.insert("ep_id".into(), ep_id.into());
+                if !html5 {
+                    params.insert("support_multi_audio".into(), "true".into());
+                }
+                let root = self
+                    .http
+                    .signed_json("https://api.bilibili.com/pgc/player/web/v2/playurl", params)
+                    .await?;
+                let data = root.pointer("/result/video_info").cloned().ok_or_else(|| {
+                    media_error(
+                        "bilibili_pgc_forbidden",
+                        "PGC playurl 缺少 video_info，可能受版权或地区限制",
+                    )
+                })?;
+                ("pgc", data)
+            }
+            None => {
+                let bvid = request
+                    .bvid
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| media_error("bilibili_bvid_missing", "UGC 播放请求缺少 bvid"))?;
+                params.insert("bvid".into(), bvid.into());
+                params.insert("try_look".into(), "1".into());
+                let root = self
+                    .http
+                    .signed_json("https://api.bilibili.com/x/player/wbi/playurl", params)
+                    .await?;
+                let data = root.get("data").cloned().ok_or_else(|| {
+                    media_error("bilibili_playurl_missing", "UGC playurl 缺少 data")
+                })?;
+                ("ugc", data)
+            }
+        };
+        let _ = url;
+        Ok(data)
+    }
+
+    pub async fn download_source(&self, request: DownloadRequest) -> VideoResult<DownloadSource> {
+        let play = self
+            .play_request(
+                &request.kind,
+                &request.id,
+                request.part_id.as_deref(),
+                request.quality.as_deref(),
+            )
+            .await?;
+        let selection = self.play_selection(&play).await?;
+        let tracks = media_tracks_from_selection(&selection);
+        let is_dash = selection.video.index_range != "" || selection.audio.is_some();
+        Ok(DownloadSource {
+            protocol: if is_dash {
+                MediaProtocol::Dash
+            } else {
+                MediaProtocol::Mp4
+            },
+            url: if is_dash {
+                String::new()
+            } else {
+                selection.video.url.clone()
+            },
+            backup_urls: selection.video.backup_urls.clone(),
+            headers: media_headers(),
+            duration: selection.duration,
+            quality: selection.quality,
+            quality_label: selection.quality_label,
+            tracks,
+            audio_only: play.audio_only,
+        })
+    }
+
+    pub async fn comments(
+        &self,
+        kind: &str,
+        id: &str,
+        page: u32,
+        sort: Option<&str>,
+    ) -> VideoResult<VideoCommentPage> {
+        let aid = self.comment_oid(kind, id).await?;
+        if aid.is_empty() {
+            return Err(media_error("bilibili_comment_oid", "评论缺少 aid"));
+        }
+        let mode = if sort == Some("time") { 2 } else { 3 };
+        let mut params = BTreeMap::new();
+        params.insert("type".into(), "1".into());
+        params.insert("oid".into(), aid);
+        params.insert("mode".into(), mode.to_string());
+        params.insert("ps".into(), "20".into());
+        params.insert(
+            "next".into(),
+            if page <= 1 {
+                "0".into()
+            } else {
+                page.to_string()
+            },
+        );
+        let url = "https://api.bilibili.com/x/v2/reply/wbi/main";
+        let root = if self.http.cookie().contains("SESSDATA") {
+            self.http.signed_json(url, params).await?
+        } else {
+            self.http.public_signed_json(url, params).await?
+        };
+        parse_comments(&root)
+    }
+
+    pub async fn comment_replies(
+        &self,
+        kind: &str,
+        id: &str,
+        root_id: &str,
+        page: u32,
+    ) -> VideoResult<VideoCommentPage> {
+        let aid = self.comment_oid(kind, id).await?;
+        let root = self
+            .http
+            .json(
+                "https://api.bilibili.com/x/v2/reply/reply",
+                &[
+                    ("type".into(), "1".into()),
+                    ("oid".into(), aid),
+                    ("root".into(), root_id.into()),
+                    ("pn".into(), page.max(1).to_string()),
+                    ("ps".into(), "20".into()),
+                    ("sort".into(), "2".into()),
+                ],
+            )
+            .await?;
+        parse_comment_replies(&root, page.max(1), 20)
+    }
+
+    async fn comment_oid(&self, kind: &str, id: &str) -> VideoResult<String> {
+        let id = id.trim();
+        if id.bytes().all(|byte| byte.is_ascii_digit()) && !id.is_empty() {
+            return Ok(id.to_string());
+        }
+        match kind {
+            "ugc" => {
+                let archive = self.archive(id).await?;
+                Ok(archive.aid)
+            }
+            "pgc" => {
+                let season = match self.season(Some(id), None).await {
+                    Ok(season) if !season.episodes.is_empty() => season,
+                    _ => self.season(None, Some(id.trim_start_matches("ep"))).await?,
+                };
+                season
+                    .episodes
+                    .first()
+                    .map(|episode| episode.aid.clone())
+                    .filter(|aid| !aid.is_empty())
+                    .ok_or_else(|| media_error("bilibili_comment_oid", "该剧集没有评论 aid"))
+            }
+            _ => Err(media_error("bilibili_kind_invalid", "不支持的视频类型")),
+        }
+    }
+
+    pub async fn danmaku(
+        &self,
+        kind: &str,
+        id: &str,
+        part_id: Option<&str>,
+        segment: Option<i64>,
+    ) -> VideoResult<VideoDanmakuPage> {
+        let cid = self.resolve_cid(kind, id, part_id).await?;
+        self.video_danmaku(cid, segment.unwrap_or(1)).await
+    }
+
+    async fn resolve_cid(&self, kind: &str, id: &str, part_id: Option<&str>) -> VideoResult<i64> {
+        if let Some(cid) = part_id.and_then(|value| value.parse::<i64>().ok())
+            && cid > 0
+        {
+            return Ok(cid);
+        }
+        match kind {
+            "ugc" => Ok(self.archive(id).await?.cid),
+            "pgc" => {
+                let requested = part_id
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| value.trim_start_matches("ep"));
+                let season = match requested {
+                    Some(ep) => self.season(None, Some(ep)).await?,
+                    None => self.season(Some(id), None).await?,
+                };
+                season
+                    .episodes
+                    .iter()
+                    .find(|episode| requested.is_some_and(|requested| episode.ep_id == requested))
+                    .or_else(|| season.episodes.first())
+                    .map(|episode| episode.cid)
+                    .ok_or_else(|| media_error("bilibili_cid_missing", "找不到可播放分集"))
+            }
+            _ => Err(media_error("bilibili_kind_invalid", "不支持的视频类型")),
+        }
+    }
+
+    async fn video_danmaku(&self, cid: i64, segment: i64) -> VideoResult<VideoDanmakuPage> {
+        let response = self
+            .http
+            .client()
+            .get("https://api.bilibili.com/x/v2/dm/web/seg.so")
+            .query(&[
+                ("type", "1".to_string()),
+                ("oid", cid.to_string()),
+                ("segment_index", segment.max(1).to_string()),
+            ])
+            .header(
+                "user-agent",
+                rlive_live::sites::bilibili::api::DEFAULT_USER_AGENT,
+            )
+            .header("referer", VIDEO_REFERER)
+            .send()
+            .await
+            .map_err(|error| media_error("bilibili_danmaku_http", error.to_string()))?;
+        if response.status().as_u16() == 304 {
+            return Ok(VideoDanmakuPage {
+                items: Vec::new(),
+                has_more: false,
+                next_segment: None,
+            });
+        }
+        if !response.status().is_success() {
+            return Err(media_error(
+                "bilibili_danmaku_http",
+                format!("弹幕接口返回 HTTP {}", response.status().as_u16()),
+            ));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| media_error("bilibili_danmaku_body", error.to_string()))?;
+        let items = danmaku::decode(&bytes)?;
+        Ok(VideoDanmakuPage {
+            items,
+            has_more: true,
+            next_segment: Some(segment.max(1) + 1),
+        })
+    }
+
+    pub async fn subtitles(
+        &self,
+        kind: &str,
+        id: &str,
+        part_id: Option<&str>,
+    ) -> VideoResult<Vec<VideoSubtitle>> {
+        let cid = self.resolve_cid(kind, id, part_id).await?;
+        let mut params = BTreeMap::new();
+        params.insert("cid".into(), cid.to_string());
+        match kind {
+            "ugc" => {
+                params.insert("bvid".into(), id.into());
+            }
+            "pgc" => {
+                let ep = part_id.unwrap_or(id).trim_start_matches("ep");
+                params.insert("ep_id".into(), ep.into());
+            }
+            _ => {}
+        }
+        let root = self
+            .http
+            .signed_json("https://api.bilibili.com/x/player/wbi/v2", params)
+            .await?;
+        Ok(parse_subtitles(root.pointer("/data/subtitle/subtitles")))
+    }
+
+    pub async fn fetch_subtitle(&self, url: &str) -> VideoResult<String> {
+        let url = if let Some(rest) = url.strip_prefix("//") {
+            format!("https://{rest}")
+        } else {
+            url.to_string()
+        };
+        self.http.text(&url).await
+    }
+}
+
+fn media_headers() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            "User-Agent".to_string(),
+            rlive_live::sites::bilibili::api::DEFAULT_USER_AGENT.to_string(),
+        ),
+        ("Referer".to_string(), VIDEO_REFERER.to_string()),
+    ])
+}
+
+fn quality_label(qn: i64) -> String {
+    match qn {
+        6 => "240P",
+        16 => "360P",
+        32 => "480P",
+        64 => "720P",
+        74 => "720P60",
+        80 => "1080P",
+        112 => "1080P+",
+        116 => "1080P60",
+        120 => "4K",
+        125 => "HDR",
+        126 => "杜比视界",
+        127 => "8K",
+        _ => "自动",
+    }
+    .to_string()
+}
+
+fn durl_urls(item: &Value) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Some(url) = item
+        .get("url")
+        .map(json_string)
+        .filter(|url| !url.is_empty())
+    {
+        urls.push(url);
+    }
+    if let Some(backups) = item.get("backup_url").and_then(Value::as_array) {
+        for url in backups
+            .iter()
+            .map(json_string)
+            .filter(|url| !url.is_empty())
+        {
+            if !urls.contains(&url) {
+                urls.push(url);
+            }
+        }
+    }
+    urls
+}
+
+fn tracks_from_selection(selection: &BiliPlaySelection) -> Vec<VideoPlaybackTrack> {
+    let mut tracks = vec![track_view(&selection.video)];
+    if let Some(audio) = &selection.audio {
+        tracks.push(track_view(audio));
+    }
+    tracks
+}
+
+fn media_tracks_from_selection(selection: &BiliPlaySelection) -> Vec<MediaTrack> {
+    let mut tracks = vec![selection.video.clone()];
+    if let Some(audio) = &selection.audio {
+        tracks.push(audio.clone());
+    }
+    tracks
+}
+
+fn track_view(track: &MediaTrack) -> VideoPlaybackTrack {
+    VideoPlaybackTrack {
+        role: track.role.clone(),
+        url: track.url.clone(),
+        backup_urls: track.backup_urls.clone(),
+        codecs: track.codecs.clone(),
+        bandwidth: track.bandwidth,
+        width: track.width,
+        height: track.height,
+        initialization: track.initialization.clone(),
+        index_range: track.index_range.clone(),
+    }
+}
+
+fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<BiliPlaySelection> {
+    let dash = data
+        .get("dash")
+        .ok_or_else(|| media_error("bilibili_dash_missing", "playurl 缺少 DASH 数据"))?;
+    let videos = dash
+        .get("video")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| media_error("bilibili_dash_empty", "DASH 缺少视频轨"))?;
+    let requested = request.qn.unwrap_or(112);
+    let video = videos
+        .iter()
+        .filter(|item| json_i64_opt(item.get("id")) <= requested)
+        .max_by_key(|item| {
+            (
+                json_i64_opt(item.get("id")),
+                json_i64_opt(item.get("height")),
+                json_i64_opt(item.get("bandwidth")),
+            )
+        })
+        .or_else(|| {
+            videos.iter().min_by_key(|item| {
+                (
+                    json_i64_opt(item.get("id")),
+                    json_i64_opt(item.get("height")),
+                )
+            })
+        })
+        .ok_or_else(|| media_error("bilibili_dash_empty", "DASH 缺少可用视频轨"))?;
+    let audio = dash
+        .get("audio")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items
+                .iter()
+                .max_by_key(|item| json_i64_opt(item.get("bandwidth")))
+        });
+    let mut qualities = Vec::new();
+    if let Some(ids) = data.get("accept_quality").and_then(Value::as_array) {
+        let descriptions = data.get("accept_description").and_then(Value::as_array);
+        for (index, id) in ids.iter().enumerate() {
+            let qn = json_i64(id);
+            if qn <= 0 {
+                continue;
+            }
+            let label = descriptions
+                .and_then(|items| items.get(index))
+                .map(json_string)
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| quality_label(qn));
+            qualities.push(VideoQuality {
+                id: qn.to_string(),
+                label,
+                available: qn <= requested,
+            });
+        }
+    }
+    let selected_qn = json_i64_opt(video.get("id"));
+    let dimension = visual_dimension(
+        json_i64_opt(video.get("width")),
+        json_i64_opt(video.get("height")),
+        0,
+    );
+    Ok(BiliPlaySelection {
+        video: dash_track(video, "video"),
+        audio: audio.map(|audio| dash_track(audio, "audio")),
+        quality: selected_qn.to_string(),
+        quality_label: quality_label(selected_qn),
+        qualities,
+        duration: data
+            .get("timelength")
+            .and_then(Value::as_f64)
+            .map(|millis| millis / 1000.0)
+            .or_else(|| dash.get("duration").and_then(Value::as_f64))
+            .unwrap_or(0.0),
+        dimension,
+    })
+}
+
+fn dash_track(rep: &Value, role: &str) -> MediaTrack {
+    let candidates = stream_candidates(rep);
+    let segment_base = rep.get("segment_base").or_else(|| rep.get("SegmentBase"));
+    let initialization = segment_base
+        .and_then(|base| base.get("initialization"))
+        .map(json_string)
+        .unwrap_or_default();
+    let index_range = segment_base
+        .and_then(|base| base.get("index_range"))
+        .map(json_string)
+        .unwrap_or_default();
+    MediaTrack {
+        role: role.into(),
+        url: candidates.first().cloned().unwrap_or_default(),
+        backup_urls: candidates.into_iter().skip(1).collect(),
+        codecs: rep.get("codecs").map(json_string).unwrap_or_default(),
+        bandwidth: json_i64_opt(rep.get("bandwidth")),
+        width: (role == "video").then(|| json_i64_opt(rep.get("width"))),
+        height: (role == "video").then(|| json_i64_opt(rep.get("height"))),
+        initialization,
+        index_range,
+    }
+}
+
+fn stream_candidates(rep: &Value) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for key in ["base_url", "baseUrl"] {
+        if let Some(url) = rep
+            .get(key)
+            .map(json_string)
+            .filter(|url| reqwest::Url::parse(url).is_ok())
+            && !candidates.contains(&url)
+        {
+            candidates.push(url);
+        }
+    }
+    for key in ["backup_url", "backupUrl"] {
+        if let Some(list) = rep.get(key).and_then(Value::as_array) {
+            for url in list
+                .iter()
+                .map(json_string)
+                .filter(|url| !url.is_empty() && reqwest::Url::parse(url).is_ok())
+            {
+                if !candidates.contains(&url) {
+                    candidates.push(url);
+                }
+            }
+        }
+    }
+    candidates
+}
+
+fn card_from_item(item: &Value) -> Option<VideoCard> {
+    let bvid = item.get("bvid").map(json_string).unwrap_or_default();
+    if bvid.is_empty() {
+        return None;
+    }
+    let owner = item.get("owner");
+    let stat = item.get("stat");
+    let dimension = parse_dimension(item.get("dimension"));
+    Some(VideoCard {
+        kind: "ugc".into(),
+        site_id: "bilibili".into(),
+        id: bvid,
+        title: strip_tags(&item.get("title").map(json_string).unwrap_or_default()),
+        cover: video_cover(&item.get("pic").map(json_string).unwrap_or_default()),
+        author: owner
+            .and_then(|owner| owner.get("name"))
+            .map(json_string)
+            .filter(|name| !name.is_empty())
+            .or_else(|| item.get("author").map(json_string))
+            .unwrap_or_default(),
+        author_id: owner
+            .and_then(|owner| owner.get("mid"))
+            .or_else(|| item.get("mid"))
+            .map(json_string)
+            .filter(|mid| !mid.is_empty() && mid != "0"),
+        author_avatar: owner
+            .and_then(|owner| owner.get("face"))
+            .map(json_string)
+            .and_then(|face| avatar(&face)),
+        duration: item_duration(item),
+        published_at: item
+            .get("pubdate")
+            .map(json_i64)
+            .filter(|value| *value > 0)
+            .unwrap_or_else(|| created_to_unix(item.get("created"))),
+        play_count: stat
+            .and_then(|stat| stat.get("view"))
+            .map(json_i64)
+            .filter(|value| *value > 0)
+            .or_else(|| item.get("play").map(json_i64))
+            .unwrap_or(0),
+        danmaku_count: stat
+            .and_then(|stat| stat.get("danmaku"))
+            .map(json_i64)
+            .filter(|value| *value >= 0)
+            .or_else(|| item.get("video_review").map(json_i64)),
+        comment_count: stat
+            .and_then(|stat| stat.get("reply"))
+            .map(json_i64)
+            .or_else(|| item.get("comment").map(json_i64))
+            .or_else(|| item.get("review").map(json_i64)),
+        badge: item
+            .get("badge")
+            .map(json_string)
+            .filter(|value| !value.is_empty()),
+        reason: rcmd_reason(item),
+        orientation: orientation(dimension),
+        dimension,
+        channel_id: None,
+        channel_name: item
+            .get("tname")
+            .map(json_string)
+            .filter(|value| !value.is_empty()),
+    })
+}
+
+fn story_card(item: &Value) -> Option<VideoCard> {
+    let bvid = item.get("bvid").map(json_string).unwrap_or_default();
+    let cid = item.pointer("/player_args/cid").map(json_i64).unwrap_or(0);
+    if bvid.is_empty() || cid <= 0 {
+        return None;
+    }
+    let owner = item.get("owner");
+    let stat = item.get("stat");
+    let cover = item
+        .get("cover")
+        .map(json_string)
+        .filter(|value| !value.is_empty())
+        .or_else(|| item.get("ff_cover").map(json_string))
+        .unwrap_or_default();
+    let dimension = parse_dimension(item.get("dimension"));
+    Some(VideoCard {
+        kind: "ugc".into(),
+        site_id: "bilibili".into(),
+        id: bvid,
+        title: item.get("title").map(json_string).unwrap_or_default(),
+        cover: video_cover(&cover),
+        author: owner
+            .and_then(|owner| owner.get("name"))
+            .map(json_string)
+            .unwrap_or_default(),
+        author_id: owner
+            .and_then(|owner| owner.get("mid"))
+            .map(json_string)
+            .filter(|mid| !mid.is_empty() && mid != "0"),
+        author_avatar: owner
+            .and_then(|owner| owner.get("face"))
+            .map(json_string)
+            .and_then(|face| avatar(&face)),
+        duration: item.get("duration").map(json_i64).unwrap_or(0),
+        published_at: item.get("pubdate").map(json_i64).unwrap_or(0),
+        play_count: stat
+            .and_then(|stat| stat.get("view"))
+            .map(json_i64)
+            .unwrap_or(0),
+        danmaku_count: stat.and_then(|stat| stat.get("danmaku")).map(json_i64),
+        comment_count: stat.and_then(|stat| stat.get("reply")).map(json_i64),
+        badge: None,
+        reason: None,
+        orientation: orientation(dimension),
+        dimension,
+        channel_id: None,
+        channel_name: None,
+    })
+}
+
+fn parse_web_recommend(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/item")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_recommend_shape", "推荐流缺少 data.item"))?
+        .iter()
+        .filter(|item| item.get("goto").map(json_string).as_deref() == Some("av"))
+        .filter(|item| item.get("owner").is_some())
+        .filter_map(card_from_item)
+        .collect::<Vec<_>>();
+    Ok(VideoPage {
+        has_more: !items.is_empty(),
+        items,
+        next_cursor: None,
+    })
+}
+
+fn parse_popular(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_popular_shape", "热门缺少 data.list"))?
+        .iter()
+        .filter_map(card_from_item)
+        .collect::<Vec<_>>();
+    let no_more = root
+        .pointer("/data/no_more")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(VideoPage {
+        items,
+        has_more: !no_more,
+        next_cursor: None,
+    })
+}
+
+fn parse_zone(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_zone_shape", "分区榜缺少 data.list"))?
+        .iter()
+        .filter_map(card_from_item)
+        .collect::<Vec<_>>();
+    Ok(VideoPage {
+        items,
+        has_more: false,
+        next_cursor: None,
+    })
+}
+
+fn parse_search(root: &Value, page: u32) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/result")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_search_shape", "搜索缺少 data.result"))?;
+    let mut seen = HashSet::new();
+    let items = items
+        .iter()
+        .filter(|item| item.get("type").map(json_string).as_deref() == Some("video"))
+        .filter_map(card_from_item)
+        .filter(|item| seen.insert(item.id.clone()))
+        .collect::<Vec<_>>();
+    let num_pages = root
+        .pointer("/data/numPages")
+        .and_then(Value::as_u64)
+        .unwrap_or(1) as u32;
+    Ok(VideoPage {
+        items,
+        has_more: page < num_pages,
+        next_cursor: None,
+    })
+}
+
+fn parse_author(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/list/vlist")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_author_shape", "作者投稿缺少 vlist"))?
+        .iter()
+        .filter_map(card_from_item)
+        .collect::<Vec<_>>();
+    let page = root.pointer("/data/page");
+    let count = page
+        .and_then(|p| p.get("count"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let pn = page
+        .and_then(|p| p.get("pn"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let ps = page
+        .and_then(|p| p.get("ps"))
+        .and_then(Value::as_u64)
+        .unwrap_or(30);
+    Ok(VideoPage {
+        items,
+        has_more: pn * ps < count,
+        next_cursor: None,
+    })
+}
+
+fn parse_pgc_index(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_pgc_shape", "PGC 索引缺少 data.list"))?;
+    let items = items
+        .iter()
+        .filter_map(|item| {
+            let season_id = item.get("season_id").map(json_string)?;
+            if season_id.is_empty() {
+                return None;
+            }
+            Some(VideoCard {
+                kind: "pgc".into(),
+                site_id: "bilibili".into(),
+                id: season_id,
+                title: item.get("title").map(json_string).unwrap_or_default(),
+                cover: video_cover(&item.get("cover").map(json_string).unwrap_or_default()),
+                author: String::new(),
+                author_id: None,
+                author_avatar: None,
+                duration: 0,
+                published_at: 0,
+                play_count: 0,
+                danmaku_count: None,
+                comment_count: None,
+                badge: item
+                    .get("badge")
+                    .map(json_string)
+                    .filter(|value| !value.is_empty()),
+                reason: item
+                    .get("index_show")
+                    .map(json_string)
+                    .filter(|value| !value.is_empty()),
+                orientation: "landscape".into(),
+                dimension: None,
+                channel_id: None,
+                channel_name: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let has_more = root
+        .pointer("/data/has_next")
+        .map(|value| value.as_bool().unwrap_or_else(|| json_i64(value) != 0))
+        .unwrap_or(false);
+    Ok(VideoPage {
+        items,
+        has_more,
+        next_cursor: None,
+    })
+}
+
+fn parse_story(root: &Value) -> VideoResult<VideoPage> {
+    let items = root
+        .pointer("/data/items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| media_error("bilibili_story_shape", "短视频流缺少 data.items"))?;
+    let items = items
+        .iter()
+        .filter(|item| {
+            item.get("card_goto")
+                .or_else(|| item.get("goto"))
+                .map(json_string)
+                .as_deref()
+                == Some("vertical_av")
+        })
+        .filter_map(story_card)
+        .collect::<Vec<_>>();
+    Ok(VideoPage {
+        has_more: !items.is_empty(),
+        items,
+        next_cursor: None,
+    })
+}
+
+fn parse_archive(root: &Value) -> VideoResult<BiliArchive> {
+    let data = root
+        .get("data")
+        .ok_or_else(|| media_error("bilibili_archive_shape", "稿件详情缺少 data"))?;
+    let owner = data.get("owner");
+    let stat = data.get("stat");
+    let cid = data
+        .get("cid")
+        .map(json_i64)
+        .filter(|cid| *cid > 0)
+        .or_else(|| data.pointer("/pages/0/cid").map(json_i64))
+        .unwrap_or(0);
+    Ok(BiliArchive {
+        bvid: data.get("bvid").map(json_string).unwrap_or_default(),
+        aid: data.get("aid").map(json_string).unwrap_or_default(),
+        cid,
+        title: data.get("title").map(json_string).unwrap_or_default(),
+        cover: video_cover(&data.get("pic").map(json_string).unwrap_or_default()),
+        desc: data.get("desc").map(json_string).unwrap_or_default(),
+        tags: Vec::new(),
+        author: owner
+            .and_then(|owner| owner.get("name"))
+            .map(json_string)
+            .unwrap_or_default(),
+        author_face: owner
+            .and_then(|owner| owner.get("face"))
+            .map(json_string)
+            .and_then(|face| avatar(&face)),
+        author_mid: owner
+            .and_then(|owner| owner.get("mid"))
+            .map(json_string)
+            .filter(|mid| !mid.is_empty() && mid != "0"),
+        view: stat
+            .and_then(|stat| stat.get("view"))
+            .map(json_i64)
+            .unwrap_or(0),
+        danmaku: stat
+            .and_then(|stat| stat.get("danmaku"))
+            .map(json_i64)
+            .unwrap_or(0),
+        reply: stat
+            .and_then(|stat| stat.get("reply"))
+            .map(json_i64)
+            .unwrap_or(0),
+        pubdate: data.get("pubdate").map(json_i64).unwrap_or(0),
+        dimension: parse_dimension(data.get("dimension")),
+        pages: parse_pages(data),
+        ugc_season: parse_ugc_season(data),
+    })
+}
+
+fn parse_pages(data: &Value) -> Vec<BiliPage> {
+    let mut pages = data
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|pages| {
+            pages
+                .iter()
+                .filter_map(|page| {
+                    let cid = page.get("cid").map(json_i64).unwrap_or(0);
+                    (cid > 0).then(|| BiliPage {
+                        page: page.get("page").map(json_i64).unwrap_or(0),
+                        cid,
+                        part: page.get("part").map(json_string).unwrap_or_default(),
+                        duration: page.get("duration").map(json_i64).unwrap_or(0),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if pages.len() < 2 {
+        pages.clear();
+    }
+    pages
+}
+
+fn parse_ugc_season(data: &Value) -> Option<BiliUgcSeason> {
+    let season = data.get("ugc_season")?;
+    let mut episodes = Vec::new();
+    for section in season.get("sections").and_then(Value::as_array)? {
+        for episode in section
+            .get("episodes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let bvid = episode.get("bvid").map(json_string).unwrap_or_default();
+            let cid = episode
+                .get("cid")
+                .map(json_i64)
+                .filter(|cid| *cid > 0)
+                .unwrap_or_else(|| episode.pointer("/page/cid").map(json_i64).unwrap_or(0));
+            if bvid.is_empty() || cid <= 0 {
+                continue;
+            }
+            let long_title = episode
+                .get("long_title")
+                .map(json_string)
+                .unwrap_or_default();
+            let arc_title = episode
+                .pointer("/arc/title")
+                .map(json_string)
+                .unwrap_or_default();
+            episodes.push(BiliSeasonEpisode {
+                bvid,
+                cid,
+                title: if long_title.is_empty() {
+                    arc_title
+                } else {
+                    long_title
+                },
+                aid: episode.get("aid").map(json_string).unwrap_or_default(),
+                duration: episode
+                    .pointer("/arc/duration")
+                    .map(json_i64)
+                    .or_else(|| episode.pointer("/page/duration").map(json_i64))
+                    .unwrap_or(0),
+                cover: episode.get("cover").map(json_string).unwrap_or_default(),
+            });
+        }
+    }
+    (episodes.len() > 1).then_some(BiliUgcSeason { episodes })
+}
+
+fn parse_season(root: &Value) -> VideoResult<BiliSeason> {
+    let result = root
+        .get("result")
+        .ok_or_else(|| media_error("bilibili_season_shape", "season 缺少 result"))?;
+    let episodes = result
+        .get("episodes")
+        .and_then(Value::as_array)
+        .map(|episodes| {
+            episodes
+                .iter()
+                .map(|episode| BiliEpisode {
+                    ep_id: episode
+                        .get("ep_id")
+                        .or_else(|| episode.get("id"))
+                        .map(json_string)
+                        .unwrap_or_default(),
+                    aid: episode.get("aid").map(json_string).unwrap_or_default(),
+                    cid: episode.get("cid").map(json_i64).unwrap_or(0),
+                    bvid: episode.get("bvid").map(json_string).unwrap_or_default(),
+                    title: episode.get("title").map(json_string).unwrap_or_default(),
+                    long_title: episode
+                        .get("long_title")
+                        .map(json_string)
+                        .unwrap_or_default(),
+                    cover: video_cover(&episode.get("cover").map(json_string).unwrap_or_default()),
+                    duration: episode.get("duration").map(json_i64).unwrap_or(0) / 1000,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(BiliSeason {
+        season_id: result.get("season_id").map(json_string).unwrap_or_default(),
+        title: result.get("title").map(json_string).unwrap_or_default(),
+        cover: video_cover(&result.get("cover").map(json_string).unwrap_or_default()),
+        evaluate: result.get("evaluate").map(json_string).unwrap_or_default(),
+        episodes,
+    })
+}
+
+fn parse_archive_tags(root: &Value) -> Vec<String> {
+    root.get("data")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let name = item.get("tag_name").map(json_string)?;
+                    let name = name.trim();
+                    (!name.is_empty()).then(|| name.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_dimension(value: Option<&Value>) -> Option<VideoDimension> {
+    let value = value?;
+    visual_dimension(
+        json_i64_opt(value.get("width")),
+        json_i64_opt(value.get("height")),
+        json_i64_opt(value.get("rotate")),
+    )
+}
+
+fn item_duration(item: &Value) -> i64 {
+    let duration = duration_value(item.get("duration"));
+    if duration > 0 {
+        duration
+    } else {
+        duration_value(item.get("length"))
+    }
+}
+
+fn duration_value(value: Option<&Value>) -> i64 {
+    let Some(value) = value else { return 0 };
+    match value {
+        Value::Number(_) => json_i64(value),
+        Value::String(raw) => raw
+            .split(':')
+            .rev()
+            .enumerate()
+            .map(|(index, part)| {
+                part.trim()
+                    .parse::<i64>()
+                    .map(|part| part * 60_i64.pow(index as u32))
+                    .unwrap_or(0)
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn created_to_unix(value: Option<&Value>) -> i64 {
+    let Some(value) = value else { return 0 };
+    let secs = json_i64(value);
+    if secs > 0 {
+        return secs;
+    }
+    chrono::NaiveDateTime::parse_from_str(&json_string(value), "%Y-%m-%d %H:%M")
+        .map(|date| date.and_utc().timestamp() - 8 * 3600)
+        .unwrap_or(0)
+}
+
+fn rcmd_reason(item: &Value) -> Option<String> {
+    let raw = item.get("rcmd_reason")?;
+    let text = match raw {
+        Value::String(text) => text.clone(),
+        Value::Object(_) => raw.get("content").map(json_string)?,
+        _ => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn parse_comments(root: &Value) -> VideoResult<VideoCommentPage> {
+    let data = root
+        .get("data")
+        .ok_or_else(|| media_error("bilibili_comment_shape", "评论缺少 data"))?;
+    let cursor = data.get("cursor");
+    let upper_mid = comment_upper_mid(data);
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    let push = |reply: &Value, items: &mut Vec<VideoComment>, seen: &mut HashSet<String>| {
+        let comment = comment_from_item(reply, &upper_mid);
+        if !comment.id.is_empty() && seen.insert(comment.id.clone()) {
+            items.push(comment);
+        }
+    };
+    if let Some(replies) = data.get("top_replies").and_then(Value::as_array) {
+        for reply in replies {
+            push(reply, &mut items, &mut seen);
+        }
+    }
+    if let Some(upper) = data.pointer("/top/upper").filter(|upper| upper.is_object()) {
+        push(upper, &mut items, &mut seen);
+    }
+    if let Some(replies) = data.get("replies").and_then(Value::as_array) {
+        for reply in replies {
+            push(reply, &mut items, &mut seen);
+        }
+    }
+    Ok(VideoCommentPage {
+        total: cursor
+            .and_then(|cursor| cursor.get("all_count"))
+            .map(json_i64)
+            .unwrap_or(items.len() as i64),
+        next_page: cursor
+            .and_then(|cursor| cursor.get("next"))
+            .map(json_i64)
+            .filter(|next| *next > 0),
+        has_more: !cursor
+            .and_then(|cursor| cursor.get("is_end"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+            && !items.is_empty(),
+        items,
+    })
+}
+
+fn parse_comment_replies(root: &Value, page: u32, page_size: i64) -> VideoResult<VideoCommentPage> {
+    let data = root
+        .get("data")
+        .ok_or_else(|| media_error("bilibili_reply_shape", "二级回复缺少 data"))?;
+    let upper_mid = comment_upper_mid(data);
+    let items = data
+        .get("replies")
+        .and_then(Value::as_array)
+        .map(|replies| {
+            replies
+                .iter()
+                .map(|reply| comment_from_item(reply, &upper_mid))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let total = data
+        .pointer("/page/count")
+        .map(json_i64)
+        .or_else(|| data.pointer("/page/acount").map(json_i64))
+        .unwrap_or(items.len() as i64);
+    Ok(VideoCommentPage {
+        items,
+        has_more: (page as i64) * page_size < total,
+        total,
+        next_page: Some(page as i64 + 1),
+    })
+}
+
+fn comment_upper_mid(data: &Value) -> String {
+    data.pointer("/upper/mid")
+        .map(json_string)
+        .filter(|mid| !mid.is_empty() && mid != "0")
+        .or_else(|| {
+            data.pointer("/top/upper/member/mid")
+                .map(json_string)
+                .filter(|mid| !mid.is_empty() && mid != "0")
+        })
+        .unwrap_or_default()
+}
+
+fn comment_from_item(item: &Value, upper_mid: &str) -> VideoComment {
+    let member = item.get("member");
+    let content = item.get("content");
+    let mid = member
+        .and_then(|member| member.get("mid"))
+        .map(json_string)
+        .unwrap_or_default();
+    VideoComment {
+        id: item.get("rpid").map(json_string).unwrap_or_default(),
+        parent_id: item
+            .get("parent")
+            .map(json_string)
+            .filter(|value| value != "0"),
+        author: member
+            .and_then(|member| member.get("uname"))
+            .map(json_string)
+            .unwrap_or_default(),
+        author_id: (!mid.is_empty()).then_some(mid.clone()),
+        avatar: member
+            .and_then(|member| member.get("avatar"))
+            .or_else(|| member.and_then(|member| member.get("face")))
+            .map(json_string)
+            .and_then(|face| avatar(&face)),
+        content: content
+            .and_then(|content| content.get("message"))
+            .map(json_string)
+            .unwrap_or_default(),
+        created_at: item.get("ctime").map(json_i64).unwrap_or(0),
+        like_count: item.get("like").map(json_i64).unwrap_or(0),
+        is_uploader: !upper_mid.is_empty() && mid == upper_mid,
+        pictures: content
+            .and_then(|content| content.get("pictures"))
+            .and_then(Value::as_array)
+            .map(|pictures| {
+                pictures
+                    .iter()
+                    .filter_map(|picture| picture.get("img_src").map(json_string))
+                    .filter(|url| !url.is_empty())
+                    .map(|url| crate::http::remote_image_url(&url))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        replies: item
+            .get("replies")
+            .and_then(Value::as_array)
+            .map(|replies| {
+                replies
+                    .iter()
+                    .map(|reply| comment_from_item(reply, upper_mid))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        reply_count: item.get("rcount").map(json_i64).unwrap_or(0),
+    }
+}
+
+fn parse_subtitles(list: Option<&Value>) -> Vec<VideoSubtitle> {
+    let mut subtitles = Vec::new();
+    for item in list.and_then(Value::as_array).into_iter().flatten() {
+        let url = item
+            .get("subtitle_url")
+            .map(json_string)
+            .unwrap_or_default();
+        if url.is_empty() {
+            continue;
+        }
+        let url = if let Some(rest) = url.strip_prefix("//") {
+            format!("https://{rest}")
+        } else {
+            url
+        };
+        subtitles.push(VideoSubtitle {
+            lan: item.get("lan").map(json_string).unwrap_or_default(),
+            label: item.get("lan_doc").map(json_string).unwrap_or_default(),
+            url,
+        });
+    }
+    subtitles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popular_cards_keep_comment_and_danmaku_counts() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "no_more": true,
+                "list": [{
+                    "aid": 117_191_437_455_648_i64,
+                    "bvid": "BV1test",
+                    "cid": 41_473_934_959_i64,
+                    "title": "标题",
+                    "pic": "http://i1.hdslb.com/a.jpg",
+                    "duration": 258,
+                    "pubdate": 1_788_226_200_i64,
+                    "owner": { "name": "UP", "mid": 123, "face": "" },
+                    "stat": { "view": 100, "danmaku": 7, "reply": 9 },
+                    "rcmd_reason": { "content": "热门" }
+                }]
+            }
+        });
+        let page = parse_popular(&root).unwrap();
+        assert!(!page.has_more);
+        let item = &page.items[0];
+        assert_eq!(item.id, "BV1test");
+        assert_eq!(item.comment_count, Some(9));
+        assert_eq!(item.danmaku_count, Some(7));
+        assert_eq!(item.cover, "https://i1.hdslb.com/a.jpg@480w.webp");
+        assert_eq!(item.reason.as_deref(), Some("热门"));
+    }
+
+    #[test]
+    fn story_cards_keep_orientation_and_playable_keys() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": { "items": [{
+                "card_goto": "vertical_av",
+                "bvid": "BV1story",
+                "player_args": { "aid": 42, "cid": 99 },
+                "title": "竖屏",
+                "cover": "//i0.hdslb.com/story.jpg",
+                "duration": 12,
+                "dimension": { "width": 1080, "height": 1920, "rotate": 0 },
+                "owner": { "name": "UP", "mid": "7", "fans": 8 },
+                "stat": { "view": 3, "danmaku": 4, "reply": 5 }
+            }]}
+        });
+        let page = parse_story(&root).unwrap();
+        let item = &page.items[0];
+        assert_eq!(item.orientation, "portrait");
+        assert_eq!(item.comment_count, Some(5));
+        assert_eq!(item.dimension.unwrap().height, 1920);
+    }
+
+    #[test]
+    fn author_cards_use_space_vlist_shape() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "page": { "count": 41, "pn": 1, "ps": 30 },
+                "list": { "vlist": [{
+                    "bvid": "BV1author",
+                    "title": "<em class=\"keyword\">投稿</em>",
+                    "pic": "//i0.hdslb.com/author.jpg",
+                    "author": "UP",
+                    "mid": 123,
+                    "play": 12,
+                    "comment": 3,
+                    "video_review": 4,
+                    "created": 1_700_000_000,
+                    "length": "03:20",
+                    "tname": "动画"
+                }]}
+            }
+        });
+        let page = parse_author(&root).unwrap();
+        assert!(page.has_more);
+        let item = &page.items[0];
+        assert_eq!(item.id, "BV1author");
+        assert_eq!(item.title, "投稿");
+        assert_eq!(item.author_id.as_deref(), Some("123"));
+        assert_eq!(item.duration, 200);
+        assert_eq!(item.comment_count, Some(3));
+        assert_eq!(item.danmaku_count, Some(4));
+        assert_eq!(item.channel_name.as_deref(), Some("动画"));
+    }
+
+    #[test]
+    fn comments_are_joined_and_marked_as_uploader() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "upper": { "mid": "7" },
+                "cursor": { "all_count": 2, "next": 20, "is_end": false },
+                "top_replies": [{
+                    "rpid": 1,
+                    "member": { "mid": "7", "uname": "UP", "avatar": "" },
+                    "content": { "message": "置顶" },
+                    "ctime": 10,
+                    "like": 2,
+                    "rcount": 0
+                }],
+                "replies": [{
+                    "rpid": 2,
+                    "member": { "mid": "8", "uname": "观众", "avatar": "" },
+                    "content": { "message": "回复", "pictures": [{"img_src": "//i0.hdslb.com/c.jpg"}] },
+                    "ctime": 11,
+                    "like": 0,
+                    "rcount": 1
+                }]
+            }
+        });
+        let page = parse_comments(&root).unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(page.items[0].is_uploader);
+        assert_eq!(page.items[1].pictures, ["https://i0.hdslb.com/c.jpg"]);
+        assert_eq!(page.next_page, Some(20));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn dash_tracks_keep_segment_base_ranges() {
+        let data = serde_json::json!({
+            "timelength": 90_000,
+            "accept_quality": [80, 64],
+            "accept_description": ["1080P", "720P"],
+            "dash": {
+                "duration": 90,
+                "video": [{
+                    "id": 80, "base_url": "https://upos.example/v.m4s",
+                    "backup_url": ["https://backup.example/v.m4s"],
+                    "codecs": "avc1.640033", "bandwidth": 1000,
+                    "width": 1920, "height": 1080,
+                    "segment_base": { "initialization": "0-999", "index_range": "1000-1200" }
+                }],
+                "audio": [{
+                    "id": 30280, "base_url": "https://upos.example/a.m4s",
+                    "codecs": "mp4a.40.2", "bandwidth": 128,
+                    "segment_base": { "initialization": "0-799", "index_range": "800-900" }
+                }]
+            }
+        });
+        let request = BiliPlayRequest {
+            bvid: Some("BV1test".into()),
+            cid: 1,
+            ep_id: None,
+            qn: None,
+            audio_only: false,
+        };
+        let selection = parse_dash_selection(&data, &request).unwrap();
+        assert_eq!(selection.video.initialization, "0-999");
+        assert_eq!(selection.video.index_range, "1000-1200");
+        assert_eq!(
+            selection.video.backup_urls,
+            ["https://backup.example/v.m4s"]
+        );
+        assert_eq!(selection.audio.unwrap().index_range, "800-900");
+        assert_eq!(selection.quality, "80");
+    }
+}

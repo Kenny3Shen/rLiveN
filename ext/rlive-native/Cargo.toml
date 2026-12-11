@@ -21,6 +21,7 @@ rlive-follow = { path = "../../crates/rlive-follow" }
 rlive-db-schema = { path = "../../crates/rlive-db-schema" }
 rlive-diagnostics = { path = "../../crates/rlive-diagnostics" }
 rlive-dlna = { path = "../../crates/rlive-dlna" }
+rlive-download = { path = "../../crates/rlive-download" }
 rlive-history = { path = "../../crates/rlive-history" }
 rlive-image-cache = { path = "../../crates/rlive-image-cache" }
 rlive-lan-sync = { path = "../../crates/rlive-lan-sync" }
@@ -29,6 +30,7 @@ rlive-profile = { path = "../../crates/rlive-profile" }
 rlive-recording = { path = "../../crates/rlive-recording" }
 rlive-settings = { path = "../../crates/rlive-settings" }
 rlive-stream-proxy = { path = "../../crates/rlive-stream-proxy", features = ["flv-remux"] }
+rlive-video = { path = "../../crates/rlive-video" }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"

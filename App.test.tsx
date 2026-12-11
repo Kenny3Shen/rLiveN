@@ -9,8 +9,10 @@ const baseNativeModules = {
   "Settings.getQualityLevel": async () => "high",
   "Settings.setQualityLevel": async (level: string) => level,
   "Settings.getLiveSitePreferences": async () => ({ defaultSite: "bilibili", disabledSiteIds: [] }),
+  "Settings.getVideoEntryVisible": async () => true,
   "Live.browse": async () => ({ items: [], hasMore: false }),
   "Live.categories": async () => [],
+  "Video.browse": async () => ({ items: [], hasMore: false }),
   "History.historyList": async () => [],
   "History.historyRemove": async () => undefined,
   "History.historyClear": async () => undefined,
@@ -126,11 +128,21 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
 
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
+  await app.waitFor("id:video-catalog");
+  expect(app.accessibility("id:nav-video")?.selected).toBe(true);
+
+  await app.keyboard.press("tab");
+  await app.keyboard.press("return");
   await app.waitFor("id:iptv-empty");
   expect(app.shows("id:history-page")).toBe(false);
   expect(app.shows("id:iptv-follow-page")).toBe(false);
   expect(app.accessibility("id:nav-iptv")?.selected).toBe(true);
   expect(playlistRequests).toBe(1);
+
+  await app.keyboard.press("tab");
+  await app.keyboard.press("return");
+  await app.waitFor("id:multi-room-page");
+  expect(app.accessibility("id:nav-multi-room")?.selected).toBe(true);
 
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
