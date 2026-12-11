@@ -208,26 +208,43 @@ impl YoutubeSite {
             raw: serde_json::json!({
                 "video_id": video_id,
                 "channel_id": channel_id.unwrap_or_default(),
+                "hls_manifest": status.then(|| super::playback::live_hls(player)).flatten(),
             }),
         })
     }
 
     pub(super) async fn room_detail(&self, room_id: &str) -> AppResult<LiveRoomDetail> {
-        let (video_id, player, status) = self.resolve_player(room_id).await?.ok_or_else(|| {
+        let known_video_id = match parse_target(room_id) {
+            Some(Target::Video(id)) => Some(id),
+            _ => None,
+        };
+        let resolving = self.resolve_player(room_id);
+        let avatar = known_video_id
+            .as_deref()
+            .map(|video_id| self.channel_avatar(video_id));
+        let (resolved, avatar) = match avatar {
+            Some(avatar) => {
+                let (resolved, avatar) = tokio::join!(resolving, avatar);
+                (resolved, Some(avatar))
+            }
+            None => (resolving.await, None),
+        };
+        let (video_id, player, status) = resolved?.ok_or_else(|| {
             AppError::new("youtube_not_live", "该 YouTube 频道当前没有公开直播")
                 .with_site("youtube")
         })?;
-        let user_avatar = self
-            .channel_avatar(&video_id)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(
-                    site = "youtube",
-                    error = %error,
-                    "YouTube channel avatar unavailable"
-                );
-                String::new()
-            });
+        let avatar = match avatar {
+            Some(avatar) => avatar,
+            None => self.channel_avatar(&video_id).await,
+        };
+        let user_avatar = avatar.unwrap_or_else(|error| {
+            tracing::warn!(
+                site = "youtube",
+                error = %error,
+                "YouTube channel avatar unavailable"
+            );
+            String::new()
+        });
         self.metadata(&player, &video_id, status, user_avatar)
     }
 
@@ -621,6 +638,7 @@ mod tests {
         );
         let player = serde_json::json!({
             "playabilityStatus": {"status": "OK"},
+            "streamingData": {"hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/test"},
             "microformat": {"playerMicroformatRenderer": {"liveBroadcastDetails": {
                 "startTimestamp": "2024-07-03T09:46:40Z"
             }}},
@@ -644,6 +662,10 @@ mod tests {
             .expect("detail");
         assert_eq!(detail.room_id, "channel/UC1234567890123456789012");
         assert_eq!(detail.raw["video_id"], "abcdefghijk");
+        assert_eq!(
+            detail.raw["hls_manifest"],
+            "https://manifest.googlevideo.com/api/manifest/hls_variant/test"
+        );
         assert_eq!(detail.online, 0);
         assert_eq!(detail.live_started_at, Some(1_720_000_000_000));
         assert_eq!(detail.user_avatar, "https://yt3.ggpht.com/avatar=s176");

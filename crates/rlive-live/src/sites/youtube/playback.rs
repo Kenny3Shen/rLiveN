@@ -123,11 +123,62 @@ fn parse_variants(manifest: &str, base: &Url) -> Vec<Variant> {
     variants
 }
 
-fn live_hls(player: &Value) -> Option<String> {
+pub(super) fn live_hls(player: &Value) -> Option<String> {
     media_url(player.pointer("/streamingData/hlsManifestUrl")?.as_str())
 }
 
 impl YoutubeSite {
+    async fn hls_variants(&self, hls_url: &str, referer: &str) -> AppResult<Vec<Variant>> {
+        let manifest = self
+            .client
+            .get(hls_url)
+            .header("user-agent", DEFAULT_USER_AGENT)
+            .header("referer", referer)
+            .send()
+            .await
+            // YouTube 将签名放在路径中，错误信息不能包含请求地址。
+            .map_err(|_| {
+                YoutubeSite::upstream_err("读取 YouTube HLS 清单失败，请检查网络后重试")
+            })?;
+        if !manifest.status().is_success() {
+            return Err(YoutubeSite::upstream_err(format!(
+                "YouTube HLS 清单返回 HTTP {}",
+                manifest.status().as_u16()
+            )));
+        }
+        let manifest = manifest
+            .text()
+            .await
+            .map_err(|_| YoutubeSite::upstream_err("读取 YouTube HLS 清单内容失败"))?;
+        let base =
+            Url::parse(hls_url).map_err(|_| YoutubeSite::parse_err("YouTube HLS 地址无效"))?;
+        let variants = parse_variants(&manifest, &base);
+        if variants.is_empty() {
+            return Err(
+                YoutubeSite::err("youtube_hls_empty", "YouTube HLS 清单没有可用清晰度").retryable(),
+            );
+        }
+        Ok(variants)
+    }
+
+    async fn refreshed_variants(&self, video_id: &str, referer: &str) -> AppResult<Vec<Variant>> {
+        let player = self.player(video_id).await?;
+        if !super::room::player_is_live(&player, false)? {
+            return Err(YoutubeSite::err(
+                "youtube_not_live",
+                "该 YouTube 直播已结束",
+            ));
+        }
+        let hls_url = live_hls(&player).ok_or_else(|| {
+            YoutubeSite::err(
+                "youtube_hls_unavailable",
+                "YouTube 未返回可用的 HLS 直播地址，请稍后重试",
+            )
+            .retryable()
+        })?;
+        self.hls_variants(&hls_url, referer).await
+    }
+
     pub(super) async fn play_qualities(
         &self,
         detail: &LiveRoomDetail,
@@ -144,49 +195,13 @@ impl YoutubeSite {
             .and_then(Value::as_str)
             .and_then(super::room::canonical_room_id)
             .ok_or_else(|| YoutubeSite::parse_err("YouTube 直播场次信息缺失，请重新载入"))?;
-        let player = self.player(&video_id).await?;
-        if !super::room::player_is_live(&player, false)? {
-            return Err(YoutubeSite::err(
-                "youtube_not_live",
-                "该 YouTube 直播已结束",
-            ));
-        }
-        let hls_url = live_hls(&player).ok_or_else(|| {
-            YoutubeSite::err(
-                "youtube_hls_unavailable",
-                "YouTube 未返回可用的 HLS 直播地址，请稍后重试",
-            )
-            .retryable()
-        })?;
-        let manifest = self
-            .client
-            .get(&hls_url)
-            .header("user-agent", DEFAULT_USER_AGENT)
-            .header("referer", &detail.url)
-            .send()
-            .await
-            // YouTube 将签名放在路径中；通用 URL 脱敏只移除 query，不能用于此处。
-            .map_err(|_| {
-                YoutubeSite::upstream_err("读取 YouTube HLS 清单失败，请检查网络后重试")
-            })?;
-        if !manifest.status().is_success() {
-            return Err(YoutubeSite::upstream_err(format!(
-                "YouTube HLS 清单返回 HTTP {}",
-                manifest.status().as_u16()
-            )));
-        }
-        let manifest = manifest
-            .text()
-            .await
-            .map_err(|_| YoutubeSite::upstream_err("读取 YouTube HLS 清单内容失败"))?;
-        let base =
-            Url::parse(&hls_url).map_err(|_| YoutubeSite::parse_err("YouTube HLS 地址无效"))?;
-        let variants = parse_variants(&manifest, &base);
-        if variants.is_empty() {
-            return Err(
-                YoutubeSite::err("youtube_hls_empty", "YouTube HLS 清单没有可用清晰度").retryable(),
-            );
-        }
+        let variants = match media_url(detail.raw.get("hls_manifest").and_then(Value::as_str)) {
+            Some(hls_url) => match self.hls_variants(&hls_url, &detail.url).await {
+                Ok(variants) => variants,
+                Err(_) => self.refreshed_variants(&video_id, &detail.url).await?,
+            },
+            None => self.refreshed_variants(&video_id, &detail.url).await?,
+        };
 
         Ok(variants
             .into_iter()

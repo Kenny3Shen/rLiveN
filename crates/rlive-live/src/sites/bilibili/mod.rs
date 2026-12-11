@@ -47,6 +47,22 @@ pub struct PublicBilibiliSite {
 
 pub type BilibiliSite = PublicBilibiliSite;
 
+pub struct OriginalPlayInfo {
+    pub qualities: Vec<LivePlayQuality>,
+    response: String,
+}
+
+impl OriginalPlayInfo {
+    const QN: i64 = 10000;
+
+    pub fn sources_for(&self, quality: &LivePlayQuality) -> Vec<PlayUrl> {
+        if quality.data.as_i64() != Some(Self::QN) {
+            return Vec::new();
+        }
+        parse_hls_play_urls_prefer_ts(&self.response).unwrap_or_default()
+    }
+}
+
 struct PlayAuth {
     client: Client,
     cookie: HeaderValue,
@@ -237,6 +253,20 @@ impl PublicBilibiliSite {
             }
         }
     }
+
+    pub async fn get_original_play_info(
+        &self,
+        detail: &LiveRoomDetail,
+    ) -> AppResult<OriginalPlayInfo> {
+        let mut params = hls_play_info_params(&detail.room_id);
+        params.insert("qn".into(), OriginalPlayInfo::QN.to_string());
+        let response = self.get_room_play_info(params).await?;
+        let qualities = parse_play_qualities(&response)?;
+        Ok(OriginalPlayInfo {
+            qualities,
+            response,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -407,6 +437,7 @@ impl LiveSite for PublicBilibiliSite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::live::PlaybackProtocol;
 
     #[test]
     fn constructor_is_anonymous_and_uses_the_supplied_client() {
@@ -440,6 +471,31 @@ mod tests {
         assert_eq!(params.get("platform").map(String::as_str), Some("web"));
         assert_eq!(params.get("room_id").map(String::as_str), Some("6"));
         assert_eq!(params.len(), 5);
+    }
+
+    #[test]
+    fn original_play_info_reuses_sources_only_for_requested_quality() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/bilibili_play_info.json"
+        ));
+        let mut root: Value = serde_json::from_str(raw).unwrap();
+        root["data"]["playurl_info"]["playurl"]["stream"][0]["protocol_name"] =
+            Value::String("http_hls".into());
+        root["data"]["playurl_info"]["playurl"]["stream"][0]["format"][0]["format_name"] =
+            Value::String("ts".into());
+        root["data"]["playurl_info"]["playurl"]["stream"][0]["format"][0]["codec"][0]["current_qn"] =
+            Value::Number(250.into());
+        let response = root.to_string();
+        let info = OriginalPlayInfo {
+            qualities: parse_play_qualities(&response).unwrap(),
+            response,
+        };
+
+        let urls = info.sources_for(&info.qualities[0]);
+        assert_eq!(urls.len(), 2);
+        assert!(urls.iter().all(|url| url.protocol == PlaybackProtocol::Hls));
+        assert!(info.sources_for(&info.qualities[2]).is_empty());
     }
 
     #[tokio::test]

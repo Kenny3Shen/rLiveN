@@ -516,20 +516,14 @@ fn has_start_window(playlist: &str) -> bool {
     let Some(target) = target.filter(|target| *target > 0) else {
         return false;
     };
-    let mut durations = playlist.lines().filter_map(|line| {
+    let durations = playlist.lines().filter_map(|line| {
         line.strip_prefix("#EXTINF:")?
             .split_once(',')?
             .0
             .parse::<f64>()
             .ok()
     });
-    if !durations
-        .next()
-        .is_some_and(|first| first.is_finite() && first > 0.0)
-    {
-        return false;
-    }
-    let mut count = 1;
+    let mut count = 0;
     let mut available = 0.0;
     for duration in durations {
         if !duration.is_finite() || duration <= 0.0 {
@@ -538,7 +532,7 @@ fn has_start_window(playlist: &str) -> bool {
         available += duration;
         count += 1;
     }
-    count >= 8 || (count >= 4 && available >= 3.0 * f64::from(target))
+    count >= 8 || (count >= 3 && available >= 3.0 * f64::from(target))
 }
 
 async fn serve_file(
@@ -652,14 +646,19 @@ mod tests {
     fn variable_segments_must_cover_three_target_durations() {
         let short = "#EXT-X-TARGETDURATION:4\n#EXTINF:4.1,\n#EXTINF:1.8,\n#EXTINF:2.2,\n";
         assert!(!has_start_window(short));
-        assert!(!has_start_window(&format!("{short}#EXTINF:4.0,\n")));
-        assert!(has_start_window(&format!(
-            "{short}#EXTINF:4.0,\n#EXTINF:4.0,\n"
-        )));
+        assert!(has_start_window(&format!("{short}#EXTINF:4.0,\n")));
         let full = format!(
             "#EXT-X-TARGETDURATION:8\n#EXTINF:8,\n{}",
             "#EXTINF:1,\n".repeat(7)
         );
         assert!(has_start_window(&full));
+    }
+
+    #[test]
+    fn starts_when_three_full_segments_are_available() {
+        let playlist = "#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n#EXTINF:2.0,\n";
+        assert!(!has_start_window(playlist));
+        assert!(has_start_window(&format!("{playlist}#EXTINF:2.0,\n")));
+        assert!(!has_start_window(&format!("{playlist}#EXTINF:NaN,\n")));
     }
 }

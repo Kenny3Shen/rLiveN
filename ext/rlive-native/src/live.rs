@@ -569,21 +569,51 @@ async fn build_room_session(
         return Ok(session);
     }
 
-    let qualities = site
-        .get_play_qualities(detail)
-        .await
-        .map_err(|error| site_error(error, "读取可用画质"))?;
+    let original_play_info = match provider {
+        Provider::Bilibili(site)
+            if quality.is_none() && normalize_saved_quality_level(quality_level) == "high" =>
+        {
+            Some(
+                site.get_original_play_info(detail)
+                    .await
+                    .map_err(|error| site_error(error, "读取可用画质"))?,
+            )
+        }
+        _ => None,
+    };
+    let queried_qualities;
+    let qualities = if let Some(info) = &original_play_info {
+        &info.qualities
+    } else {
+        queried_qualities = site
+            .get_play_qualities(detail)
+            .await
+            .map_err(|error| site_error(error, "读取可用画质"))?;
+        &queried_qualities
+    };
     let mut seen = HashSet::new();
     session.qualities = qualities
         .iter()
         .filter(|item| seen.insert(item.quality.as_str()))
         .map(|item| item.quality.clone())
         .collect();
-    let selected = select_quality(&qualities, quality, quality_level)?;
+    let selected = select_quality(qualities, quality, quality_level)?;
     let Some(selected) = selected else {
         return Ok(session);
     };
-    let sources = load_playable_sources(provider, detail, selected).await?;
+    let mut sources = original_play_info
+        .as_ref()
+        .map(|info| {
+            playable_sources(
+                info.sources_for(selected),
+                provider.flv_kind(),
+                provider.source_identity(),
+            )
+        })
+        .unwrap_or_default();
+    if sources.is_empty() {
+        sources = load_playable_sources(provider, detail, selected).await?;
+    }
     session.sources = sources
         .iter()
         .map(|source| LiveRoomSource {

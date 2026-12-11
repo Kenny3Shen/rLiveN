@@ -499,16 +499,16 @@ fn live_status_from_room_info(root: &Value) -> LiveRoomStatus {
 
     LiveRoomStatus {
         status,
-        live_started_at: status
-            .then(|| {
-                parse_live_started_at(
-                    room.get("show_time")
-                        .or_else(|| room.get("live_start_time"))
-                        .or_else(|| room.get("start_time")),
-                )
-            })
-            .flatten(),
+        live_started_at: status.then(|| room_info_live_started_at(room)).flatten(),
     }
+}
+
+fn room_info_live_started_at(room: &Value) -> Option<i64> {
+    parse_live_started_at(
+        room.get("show_time")
+            .or_else(|| room.get("live_start_time"))
+            .or_else(|| room.get("start_time")),
+    )
 }
 
 #[async_trait::async_trait]
@@ -663,31 +663,27 @@ impl LiveSite for DouyuSite {
         let root = self.room_info(room_id).await?;
         let room = root.get("room").cloned().unwrap_or_else(|| root.clone());
 
-        // `betard` 足以提供播放元数据，但不可靠地保留直播开始时间。
-        // 轻量的 H5 房间接口暴露 `data.show_time`；
-        // 把它视为可选，使一次辅助接口的瞬时失败绝不会阻止进入房间。
-        let live_started_at = self
-            .get_json(
-                &format!("https://www.douyu.com/swf_api/h5room/{room_id}"),
-                &format!("https://www.douyu.com/{room_id}"),
-            )
-            .await
-            .ok()
-            .as_ref()
-            .and_then(|response| {
-                parse_live_started_at(
-                    response
-                        .pointer("/data/show_time")
-                        .or_else(|| response.pointer("/data/live_start_time")),
+        let live_started_at = match room_info_live_started_at(&room) {
+            Some(value) => Some(value),
+            None => {
+                // `betard` 并不总保留直播开始时间。仅在缺失时请求轻量 H5 房间接口，
+                // 避免在进入播放器前为已有时间的房间增加一次网络往返。
+                self.get_json(
+                    &format!("https://www.douyu.com/swf_api/h5room/{room_id}"),
+                    &format!("https://www.douyu.com/{room_id}"),
                 )
-            })
-            .or_else(|| {
-                parse_live_started_at(
-                    room.get("show_time")
-                        .or_else(|| room.get("live_start_time"))
-                        .or_else(|| room.get("start_time")),
-                )
-            });
+                .await
+                .ok()
+                .as_ref()
+                .and_then(|response| {
+                    parse_live_started_at(
+                        response
+                            .pointer("/data/show_time")
+                            .or_else(|| response.pointer("/data/live_start_time")),
+                    )
+                })
+            }
+        };
 
         let show_status = json_i64(room.get("show_status").unwrap_or(&Value::Null));
         let video_loop = json_i64(room.get("videoLoop").unwrap_or(&Value::Null));
