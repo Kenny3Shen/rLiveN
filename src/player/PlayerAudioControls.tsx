@@ -1,6 +1,7 @@
 import { cleanup, signal, View } from "nsh";
-import { Popover, Slider } from "nsh/base";
+import { Slider } from "nsh/base";
 import { Button, Icon } from "../ui";
+import { MediaPopover } from "../ui/MediaPopup";
 import {
   playerAudioMuted,
   playerAudioRestoreVolumePercent,
@@ -104,13 +105,14 @@ export function PlayerAudioControls(props: {
       onFocusIn={openNow}
       onFocusOut={scheduleClose}
     >
-      <Popover
+      <MediaPopover
         open={open()}
         placement="top"
         align="center"
         offset={10.8}
         margin={8}
-        popupClass="w-[30.8px] rounded-full border border-media-controls-foreground/10 bg-media-popover px-0 py-[10.8px] text-media-controls-foreground shadow-lg"
+        radiusClass="rounded-full"
+        popupClass="w-[30.8px] px-0 py-[10.8px]"
         onOpenChange={({ open: next, reason }) => {
           if (reason === "triggerPress") {
             togglePlayerAudioMute();
@@ -161,7 +163,7 @@ export function PlayerAudioControls(props: {
             thumbClass="size-[10.8px] rounded-full border border-media-controls-foreground/20 bg-media-controls-foreground shadow-sm transition hover:bg-media-controls-foreground active:bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
           />
         </View>
-      </Popover>
+      </MediaPopover>
     </View>
   );
 }

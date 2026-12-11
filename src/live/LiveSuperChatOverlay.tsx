@@ -10,7 +10,7 @@ import {
   View,
 } from "nsh";
 import type { Signal, TextStyle, ViewStyle } from "nsh";
-import { Button, Menu, MenuItem } from "nsh/base";
+import { Button, MenuItem } from "nsh/base";
 import type { DanmakuAppearance } from "rlive-native";
 import {
   MAX_SUPER_CHAT_DEDUPE_KEYS,
@@ -21,6 +21,7 @@ import {
 } from "../shared/superChat";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { Icon } from "../ui";
+import { MediaMenu } from "../ui/MediaPopup";
 import {
   DANMAKU_TEXT_SHADOW,
   danmakuCanvasFont,
@@ -299,7 +300,7 @@ export function LiveSuperChatOverlay(props: {
                 pointerEvents: appearance().opacity > 0 ? "box-none" : "none",
               }}
             >
-              <Menu
+              <MediaMenu
                 open={openKey() === current.key}
                 onOpenChange={({ open }) => {
                   if (open) setMenu(current.key);
@@ -308,7 +309,8 @@ export function LiveSuperChatOverlay(props: {
                 placement="bottom"
                 align="center"
                 offset={6}
-                popupClass="w-40 rounded-xl border border-border bg-popover p-1"
+                radiusClass="rounded-xl"
+                popupClass="w-40 p-1"
                 trigger={
                   <Button
                     testID={`live-super-chat-item:${current.message.id}`}
@@ -376,16 +378,16 @@ export function LiveSuperChatOverlay(props: {
                 }
               >
                 <MenuItem
-                  class="h-7 flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-muted focus:bg-muted"
+                  class="h-7 flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-media-control-hover focus:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring"
                   accessibilityLabel="复制醒目留言"
                   onSelect={() => void copy(current.message.text)}
                 >
-                  <Icon name="copy" size={14} tone="popover" />
-                  <Text class="text-[12.8px] font-medium leading-[18.3px] text-popover-foreground">
+                  <Icon name="copy" size={14} tone="media" />
+                  <Text class="text-[12.8px] font-medium leading-[18.3px] text-media-controls-foreground">
                     复制
                   </Text>
                 </MenuItem>
-              </Menu>
+              </MediaMenu>
             </View>
           );
         }}

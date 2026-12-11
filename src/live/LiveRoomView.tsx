@@ -60,7 +60,6 @@ import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveChatSession } from "./liveChatSession";
 import { createLiveCoverSource } from "./liveCoverSource";
 import { LiveDanmakuComposer } from "./LiveDanmakuComposer";
-import { LiveDanmakuFavoritesDialog } from "./LiveDanmakuFavoritesDialog";
 import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
 import { createLiveDanmakuSendSession } from "./liveDanmakuSendSession";
 import { LiveDurationClock } from "./LiveDurationClock";
@@ -188,7 +187,6 @@ export function LiveRoomView(props: {
   const sideTab = signal<LiveRoomSideTab>("chat");
   const sidebarDialogOpen = signal(false);
   const sidebarOverlay = signal<LiveRoomSidebarOverlay | null>(null);
-  const favoritesOpen = signal(false);
   const favoritesApi = props.api.danmakuFavorites;
   const pickerOpen = signal(false);
   const historyApi = props.api.danmakuSendHistory;
@@ -220,7 +218,7 @@ export function LiveRoomView(props: {
   const windowFill = signal(false);
   const window = currentWindow();
   const popupOpen = () =>
-    volumePopoverOpen() || settingsPopoverOpen() || sidebarDialogOpen() || favoritesOpen() || moreActionsOpen()
+    volumePopoverOpen() || settingsPopoverOpen() || sidebarDialogOpen() || moreActionsOpen()
     || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || recordingDialogOpen() || followDialog() !== null
     || Boolean(props.recording?.leaveRequest());
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
@@ -409,14 +407,12 @@ export function LiveRoomView(props: {
   function selectSideTab(tab: LiveRoomSideTab) {
     sidebarDialogOpen.set(false);
     if (tab !== sideTab()) sidebarOverlay.set(null);
-    favoritesOpen.set(false);
     sideTab.set(tab);
   }
 
   function closeSidebarOverlays() {
     sidebarDialogOpen.set(false);
     sidebarOverlay.set(null);
-    favoritesOpen.set(false);
   }
 
   function toggleSidebar() {
@@ -1691,7 +1687,6 @@ export function LiveRoomView(props: {
           visible={sidebarVisible()}
           tab={sideTab()}
           onSelect={selectSideTab}
-          onOpenFavorites={favoritesApi ? () => favoritesOpen.set(true) : undefined}
           overlay={sidebarOverlay()}
           host={
             <If when={currentRoom()}>
@@ -1751,9 +1746,6 @@ export function LiveRoomView(props: {
   return (
     <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-background">
       {stageWithSidebar}
-      <If when={favoritesOpen() ? favoritesApi : undefined}>
-        {(api) => <LiveDanmakuFavoritesDialog api={api()} siteId={props.target().siteId} onClose={() => favoritesOpen.set(false)} />}
-      </If>
       <If when={!immersive()}>
         <LiveRoomLinkBar
           roomDisabled={copyRoomDisabled()}

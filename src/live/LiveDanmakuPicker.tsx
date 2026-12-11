@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, Image, signal, List, resource, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, Image, signal, List, reduceMotion, resource, Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import smileImage from "../../assets/danmaku-emoji/smile.svg";
 import laughImage from "../../assets/danmaku-emoji/laugh.svg";
@@ -14,8 +14,8 @@ import {
   LIVE_SITE_LABELS,
 } from "./liveModel";
 import { Button, Icon, IconButton } from "../ui";
-import { colorMotion } from "../ui/motion";
-import { Popover } from "../ui/Popover";
+import { colorMotion, popupMotion } from "../ui/motion";
+import { MediaPopover } from "../ui/MediaPopup";
 import type { DanmakuFavoritesApi, LiveSiteId } from "./types";
 
 export type LiveDanmakuHistoryEntry = {
@@ -281,8 +281,11 @@ export function LiveDanmakuPicker(props: {
     && !favoriteBusy();
 
   return (
-    <Popover
-      variant="media"
+    <MediaPopover
+      radiusClass="rounded-(--radius)"
+      popupClass={`overflow-hidden p-2 ${popupMotion}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
       open={open()}
       placement="top"
       align="start"
@@ -332,14 +335,14 @@ export function LiveDanmakuPicker(props: {
                 selected={activeTab() === tab().id}
                 disabled={tab().id === "favorites" && favoritesApi === undefined}
                 testID={`live-danmaku-picker-${tab().id}`}
-                class="group min-w-0 items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                class="group min-w-0 flex-1 items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onPress={() => {
                   activeTab.set(tab().id);
                   clearArmed.set(false);
                   feedback.set(null);
                 }}
               >
-                <Text class={`text-sm font-medium leading-5 text-media-controls-foreground/70 group-hover:text-media-controls-foreground group-selected:text-media-controls-foreground ${colorMotion}`}>
+                <Text class={`text-center text-sm font-medium leading-5 text-media-controls-foreground/70 group-hover:text-media-controls-foreground group-selected:text-media-controls-foreground ${colorMotion}`}>
                   {tab().label}
                 </Text>
               </Tab>
@@ -570,6 +573,6 @@ export function LiveDanmakuPicker(props: {
           )}
         </If>
       </View>
-    </Popover>
+    </MediaPopover>
   );
 }

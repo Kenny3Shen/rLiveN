@@ -31,6 +31,8 @@ test("快捷弹幕贴底居中，选取表情、收藏或历史不直接发送",
   await app.waitFor("id:live-native-video");
   await app.waitFor(togglePicker);
   expect(app.enabled(togglePicker)).toBe(true);
+  await app.waitFor("id:live-room-tab-chat");
+  expect(app.shows("id:live-danmaku-favorites-open")).toBe(false);
 
   function verifyCenter() {
     const stage = app.layout(stageID);
@@ -54,6 +56,15 @@ test("快捷弹幕贴底居中，选取表情、收藏或历史不直接发送",
   await app.press(togglePicker);
   await app.waitFor(popup);
   expect(app.accessibility("id:live-danmaku-picker-emoji")?.selected).toBe(true);
+  const tabList = app.layout("label:快捷弹幕来源");
+  if (!tabList) throw new Error("快捷弹幕页签栏未布局");
+  const tabWidth = tabList.width / 3;
+  for (const [index, tab] of ["emoji", "favorites", "history"].entries()) {
+    const layout = app.layout(`id:live-danmaku-picker-${tab}`);
+    if (!layout) throw new Error(`快捷弹幕页签未布局：${tab}`);
+    expect(Math.abs(layout.width - tabWidth)).toBeLessThan(1);
+    expect(Math.abs(layout.x - tabList.x - index * tabWidth)).toBeLessThan(1);
+  }
   await app.press("label:插入表情 微笑");
   await app.waitFor(popup, { state: "gone" });
   expect(app.value(input)).toBe("你好😀");

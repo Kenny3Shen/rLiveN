@@ -1,8 +1,9 @@
 import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
-import { Popover, Switch } from "nsh/base";
+import { Switch } from "nsh/base";
 import { Recording } from "rlive-native";
 import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
 import { Button, Icon } from "../ui";
+import { MediaPopover } from "../ui/MediaPopup";
 import { popupMotion } from "../ui/motion";
 import { type RecordingController, type RecordingTarget, recordingMessage } from "./recordingController";
 
@@ -78,13 +79,14 @@ export function RecordingButton(props: {
   }
 
   return (
-    <Popover
+    <MediaPopover
       open={selection() !== null}
       placement="bottom"
       align="end"
       offset={6}
       margin={12}
-      popupClass={`w-80 rounded-xl border border-media-controls-foreground/10 bg-media-popover shadow-lg ${popupMotion}`}
+      radiusClass="rounded-xl"
+      popupClass={`w-80 ${popupMotion}`}
       popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
       popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
       onOpenChange={({ open }) => {
@@ -137,6 +139,6 @@ export function RecordingButton(props: {
           <Text class="text-sm font-medium text-primary-foreground">开始录制</Text>
         </Button>
       </View>
-    </Popover>
+    </MediaPopover>
   );
 }

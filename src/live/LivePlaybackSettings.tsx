@@ -1,6 +1,7 @@
 import { cleanup, reduceMotion, signal, Text } from "nsh";
-import { Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon } from "../ui";
+import { MediaMenu } from "../ui/MediaPopup";
 import { colorMotion, popupMotion } from "../ui/motion";
 import type { LiveRoomSession } from "./types";
 
@@ -38,14 +39,15 @@ export function LivePlaybackSettings(props: {
   const heading = "px-2.5 py-1 text-xs text-media-controls-foreground/70";
 
   return (
-    <Menu
+    <MediaMenu
       presentation="popover"
       placement="top"
       align="end"
       offset={6}
       margin={8}
       accessibilityLabel="播放设置"
-      popupClass={`w-44 gap-0.5 rounded-xl border border-media-controls-foreground/10 bg-media-popover p-1 shadow-lg ${popupMotion}`}
+      radiusClass="rounded-xl"
+      popupClass={`w-44 gap-0.5 p-1 ${popupMotion}`}
       popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
       popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
       onOpenChange={({ open: next }) => {
@@ -73,6 +75,6 @@ export function LivePlaybackSettings(props: {
           {(source) => <PlaybackOption label={source().label} selected={source().id === props.session.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
         </Each>
       </If>
-    </Menu>
+    </MediaMenu>
   );
 }

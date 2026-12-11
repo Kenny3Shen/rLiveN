@@ -19,7 +19,6 @@ export function LiveRoomSidebar(props: {
   visible: boolean;
   tab: LiveRoomSideTab;
   onSelect: (tab: LiveRoomSideTab) => void;
-  onOpenFavorites?: () => void;
   host: JSX.Element;
   children: JSX.Element;
   overlay?: LiveRoomSidebarOverlay | null;
@@ -43,7 +42,7 @@ export function LiveRoomSidebar(props: {
         importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
       >
         {props.host}
-        <View class="h-11 shrink-0 flex-row items-stretch gap-1 border-b border-border/80 px-2">
+        <View class="h-11 shrink-0 flex-row items-stretch border-b border-border/80 px-2">
           <Tabs
             testID="live-room-side-tabs"
             accessibilityLabel="直播间面板"
@@ -56,7 +55,6 @@ export function LiveRoomSidebar(props: {
                 accessibilityLabel={tab.label}
                 testID={`live-room-tab-${tab.id}`}
                 class="group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] focus-visible:ring-2 focus-visible:ring-ring"
-                style={{ flexBasis: tab.id === "chat" ? 12 : 0 }}
                 onPress={() => props.onSelect(tab.id)}
               >
                 <Text class="text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
@@ -68,11 +66,6 @@ export function LiveRoomSidebar(props: {
               </Tab>
             ))}
           </Tabs>
-          <If when={props.onOpenFavorites !== undefined}>
-            <IconButton icon="star" label="弹幕收藏" placement="left" size="iconSm"
-              class="size-7 self-center rounded-[9.6px]" testID="live-danmaku-favorites-open"
-              onPress={props.onOpenFavorites} />
-          </If>
         </View>
         <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
       </View>

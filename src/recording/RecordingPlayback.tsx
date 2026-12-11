@@ -1,6 +1,6 @@
 import { batch, cleanup, effect, keymap, List, reduceMotion, resource, signal, Text, Video, View } from "nsh";
 import type { VideoRef, ViewRef } from "nsh";
-import { Popover, Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
+import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
@@ -12,6 +12,7 @@ import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../p
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../ui";
+import { MediaPopover } from "../ui/MediaPopup";
 import { colorMotion, popupMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { recordingMessage } from "./recordingController";
@@ -454,14 +455,15 @@ function ReplayRateSettings(props: {
   onSelect: (rate: number) => void;
 }) {
   return (
-    <Popover
+    <MediaPopover
       open={props.open}
       onOpenChange={({ open }) => props.onOpenChange(open)}
       placement="top"
       align="end"
       offset={6}
       margin={8}
-      popupClass={`w-[260px] gap-1.5 rounded-xl border border-media-controls-foreground/10 bg-media-popover p-2 shadow-lg ${popupMotion}`}
+      radiusClass="rounded-xl"
+      popupClass={`w-[260px] gap-1.5 p-2 ${popupMotion}`}
       popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
       popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
       trigger={
@@ -482,7 +484,7 @@ function ReplayRateSettings(props: {
           </Radio>
         ))}
       </RadioGroup>
-    </Popover>
+    </MediaPopover>
   );
 }
 

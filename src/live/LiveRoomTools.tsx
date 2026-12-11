@@ -1,6 +1,6 @@
 import { cleanup, signal, Text, View } from "nsh";
-import { Popover } from "nsh/base";
 import { Button, Icon, IconButton } from "../ui";
+import { MediaPopover } from "../ui/MediaPopup";
 import { LiveAutoDanmakuSendPanel, type LiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveRoomCastPanel } from "./LiveRoomCastPanel";
 import { LiveRoomSleepTimerPanel, type LiveRoomSleepTimer } from "./LiveRoomSleepTimer";
@@ -133,7 +133,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
   const timerAccessibleName = () => (props.timer.active() ? "定时关闭，正在计时" : "定时关闭");
 
   return (
-    <Popover
+    <MediaPopover
       open={open()}
       placement="bottom"
       align="end"
@@ -142,7 +142,8 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
       closeOnEscape
       closeOnPressOutside
       onOpenChange={({ open: next }) => setOpen(next)}
-      popupClass="w-[512px] rounded-[12px] border border-media-controls-foreground/10 bg-media-popover p-1.5 text-media-controls-foreground shadow-lg"
+      radiusClass="rounded-[12px]"
+      popupClass="w-[512px] p-1.5"
       trigger={
         <IconButton
           icon="ellipsis"
@@ -239,6 +240,6 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           {(autoSend) => <LiveAutoDanmakuSendPanel autoSend={autoSend()} />}
         </If>
       </View>
-    </Popover>
+    </MediaPopover>
   );
 }

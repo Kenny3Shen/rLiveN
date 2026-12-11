@@ -414,7 +414,7 @@ export function LiveChatPanel(props: {
       </View>
 
       <If when={props.visible && !following()}>
-        <View class="absolute bottom-2.5 right-2.5 z-10">
+        <View class="absolute bottom-2.5 right-2.5 z-10 size-10">
           <Button
             variant="secondary"
             size="icon"
@@ -425,19 +425,19 @@ export function LiveChatPanel(props: {
             onPress={scrollToBottom}
           >
             <Icon name="arrow-down-to-line" size={18} tone="foreground" />
-            <If when={unreadCount() > 0}>
-              <View
-                accessible={false}
-                accessibilityElementsHidden
-                testID="live-chat-unread-count"
-                class="absolute -right-1.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1"
-              >
-                <Text class="text-[10px] font-semibold leading-[18px] text-primary-foreground tabular-nums">
-                  {unreadBadgeLabel()}
-                </Text>
-              </View>
-            </If>
           </Button>
+          <If when={unreadCount() > 0}>
+            <View
+              accessible={false}
+              accessibilityElementsHidden
+              testID="live-chat-unread-count"
+              class="absolute -right-1.5 -top-1.5 z-10 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1"
+            >
+              <Text class="text-[10px] font-semibold leading-[18px] text-primary-foreground tabular-nums">
+                {unreadBadgeLabel()}
+              </Text>
+            </View>
+          </If>
         </View>
       </If>
     </View>
