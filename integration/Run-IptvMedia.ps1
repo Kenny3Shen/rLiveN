@@ -684,7 +684,7 @@ if ($ReleaseWindow) {
     }
     $ReleaseExe = [System.IO.Path]::GetFullPath($ReleaseExe)
     if (-not (Test-Path -LiteralPath $ReleaseExe -PathType Leaf)) {
-        throw "找不到 Windows 发布版：$ReleaseExe。请先构建发布包，或用 -ReleaseExe 指定 rLiveN.exe。"
+        throw "找不到 Windows 发行版：$ReleaseExe。请下载并完整解压 GitHub Actions 便携包，或用 -ReleaseExe 指定解压后的 rLiveN.exe。"
     }
 }
 if (-not $MediaFile) {

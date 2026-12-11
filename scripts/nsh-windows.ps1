@@ -5,16 +5,15 @@
 构建并验证 rLiveN 的 Windows NSH mixed 应用。
 
 .DESCRIPTION
-在项目根目录构建。Package 执行
-`nsh -v package --target windows`，从 verbose 输出确认 runner feature，
-并对真正生成的 windows-app release runner 执行 Windows normal/build
-依赖的 cargo tree。Verify 只启动已经打包的 exe，不接触用户数据库。
+Package 和 All 只在 GitHub Actions 编译发行版，使用
+`nsh -v package --target windows` 并检查实际生成的 runner 的依赖和产物。
+Verify 验收已有产物，不重新打包。本地开发直接使用 `nsh run --target windows`。
 #>
 
 [CmdletBinding()]
 param(
     [ValidateSet("Run", "Package", "Verify", "All")]
-    [string]$Mode = "All",
+    [string]$Mode = "Package",
 
     [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
 
@@ -31,6 +30,10 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 if (-not $IsWindows) {
     throw "scripts/nsh-windows.ps1 只能在 Windows 上运行。"
+}
+
+if ($Mode -in @("Package", "All") -and $env:GITHUB_ACTIONS -ne "true") {
+    throw "发行版仅在 GitHub Actions 中构建；本地请用 nsh run --target windows 调试 Debug 版。"
 }
 
 function Write-Step([string]$Message) {
@@ -66,7 +69,8 @@ function Resolve-NshPath([string]$Path) {
 }
 
 function Import-MsvcEnvironment([string]$ExplicitVcVars) {
-    if (Get-Command link.exe -CommandType Application -ErrorAction SilentlyContinue) {
+    if ($env:VSCMD_ARG_TGT_ARCH -eq "x64" -and
+        (Get-Command link.exe -CommandType Application -ErrorAction SilentlyContinue)) {
         return
     }
 
@@ -291,7 +295,7 @@ function Get-LatestPackageLog {
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if (-not $log) {
-        throw "没有找到 package-*.log；请先运行 -Mode Package。"
+        throw "没有找到 package-*.log；Verify 需要同一 CI 构建的打包日志。发行前验收见 docs/zh/发布流程.md。"
     }
     return $log.FullName
 }

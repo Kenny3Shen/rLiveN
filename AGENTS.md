@@ -25,6 +25,7 @@
 ## 验证与交付
 
 - Windows 脚本使用 PowerShell 7（`#Requires -Version 7.0`）。交互优先在 Windows 原生窗口验证，可用 UI Automation 定位控件，播放问题观察实际媒体时钟和系统输出。
+- 本地统一使用 `nsh run --target windows` 的 Debug 宿主调试，不运行发行打包。发行版仅由 GitHub Actions 构建；发行前验收使用下载的 CI 产物。
 - 代码改动运行最聚焦的现有 `nsh check`、`nsh build`、`nsh test <文件>` 或 `cargo test`。减少冒烟和重复验证，不新增 JS 夹具，不跳过必要回归。
 - 检查通过后、交付前运行 `bash scripts/sync-to-windows.sh`。只读任务无需同步。交付说明检查、同步结果与已知限制；不主动对安装包计算或校验哈希。
 - 提交标题用 `type(scope): 中文摘要`，范围是功能域。一次提交只含一项主题，非平凡提交须在空行后说明背景、行为及关键实现。仅发布时改 `nsh.json` 的版本与构建号，见[发布流程](docs/zh/发布流程.md)。

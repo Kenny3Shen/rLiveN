@@ -184,7 +184,7 @@ if ($Site -eq 'douyin' -and $RoomId) {
 
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $exe = Join-Path $repo '.nsh\out\rLiveN\rLiveN.exe'
-if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw '请先构建 Windows 发布包' }
+if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "找不到 Windows 发行版：$exe。请将 GitHub Actions 便携包完整解压到 .nsh/out。" }
 $directory = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('rlive-live-' + [guid]::NewGuid()))
 $db = Join-Path $directory.FullName 'rlive.db'
 $previousDb = $env:RLIVE_DB_PATH

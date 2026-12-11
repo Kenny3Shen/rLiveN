@@ -11,15 +11,14 @@ rLiveN 是面向 Windows 的原生直播与 IPTV 客户端。应用基于 [Nativ
 
 当前拆仓到录制与回放为止，后续功能迁移已暂停。视频点播、下载和多画面不在本版范围内；字幕、直播源与回放的限制见[文档索引](docs/README.md)。
 
-## 在 Windows 构建
+## 在 Windows 调试
 
-安装 NSH 0.9.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7 和录制所需的 FFmpeg 开发库。详情见[构建指南](BUILD.md)。在仓库根目录运行：
+按[构建指南](BUILD.md)准备 NSH 0.9.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7 和 FFmpeg SDK，并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主：
 
 ```powershell
-bun install --frozen-lockfile
-pwsh -NoProfile -File scripts/nsh-windows.ps1 -Mode All
+nsh run --target windows
 ```
 
-便携版在 `.nsh/out/rLiveN/`，ZIP 在 `.nsh/out/rLiveN.zip`。不要只移动 EXE；同目录的 NSH 资源和 FFmpeg DLL 也是运行所需文件。应用不共用旧库，可按[数据库迁移说明](docs/zh/用户指南.md#从-rlive-迁移数据库)将 rLive 的数据导入独立的新库。
+发行版只在 GitHub Actions 构建。按[发布流程](docs/zh/发布流程.md)下载 CI 便携包，完整解压后运行 `rLiveN.exe`，不要只移动 EXE。应用不共用旧库，可按[数据库迁移说明](docs/zh/用户指南.md#从-rlive-迁移数据库)将 rLive 的数据导入独立的新库。
 
 开发前阅读 [AGENTS.md](AGENTS.md)、[NSH 官方 Skill](.agents/skills/nsh/SKILL.md) 和[界面契约](DESIGN.md)。

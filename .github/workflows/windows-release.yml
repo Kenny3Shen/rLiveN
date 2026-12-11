@@ -1,0 +1,84 @@
+name: Windows 发行版
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NSH_VERSION: '0.9.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 核对发行标签
+        if: github.ref_type == 'tag'
+        run: |
+          $manifest = Get-Content -LiteralPath .\nsh.json -Raw | ConvertFrom-Json
+          if ($env:GITHUB_REF_NAME -cne "v$($manifest.version)") {
+              throw '发行标签须与 nsh.json 的 version 一致。'
+          }
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: true
+
+      - name: 准备 Rust 和 NSH
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'nsh-windows-x86_64.zip'
+          $toolDirectory = Join-Path $env:RUNNER_TEMP "nsh-$env:NSH_VERSION"
+          $url = "https://github.com/longbridge/nsh/releases/download/v$env:NSH_VERSION/nsh-windows-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolDirectory
+          $bin = Join-Path $toolDirectory 'nsh\bin'
+          if (!(Test-Path -LiteralPath (Join-Path $bin 'nsh.exe') -PathType Leaf)) {
+              throw 'NSH Windows ZIP 缺少 CLI。'
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin -Encoding utf8
+
+      - name: 编译并打包 Windows x64
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\scripts\nsh-windows.ps1 -Mode Package
+
+      - name: 上传发行产物
+        uses: actions/upload-artifact@v6
+        with:
+          name: rLiveN-windows-x64
+          path: |
+            .nsh/out/rLiveN.zip
+            .nsh/out/rLiveN-setup.exe
+          if-no-files-found: error
+          include-hidden-files: true
+
+      - name: 上传构建日志与检查结果
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: rLiveN-windows-build-evidence
+          path: .nsh/nsh-windows/
+          if-no-files-found: ignore
+          include-hidden-files: true

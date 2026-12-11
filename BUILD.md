@@ -1,39 +1,47 @@
-# Windows NSH 构建与验证
+# Windows Debug 构建与验证
 
 ## 工具链
 
-- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)、Bun、Rust/Cargo（MSVC 目标）、Visual Studio C++ Build Tools 和 Windows SDK。`nsh` 与两个扩展的 `nsh-core` 版本须一致。
-- 录制、回放需要 FFmpeg 9 开发库和 LLVM/Clang。可设置 `FFMPEG_DIR` 到完整 SDK，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。SDK 需包含脚本校验的重封装组件，包括 `aac_adtstoasc`。没设置 `FFMPEG_DIR` 时，脚本通过 MSYS2 从固定版本的 FFmpeg 官方源码构建精简 SDK。
-- FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；便携包只带录制的 FFmpeg 动态库，不带此工具。生成安装器另需 Inno Setup 6，便携包不需要。
+- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.9.0](https://github.com/longbridge/nsh/releases/tag/v0.9.0)、Bun、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。
+- 录制、回放需要 FFmpeg 9 开发库和 LLVM/Clang。可设置 `FFMPEG_DIR` 到含头文件、导入库、DLL 和许可的 SDK，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。自备 SDK 须含 `aac_adtstoasc` 等必要重封装组件；未设置 `FFMPEG_DIR` 时，准备脚本用 MSYS2 从固定版本的 FFmpeg 官方源码构建精简 SDK。
+- FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；CI 便携包只带录制的 FFmpeg 动态库，不带此工具。
 
-## 开发与打包
+## 准备构建环境
 
-在 Windows 仓库根目录执行：
+如果在 WSL 编辑，先在 WSL 仓库根目录运行 `bash scripts/sync-to-windows.sh`。镜像固定在 `D:\dev\rLiveN`，只同步源码，不复制或删除本机缓存和未管理文件；切分支或重命名后注意清理镜像的过期源码。
+
+打开 Visual Studio 的 **x64 Native Tools Command Prompt**，运行 `pwsh -NoProfile` 继承 MSVC 环境，再进入 Windows 侧仓库根目录。以下命令及后续 `nsh` 命令在同一个 PowerShell 7 会话运行，让 `nsh` 和 Cargo 继承准备脚本设置的 FFmpeg 与 Clang 环境。
 
 ```powershell
+nsh --version
 bun install --frozen-lockfile
-pwsh -NoProfile -File scripts/nsh-windows.ps1 -Mode Run
-pwsh -NoProfile -File scripts/nsh-windows.ps1 -Mode All
+& .\scripts\prepare-windows-ffmpeg.ps1
 ```
 
-`Run` 只启动开发宿主；`Package` 只打包检查；`Verify` 检查并启动已有便携版；`All` 打包、检查并启动便携版。可用 `-NshPath`、`-VcVarsPath`、`-OutDir` 和 `-EvidenceDir` 覆盖默认值。此前已有真实窗口正在运行时，不为验收关闭它。
+## 启动 Debug
 
-- 便携输出：`.nsh/out/rLiveN/rLiveN.exe`、同目录的 `nsh/` 运行资源和 FFmpeg DLL/许可，以及 `.nsh/out/rLiveN.zip`。
-- 验收输出：`.nsh/nsh-windows/` 的打包日志、release runner 依赖树和检查结果。脚本要求 release runner 排除 `webview`、开发及测试运行时，且不使用预构建回退。
-- 验证只在隔离数据库路径启动，检查窗口出现、可响应且启动未创建数据库。出现窗口不能替代媒体功能验收。
-
-## 聚焦复验
-
-使用现有用例，按改动选择一项。在 WSL 改代码、上 Windows 验证时先运行 `bash scripts/sync-to-windows.sh`。镜像固定在 `D:\dev\rLiveN`，只同步源码，不复制或删除本机缓存和未管理文件；切分支或重命名后注意清理镜像的过期源码。
+本地统一用 `nsh run --target windows` 启动支持热更新的 Debug 宿主，不加 `--release`。调试前在专用会话设置隔离数据路径，结束后关闭该会话：
 
 ```powershell
-nsh check
-nsh build
+$env:RLIVE_DATA_DIR = Join-Path $env:TEMP ('rliven-dev-' + [guid]::NewGuid().ToString('N'))
+$env:RLIVE_DB_PATH = Join-Path $env:RLIVE_DATA_DIR 'rlive.db'
+nsh run --target windows
+```
+
+已有窗口运行时，不要关闭其他实例；用 `nsh run --target windows --port 0` 启用独立端口。
+
+## 聚焦检查
+
+`nsh check` 检查 Rust 和 TSX 类型；`nsh build` 编译 Rust 桥接描述和 TSX bundle，检查资源和能力声明，不生成 Windows EXE 或发行包。按改动选择最接近的现有测试。NSH 生成 `.nsh/types/` 和 runner 源码，不需要手动修改。
+
+```powershell
 nsh test App.test.tsx
 bun run test:iptv
 cargo test --locked --manifest-path ext/rlive-iptv-native/Cargo.toml --test local_http
 ```
 
-直接运行 `nsh` 或 `cargo` 检查 mixed 应用时，需先配置 MSVC、`FFMPEG_DIR` 和 `LIBCLANG_PATH`。NSH 生成 `.nsh/types/` 和 runner 源码，不需要手动修改。`nsh check` 检查 Rust 与类型，`nsh build` 检查打包、资源和能力；无界面测试不代替 Windows 媒体验证。
+开发复验与发行前验收入口见[集成检查](integration/README.md)。窗口能启动和无界面测试通过均不代替 Windows 媒体验证。诊断截图、日志和数据库只放在忽略目录中。
 
-Windows 原生窗口复验入口在 `integration/`。`Run-IptvMedia.ps1 -ReleaseWindow` 使用本机样片；加 `-Recovery` 单测 MP4 重连。`Test-LiveRelease.ps1 -Site <平台> -RoomId <房号>` 使用公开房间；`Test-FlvRecovery.ps1 -Ffmpeg <路径> -Nsh <路径>` 验证受控断流，不代表真实平台 CDN 续签成功。用于诊断的截图、日志和数据库只放在忽略目录中，更多见[开发指南](docs/zh/开发指南.md)。
+## 发行产物
+
+Windows 发行版仅由 [GitHub Actions 工作流](.github/workflows/windows-release.yml) 编译和打包，本地不构建发行版。下载 CI 产物和发行前验收见[发布流程](docs/zh/发布流程.md)。
