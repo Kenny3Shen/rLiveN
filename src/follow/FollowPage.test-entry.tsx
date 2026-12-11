@@ -5,7 +5,14 @@ import { IptvFollowPage } from "./IptvFollowPage";
 import type { AnchorFollowApi, AnchorFollowItem, AnchorTag, FollowView, IptvFavorite } from "./types";
 
 const INITIAL_FOLLOWS: AnchorFollowItem[] = [
-  { siteId: "twitch", roomId: "alpha", userName: "主播甲", liveStatus: true, tagIds: ["favorite", "music"] },
+  {
+    siteId: "twitch",
+    roomId: "alpha",
+    userName: "主播甲",
+    liveStatus: true,
+    liveStartedAt: Date.now() - 90 * 60_000,
+    tagIds: ["favorite", "music"],
+  },
   { siteId: "huya", roomId: "beta", userName: "主播乙", liveStatus: false, tagIds: ["missing", "game"] },
   { siteId: "acfun", roomId: "23682490", userName: "AcFun 主播", liveStatus: null, tagIds: [] },
   { siteId: "bilibili", roomId: "legacy", userName: "旧版主播", liveStatus: null, tagIds: ["favorite"] },

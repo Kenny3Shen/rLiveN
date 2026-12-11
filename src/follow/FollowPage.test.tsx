@@ -45,6 +45,16 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
 
   await app.press("id:anchor-follow-reload");
   await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
+  const duration = "id:anchor-follow-live-duration:twitch:alpha";
+  await app.waitFor(duration);
+  expect(app.texts().join("\n")).toContain("开播 1 小时 30 分钟");
+  const statusBounds = app.layout(status);
+  const durationBounds = app.layout(duration);
+  const cardBounds = app.layout("id:anchor-follow-card:twitch:alpha");
+  if (!statusBounds || !durationBounds || !cardBounds) throw new Error("开播时长未布局");
+  expect(durationBounds.y).toBe(statusBounds.y);
+  expect(durationBounds.height).toBe(20);
+  expect(cardBounds.y + cardBounds.height - durationBounds.y - durationBounds.height).toBe(12);
   expect(cardPrecedes("twitch:alpha", "huya:beta")).toBe(true);
   expect(cardPrecedes("douyin:123456", "huya:beta")).toBe(true);
   expect(cardPrecedes("huya:beta", "acfun:23682490")).toBe(true);

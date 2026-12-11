@@ -22,6 +22,7 @@ import {
 import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
+import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
 import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
 import {
   anchorFollowBelongsToGroup,
@@ -78,6 +79,7 @@ export function AnchorFollowPage(props: {
   const loadError = signal<string | null>(null);
   const notice = signal<Notice | null>(null);
   const writingKey = signal<string | null>(null);
+  const now = signal(Date.now());
   const platformFilter = signal<string>(ALL_PLATFORMS_FILTER);
   const statusFilter = signal<AnchorFollowStatusFilter>("all");
   const filter = signal<string>(ALL_FOLLOW_GROUP_ID);
@@ -353,6 +355,32 @@ export function AnchorFollowPage(props: {
   const visibleFollows = computed(() =>
     visibleAnchorFollows(follows(), disabledSiteIds()),
   );
+  const hasLiveDuration = computed(() =>
+    visibleFollows().some(
+      (item) =>
+        item.liveStatus === true &&
+        formatFollowLiveDuration(item.liveStartedAt) !== null,
+    ),
+  );
+
+  effect(() => {
+    if (!hasLiveDuration()) return;
+
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const updateClock = () => now.set(Date.now());
+    updateClock();
+    const untilNextMinute = 60_000 - (Date.now() % 60_000) + 50;
+    const timeout = setTimeout(() => {
+      updateClock();
+      interval = setInterval(updateClock, 60_000);
+    }, untilNextMinute);
+
+    return () => {
+      clearTimeout(timeout);
+      if (interval !== undefined) clearInterval(interval);
+    };
+  });
+
   const visibleGroups = () => groups() ?? EMPTY_GROUPS;
   const busy = () => writingKey() !== null;
   const interactionBlocked = () => busy() || checkingStatuses();
@@ -643,6 +671,7 @@ export function AnchorFollowPage(props: {
                 recording={props.recording}
                 onRecordingChange={() => void load("local")}
                 item={item}
+                now={now}
                 groups={visibleGroups}
                 busy={busy}
                 checking={checkingStatuses}
@@ -686,6 +715,7 @@ export function AnchorFollowPage(props: {
 
 function AnchorFollowRow(props: {
   item: () => AnchorFollowItem;
+  now: () => number;
   recording?: RecordingController;
   onRecordingChange: () => void;
   groups: () => readonly FollowGroup[];
@@ -704,6 +734,10 @@ function AnchorFollowRow(props: {
   const site = () => anchorFollowSiteLabel(item().siteId);
   const removing = () => props.writingKey() === key();
   const liveStatus = () => anchorFollowLiveStatus(item());
+  const liveDuration = () =>
+    liveStatus() === true
+      ? formatFollowLiveDuration(item().liveStartedAt, props.now())
+      : null;
   const groupID = () => anchorFollowGroupId(item(), props.groups());
   const ungrouped = () => groupID() === UNGROUPED_FOLLOW_GROUP_ID;
   const groupName = () =>
@@ -755,6 +789,15 @@ function AnchorFollowRow(props: {
         class="pointer-events-none shrink-0"
         pill
       />
+      <If when={liveDuration() !== null}>
+        <View
+          testID={`anchor-follow-live-duration:${itemID()}`}
+          class="pointer-events-none h-5 shrink-0 flex-row items-center justify-center gap-1 overflow-hidden rounded-full border border-border px-2"
+        >
+          <Icon name="clock-3" size={12} tone="foreground" />
+          <Text class="truncate text-xs font-medium text-foreground">开播 {liveDuration()}</Text>
+        </View>
+      </If>
       <Select
         items={groupItems()}
         value={groupID()}
