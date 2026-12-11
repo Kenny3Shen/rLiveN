@@ -57,7 +57,7 @@ import {
   nextLiveMediaPosition,
   targetKey,
 } from "./liveModel";
-import { Button, EmptyState, Icon, IconButton } from "../ui";
+import { Button, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveChatSession } from "./liveChatSession";
@@ -1141,7 +1141,13 @@ export function LiveRoomView(props: {
       : null;
   };
   const roomRequestPending = () => status() === "preparing" || status() === "opening";
-  const loadingText = () => status() === "preparing" ? "正在读取房间资料" : "正在加载直播流";
+  const loadingLabel = () => {
+    if (status() === "preparing") return "正在读取房间资料";
+    if (status() === "opening") return "正在加载直播流";
+    if (!playableUrl() || playerError() || paused() || pendingKind() !== null) return null;
+    if (!playbackConfirmed()) return "正在加载直播流";
+    return buffering() ? "正在缓冲" : null;
+  };
   const controlStatus = () => {
     if (status() === "request-error") return "请求失败";
     if (status() !== "ready") return null;
@@ -1152,8 +1158,7 @@ export function LiveRoomView(props: {
     if (pendingKind() === "reconnect") return "正在重新连接";
     if (playerError()) return "播放失败";
     if (paused()) return "已暂停";
-    if (!playbackConfirmed()) return null;
-    return buffering() ? "正在缓冲" : null;
+    return null;
   };
   const settingsSession = () => {
     const current = session();
@@ -1359,17 +1364,6 @@ export function LiveRoomView(props: {
         onMouseUp={() => chrome.setFocused(false)}
         class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       >
-        <If when={roomRequestPending()}>
-          <View
-            testID="live-room-loading"
-            accessibilityLabel={loadingText()}
-            accessibilityLiveRegion="polite"
-            class="absolute inset-0 items-center justify-center"
-          >
-            <Text class="text-sm text-muted-foreground">{loadingText()}</Text>
-          </View>
-        </If>
-
         <If when={status() === "request-error"}>
           <EmptyState
             testID="live-room-error"
@@ -1499,8 +1493,20 @@ export function LiveRoomView(props: {
           />
         </If>
 
-        <If when={audioOnly() && (mediaLoaded() || playbackConfirmed()) && playerError() === null && !buffering()}>
+        <If when={audioOnly() && (mediaLoaded() || playbackConfirmed()) && playerError() === null && !buffering() && !loadingLabel()}>
           <PlayerAudioOnlyIndicator testID="live-audio-only-indicator" />
+        </If>
+
+        <If when={loadingLabel()}>
+          {(label) => (
+            <LoadingIndicator
+              label={label()}
+              testID="live-room-loading"
+              class="absolute inset-0"
+              size={24}
+              tone="media"
+            />
+          )}
         </If>
 
         <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-hud">
@@ -1815,8 +1821,8 @@ export function LiveRoomView(props: {
               onBlock={async (userName) => chatSession.updateFilter(await Settings.blockDanmakuUser(userName))}
             />
           </If>
-          <If when={sideTab() === "chat" && !chatAvailable()}>
-            <EmptyState title={offline() ? "主播尚未开播" : currentRoom() ? "当前房间没有公开弹幕" : "正在读取房间资料"} />
+          <If when={sideTab() === "chat" && !chatAvailable() && !roomRequestPending()}>
+            <EmptyState title={offline() ? "主播尚未开播" : currentRoom() ? "当前房间没有公开弹幕" : "无法读取房间资料"} />
           </If>
           <If when={sideTab() === "follow"}>
             <If when={props.follows} else={<EmptyState title="无法读取关注列表" />}>

@@ -17,7 +17,7 @@ import {
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from "../ui";
+import { Button, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader } from "../ui";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
@@ -343,9 +343,13 @@ function LiveFeedFooter(props: { snapshot: BrowseSnapshot; onRetry: () => void }
   return (
     <If when={props.snapshot.status === "loading-more" || props.snapshot.status === "more-error" || !props.snapshot.hasMore}>
       <View class="min-h-10 flex-row items-center justify-center gap-2">
-        <Text testID="live-feed-status" accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
-          {props.snapshot.status === "loading-more" ? "正在加载更多直播" : props.snapshot.status === "more-error" ? "加载更多直播失败" : "没有更多直播"}
-        </Text>
+        <If when={props.snapshot.status === "loading-more"} else={
+          <Text testID="live-feed-status" accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
+            {props.snapshot.status === "more-error" ? "加载更多直播失败" : "没有更多直播"}
+          </Text>
+        }>
+          <LoadingIndicator label="正在加载更多直播" testID="live-feed-loading" />
+        </If>
         <If when={props.snapshot.status === "more-error"}>
           <Button label="重试" accessibilityLabel="重试加载更多直播" size="sm" variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
         </If>
@@ -679,12 +683,7 @@ export function LiveBrowse(props: {
         </If>
 
         <If when={props.sitesLoading()}>
-          <EmptyState
-            testID="live-sites-loading"
-            title="正在读取直播平台设置"
-            description="请稍候。"
-            icon="live"
-          />
+          <LoadingIndicator label="正在读取直播平台设置" testID="live-sites-loading" class="flex-1 p-8" />
         </If>
 
         <If when={props.sitesError()}>

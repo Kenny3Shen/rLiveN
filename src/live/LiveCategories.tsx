@@ -1,6 +1,6 @@
 import { computed, Image, List, resource, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 
@@ -37,7 +37,7 @@ export function LiveCategoryBar(props: Props & {
             )}
           </Each>
           <If when={props.directory.status === "loading"}>
-            <Text accessibilityLiveRegion="polite" class="px-2 text-xs text-muted-foreground">正在读取分类</Text>
+            <LoadingIndicator label="正在读取分类" testID="live-category-loading" size={16} class="mx-2" />
           </If>
         </ChipTabs>
       </Scroll>
@@ -103,17 +103,11 @@ function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean;
 
 export function LiveCategoryCatalog(props: Props) {
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
+  const waiting = () => props.directory.status === "idle" || props.directory.status === "loading";
   return (
     <View testID="live-category-catalog" class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-5 pt-4">
       <Text role="header" accessibilityLevel={1} class="mb-4 text-base font-semibold text-foreground">全部分类</Text>
-      <If when={groups().length > 0} else={
-        <EmptyState
-          title={props.directory.error ? "无法加载直播分类" : props.directory.status === "ready" ? "暂无直播分类" : "正在读取直播分类"}
-          description={props.directory.error ?? undefined}
-          icon="live"
-          action={props.directory.error ? <Button label="重试" size="sm" onPress={props.onRetry} /> : undefined}
-        />
-      }>
+      <If when={groups().length > 0}>
         <List
           testID="live-category-catalog-list"
           each={groups()}
@@ -140,6 +134,17 @@ export function LiveCategoryCatalog(props: Props) {
             </View>
           )}
         </List>
+      </If>
+      <If when={groups().length === 0 && waiting()}>
+        <LoadingIndicator label="正在读取直播分类" testID="live-category-catalog-loading" class="flex-1 p-8" />
+      </If>
+      <If when={groups().length === 0 && !waiting()}>
+        <EmptyState
+          title={props.directory.error ? "无法加载直播分类" : "暂无直播分类"}
+          description={props.directory.error ?? undefined}
+          icon="live"
+          action={props.directory.error ? <Button label="重试" size="sm" onPress={props.onRetry} /> : undefined}
+        />
       </If>
     </View>
   );

@@ -49,12 +49,23 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 }
 
 function TestEntry() {
-  const params = host.params as { externalRoom?: boolean; infinite?: boolean; hot?: boolean; cover?: string };
+  const params = host.params as {
+    externalRoom?: boolean;
+    infinite?: boolean;
+    hot?: boolean;
+    cover?: string;
+    appendDelay?: number;
+    categoriesDelay?: number;
+  };
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
   );
   const calls = signal<string[]>([]);
   let nextPageFailed = false;
+
+  function delay(milliseconds: number) {
+    return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+  }
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
@@ -75,10 +86,12 @@ function TestEntry() {
   const api: LiveApi = {
     browse: async (siteId, keyword, page) => {
       record(`browse:${siteId}:${keyword ?? ""}:${page}`);
+      if (page > 1 && params.appendDelay) await delay(params.appendDelay);
       return feedPage(siteId, page);
     },
     categories: async (siteId) => {
       record(`categories:${siteId}`);
+      if (params.categoriesDelay) await delay(params.categoriesDelay);
       return [
         {
           id: "game",

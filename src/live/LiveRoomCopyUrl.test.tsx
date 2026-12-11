@@ -36,8 +36,16 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   const roomLink = "id:live-copy-room-url";
   const directLink = "id:live-copy-playback-url";
   const controls = "id:live-player-controls";
+  const loading = "id:live-room-loading";
 
-  await app.waitFor("id:live-room-loading");
+  await app.waitFor(loading);
+  expect(app.accessibility(loading)).toMatchObject({
+    role: "progressbar",
+    name: "正在加载直播流",
+    busy: true,
+  });
+  expect(app.texts()).not.toContain("正在加载直播流");
+  expect(app.texts()).not.toContain("正在读取房间资料");
   const bounds = app.layout(bar);
   expect(bounds?.height).toBe(41);
   expect(app.shows(roomLink)).toBe(true);
@@ -52,6 +60,12 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   await app.waitUntil(() => app.enabled(roomLink));
   expect(app.layout(bar)).toEqual(bounds);
+  expect(app.shows(loading)).toBe(true);
+
+  await app.press("id:live-pause-toggle");
+  await app.waitFor(loading, { state: "gone" });
+  await app.press("id:live-pause-toggle");
+  await app.waitFor(loading);
 
   await app.press("id:live-window-fill");
   await app.waitFor(bar, { state: "gone" });
@@ -77,6 +91,7 @@ test("复制房间链接只写公开地址，并在换房后清除旧反馈", as
 
   await app.press("id:live-copy-test-offline");
   await app.waitFor("id:live-room-offline");
+  expect(app.shows("id:live-room-loading")).toBe(false);
   expect(app.shows("id:live-copy-room-url-feedback")).toBe(false);
   expect(app.enabled("id:live-copy-room-url")).toBe(true);
   await app.press("id:live-copy-room-url");
