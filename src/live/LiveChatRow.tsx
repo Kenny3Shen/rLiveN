@@ -2,6 +2,7 @@ import { colorScheme, Text, token, View } from "nsh";
 import { Button, Menu, MenuItem } from "nsh/base";
 import { resolveDanmakuListUserColor } from "../shared/danmakuColor";
 import { Icon, type IconName } from "../ui";
+import { liveContentTextStyle } from "../ui/tokens";
 import { DanmakuRichText } from "./danmakuContent";
 import type { LiveChatMessage } from "./types";
 
@@ -70,7 +71,7 @@ export function LiveChatRow(props: {
           accessibilityHint={props.message.text}
           class="w-full items-start rounded-md border border-transparent px-1.5 py-1 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
         >
-          <Text class="w-full text-sm font-semibold leading-[22.75px] text-foreground">
+          <Text class="w-full text-sm font-semibold leading-[22.75px] text-foreground" style={liveContentTextStyle}>
             <Text class="text-primary" style={userColorStyle()}>
               {user()}：
             </Text>

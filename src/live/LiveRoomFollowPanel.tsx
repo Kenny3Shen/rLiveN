@@ -606,15 +606,15 @@ function LiveRoomFollowRow(props: {
           </If>
         </View>
         <View class="min-w-0 flex-row items-center gap-1">
-          <Text class="shrink-0 text-xs text-muted-foreground">{site()}</Text>
+          <Text class="shrink-0 text-xs font-medium text-muted-foreground">{site()}</Text>
           <If when={liveDuration() !== null}>
             <Icon name="clock-3" size={16} tone="muted" />
-            <Text class="min-w-0 truncate text-[12px] font-normal leading-4 text-muted-foreground">
+            <Text class="min-w-0 truncate text-[12px] font-medium leading-4 text-muted-foreground">
               {liveDuration()}
             </Text>
           </If>
           <If when={!supported()}>
-            <Text class="min-w-0 truncate text-xs text-muted-foreground">
+            <Text class="min-w-0 truncate text-xs font-medium text-muted-foreground">
               暂不能进房
             </Text>
           </If>

@@ -98,7 +98,7 @@ export function SettingsRow(props: {
           props.title
         )}
         <If when={props.status}>
-          <Text class="text-sm leading-[21px] text-muted-foreground">{props.status}</Text>
+          <Text class="text-sm font-normal leading-[21px] text-muted-foreground">{props.status}</Text>
         </If>
       </View>
       {props.control}

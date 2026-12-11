@@ -12,6 +12,9 @@ test("房间关注查询、新增与取消使用 openRoom 返回的正式房间�
   const app = await openPage();
 
   await app.waitFor("label:取消关注 主播甲");
+  expect(app.spanStyle("id:live-room-host >> text:主播甲")).toMatchObject({ fontSize: 14, fontWeight: 600 });
+  expect(app.spanStyle("id:live-room-host-id >> text:100")).toMatchObject({ fontSize: 12, fontWeight: 600 });
+  expect(app.spanStyle("id:live-room-tab-follow >> text:关注")).toMatchObject({ fontSize: 14, fontWeight: 500 });
   expect(app.accessibility("id:live-room-follow-toggle")?.name).toBe(
     "取消关注 主播甲",
   );

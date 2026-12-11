@@ -1,4 +1,7 @@
 import { token } from "nsh";
+import theme from "../../theme.json";
+
+export const liveContentTextStyle = { fontFamily: theme.cssVars.theme["font-live-content"] };
 
 /** Dimensions shared by the Windows shell and its controls. */
 export const layout = {

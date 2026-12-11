@@ -1,4 +1,5 @@
 import { expect, open, test, type App } from "nsh/test";
+import theme from "../../theme.json";
 
 const CHAT_LIST_ID = "id:live-chat-messages";
 const SCROLL_TO_BOTTOM_ID = "id:live-chat-scroll-to-bottom";
@@ -152,6 +153,17 @@ test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下�
   });
 
   await app.waitFor(chatRowID(5));
+  const chatTextStyle = {
+    fontSize: 14,
+    fontWeight: 600,
+    lineHeight: 22.75,
+    fontFamily: theme.cssVars.theme["font-live-content"],
+  };
+  const userStyle = app.spanStyle(`${chatRowID(1)} >> text:用户1：`);
+  const messageStyle = app.spanStyle(`${chatRowID(1)} >> text:弹幕 1`);
+  expect(userStyle).toMatchObject(chatTextStyle);
+  expect(messageStyle).toMatchObject(chatTextStyle);
+  expect(userStyle.color).not.toBe(messageStyle.color);
   const first = requireVisibleChatRow(app, 1);
   expect(first.row.y - first.list.y).toBeGreaterThanOrEqual(0);
   expect(first.row.y - first.list.y).toBeLessThanOrEqual(16);

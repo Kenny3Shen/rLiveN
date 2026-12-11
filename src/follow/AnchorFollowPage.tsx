@@ -820,7 +820,7 @@ function AnchorFollowRow(props: {
           <View class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}>
             <Text
               testID={`anchor-follow-group-badge:${itemID()}`}
-              class="min-w-0 shrink truncate text-xs text-muted-foreground"
+              class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground"
             >
               {groupName()}
             </Text>

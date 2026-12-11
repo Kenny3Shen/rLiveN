@@ -38,6 +38,11 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
     );
   }
   await app.waitFor(status);
+  const anchorCard = "id:anchor-follow-card:twitch:alpha";
+  expect(app.spanStyle(`${anchorCard} >> text:主播甲`)).toMatchObject({ fontSize: 14, fontWeight: 500 });
+  expect(app.spanStyle(`${anchorCard} >> text:Twitch alpha`)).toMatchObject({ fontSize: 12, fontWeight: 400 });
+  expect(app.spanStyle(`${anchorCard} >> text:未开播`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
+  expect(app.spanStyle(`${anchorCard} >> text:常看`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
   expect(app.accessibility(status)?.name).toBe("未开播");
   expect(cardPrecedes("douyin:123456", "twitch:alpha")).toBe(true);
   expect(app.texts().join("\n")).not.toContain("refreshStatuses:");
@@ -47,6 +52,7 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
   await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
   const duration = "id:anchor-follow-live-duration:twitch:alpha";
   await app.waitFor(duration);
+  expect(app.spanStyle(`${anchorCard} >> text:开播 1 小时 30 分钟`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
   expect(app.texts().join("\n")).toContain("开播 1 小时 30 分钟");
   const statusBounds = app.layout(status);
   const durationBounds = app.layout(duration);
@@ -181,6 +187,18 @@ test("平台偏好读取失败时回退全部平台并可重试，IPTV 不受缺
   expect(app.shows("id:anchor-follow-preferences-error")).toBe(false);
   expect(app.texts().join("\n")).not.toContain("remove:");
   expect(attempts).toBe(2);
+}, 15_000);
+
+test("IPTV 关注卡片沿用主播卡片字号和字重", async () => {
+  const app = await openPage();
+  const channelID = `chinese:${iptvUrlFingerprint("https://example.invalid/sample.m3u8")}`;
+  const card = `id:iptv-follow-card:${channelID}`;
+
+  await app.waitFor(card);
+  expect(app.spanStyle(`${card} >> text:测试频道`)).toMatchObject({ fontSize: 14, fontWeight: 500 });
+  expect(app.spanStyle(`${card} >> text:中文频道`)).toMatchObject({ fontSize: 12, fontWeight: 400 });
+  expect(app.spanStyle(`${card} >> text:测试分类`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
+  expect(app.spanStyle(`${card} >> text:未分组`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
 }, 15_000);
 
 async function verifyCardHover(app: App, kind: "anchor" | "iptv", itemID: string, moveID: string) {

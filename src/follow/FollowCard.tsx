@@ -56,7 +56,7 @@ export function FollowCard(props: {
           {props.avatar}
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="truncate text-sm font-medium leading-snug text-card-foreground">{props.name}</Text>
-            <Text class="truncate text-xs leading-4 text-muted-foreground">{props.detail}</Text>
+            <Text class="truncate text-xs font-normal leading-4 text-muted-foreground">{props.detail}</Text>
           </View>
         </View>
         <IconButton
