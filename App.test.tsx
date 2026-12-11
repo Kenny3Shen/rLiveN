@@ -103,7 +103,7 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   expect(app.shows("id:live-page")).toBe(true);
   expect(app.shows("id:history-page")).toBe(false);
   expect(app.spanStyle("text:Twitch").fontFamily).toBe(
-    "Geist, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif",
+    "'Microsoft YaHei', Geist, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif",
   );
 
   expect(app.enabled("id:nav-history")).toBe(true);
