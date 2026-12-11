@@ -15,6 +15,8 @@ const roomTabs = [
 export type LiveRoomSideTab = (typeof roomTabs)[number]["id"];
 export type LiveRoomSidebarOverlay = () => JSX.Element;
 
+type FollowControl = { label: string; selected: boolean; disabled: boolean; onPress: () => void };
+
 export function LiveRoomSidebar(props: {
   visible: boolean;
   tab: LiveRoomSideTab;
@@ -81,64 +83,121 @@ export function LiveRoomSidebar(props: {
 
 export function LiveRoomHostCard(props: {
   siteId: LiveSiteId;
-  room: LiveRoomItem;
-  follow?: { label: string; selected: boolean; disabled: boolean; onPress: () => void };
+  room: LiveRoomItem | null;
+  loading: boolean;
+  follow?: FollowControl;
 }) {
-  const name = () => props.room.userName.trim() || "未知主播";
-  const online = () => Number.isFinite(props.room.online) && props.room.online >= 0
-    ? formatOnline(props.room.online)
-    : "—";
-
   return (
     <View testID="live-room-host" role="group" accessibilityLabel="主播信息" class="shrink-0 border-b border-border px-2.5 py-2">
       <View class="flex-row items-center gap-2.5 rounded-xl border border-border-subtle bg-card/75 px-2.5 py-2">
-        <AnchorAvatar
-          testID="live-room-host-avatar"
-          accessibilityLabel={`${name()} 的头像`}
-          class="size-11"
-          name={name}
-          face={() => props.room.userAvatar}
-        />
-        <View class="min-w-0 flex-1 gap-1.5">
-          <Text testID="live-room-host-name" class="truncate text-sm font-semibold leading-5 text-foreground">
-            {name()}
-          </Text>
-          <View class="min-w-0 flex-row items-center gap-2.5">
-            <View class="min-w-0 shrink flex-row items-center gap-1.5">
-              <SiteLogo siteId={props.siteId} className="size-3.5" />
-              <Text
-                testID="live-room-host-id"
-                accessibilityLabel={`${LIVE_SITE_LABELS[props.siteId]}房间号：${props.room.roomId}`}
-                class="min-w-0 shrink truncate text-xs font-semibold leading-4 tabular-nums text-foreground"
-              >
-                {props.room.roomId}
-              </Text>
-            </View>
-            <View class="shrink-0 flex-row items-center gap-1">
-              <Icon name="flame" size={14} tone="accent" />
-              <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-foreground">
-                {online()}
-              </Text>
-            </View>
-          </View>
-        </View>
-        <If when={props.follow}>
-          {(follow) => (
-            <IconButton
-              icon={follow().selected ? "heart-filled" : "follow"}
-              label={follow().label}
-              placement="left"
-              size="iconSm"
-              class="ml-1 size-7 rounded-[9.6px] selected:bg-secondary selected:ring-0"
-              tone="foreground"
-              selected={follow().selected}
-              disabled={follow().disabled}
-              testID="live-room-follow-toggle"
-              onPress={follow().onPress}
-            />
-          )}
+        <If
+          when={props.room}
+          else={
+            <If
+              when={props.loading}
+              else={
+                <View class="min-h-11 min-w-0 flex-1 justify-center">
+                  <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-muted-foreground">
+                    暂时无法读取主播信息
+                  </Text>
+                </View>
+              }
+            >
+              <LiveRoomHostSkeleton showFollow={props.follow !== undefined} />
+            </If>
+          }
+        >
+          {(room) => <LiveRoomHostDetails siteId={props.siteId} room={room} follow={props.follow} />}
         </If>
       </View>
     </View>
+  );
+}
+
+function LiveRoomHostSkeleton(props: { showFollow: boolean }) {
+  return (
+    <View
+      testID="live-room-host-loading"
+      accessible
+      accessibilityLabel="正在读取主播信息"
+      accessibilityLiveRegion="polite"
+      class="min-w-0 flex-1 animate-pulse flex-row items-center gap-2.5 motion-reduce:animate-none"
+    >
+      <View class="size-11 shrink-0 rounded-full bg-muted" />
+      <View class="min-w-0 flex-1 gap-1.5">
+        <View class="h-5 justify-center">
+          <View class="h-3.5 w-3/5 rounded-full bg-muted" />
+        </View>
+        <View class="h-4 flex-row items-center gap-2.5">
+          <View class="h-3 w-1/3 rounded-full bg-muted" />
+          <View class="h-3 w-1/4 rounded-full bg-muted" />
+        </View>
+      </View>
+      <If when={props.showFollow}>
+        <View class="ml-1 size-7 shrink-0 rounded-[9.6px] bg-muted" />
+      </If>
+    </View>
+  );
+}
+
+function LiveRoomHostDetails(props: {
+  siteId: LiveSiteId;
+  room: () => LiveRoomItem;
+  follow?: FollowControl;
+}) {
+  const name = () => props.room().userName.trim() || "未知主播";
+  const online = () => Number.isFinite(props.room().online) && props.room().online >= 0
+    ? formatOnline(props.room().online)
+    : "—";
+
+  return (
+    <>
+      <AnchorAvatar
+        testID="live-room-host-avatar"
+        accessibilityLabel={`${name()} 的头像`}
+        class="size-11"
+        name={name}
+        face={() => props.room().userAvatar}
+      />
+      <View class="min-w-0 flex-1 gap-1.5">
+        <Text testID="live-room-host-name" class="truncate text-sm font-semibold leading-5 text-foreground">
+          {name()}
+        </Text>
+        <View class="min-w-0 flex-row items-center gap-2.5">
+          <View class="min-w-0 shrink flex-row items-center gap-1.5">
+            <SiteLogo siteId={props.siteId} className="size-3.5" />
+            <Text
+              testID="live-room-host-id"
+              accessibilityLabel={`${LIVE_SITE_LABELS[props.siteId]}房间号：${props.room().roomId}`}
+              class="min-w-0 shrink truncate text-xs font-semibold leading-4 tabular-nums text-foreground"
+            >
+              {props.room().roomId}
+            </Text>
+          </View>
+          <View class="shrink-0 flex-row items-center gap-1">
+            <Icon name="flame" size={14} tone="accent" />
+            <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-foreground">
+              {online()}
+            </Text>
+          </View>
+        </View>
+      </View>
+      <If when={props.follow}>
+        {(follow) => (
+          <IconButton
+            icon={follow().selected ? "heart-filled" : "follow"}
+            label={follow().label}
+            placement="left"
+            size="iconSm"
+            class="ml-1 size-7 rounded-[9.6px] selected:bg-secondary selected:ring-0"
+            tone="foreground"
+            selected={follow().selected}
+            disabled={follow().disabled}
+            testID="live-room-follow-toggle"
+            onPress={follow().onPress}
+          />
+        )}
+      </If>
+    </>
   );
 }

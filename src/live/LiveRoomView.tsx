@@ -866,9 +866,9 @@ export function LiveRoomView(props: {
       session.set(null);
       prepared.set(null);
       currentTargetKey = key;
+      status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
     });
     sidebarOpen.set(true);
-    status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
     requestError.set(null);
     switchError.set(null);
     failedQuality.set(null);
@@ -1140,6 +1140,7 @@ export function LiveRoomView(props: {
       ? `${formatOnline(room.online)} 人观看`
       : null;
   };
+  const roomRequestPending = () => status() === "preparing" || status() === "opening";
   const loadingText = () => status() === "preparing" ? "正在读取房间资料" : "正在加载直播流";
   const controlStatus = () => {
     if (status() === "request-error") return "请求失败";
@@ -1358,7 +1359,7 @@ export function LiveRoomView(props: {
         onMouseUp={() => chrome.setFocused(false)}
         class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       >
-        <If when={status() === "preparing" || status() === "opening"}>
+        <If when={roomRequestPending()}>
           <View
             testID="live-room-loading"
             accessibilityLabel={loadingText()}
@@ -1795,15 +1796,12 @@ export function LiveRoomView(props: {
           onSelect={selectSideTab}
           overlay={sidebarOverlay()}
           host={
-            <If when={currentRoom()}>
-              {(room) => (
-                <LiveRoomHostCard
-                  siteId={props.target().siteId}
-                  room={room()}
-                  follow={followControl()}
-                />
-              )}
-            </If>
+            <LiveRoomHostCard
+              siteId={props.target().siteId}
+              room={currentRoom()}
+              loading={roomRequestPending()}
+              follow={followControl()}
+            />
           }
         >
           <If when={chatAvailable()}>

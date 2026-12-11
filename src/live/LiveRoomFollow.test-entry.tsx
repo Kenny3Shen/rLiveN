@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import type { AnchorFollowApi, AnchorFollowItem, AnchorTag } from "../follow/types";
 import { LiveRoomView } from "./LiveRoomView";
@@ -33,6 +33,9 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 }
 
 function TestEntry() {
+  const holdSwitch = host.params?.holdSwitch === true;
+  const appearance = host.params?.appearance;
+  if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
   const target = signal<LiveRoomTarget>({
     siteId: "twitch",
     roomId: "https://www.twitch.tv/alias",
@@ -40,11 +43,15 @@ function TestEntry() {
   const openedRoom = signal("");
   const followedRows = signal<AnchorFollowItem[]>([
     { siteId: "twitch", roomId: "100", userName: "主播甲", liveStatus: null, tagIds: [] },
+    ...(holdSwitch
+      ? [{ siteId: "twitch" as const, roomId: "200", userName: "主播乙", liveStatus: null, tagIds: [] }]
+      : []),
   ]);
   const calls = signal<string[]>([]);
   const tags = signal<AnchorTag[]>([]);
   const holdAdd = signal(false);
   let releaseAdd: (() => void) | null = null;
+  let finishRoomLoad: ((success: boolean) => void) | undefined;
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
@@ -60,6 +67,18 @@ function TestEntry() {
       record(`open:${roomTarget.roomId}->${room.roomId}`);
       return sessionFor(roomTarget);
     },
+    roomPreparation: holdSwitch ? {
+      prepare: async (roomTarget) => {
+        const switching = roomTarget.roomId === "200";
+        if (switching) {
+          const success = await new Promise<boolean>((resolve) => { finishRoomLoad = resolve; });
+          if (!success) throw new Error("无法取得测试主播资料");
+        }
+        return { room: sessionFor(roomTarget).room, playbackToken: switching ? "test-play" : null };
+      },
+      play: () => new Promise<LiveRoomSession>(() => {}),
+      discard: () => {},
+    } : undefined,
     closeRoom: () => {},
     recordWatch: async () => {},
   };
@@ -140,12 +159,17 @@ function TestEntry() {
             })
           }
         />
+        <If when={holdSwitch}>
+          <Button label="资料加载失败" size="sm" onPress={() => finishRoomLoad?.(false)} />
+          <Button label="资料加载成功" size="sm" onPress={() => finishRoomLoad?.(true)} />
+        </If>
       </View>
 
       <LiveRoomView
         api={api}
         follows={follows}
         target={() => target()}
+        onOpenRoom={target.set}
         onBack={() => {}}
       />
     </View>
