@@ -177,10 +177,10 @@ function ProxySettingsSection(props: {
 
       <If when={!loading() && !loadError()}>
         <SettingsRow
-          title={<SettingsLabel title="代理模式" hint="保存后用于后续请求；已连接的播放需重新打开。切换模式不会清除已保存的地址。" />}
-          description={edited() ? "保存后生效" : proxyModeDescription(mode(), address().trim().length > 0)}
+          title="代理模式"
+          hint={`${proxyModeDescription(mode(), address().trim().length > 0)}。保存后用于后续请求，已连接的播放需重新打开；切换模式不清除地址。`}
+          status={edited() ? "有未保存的更改" : undefined}
           last={mode() !== "custom"}
-          class="items-center"
           control={
             <View class="flex-row items-center gap-1">
               {proxyModes.map(({ value, label }) => (

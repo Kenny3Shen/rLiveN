@@ -211,7 +211,7 @@ export function LiveCaptionSettingsSection() {
             <SettingsRow
               testID="settings-live-captions-vad-row"
               title="分句（VAD）"
-              description="根据静音切分语句，减少长停顿。"
+              hint="根据静音切分语句，减少长停顿。"
               control={
                 <Switch
                   testID="settings-live-captions-vad"
@@ -230,7 +230,7 @@ export function LiveCaptionSettingsSection() {
             <SettingsRow
               testID="settings-live-captions-punctuation-row"
               title="自动标点"
-              description="为识别结果补充标点。"
+              hint="为识别结果补充标点。"
               control={
                 <Switch
                   testID="settings-live-captions-punctuation"
@@ -249,7 +249,7 @@ export function LiveCaptionSettingsSection() {
             <SettingsRow
               testID="settings-live-captions-speaker-row"
               title="说话人区分"
-              description="在字幕前标记不同说话人。"
+              hint="在字幕前标记不同说话人。"
               control={
                 <Switch
                   testID="settings-live-captions-speaker"
@@ -269,7 +269,12 @@ export function LiveCaptionSettingsSection() {
               testID="settings-live-captions-hotwords-row"
               class="relative gap-2 border-b border-border-subtle px-4 py-3"
             >
-              <SettingsLabel title="热词" hint="每行一个热词，用于引导专有名词识别。" />
+              <SettingsLabel
+                title={preferences().model === "xasr" ? "热词（xASR 不支持）" : "热词"}
+                hint={preferences().model === "xasr"
+                  ? "已保存的热词会保留，切换回 Qwen3-ASR 后可继续编辑。"
+                  : "每行一个热词，帮助识别专有名词；保存时会去除空白项。"}
+              />
               <Input
                 testID="settings-live-captions-hotwords"
                 value={preferences().hotwords.join("\n")}
@@ -287,14 +292,6 @@ export function LiveCaptionSettingsSection() {
                 scrollbar
                 class="min-h-20 w-full rounded-(--radius) border border-input bg-background px-2.5 py-2 text-sm leading-[21px] text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
               />
-              <Text
-                testID="settings-live-captions-hotwords-hint"
-                class="text-sm leading-[21px] text-muted-foreground"
-              >
-                {preferences().model === "xasr"
-                  ? "xASR 不使用热词，词条仍会保留；切换回 Qwen3-ASR 后可继续编辑。"
-                  : "每行一个热词；保存时会去除空白项。"}
-              </Text>
             </View>
 
             <SettingsRow
@@ -340,7 +337,7 @@ export function LiveCaptionSettingsSection() {
             <SettingsRow
               testID="settings-live-captions-save-row"
               title="保存字幕设置"
-              description="设置于下一次开启直播字幕时生效；保存不会立即下载模型或启动识别。"
+              hint="下次开启直播字幕时生效；保存不会下载模型或启动识别。"
               last={feedback() === null}
               control={
                 <Button

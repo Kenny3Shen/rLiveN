@@ -10,6 +10,8 @@ import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 
+const UPDATE_UNAVAILABLE = "当前版本不支持检查更新。";
+
 export function AboutSettingsSection(props: {
   onDialogOpenChange?: (open: boolean) => void;
 } = {}) {
@@ -38,13 +40,8 @@ export function AboutSettingsSection(props: {
       <SettingsSectionFrame title="关于 rLiveN" testID="about-settings">
         <SettingsRow
           testID="about-version-row"
-          class="h-[65px]"
-          title={
-            <View>
-              <Text class="text-sm font-medium leading-5 text-foreground">当前版本</Text>
-              <Text class="text-sm leading-5 text-muted-foreground">原生版暂不支持检查更新</Text>
-            </View>
-          }
+          title="当前版本"
+          hint={UPDATE_UNAVAILABLE}
           control={
             <View class="flex-row items-center gap-2">
               <Badge label={version ? `v${version}` : "开发版本"} tone="secondary" pill testID="about-version" />
@@ -53,6 +50,7 @@ export function AboutSettingsSection(props: {
                 label="检查更新"
                 icon="refresh-cw"
                 appearance="compact"
+                accessibilityHint={UPDATE_UNAVAILABLE}
                 disabled
               />
             </View>
@@ -72,7 +70,7 @@ export function AboutSettingsSection(props: {
         />
         <SettingsRow
           title="项目主页"
-          description={projectOpenFailed() ? "未能打开浏览器，请稍后重试" : undefined}
+          status={projectOpenFailed() ? "未能打开浏览器，请稍后重试" : undefined}
           control={
             <SettingsActionButton
               testID="about-project-homepage"

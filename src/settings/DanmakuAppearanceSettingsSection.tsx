@@ -77,7 +77,8 @@ const fields: readonly Field[] = [
 type SaveStatus = { kind: "success" } | { kind: "error"; attempted: DanmakuAppearance };
 
 function sliderValue(field: Field, appearance: DanmakuAppearance) {
-  return appearance[field.key] * field.scale;
+  const value = appearance[field.key] * field.scale;
+  return field.scale === 100 ? Math.round(value) : value;
 }
 
 export function DanmakuAppearanceSettingsSection(

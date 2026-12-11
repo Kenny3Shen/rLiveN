@@ -11,7 +11,7 @@ import type { HomeEntryControls } from "./homeEntryPreference";
 import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
 import type { LiveStartNotificationControls } from "./LiveStartNotificationSettingsSection";
 import { SettingsActionButton } from "./SettingsActionButton";
-import { SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { reloadThemePreference } from "./themePreference";
 
 type Feedback = ProfileImportFeedback;
@@ -217,12 +217,7 @@ export function DataManagementSettingsSection(props: {
 
       <SettingsSectionFrame title="本地缓存" testID="cache-settings">
         <View class="px-4 py-3">
-          <Text class="text-sm font-medium leading-5 text-foreground">本地缓存</Text>
-          <Text class="mt-0.5 min-h-[42px] text-sm leading-[21px] text-muted-foreground">
-            {
-              "关注主播的头像会保存在本机，闲置 30 天后清理。\n此处不管理旧版缓存、直播封面或短视频分片。"
-            }
-          </Text>
+          <SettingsLabel title="缓存目录" hint="仅管理关注主播的头像缓存，闲置 30 天后清理。" />
           <Input
             testID="cache-path"
             value={cacheUsage()?.path ?? ""}

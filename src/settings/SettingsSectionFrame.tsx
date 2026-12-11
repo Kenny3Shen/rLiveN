@@ -43,6 +43,7 @@ export const settingsSwitchStyle = {
 
 export function SettingsSectionFrame(props: {
   title: string;
+  hint?: string;
   children?: JSX.Element;
   testID?: string;
   class?: string;
@@ -54,7 +55,7 @@ export function SettingsSectionFrame(props: {
       accessibilityLabel={props.title}
       class={`overflow-hidden rounded-[16.8px] border border-border/80 bg-card/80 ${props.class ?? ""}`}
     >
-      <View class="border-b border-border-subtle bg-muted/20 px-4 py-2.5">
+      <View class="flex-row items-center gap-2 border-b border-border-subtle bg-muted/20 px-4 py-2.5">
         <Text
           role="header"
           accessibilityLevel={2}
@@ -62,6 +63,7 @@ export function SettingsSectionFrame(props: {
         >
           {props.title}
         </Text>
+        <SettingsHelp title={props.title} hint={props.hint} />
       </View>
       <View class="flex-col">{props.children}</View>
     </View>
@@ -70,7 +72,8 @@ export function SettingsSectionFrame(props: {
 
 export function SettingsRow(props: {
   title: JSX.Element | string;
-  description?: string;
+  hint?: string;
+  status?: string;
   control?: JSX.Element;
   testID?: string;
   last?: boolean;
@@ -83,25 +86,19 @@ export function SettingsRow(props: {
       class={`relative w-full flex-row gap-2 px-4 ${
         props.compact
           ? "min-h-14 items-center"
-          : props.description === undefined
+          : props.status === undefined
             ? "h-14 items-center"
-            : "min-h-[67px] items-start py-3"
+            : "min-h-[67px] items-center py-3"
       } ${props.class ?? ""}`}
     >
       <View class="min-w-0 flex-1 flex-col gap-0.5">
         {typeof props.title === "string" ? (
-          <Text
-            class={`text-sm font-medium leading-5 text-foreground ${
-              props.compact ? "min-w-0 shrink truncate whitespace-nowrap" : ""
-            }`}
-          >
-            {props.title}
-          </Text>
+          <SettingsLabel title={props.title} hint={props.hint} compact={props.compact} />
         ) : (
           props.title
         )}
-        <If when={props.description}>
-          <Text class="text-sm leading-[21px] text-muted-foreground">{props.description}</Text>
+        <If when={props.status}>
+          <Text class="text-sm leading-[21px] text-muted-foreground">{props.status}</Text>
         </If>
       </View>
       {props.control}
@@ -122,19 +119,25 @@ export function SettingsLabel(props: { title: string; hint?: string; compact?: b
       >
         {props.title}
       </Text>
-      <If when={props.hint}>
-        {(hint) => (
-          <IconButton
-            icon="info"
-            iconSize={14}
-            size="iconXs"
-            class="size-4 rounded-full hover:bg-transparent"
-            label={`查看${props.title}说明`}
-            accessibilityHint={hint()}
-            tooltip={hint()}
-          />
-        )}
-      </If>
+      <SettingsHelp title={props.title} hint={props.hint} />
     </View>
+  );
+}
+
+function SettingsHelp(props: { title: string; hint?: string }) {
+  return (
+    <If when={props.hint}>
+      {(hint) => (
+        <IconButton
+          icon="info"
+          iconSize={14}
+          size="iconXs"
+          class="size-4 rounded-full hover:bg-transparent"
+          label={`查看${props.title}说明`}
+          accessibilityHint={hint()}
+          tooltip={hint()}
+        />
+      )}
+    </If>
   );
 }

@@ -88,7 +88,7 @@ export function RoomCardPreviewSettingsSection() {
         <SettingsRow
           testID="settings-room-card-preview-row"
           title="直播卡片悬停预览"
-          description="鼠标停留在直播间卡片时播放静音低画质预览；系统开启减少动态效果时不播放。"
+          hint="悬停时播放静音低画质预览；开启减少动态效果时不播放。"
           last={feedback() === null}
           control={
             <Switch

@@ -271,6 +271,72 @@ test("960x600 下设置页可滚动，主题和代理仍可操作", async () => 
   expect(app.accessibility("id:proxy-save-success")?.name).toBe("代理设置已保存");
 }, 15_000);
 
+test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getRoomCardPreviewEnabled": async () => true,
+    }),
+  });
+
+  const row = "id:settings-room-card-preview-row";
+  const help = "role:button[查看直播卡片悬停预览说明]";
+  const hint = "text:悬停时播放静音低画质预览；开启减少动态效果时不播放。";
+  await app.press("id:settings-open-playback");
+  await app.waitFor(help);
+  expect(app.layout(row)?.height).toBe(56);
+  expect(app.shows(hint)).toBe(false);
+
+  await app.hover(help);
+  await app.waitFor(hint);
+  expect(app.layout(row)?.height).toBe(56);
+  await app.hover("id:settings-room-card-preview");
+  await app.waitUntil(() => !app.shows(hint));
+
+  for (let focusStep = 0; focusStep < 6 && !app.shows(hint); focusStep++) {
+    await app.keyboard.press("tab");
+  }
+  expect(app.shows(hint)).toBe(true);
+}, 15_000);
+
+test("飘屏不透明度读取、拖动和保存回读均显示整数百分比", async () => {
+  const appearance = {
+    opacity: Math.fround(0.8),
+    area: Math.fround(0.35),
+    fontSize: 20,
+    speed: 100,
+    fontStroke: 0.5,
+  };
+  const saved: number[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 720,
+    modules: nativeModules({
+      "Settings.getDanmakuAppearance": async () => appearance,
+      "Settings.setDanmakuAppearance": async (opacity: number) => {
+        saved.push(opacity);
+        return { ...appearance, opacity: Math.fround(opacity) };
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-playback");
+  await app.waitFor("text:80%");
+  expect(app.shows("text:35%")).toBe(true);
+  expect(app.shows("text:0.5px")).toBe(true);
+  await app.drag("label:不透明度", { x: 12, y: 0 });
+  await app.waitFor("id:settings-danmaku-save-success");
+  expect(saved).toHaveLength(1);
+  const percent = Math.round(saved[0] * 100);
+  expect(percent).toBeGreaterThan(80);
+  expect(percent).toBeLessThan(100);
+  expect(saved[0]).toBe(percent / 100);
+  await app.waitFor(`text:${percent}%`);
+}, 15_000);
+
 test("保存期间禁用质量选项，成功后用桥返回值刷新选中", async () => {
   const gate: { started: boolean; release: (() => void) | null } = {
     started: false,

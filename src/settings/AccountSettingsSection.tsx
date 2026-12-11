@@ -308,7 +308,11 @@ export function AccountSettingsSection(props: {
 
   return (
     <>
-      <SettingsSectionFrame title="平台账号" testID="account-settings">
+      <SettingsSectionFrame
+        title="平台账号"
+        hint="Cookie 仅保存在本机，用于受支持平台的直播观看和弹幕发送。"
+        testID="account-settings"
+      >
         <BilibiliTvAccountRow
           onDialogOpenChange={setTvDialogOpen}
           onAuthorizationChanged={props.onBilibiliTvAuthorizationChanged}
@@ -323,9 +327,6 @@ export function AccountSettingsSection(props: {
           )}
         </Each>
       </SettingsSectionFrame>
-      <Text class="px-4 text-sm leading-5 text-muted-foreground">
-        Cookie 仅保存在本机。支持的平台会使用已保存的登录凭据观看直播或发送弹幕。
-      </Text>
       <If when={editor()}>
         {(current) => <AccountDialog editor={current()} onClose={() => setEditor(null)} />}
       </If>

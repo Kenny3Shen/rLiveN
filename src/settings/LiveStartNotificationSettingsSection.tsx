@@ -3,6 +3,7 @@ import { Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Badge, Button, type BadgeTone } from "../ui";
 import {
+  SettingsLabel,
   SettingsRow,
   SettingsSectionFrame,
   settingsSwitchStyle,
@@ -106,7 +107,7 @@ export function LiveStartNotificationSettingsSection(props: {
         <SettingsRow
           testID="live-start-notifications-enabled"
           title="关注主播开播提醒"
-          description="应用运行期间每分钟检查已关注主播。关闭应用后停止提醒。"
+          hint="应用运行期间每分钟检查已关注主播，退出后停止提醒。"
           control={
             <Switch
               testID="live-start-notifications-toggle"
@@ -129,7 +130,7 @@ export function LiveStartNotificationSettingsSection(props: {
           last={controls().error() === null}
           title={
             <View class="flex-row items-center gap-2">
-              <Text class="text-sm font-medium leading-5 text-foreground">系统通知权限</Text>
+              <SettingsLabel title="系统通知权限" hint={presentation().description} />
               <Badge
                 testID="live-start-notifications-permission"
                 label={presentation().label}
@@ -138,7 +139,6 @@ export function LiveStartNotificationSettingsSection(props: {
               />
             </View>
           }
-          description={presentation().description}
           control={
             permissionError() ? (
               <Button
