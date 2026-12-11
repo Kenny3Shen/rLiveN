@@ -102,7 +102,7 @@ export function DanmakuAppearanceSettingsSection(
       const saved = await Settings.setDanmakuAppearance(opacity, fontSize, speed, area, fontStroke);
       loaded.mutate(saved);
       props.onSaved?.(saved);
-      status.set({ kind: "success" });
+      if (!props.compact) status.set({ kind: "success" });
     } catch {
       status.set({ kind: "error", attempted: appearance });
     } finally {

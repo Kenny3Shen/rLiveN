@@ -49,7 +49,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
     try {
       const returned = normalizeQualityLevel(await qualitySettingsApi.save(level));
       selected.set(returned);
-      feedback.set({ kind: "success", text: "优先清晰度已保存" });
+      if (!props.compact) feedback.set({ kind: "success", text: "优先清晰度已保存" });
     } catch {
       retryable.set(level);
       feedback.set({ kind: "error", text: "优先清晰度保存失败，请重试。" });
