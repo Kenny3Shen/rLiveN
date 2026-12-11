@@ -8,26 +8,13 @@ import {
   untracked,
   View,
 } from "nsh";
-import type { ListRef } from "nsh";
-import {
-  DANMAKU_PINNED_TOLERANCE_PX,
-  isDanmakuViewportAtBottom,
-} from "../features/room/danmaku/pinnedFollow";
+import type { ListRef, ScrollEvent } from "nsh";
+import { isDanmakuViewportAtBottom } from "../features/room/danmaku/pinnedFollow";
 import { Button, EmptyState, Icon, TooltipHint } from "../ui";
 import { LiveChatRow } from "./LiveChatRow";
 import type { LiveChatSession } from "./liveChatSession";
 import { isHistoryDatabaseMissingError } from "./liveModel";
 import type { LiveChatMessage } from "./types";
-
-const CHAT_MAINTAIN_VISIBLE = {
-  autoscrollToBottomThreshold: DANMAKU_PINNED_TOLERANCE_PX,
-} as const;
-
-type ChatScrollEvent = {
-  offset: { y: number };
-  contentSize: { height: number };
-  size: { height: number };
-};
 
 export function LiveChatPanel(props: {
   connection: LiveChatSession;
@@ -100,7 +87,13 @@ export function LiveChatPanel(props: {
     listRef?.scrollToEnd({ animated: false });
   }
 
-  function handleScroll(event: ChatScrollEvent) {
+  function followLatestMessages() {
+    if (props.visible && selection() === null && untracked(following)) {
+      listRef?.scrollToEnd({ animated: false });
+    }
+  }
+
+  function handleScroll(event: ScrollEvent) {
     const offset = event.offset.y;
     const distanceToBottom = event.contentSize.height - offset - event.size.height;
     const previousOffset = lastScrollOffset;
@@ -258,16 +251,12 @@ export function LiveChatPanel(props: {
     unreadCount.set(unreadIds.size);
   });
 
-  let previousVisible = props.visible;
   effect(() => {
-    const visible = props.visible;
-    if (visible === previousVisible) return;
-    previousVisible = visible;
-    if (!visible) {
+    if (!props.visible) {
       selection.set(null);
-    } else if (untracked(following)) {
-      listRef?.scrollToEnd({ animated: false });
+      return;
     }
+    if (messages().length > 0) followLatestMessages();
   });
 
   let currentRoomKey = props.roomKey;
@@ -368,7 +357,7 @@ export function LiveChatPanel(props: {
             keyExtractor={(message) => String(message.id)}
             estimatedItemSize={35}
             initialScrollAtEnd
-            maintainVisibleContentPosition={following() ? CHAT_MAINTAIN_VISIBLE : undefined}
+            onLayout={followLatestMessages}
             onScroll={handleScroll}
             class="min-h-0 flex-1"
             contentClass="gap-0.5 px-2.5 py-2"

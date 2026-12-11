@@ -323,7 +323,7 @@ export function LiveRoomView(props: {
     onEscape: () => setWindowFill(false),
   });
   const immersive = () => fullScreen() || windowFill();
-  const danmakuOpen = signal(false);
+  const danmakuOpen = signal(true);
   const danmakuMessages = signal<readonly LiveChatMessage[]>([]);
   const superChatMessages = signal<readonly LiveChatMessage[]>([]);
   const danmakuAppearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
@@ -855,7 +855,7 @@ export function LiveRoomView(props: {
     selectSideTab(chosenTab);
     setWindowFill(false);
     followDialog.set(null);
-    danmakuOpen.set(false);
+    danmakuOpen.set(true);
     dismissLiveCaptionConsent();
     liveCaptions.disable();
     clearDanmakuMessages();

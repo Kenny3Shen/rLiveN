@@ -174,23 +174,25 @@ export function DanmakuRichText(props: {
   fallbackColor?: string;
   testIDPrefix?: string;
 }) {
-  const parts = danmakuContentParts(props.message);
-  if (!parts) return props.message.text;
   return (
-    <Each of={parts} key={(_, index) => `${props.message.id}:${index}`}>
-      {(part, index) => {
-        const value = part();
-        return value.type === "text" ? (
-          <Text>{value.text}</Text>
-        ) : (
-          <DanmakuImageAttachment
-            url={value.url}
-            size={props.fontSize * DANMAKU_IMAGE_SCALE}
-            fallbackColor={props.fallbackColor}
-            testID={props.testIDPrefix ? `${props.testIDPrefix}:${index()}` : undefined}
-          />
-        );
-      }}
-    </Each>
+    <If when={danmakuContentParts(props.message)} else={<Text>{props.message.text}</Text>}>
+      {(parts) => (
+        <Each of={parts()}>
+          {(part, index) => {
+            const value = part();
+            return value.type === "text" ? (
+              <Text>{value.text}</Text>
+            ) : (
+              <DanmakuImageAttachment
+                url={value.url}
+                size={props.fontSize * DANMAKU_IMAGE_SCALE}
+                fallbackColor={props.fallbackColor}
+                testID={props.testIDPrefix ? `${props.testIDPrefix}:${index()}` : undefined}
+              />
+            );
+          }}
+        </Each>
+      )}
+    </If>
   );
 }

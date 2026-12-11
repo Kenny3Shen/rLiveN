@@ -1,4 +1,36 @@
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
+
+const CHAT_LIST_ID = "id:live-chat-messages";
+const SCROLL_TO_BOTTOM_ID = "id:live-chat-scroll-to-bottom";
+const UNREAD_BADGE_ID = "id:live-chat-unread-count";
+
+function chatRowID(id: number) {
+  return `id:live-chat-row:${id}`;
+}
+
+function visibleChatRow(app: App, id: number) {
+  const list = app.layout(CHAT_LIST_ID);
+  const row = app.layout(chatRowID(id));
+  if (!list || !row || row.hidden || row.clipped) return null;
+  if (row.y < list.y - 1 || row.y + row.height > list.y + list.height + 1) return null;
+  return { list, row };
+}
+
+function requireVisibleChatRow(app: App, id: number) {
+  const result = visibleChatRow(app, id);
+  if (!result) throw new Error(`弹幕 ${id} 未完整显示在弹幕栏视口内`);
+  return result;
+}
+
+function scrollToBottomName(app: App) {
+  return app.accessibility(SCROLL_TO_BOTTOM_ID)?.name ?? "";
+}
+
+function expectRowAtBottom(app: App, id: number) {
+  const { list, row } = requireVisibleChatRow(app, id);
+  expect(row.y).toBeGreaterThanOrEqual(list.y - 1);
+  expect(list.y + list.height - (row.y + row.height)).toBeLessThanOrEqual(16);
+}
 
 test("原生直播 Video 直接暴露等待播放位置标签，且不新增视觉文字", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
@@ -85,6 +117,117 @@ test("快捷弹幕贴底居中，选取表情、收藏或历史不直接发送",
   await app.waitFor(popup, { state: "gone" });
   expect(app.texts().join("\n")).not.toContain("send:");
 }, 15_000);
+
+test("进入直播间默认开启飘屏弹幕，允许手动关闭和重新开启", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { chatTest: true } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  const toggle = "id:live-danmaku-toggle";
+  await app.waitFor(toggle);
+  expect(app.accessibility(toggle)?.selected).toBe(true);
+  expect(app.accessibility(toggle)?.name).toBe("关闭飘屏弹幕");
+
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.selected).toBe(false);
+  expect(app.accessibility(toggle)?.name).toBe("打开飘屏弹幕");
+
+  await app.press("id:live-room-tab-follow");
+  await app.press("id:live-room-tab-chat");
+  expect(app.accessibility(toggle)?.selected).toBe(false);
+
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.selected).toBe(true);
+}, 15_000);
+
+test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下方", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { chatTest: true, chatCount: 5 } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor(chatRowID(5));
+  const first = requireVisibleChatRow(app, 1);
+  expect(first.row.y - first.list.y).toBeGreaterThanOrEqual(0);
+  expect(first.row.y - first.list.y).toBeLessThanOrEqual(16);
+
+  let previous = first.row;
+  for (let id = 2; id <= 5; id++) {
+    const current = requireVisibleChatRow(app, id).row;
+    expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+    previous = current;
+  }
+
+  await app.press("label:追加测试弹幕");
+  await app.waitFor(chatRowID(6));
+  const firstAfterAppend = requireVisibleChatRow(app, 1).row;
+  const appended = requireVisibleChatRow(app, 6).row;
+  expect(Math.abs(firstAfterAppend.y - first.row.y)).toBeLessThan(1);
+  expect(appended.y).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+}, 15_000);
+
+test("弹幕满列表小幅上滚即暂停跟随，保留阅读位置并在回底后恢复", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { chatTest: true, chatCount: 200 } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    reducedMotion: true,
+  });
+
+  await app.waitFor(chatRowID(200));
+  await app.waitFor(SCROLL_TO_BOTTOM_ID, { state: "gone" });
+  expectRowAtBottom(app, 200);
+
+  const anchorID = 194;
+  const anchorBeforeScroll = requireVisibleChatRow(app, anchorID).row;
+
+  await app.scroll(CHAT_LIST_ID, -44);
+  await app.waitFor(SCROLL_TO_BOTTOM_ID);
+
+  const anchorAfterScroll = requireVisibleChatRow(app, anchorID).row;
+  const scrolledBy = anchorAfterScroll.y - anchorBeforeScroll.y;
+  expect(scrolledBy).toBeGreaterThanOrEqual(36);
+  expect(scrolledBy).toBeLessThanOrEqual(52);
+
+  await app.press("label:追加测试弹幕");
+  await app.waitFor(UNREAD_BADGE_ID);
+  await app.waitUntil(() => scrollToBottomName(app).includes("1 条未读消息"));
+  const anchorAfter = requireVisibleChatRow(app, anchorID).row;
+  expect(Math.abs(anchorAfter.y - anchorAfterScroll.y)).toBeLessThan(1);
+
+  await app.press(SCROLL_TO_BOTTOM_ID);
+  await app.waitFor(SCROLL_TO_BOTTOM_ID, { state: "gone" });
+  await app.waitFor(chatRowID(201));
+  expect(app.texts()).toContain("用户201：弹幕 201");
+  expectRowAtBottom(app, 201);
+
+  await app.press("label:追加测试弹幕");
+  await app.waitFor(chatRowID(202));
+  await app.waitFor(SCROLL_TO_BOTTOM_ID, { state: "gone" });
+  expect(app.shows(UNREAD_BADGE_ID)).toBe(false);
+  expectRowAtBottom(app, 202);
+
+  await app.scroll(CHAT_LIST_ID, -44);
+  await app.waitFor(SCROLL_TO_BOTTOM_ID);
+  await app.press("label:追加测试弹幕");
+  await app.waitFor(UNREAD_BADGE_ID);
+  await app.waitUntil(() => scrollToBottomName(app).includes("1 条未读消息"));
+
+  await app.scroll(CHAT_LIST_ID, 140);
+  await app.waitFor(SCROLL_TO_BOTTOM_ID, { state: "gone" });
+  expect(app.shows(UNREAD_BADGE_ID)).toBe(false);
+
+  await app.press("label:追加测试弹幕");
+  await app.waitFor(chatRowID(204));
+  await app.waitFor(SCROLL_TO_BOTTOM_ID, { state: "gone" });
+  expectRowAtBottom(app, 204);
+}, 45_000);
 
 test("窗口全屏返回只退一层，恢复原侧栏页签且不换流", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {

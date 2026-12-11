@@ -1,6 +1,13 @@
 import { host, mount, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
 import { LiveRoomView } from "./LiveRoomView";
-import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
+import type {
+  LiveApi,
+  LiveChatApi,
+  LiveChatMessage,
+  LiveRoomSession,
+  LiveRoomTarget,
+} from "./types";
 
 const TARGET: LiveRoomTarget = { siteId: "twitch", roomId: "100" };
 const OLD_PLAYBACK_URL = "https://example.com/live-old.m3u8";
@@ -32,14 +39,52 @@ function sessionFor(
 }
 
 function TestEntry() {
-  const params = host.params as { composer?: boolean; mediaUrl?: string };
+  const params = host.params as {
+    chatCount?: number;
+    chatTest?: boolean;
+    composer?: boolean;
+    mediaUrl?: string;
+  };
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
+  const chatMessages = signal<LiveChatMessage[]>(
+    params.chatTest
+      ? Array.from({ length: params.chatCount ?? 40 }, (_, index) => ({
+        id: index + 1,
+        kind: "chat",
+        userName: `用户${index + 1}`,
+        text: `弹幕 ${index + 1}`,
+        ts: index + 1,
+      }))
+      : [],
+  );
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
   }
+
+  function appendChatMessage() {
+    const id = (chatMessages().at(-1)?.id ?? 0) + 1;
+    chatMessages.update((current) => [...current, {
+      id,
+      kind: "chat",
+      userName: `用户${id}`,
+      text: `弹幕 ${id}`,
+      ts: id,
+    }]);
+  }
+
+  const chat: LiveChatApi | undefined = params.chatTest
+    ? {
+      start: async () => "test-chat",
+      poll: (_sessionId, after) => ({
+        state: "connected",
+        messages: chatMessages().filter((message) => message.id > after),
+      }),
+      stop: () => {},
+    }
+    : undefined;
 
   const api: LiveApi = {
     browse: async () => ({ items: [], hasMore: false }),
@@ -64,6 +109,7 @@ function TestEntry() {
     },
     closeRoom: (playbackUrl) => record(`close:${playbackUrl}`),
     recordWatch: async () => {},
+    chat,
     danmakuSend: params.composer ? {
       status: async () => ({ available: true, message: "可发送" }),
       send: async (_siteId, _roomId, message) => record(`send:${message}`),
@@ -87,6 +133,12 @@ function TestEntry() {
       >
         {calls().join(" || ")}
       </Text>
+      <If when={params.chatTest === true}>
+        <Text testID="live-chat-test-latest">最新弹幕 {chatMessages().at(-1)?.id ?? 0}</Text>
+        <Button accessibilityLabel="追加测试弹幕" onPress={appendChatMessage}>
+          <Text>追加测试弹幕</Text>
+        </Button>
+      </If>
       <LiveRoomView
         api={api}
         target={() => target}
