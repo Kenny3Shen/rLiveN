@@ -35,7 +35,9 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 function TestEntry() {
   const { checkLiveStatus } = host.params as { checkLiveStatus?: boolean };
   const view = signal<FollowView>("iptv");
-  const rows = signal<AnchorFollowItem[]>(INITIAL_FOLLOWS);
+  const rows = signal<AnchorFollowItem[]>(checkLiveStatus
+    ? INITIAL_FOLLOWS.map((item) => item.roomId === "alpha" ? { ...item, liveStatus: false } : item)
+    : INITIAL_FOLLOWS);
   const groups = signal<AnchorTag[]>(INITIAL_GROUPS);
   const channels = signal<IptvFavorite[]>(INITIAL_CHANNELS);
   const calls = signal<string[]>([]);
@@ -139,9 +141,9 @@ function TestEntry() {
       if (!checkLiveStatus) return { attempted: 0, refreshed: 0 };
       refreshCalls++;
       record(`refreshStatuses:${refreshCalls}`);
-      if (refreshCalls === 3) throw new Error("模拟网络失败");
+      if (refreshCalls === 2) throw new Error("模拟网络失败");
       rows.update((current) => current.map((item) => item.roomId === "alpha"
-        ? { ...item, liveStatus: refreshCalls === 2 }
+        ? { ...item, liveStatus: true }
         : item));
       return { attempted: 1, refreshed: 1 };
     },

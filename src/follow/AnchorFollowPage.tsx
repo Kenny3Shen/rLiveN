@@ -111,7 +111,7 @@ export function AnchorFollowPage(props: {
     return fallback;
   }
 
-  async function load(mode: "initial" | "refresh" | "local"): Promise<void> {
+  async function load(mode: "refresh" | "local"): Promise<void> {
     if (mode === "local" && checkingStatuses()) return;
     const request = ++loadSequence;
     const isCurrent = () => !disposed && request === loadSequence;
@@ -121,12 +121,11 @@ export function AnchorFollowPage(props: {
 
     let refreshResult: AnchorFollowStatusRefresh | null = null;
     let refreshError: string | null = null;
-    if (mode !== "local") {
+    if (mode === "refresh") {
       checkingStatuses.set(true);
       try {
-        refreshResult = await (mode === "initial" && props.api.refreshStatusesIfStale
-          ? props.api.refreshStatusesIfStale()
-          : props.api.refreshStatuses());
+        refreshResult = await props.api.refreshStatuses();
+        if (isCurrent()) seenRevision = props.api.statusRevision?.() ?? 0;
       } catch (error) {
         refreshError = failureText(error, CHECK_STATUSES_FAILURE);
       } finally {
@@ -170,10 +169,9 @@ export function AnchorFollowPage(props: {
 
   effect(() => {
     const revision = props.api.statusRevision?.() ?? 0;
-    if (revision === seenRevision) return;
-    const mode = seenRevision === undefined ? "initial" : "local";
+    if (revision === seenRevision || checkingStatuses() || writingKey() !== null) return;
     seenRevision = revision;
-    untracked(() => void load(mode));
+    untracked(() => void load("local"));
   });
 
   function refresh() {
@@ -282,6 +280,8 @@ export function AnchorFollowPage(props: {
   async function saveGroup(name: string, id: string | null): Promise<boolean> {
     if (disposed || interactionBlocked()) return false;
     const key = id === null ? "group:create" : `group:rename:${id}`;
+    loadSequence++;
+    refreshing.set(false);
     writingKey.set(key);
     managerFeedback.set(null);
     try {

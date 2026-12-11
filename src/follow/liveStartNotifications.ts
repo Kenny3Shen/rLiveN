@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, Notifications, resource, signal } from "nsh";
 import type { NotificationPermission } from "nsh";
 import { currentWindow } from "nsh/desktop";
-import { AnchorFollows, Settings, type AnchorFollowLiveStarted } from "rlive-native";
+import { Settings, type AnchorFollowLiveStarted } from "rlive-native";
 import type { LiveRoomTarget } from "../live/types";
 import { isNativeAnchorSite } from "./anchorFollowModel";
 
@@ -15,7 +15,6 @@ export type LiveStartNotice = {
   target: LiveRoomTarget;
 };
 
-const POLL_INTERVAL_MS = 60_000;
 const PERMISSION_ERROR: Partial<Record<Permission, string>> = {
   denied: "请在 Windows 通知设置中允许 rLive 发送通知。",
   default: "尚未授予系统通知权限，请重试。",
@@ -31,7 +30,6 @@ export function createLiveStartNotifications(options: {
   const permission = signal<Permission>("loading");
   const pending = signal(false);
   const failure = signal<Failure | null>(null);
-  const followStatusRevision = signal(0);
   const enabled = computed(() => setting() === true);
   const state = computed<SettingState>(() => {
     if (setting.state() === "errored") return "error";
@@ -119,32 +117,7 @@ export function createLiveStartNotifications(options: {
   }
 
   effect(() => {
-    if (!enabled()) {
-      options.dismissAll();
-      return;
-    }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    async function poll() {
-      const startedAt = Date.now();
-      try {
-        const result = await AnchorFollows.pollLiveStarts().catch(() => null);
-        if (cancelled || !result) return;
-        if (result.refreshed > 0) followStatusRevision.update((revision) => revision + 1);
-        publish(result.started);
-      } finally {
-        if (!cancelled) {
-          timer = setTimeout(poll, Math.max(0, POLL_INTERVAL_MS - (Date.now() - startedAt)));
-        }
-      }
-    }
-
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-    };
+    if (!enabled()) options.dismissAll();
   });
 
   return {
@@ -156,7 +129,6 @@ export function createLiveStartNotifications(options: {
     reload,
     refreshPermission,
     publish,
-    followStatusRevision,
     setEnabled: (next: boolean) => void saveOrAuthorize(next),
     requestPermission: () => void saveOrAuthorize(null),
   };

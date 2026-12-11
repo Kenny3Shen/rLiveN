@@ -83,6 +83,7 @@ export function LiveRoomFollowPanel(props: {
   let disposed = false;
   let loadSequence = 0;
   let seenRevision: number | null = null;
+  let seenStatusRevision: number | undefined;
   let seenTargetKey: string | null = null;
 
   cleanup(() => {
@@ -92,6 +93,7 @@ export function LiveRoomFollowPanel(props: {
 
   async function load(mode: "initial" | "refresh"): Promise<boolean> {
     const request = ++loadSequence;
+    seenStatusRevision = props.api.statusRevision?.() ?? 0;
     loadError.set(null);
     refreshing.set(true);
     if (mode === "initial") items.set(null);
@@ -165,6 +167,8 @@ export function LiveRoomFollowPanel(props: {
     if (disposed || writingKey() !== null) return;
     const key = anchorFollowKey(item);
     const name = anchorFollowDisplayName(item);
+    loadSequence++;
+    refreshing.set(false);
     writingKey.set(key);
     notice.set(null);
     try {
@@ -222,6 +226,8 @@ export function LiveRoomFollowPanel(props: {
         ? "未分组"
         : (groups().find((group) => group.id === groupID)?.name ?? "目标分组");
 
+    loadSequence++;
+    refreshing.set(false);
     writingKey.set(key);
     notice.set(null);
     try {
@@ -261,7 +267,10 @@ export function LiveRoomFollowPanel(props: {
   effect(() => {
     const revision = props.revision();
     const key = targetKey(props.target());
-    if (revision === seenRevision && key === seenTargetKey) return;
+    const statusRevision = props.api.statusRevision?.() ?? 0;
+    if (revision === seenRevision && key === seenTargetKey) {
+      if (statusRevision === seenStatusRevision || checking() || writingKey() !== null) return;
+    }
     const initial = seenRevision === null && seenTargetKey === null;
     seenRevision = revision;
     seenTargetKey = key;

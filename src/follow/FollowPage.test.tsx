@@ -22,7 +22,7 @@ async function openPage(
   });
 }
 
-test("首次进入及手动刷新先确认开播状态，网络失败保留关注", async () => {
+test("首次进入读取已保存状态，手动刷新失败时保留关注", async () => {
   const app = await openPage(undefined, { host: { params: { checkLiveStatus: true } } });
   await app.waitFor("id:iptv-follow-list");
   expect(app.texts().join("\n")).not.toContain("refreshStatuses:");
@@ -40,7 +40,7 @@ test("首次进入及手动刷新先确认开播状态，网络失败保留关�
   await app.waitFor(status);
   expect(app.accessibility(status)?.name).toBe("未开播");
   expect(cardPrecedes("douyin:123456", "twitch:alpha")).toBe(true);
-  expect(app.texts().join("\n")).toContain("refreshStatuses:1 || list:6");
+  expect(app.texts().join("\n")).not.toContain("refreshStatuses:");
   expect(app.shows("id:anchor-follow-refresh-statuses")).toBe(false);
 
   await app.press("id:anchor-follow-reload");
@@ -48,7 +48,7 @@ test("首次进入及手动刷新先确认开播状态，网络失败保留关�
   expect(cardPrecedes("twitch:alpha", "huya:beta")).toBe(true);
   expect(cardPrecedes("douyin:123456", "huya:beta")).toBe(true);
   expect(cardPrecedes("huya:beta", "acfun:23682490")).toBe(true);
-  expect(app.texts().join("\n")).toContain("refreshStatuses:2 || list:6");
+  expect(app.texts().join("\n")).toContain("refreshStatuses:1 || list:6");
 
   await app.press("id:anchor-follow-reload");
   await app.waitFor("text:刷新开播状态失败：模拟网络失败");

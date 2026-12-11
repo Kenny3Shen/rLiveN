@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
 use rlive_follow::notifications::{
@@ -9,15 +10,19 @@ use rlive_follow::notifications::{
 };
 use rlive_live::models::live::LiveRoomStatus;
 use rlive_settings::proxy::ProxyRoute;
+use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::{run_network, store};
 
-/// 单轮手动检查同时最多探测的房间数，和旧宿主的关注刷新保持一致。
+/// 全局同时最多进行的实际网络探测数，也是单轮创建任务的批大小。
 const REFRESH_CONCURRENCY: usize = 5;
 
 /// 单个房间的状态探测上限。失败只保留缓存，不把房间当成未开播。
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// 探测完成后缓存成功或失败结果的时间。
+const PROBE_CACHE_TTL: Duration = Duration::from_secs(15);
 
 static REFRESH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
@@ -37,6 +42,106 @@ impl Drop for RefreshGate {
         REFRESH_IN_PROGRESS.store(false, Ordering::Release);
     }
 }
+
+#[derive(Clone, Copy)]
+struct CachedProbe {
+    status: Option<LiveRoomStatus>,
+    completed_at: Instant,
+}
+
+struct RouteProbe {
+    route: ProxyRoute,
+    cell: Arc<OnceCell<CachedProbe>>,
+}
+
+/// 关注状态的轻量观察缓存。
+///
+/// 同一房间在不同代理路由下必须分开缓存。进行中的探测由 `OnceCell` 合并；
+/// 完成后连失败结果一起短暂保留，下一次相近轮次不再发起网络请求。失败仍以
+/// `None` 返回，因此调用方继续保留数据库中的旧快照。
+struct StatusProbes {
+    cache_ttl: Duration,
+    network_slots: Semaphore,
+    entries: Mutex<HashMap<(String, String), Vec<RouteProbe>>>,
+}
+
+impl StatusProbes {
+    fn new(limit: usize) -> Self {
+        Self::with_cache_ttl(limit, PROBE_CACHE_TTL)
+    }
+
+    fn with_cache_ttl(limit: usize, cache_ttl: Duration) -> Self {
+        Self {
+            cache_ttl,
+            network_slots: Semaphore::new(limit),
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn cell_for(
+        &self,
+        site_id: &str,
+        room_id: &str,
+        route: &ProxyRoute,
+    ) -> Arc<OnceCell<CachedProbe>> {
+        let now = Instant::now();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        entries.retain(|_, probes| {
+            probes.retain(|probe| match probe.cell.get() {
+                Some(cached) => now.saturating_duration_since(cached.completed_at) < self.cache_ttl,
+                None => Arc::strong_count(&probe.cell) > 1,
+            });
+            !probes.is_empty()
+        });
+
+        let room = entries
+            .entry((site_id.to_owned(), room_id.to_owned()))
+            .or_default();
+        if let Some(probe) = room.iter().find(|probe| &probe.route == route) {
+            return Arc::clone(&probe.cell);
+        }
+
+        let cell = Arc::new(OnceCell::new());
+        room.push(RouteProbe {
+            route: route.clone(),
+            cell: Arc::clone(&cell),
+        });
+        cell
+    }
+
+    async fn observe<F>(
+        &self,
+        site_id: &str,
+        room_id: &str,
+        route: &ProxyRoute,
+        probe: F,
+    ) -> Option<LiveRoomStatus>
+    where
+        F: Future<Output = Option<LiveRoomStatus>> + Send,
+    {
+        let cell = self.cell_for(site_id, room_id, route);
+        let slots = &self.network_slots;
+        cell.get_or_init(|| async move {
+            let status = match slots.acquire().await {
+                Ok(_permit) => probe.await,
+                Err(_) => None,
+            };
+            CachedProbe {
+                status,
+                completed_at: Instant::now(),
+            }
+        })
+        .await
+        .status
+    }
+}
+
+static STATUS_PROBES: LazyLock<StatusProbes> =
+    LazyLock::new(|| StatusProbes::new(REFRESH_CONCURRENCY));
 
 static FOLLOW_NOTIFICATIONS: LazyLock<FollowNotificationTracker> =
     LazyLock::new(FollowNotificationTracker::new);
@@ -336,7 +441,7 @@ impl AnchorFollows {
         .await
     }
 
-    /// 手动检查已启用平台中所有关注主播的开播状态。
+    /// 检查已启用平台中所有关注主播的开播状态，供应用启动、定时与手动刷新共用。
     ///
     /// 只处理数据库里已启用的七个公开平台，复用本机代理和现有站点客户端。
     /// 探测失败或超时的关注保留原有缓存，不会被当作未开播；成功结果在一个
@@ -580,15 +685,22 @@ async fn probe_statuses(targets: Vec<ProbeTarget>, route: ProxyRoute) -> Vec<Pro
             let target = target.clone();
             let route = route.clone();
             tasks.spawn(async move {
-                match tokio::time::timeout(
-                    REFRESH_TIMEOUT,
-                    crate::live::room_live_status(&target.site_id, &target.room_id, &route),
-                )
-                .await
-                {
-                    Ok(Ok(status)) => Some((target, status)),
-                    _ => None,
-                }
+                let site_id = target.site_id.as_str();
+                let room_id = target.room_id.as_str();
+                let status = STATUS_PROBES
+                    .observe(site_id, room_id, &route, async {
+                        match tokio::time::timeout(
+                            REFRESH_TIMEOUT,
+                            crate::live::room_live_status(site_id, room_id, &route),
+                        )
+                        .await
+                        {
+                            Ok(Ok(status)) => Some(status),
+                            _ => None,
+                        }
+                    })
+                    .await;
+                status.map(|status| (target, status))
             });
         }
         while let Some(joined) = tasks.join_next().await {
@@ -624,4 +736,216 @@ fn now_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::Notify;
+
+    fn live() -> LiveRoomStatus {
+        LiveRoomStatus {
+            status: true,
+            live_started_at: Some(100),
+        }
+    }
+
+    fn offline() -> LiveRoomStatus {
+        LiveRoomStatus {
+            status: false,
+            live_started_at: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn in_flight_probe_is_shared_by_room_and_route() {
+        let probes = Arc::new(StatusProbes::new(REFRESH_CONCURRENCY));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let route = ProxyRoute::Direct;
+
+        let spawn = |probes: Arc<StatusProbes>,
+                     calls: Arc<AtomicUsize>,
+                     started: Arc<Notify>,
+                     release: Arc<Notify>| {
+            let route = route.clone();
+            tokio::spawn(async move {
+                probes
+                    .observe("bilibili", "1", &route, async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        started.notify_one();
+                        release.notified().await;
+                        Some(live())
+                    })
+                    .await
+            })
+        };
+
+        let first = spawn(
+            Arc::clone(&probes),
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            Arc::clone(&release),
+        );
+        let second = spawn(
+            Arc::clone(&probes),
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            Arc::clone(&release),
+        );
+
+        started.notified().await;
+        release.notify_one();
+        assert_eq!(first.await.unwrap(), Some(live()));
+        assert_eq!(second.await.unwrap(), Some(live()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn successful_result_is_reused_until_its_cache_expires() {
+        let probes = StatusProbes::with_cache_ttl(REFRESH_CONCURRENCY, Duration::from_millis(20));
+        let calls = AtomicUsize::new(0);
+        let route = ProxyRoute::Direct;
+
+        let first = probes
+            .observe("bilibili", "1", &route, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(live())
+            })
+            .await;
+        let second = probes
+            .observe("bilibili", "1", &route, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(offline())
+            })
+            .await;
+
+        assert_eq!(first, Some(live()));
+        assert_eq!(second, Some(live()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let third = probes
+            .observe("bilibili", "1", &route, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(offline())
+            })
+            .await;
+
+        assert_eq!(third, Some(offline()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_result_is_reused_without_becoming_an_offline_observation() {
+        let probes = StatusProbes::new(REFRESH_CONCURRENCY);
+        let calls = AtomicUsize::new(0);
+        let route = ProxyRoute::Direct;
+
+        let first = probes
+            .observe("bilibili", "1", &route, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                None
+            })
+            .await;
+        let second = probes
+            .observe("bilibili", "1", &route, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(live())
+            })
+            .await;
+
+        assert_eq!(first, None);
+        assert_eq!(second, None);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn different_proxy_routes_do_not_share_probe_results() {
+        let probes = StatusProbes::new(REFRESH_CONCURRENCY);
+        let calls = AtomicUsize::new(0);
+        let direct = ProxyRoute::Direct;
+        let custom = ProxyRoute::Custom("http://127.0.0.1:7890".into());
+
+        let first = probes
+            .observe("bilibili", "1", &direct, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(offline())
+            })
+            .await;
+        let second = probes
+            .observe("bilibili", "1", &custom, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(live())
+            })
+            .await;
+
+        assert_eq!(first, Some(offline()));
+        assert_eq!(second, Some(live()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn network_slots_limit_actual_probe_concurrency() {
+        let probes = Arc::new(StatusProbes::new(2));
+        let active = Arc::new(AtomicUsize::new(0));
+        let maximum = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        let route = ProxyRoute::Direct;
+
+        for index in 0..4 {
+            let probes = Arc::clone(&probes);
+            let active = Arc::clone(&active);
+            let maximum = Arc::clone(&maximum);
+            let route = route.clone();
+            tasks.push(tokio::spawn(async move {
+                probes
+                    .observe("bilibili", &index.to_string(), &route, async move {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        maximum.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        Some(live())
+                    })
+                    .await
+            }));
+        }
+
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Some(live()));
+        }
+        assert!(maximum.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_probe_does_not_block_the_next_attempt() {
+        let probes = Arc::new(StatusProbes::new(REFRESH_CONCURRENCY));
+        let started = Arc::new(Notify::new());
+        let route = ProxyRoute::Direct;
+
+        let task = {
+            let probes = Arc::clone(&probes);
+            let started = Arc::clone(&started);
+            let route = route.clone();
+            tokio::spawn(async move {
+                probes
+                    .observe("bilibili", "1", &route, async move {
+                        started.notify_one();
+                        std::future::pending::<Option<LiveRoomStatus>>().await
+                    })
+                    .await
+            })
+        };
+
+        started.notified().await;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+
+        let retried = probes
+            .observe("bilibili", "1", &route, async { Some(live()) })
+            .await;
+        assert_eq!(retried, Some(live()));
+    }
 }

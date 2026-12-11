@@ -1,3 +1,4 @@
+import { cleanup, effect, signal } from "nsh";
 import * as rliveNative from "rlive-native";
 import type { AnchorFollowLiveStarted, LiveRoomItem as NativeRoomItem } from "rlive-native";
 import { diagnose } from "./diagnostics";
@@ -22,7 +23,7 @@ const nativeLiveDanmakuSend = (
 ).LiveDanmakuSend;
 
 const CATEGORY_ALL_ID = "0";
-const FOLLOW_REFRESH_INTERVAL_MS = 60_000;
+const FOLLOW_REFRESH_INTERVAL_MS = 120_000;
 
 /** 共享站点客户端支持用 id "0" + parentId 聚合父分区的平台。 */
 const CATEGORY_ALL_SITES: ReadonlySet<LiveSiteId> = new Set([
@@ -173,20 +174,38 @@ export const liveApi: LiveApi = {
 };
 
 export function createAnchorFollowsApi(notifications: {
-  publish: (started: AnchorFollowLiveStarted[]) => void;
-  followStatusRevision: () => number;
+  publish: (started: readonly AnchorFollowLiveStarted[]) => void;
 }): AnchorFollowApi {
-  let lastRefresh: { at: number; result: AnchorFollowStatusRefresh } | undefined;
+  const statusRevision = signal(0);
   let pending: Promise<AnchorFollowStatusRefresh> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  function poll() {
+    void refreshStatuses().catch(() => {});
+  }
 
   function refreshStatuses() {
-    pending ??= AnchorFollows.refreshStatuses().then((result) => {
-      lastRefresh = { at: Date.now(), result };
-      notifications.publish(result.started);
+    if (pending) return pending;
+    clearTimeout(timer);
+    pending = AnchorFollows.refreshStatuses().then((result) => {
+      if (!disposed) {
+        if (result.refreshed > 0) statusRevision.update((revision) => revision + 1);
+        notifications.publish(result.started);
+      }
       return result;
-    }).finally(() => { pending = null; });
+    }).finally(() => {
+      pending = null;
+      if (!disposed) timer = setTimeout(poll, FOLLOW_REFRESH_INTERVAL_MS);
+    });
     return pending;
   }
+
+  effect(poll);
+  cleanup(() => {
+    disposed = true;
+    clearTimeout(timer);
+  });
 
   return {
     list: async () =>
@@ -202,14 +221,6 @@ export function createAnchorFollowsApi(notifications: {
     removeTag: (id) => AnchorFollows.removeTag(id),
     setTags: (siteId, roomId, tagIds) => AnchorFollows.setTags(siteId, roomId, tagIds),
     refreshStatuses,
-    async refreshStatusesIfStale() {
-      if (pending) return pending;
-      if (lastRefresh) {
-        const elapsed = Date.now() - lastRefresh.at;
-        if (elapsed >= 0 && elapsed < FOLLOW_REFRESH_INTERVAL_MS) return lastRefresh.result;
-      }
-      return refreshStatuses();
-    },
-    statusRevision: notifications.followStatusRevision,
+    statusRevision,
   };
 }

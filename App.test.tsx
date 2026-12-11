@@ -1,6 +1,8 @@
 import { expect, open, test } from "nsh/test";
 
 const baseNativeModules = {
+  "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
+  "Settings.getLiveStartNotificationsEnabled": async () => false,
   "Settings.getIptvCustomM3uUrl": async () => null,
   "Settings.getProxySettings": async () => ({ mode: "auto", address: null }),
   "Settings.setProxySettings": async () => undefined,
@@ -18,6 +20,51 @@ const baseNativeModules = {
   "History.danmakuSendHistoryListAll": async () => [],
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
+
+test("启动自动检测主播状态，切页复用结果并在失败后定时重试", async () => {
+  let checks = 0;
+  let liveStatus = false;
+  const app = await open("./App.tsx", {
+    platform: "windows",
+    clock: {},
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "AnchorFollows.list": async () => [{
+          siteId: "bilibili", roomId: "123", userName: "测试主播", tagIds: [], liveStatus,
+        }],
+        "AnchorFollows.listTags": async () => [],
+        "Settings.getDisabledSiteIds": async () => [],
+        "AnchorFollows.refreshStatuses": async () => {
+          checks++;
+          if (checks === 2) throw new Error("模拟网络失败");
+          liveStatus = checks === 1;
+          return { attempted: 1, refreshed: 1, started: [] };
+        },
+      },
+    },
+  });
+
+  const status = "id:anchor-follow-live-status:bilibili:123";
+  await app.waitFor("id:live-route");
+  await app.waitUntil(() => checks === 1);
+  await app.press("id:nav-follow");
+  await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
+  expect(checks).toBe(1);
+
+  await app.press("id:nav-live");
+  await app.press("id:nav-follow");
+  await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
+  await app.clock!.fastForward(60_000);
+  expect(checks).toBe(1);
+  await app.clock!.fastForward(60_000);
+  await app.waitUntil(() => checks === 2);
+  expect(app.accessibility(status)?.name).toBe("直播中");
+  await app.wait(100);
+  await app.clock!.fastForward(120_000);
+  await app.waitUntil(() => app.accessibility(status)?.name === "未开播");
+  expect(checks).toBe(3);
+}, 15_000);
 
 test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   let playlistRequests = 0;
