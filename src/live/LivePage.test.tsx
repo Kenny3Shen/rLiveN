@@ -202,6 +202,13 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   );
 
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  const titleStyle = app.spanStyle("id:live-room-card-bilibili-bilibili-1 >> text:B站 直播 1");
+  expect(titleStyle.fontSize).toBe(13);
+  expect(titleStyle.fontWeight).toBe(500);
+  expect(titleStyle.lineHeight).toBe(17.875);
+  expect(titleStyle.fontFamily).toBe(
+    "Geist, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif",
+  );
   expect(app.texts()).toContain("1.2万");
   expect(app.texts()).not.toContain("1.2万 人观看");
   expect(app.accessibility("id:live-room-card-bilibili-bilibili-1")?.name).toContain("热度 1.2万");
