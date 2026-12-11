@@ -59,7 +59,7 @@ export function VideoArticlePage(props: { id: string; onBack: () => void }) {
               </View>
             </Scroll>
             <If when={commentsOpen()}>
-              <View class="w-80 shrink-0 border-l border-border-subtle"><VideoComments kind="acfun-article" id={props.id} /></View>
+              <View class="w-80 shrink-0 border-l border-border-subtle xl:w-[340px]"><VideoComments kind="acfun-article" id={props.id} /></View>
             </If>
           </View>
         )}

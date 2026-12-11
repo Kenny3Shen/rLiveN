@@ -1,8 +1,8 @@
-import { cleanup, resource, signal, Text } from "nsh";
-import { IconButton } from "../ui";
+import { cleanup, resource, signal, View } from "nsh";
+import { currentWindow } from "nsh/desktop";
+import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { SeekablePlayer } from "../player/SeekablePlayer";
 import { downloadsApi, downloadMessage } from "./api";
-import { downloadStatusLabel } from "./format";
 import type { DownloadItem } from "./types";
 
 const REPORT_INTERVAL_MS = 8_000;
@@ -16,6 +16,7 @@ export function DownloadPlayback(props: {
   const busy = signal(false);
   const attempt = signal(0);
   const retryAt = signal<number | null>(null);
+  const window = currentWindow();
   let lastReportAt = 0;
   let lastPosition = props.item.watchProgress;
   let lastDuration = props.item.watchDuration || props.item.duration;
@@ -67,53 +68,46 @@ export function DownloadPlayback(props: {
   });
 
   return (
-    <SeekablePlayer
-      title={props.item.title}
-      src={currentUrl()}
-      resume={resume()}
-      duration={duration()}
-      error={error()}
-      onBack={props.onBack}
-      onRetry={(position) => {
-        retryAt.set(position);
-        attempt.update((value) => value + 1);
-        void media.refetch();
-      }}
-      onClock={({ position, duration: length, advanced }) => {
-        lastPosition = position;
-        lastDuration = length || lastDuration;
-        if (advanced) report(position, lastDuration);
-      }}
-      onEnded={() => report(lastDuration, lastDuration, true)}
-      actions={
-        <>
-          <IconButton
+    <View class="min-h-0 flex-1 bg-background">
+      <SeekablePlayer
+        title={props.item.title}
+        src={currentUrl()}
+        resume={resume()}
+        duration={duration()}
+        error={error()}
+        onBack={props.onBack}
+        onRetry={(position) => {
+          retryAt.set(position);
+          attempt.update((value) => value + 1);
+          void media.refetch();
+        }}
+        onClock={({ position, duration: length, advanced }) => {
+          lastPosition = position;
+          lastDuration = length || lastDuration;
+          if (advanced) report(position, lastDuration);
+        }}
+        onEnded={() => report(lastDuration, lastDuration, true)}
+      />
+      <If when={window.state()?.mode !== "fullScreen"}>
+        <PlayerActionBar testID="download-playback-actions">
+          <PlayerActionButton
             icon="external-link"
             label="用系统播放器打开"
-            placement="bottom"
-            size="media"
-            tone="media"
             disabled={busy()}
             onPress={() =>
               void action(() => downloadsApi.openExternal(props.item.id))
             }
           />
-          <IconButton
+          <PlayerActionButton
             icon="folder-open"
             label="定位文件"
-            placement="bottom"
-            size="media"
-            tone="media"
             disabled={busy()}
             onPress={() =>
               void action(() => downloadsApi.reveal(props.item.id))
             }
           />
-          <Text class="text-xs text-media-controls-foreground/80">
-            {downloadStatusLabel(props.item.status)}
-          </Text>
-        </>
-      }
-    />
+        </PlayerActionBar>
+      </If>
+    </View>
   );
 }

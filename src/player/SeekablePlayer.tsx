@@ -25,7 +25,10 @@ export function SeekablePlayer(props: {
   onClock?: (clock: PlaybackClock) => void;
   onEnded?: () => void;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
-  actions?: JSX.Element;
+  hudActions?: JSX.Element;
+  overlayAction?: JSX.Element;
+  panelAction?: JSX.Element;
+  dialogOpen?: boolean;
   onSeekReady?: (seek: (position: number) => void) => void;
   repeat?: boolean;
 }) {
@@ -45,7 +48,7 @@ export function SeekablePlayer(props: {
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
-  const popupOpen = () => audioOpen() || rateOpen();
+  const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
   const clock = computed((): PlaybackClock => ({
     position: position(), duration: duration(), advanced: advanced(),
     running: advanced() && !paused() && !buffering() && available(),
@@ -215,28 +218,39 @@ export function SeekablePlayer(props: {
       <If when={failure()}>
         {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} onRetry={() => props.onRetry(position())} />}
       </If>
-      <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
-        <IconButton icon="arrow-left" label="返回" size="media" tone="media" onPress={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} />
-        <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-media-controls-foreground">{props.title}</Text>
-        {props.actions}
+      <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="seekable-player-hud">
+        <IconButton icon="chevron-left" label={fullScreen() ? "退出全屏" : "返回"} placement="bottom" size="media" tone="media" onPress={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} />
+        <Text class="min-w-0 flex-1 truncate text-base font-semibold text-media-controls-foreground">{props.title}</Text>
+        {props.hudActions}
       </PlayerChromeBand>
       <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
-        <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
-        <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
-        <MediaTimeline position={preview() ?? position()} duration={duration()} disabled={!loaded() || !available()} onPreview={preview.set} onSeek={(seconds) => { preview.set(null); seek(seconds); }} />
-        <MediaPopover
-          open={rateOpen()}
-          onOpenChange={({ open }) => rateOpen.set(open)}
-          placement="top"
-          radiusClass="rounded-xl"
-          popupClass="w-32 gap-1 p-2"
-          trigger={<Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" />}
-        >
-          <Each of={RATES} key={(value) => value}>
-            {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
-          </Each>
-        </MediaPopover>
-        <IconButton icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleFullScreen} />
+        <View class="min-w-0 flex-1 gap-1">
+          <MediaTimeline position={preview() ?? position()} duration={duration()} disabled={!loaded() || !available()} onPreview={preview.set} onSeek={(seconds) => { preview.set(null); seek(seconds); }} />
+          <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
+            <View class="flex-row items-center gap-1">
+              <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
+              <IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} />
+              <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+            </View>
+            <View class="flex-row items-center gap-1">
+              <MediaPopover
+                open={rateOpen()}
+                onOpenChange={({ open }) => rateOpen.set(open)}
+                placement="top"
+                radiusClass="rounded-xl"
+                popupClass="w-32 gap-1 p-2"
+                trigger={<Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" disabled={!available()} />}
+              >
+                <Each of={RATES} key={(value) => value}>
+                  {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
+                </Each>
+              </MediaPopover>
+              {props.overlayAction}
+              <IconButton icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleFullScreen} />
+              {props.panelAction}
+            </View>
+          </View>
+        </View>
       </PlayerChromeBand>
     </View>
   );

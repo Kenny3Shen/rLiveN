@@ -78,6 +78,7 @@ function statusLabel(status: TileStatus, clock: number, started: boolean): strin
 }
 
 export function MultiRoomTile(props: MultiRoomTileProps) {
+  const testKey = () => props.roomKey.replace("\u0000", ":");
   const session = signal<LiveRoomSession | null>(null);
   const mediaUrl = signal<string | null>(null);
   const playbackKey = signal(0);
@@ -272,7 +273,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
 
   return (
     <View
-      testID={`multi-room-tile:${props.roomKey}`}
+      testID={`multi-room-tile:${testKey()}`}
       role="group"
       accessibilityLabel={playerLabel()}
       class="group relative min-h-0 min-w-0 overflow-hidden bg-media-stage"
@@ -292,7 +293,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
       <Each of={mediaEntries()} key={(entry) => entry.key}>
         {(entry) => (
           <Video
-            testID={`multi-room-video:${props.roomKey}`}
+            testID={`multi-room-video:${testKey()}`}
             accessibilityLabel={playerLabel()}
             src={entry().url}
             poster={props.cover() || undefined}
@@ -407,6 +408,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
               size="sm"
               label="重试"
               accessibilityLabel={`重试${props.title()}`}
+              testID={`multi-room-tile-retry:${testKey()}`}
               onPress={retry}
             />
           </View>
@@ -438,6 +440,19 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
           class="shrink-0 flex-row items-center gap-0.5"
           style={{ pointerEvents: "auto" }}
         >
+          <IconButton
+            icon={props.muted() || props.volume() === 0 ? "volume-x" : "volume-2"}
+            label={
+              props.muted()
+                ? `取消静音${props.title()}`
+                : `静音${props.title()}`
+            }
+            tooltip={props.muted() ? "取消静音" : "静音"}
+            size="mediaCompact"
+            selected={props.muted() || props.volume() === 0}
+            testID={`multi-room-tile-mute:${testKey()}`}
+            onPress={toggleMute}
+          />
           <Popover
             open={volumeOpen()}
             placement="bottom"
@@ -446,11 +461,12 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
             onOpenChange={({ open }) => volumeOpen.set(open)}
             trigger={
               <IconButton
-                icon={props.muted() || props.volume() === 0 ? "volume-x" : "volume-2"}
+                icon="media-settings"
                 label={`${props.title()}音量`}
-                tooltip={`${props.title()}音量`}
+                tooltip="音量"
                 size="mediaCompact"
                 selected={volumeOpen()}
+                testID={`multi-room-tile-volume:${testKey()}`}
               />
             }
           >
@@ -469,6 +485,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
                 max={100}
                 step={5}
                 accessibilityLabel={`${props.title()}音量`}
+                testID={`multi-room-tile-volume-slider:${testKey()}`}
                 class="w-full"
                 trackClass="h-6 w-full justify-center px-1.5"
                 indicatorClass="h-1.5 rounded-full bg-muted"
@@ -477,13 +494,6 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
                 onChange={({ value }) => {
                   if (typeof value === "number") changeVolume(value);
                 }}
-              />
-              <Button
-                variant="ghost"
-                size="compact"
-                label={props.muted() ? "取消静音" : "静音"}
-                class="self-start"
-                onPress={toggleMute}
               />
             </View>
           </Popover>
@@ -502,6 +512,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
                 size="mediaCompact"
                 selected={swapOpen()}
                 disabled={props.filled()}
+                testID={`multi-room-tile-move:${testKey()}`}
               />
             }
           >
@@ -521,6 +532,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
                         variant="row"
                         size="sm"
                         class="w-full justify-start"
+                        testID={`multi-room-move-target:${testKey()}:${target().slotIndex}`}
                         onPress={() => {
                           props.onSwap(target().slotIndex);
                           swapOpen.set(false);
@@ -549,6 +561,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
             label={`刷新${props.title()}`}
             tooltip="刷新此路"
             size="mediaCompact"
+            testID={`multi-room-tile-refresh:${testKey()}`}
             onPress={retry}
           />
           <IconButton
@@ -557,6 +570,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
             tooltip={paused() ? "继续" : "暂停"}
             size="mediaCompact"
             disabled={status() === "error" || status() === "loading"}
+            testID={`multi-room-tile-pause:${testKey()}`}
             onPress={togglePause}
           />
           <If when={props.main()}>
@@ -566,6 +580,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
               tooltip={props.filled() ? "退出铺满" : "铺满窗口"}
               size="mediaCompact"
               selected={props.filled()}
+              testID={`multi-room-tile-fill:${testKey()}`}
               onPress={props.onFill}
             />
           </If>
@@ -574,6 +589,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
             label={`移除${props.title()}`}
             tooltip="移除此路"
             size="mediaCompact"
+            testID={`multi-room-tile-remove:${testKey()}`}
             onPress={props.onRemove}
           />
         </View>

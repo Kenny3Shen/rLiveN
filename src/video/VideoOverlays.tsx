@@ -77,7 +77,7 @@ export function VideoOverlays(props: {
         )}
       </Each>
       <If when={cue()}>
-        {(text) => <View class="absolute inset-x-8 bottom-16 items-center"><Text class="line-clamp-3 rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground">{text()}</Text></View>}
+        {(text) => <View class="absolute inset-x-8 bottom-20 items-center"><Text class="line-clamp-3 rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground">{text()}</Text></View>}
       </If>
     </View>
   );

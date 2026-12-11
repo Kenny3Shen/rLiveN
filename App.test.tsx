@@ -186,6 +186,59 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.waitUntil(() => favoriteRequests === 1);
 }, 25_000);
 
+test("最小窗口的点播时间线、侧栏和下载入口彼此独立", async () => {
+  const id = "BV1GJ411x7h7";
+  const card = { id, kind: "ugc", siteId: "bilibili", title: "点播排版测试", cover: "", author: "测试作者", duration: 95 };
+  const app = await open("./App.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async () => ({ items: [card], hasMore: false, nextCursor: null }),
+        "Video.detail": async () => ({
+          ...card,
+          description: "播放页布局回归",
+          parts: [{ id: "1", cid: 1, title: "第一集", duration: 95 }],
+          related: [],
+        }),
+        "VideoLibrary.videoHistoryGet": async () => null,
+        "Video.open": async () => ({
+          sessionId: "layout-check",
+          url: "",
+          qualities: [{ id: "32", label: "480P", available: true }],
+          quality: "32",
+        }),
+        "Video.close": () => undefined,
+        "Video.subtitles": async () => [],
+        "Video.danmaku": async () => ({ items: [] }),
+      },
+    },
+  });
+
+  await app.press("id:nav-video");
+  await app.waitFor("label:打开 点播排版测试");
+  await app.press("label:打开 点播排版测试");
+  await app.waitFor("id:seekable-player-controls");
+  const timeline = app.layout("id:seekable-timeline-row");
+  const controls = app.layout("id:seekable-player-controls");
+  expect(timeline?.height).toBe(28);
+  expect(controls?.y).toBeGreaterThan((timeline?.y ?? 0) + (timeline?.height ?? 0));
+  expect(app.layout("id:video-playback-sidebar")?.width).toBe(320);
+  expect(app.layout("id:video-playback-actions")).toMatchObject({ height: 41, width: 892 });
+
+  await app.press("id:seekable-time-display");
+  expect(app.accessibility("id:seekable-time-display")?.name).toContain("总时长 1:35");
+  await app.press("id:video-sidebar-toggle");
+  await app.waitUntil(() => !app.shows("id:video-playback-sidebar"));
+  await app.press("id:video-download-current");
+  await app.waitFor("id:download-dialog");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:download-dialog"));
+  expect(app.shows("id:seekable-player")).toBe(true);
+});
+
 test("设置页可重试读取，保存时同时提交模式与地址且不泄露凭证", async () => {
   let loadCount = 0;
   let saved: { mode: string; address: string | null } = {

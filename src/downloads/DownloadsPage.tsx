@@ -15,7 +15,6 @@ import {
   Badge,
   Button,
   CollectionLayout,
-  CollectionOption,
   EmptyState,
   FloatingAction,
   Icon,
@@ -55,11 +54,17 @@ function sizeLabel(item: DownloadItem): string {
   if (item.totalBytes > 0) {
     return `${formatByteSize(item.downloadedBytes)} / ${formatByteSize(item.totalBytes)}`;
   }
-  return formatByteSize(item.downloadedBytes);
+  return item.downloadedBytes > 0
+    ? `已下载 ${formatByteSize(item.downloadedBytes)}`
+    : "等待获取大小";
+}
+
+function hasKnownTotal(item: DownloadItem): boolean {
+  return Number.isFinite(item.totalBytes) && item.totalBytes > 0;
 }
 
 function progressWidth(item: DownloadItem): `${number}%` {
-  return item.totalBytes > 0 ? `${downloadPercent(item)}%` : "0%";
+  return hasKnownTotal(item) ? `${downloadPercent(item)}%` : "0%";
 }
 
 export function DownloadsPage(props: {
@@ -74,6 +79,7 @@ export function DownloadsPage(props: {
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const saved = resource(revision, () => downloadsApi.list());
   const rows = () => saved() ?? [];
+  const loading = computed(() => saved() === undefined && saved.loading());
   const scopedItems = computed(() => {
     const all = rows();
     return scope() === "completed"
@@ -94,7 +100,6 @@ export function DownloadsPage(props: {
             : all.length,
     }));
   };
-  const activeCount = () => rows().filter((item) => isDownloadActive(item.status)).length;
 
   cleanup(() => {
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
@@ -170,11 +175,17 @@ export function DownloadsPage(props: {
           <View testID="downloads-page" class="relative min-h-0 flex-1">
             <CollectionLayout
               sidebarLabel="下载筛选"
+              sidebarTestID="downloads-filter"
               sidebar={
                 <>
-                  <Text class="mb-1 px-2 text-sm text-muted-foreground">
-                    范围
-                  </Text>
+                  <View class="mb-1 flex-row items-center justify-between px-2">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      状态
+                    </Text>
+                    <Text class="text-xs tabular-nums text-muted-foreground">
+                      {rows().length}
+                    </Text>
+                  </View>
                   <Tabs
                     orientation="vertical"
                     accessibilityLabel="下载范围"
@@ -207,35 +218,22 @@ export function DownloadsPage(props: {
                     </Each>
                   </Tabs>
                   <Separator class="my-1" />
-                  <CollectionOption
-                    label="刷新下载"
-                    count={rows().length}
-                    icon="refresh-cw"
-                    selected={false}
-                    onPress={() => void saved.refetch()}
-                  />
                   <Button
                     label="打开下载目录"
                     size="compact"
                     variant="ghost"
                     class="justify-start"
                     disabled={busy() !== null}
+                    testID="downloads-open-directory"
                     onPress={() => void openDirectory()}
                   />
-                  <View class="mt-2 rounded-lg border border-border bg-card px-2.5 py-2">
-                    <Text class="text-xs text-muted-foreground">
-                      活动任务
-                    </Text>
-                    <Text class="text-sm font-medium tabular-nums text-foreground">
-                      {activeCount()} 个
-                    </Text>
-                  </View>
                 </>
               }
             >
               <If when={notice()}>
                 {(current) => (
                   <View
+                    testID="downloads-notice"
                     class={`flex-row items-center gap-2 rounded-lg border p-3 ${
                       current().error
                         ? "border-destructive/30 bg-destructive/10"
@@ -257,14 +255,40 @@ export function DownloadsPage(props: {
                 )}
               </If>
 
-              <If when={saved.state() === "errored"}>
-                <View class="flex-row items-center gap-2 rounded-lg border border-border bg-card p-3">
+              <If when={loading()}>
+                <DownloadSkeleton />
+              </If>
+
+              <If when={saved.state() === "errored" && saved() === undefined}>
+                <EmptyState
+                  collection
+                  testID="downloads-error"
+                  title="下载列表加载失败"
+                  description={downloadMessage(saved.error())}
+                  icon="circle-alert"
+                  action={
+                    <Button
+                      label="重试"
+                      size="sm"
+                      testID="downloads-retry"
+                      onPress={() => void saved.refetch()}
+                    />
+                  }
+                />
+              </If>
+
+              <If when={saved.state() === "errored" && saved() !== undefined}>
+                <View
+                  testID="downloads-refresh-error"
+                  class="flex-row items-center gap-2 rounded-lg border border-border bg-card p-3"
+                >
                   <Text role="alert" class="min-w-0 flex-1 text-sm text-destructive">
                     {downloadMessage(saved.error())}
                   </Text>
                   <Button
                     label="重试"
                     size="sm"
+                    testID="downloads-refresh-retry"
                     onPress={() => void saved.refetch()}
                   />
                 </View>
@@ -273,12 +297,13 @@ export function DownloadsPage(props: {
               <If
                 when={
                   !scopedItems().length &&
-                  !saved.loading() &&
-                  saved.state() !== "errored"
+                  !loading() &&
+                  saved() !== undefined
                 }
               >
                 <EmptyState
                   collection
+                  testID="downloads-empty"
                   class="rounded-[16.8px] border border-dashed border-border"
                   title={
                     scope() === "completed"
@@ -296,160 +321,184 @@ export function DownloadsPage(props: {
                 />
               </If>
 
-              <List
-                class="min-h-0 flex-1"
-                contentClass="gap-3 px-px pt-px pb-14"
-                each={scopedItems()}
-                keyExtractor={(item) => item.id}
-                estimatedItemSize={104}
-              >
-                {(read) => (
-                  <View
-                    testID="download-row"
-                    class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle"
-                  >
-                    <View class="relative h-[54px] w-[98px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-muted">
-                      <If when={coverUrl(read().cover)}>
-                        {(url) => (
-                          <Image
-                            src={url()}
-                            class="size-full object-cover"
-                            accessible={false}
-                          />
-                        )}
-                      </If>
-                      <If when={!coverUrl(read().cover)}>
-                        <Icon name="video" size={24} />
-                      </If>
-                      <If when={read().duration > 0}>
-                        <Text class="absolute bottom-1 right-1 rounded-sm bg-media-stage/75 px-1 text-xs tabular-nums text-media-controls-foreground">
-                          {formatMediaTime(read().duration)}
-                        </Text>
-                      </If>
-                    </View>
-
-                    <View class="min-w-0 flex-1 gap-1">
-                      <Text class="truncate text-sm font-medium text-foreground">
-                        {read().title}
-                      </Text>
-                      <Text class="truncate text-xs text-muted-foreground">
-                        {read().author.trim() || "Bilibili"}，{downloadQualityLabel(read())}
-                      </Text>
-                      <View class="flex-row flex-wrap items-center gap-2">
-                        <Badge
-                          label={downloadStatusLabel(read().status)}
-                          tone={downloadStatusTone(read().status)}
-                          pill
-                        />
-                        <Text class="text-xs tabular-nums text-muted-foreground">
-                          {sizeLabel(read())}
-                        </Text>
-                        <If when={read().totalBytes > 0 && read().status !== "completed"}>
-                          <Text class="text-xs tabular-nums text-muted-foreground">
-                            {Math.round(downloadPercent(read()))}%
+              <If when={scopedItems().length > 0}>
+                <List
+                  testID="downloads-list"
+                  accessibilityLabel="下载任务列表"
+                  class="min-h-0 flex-1"
+                  contentClass="gap-3 px-px pt-px pb-14"
+                  each={scopedItems()}
+                  keyExtractor={(item) => item.id}
+                  estimatedItemSize={104}
+                >
+                  {(read) => (
+                    <View
+                      testID="download-row"
+                      class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle"
+                    >
+                      <View class="relative h-[54px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-muted">
+                        <View class="absolute inset-0 items-center justify-center">
+                          <Icon name="video" size={24} />
+                        </View>
+                        <If when={coverUrl(read().cover)}>
+                          {(url) => (
+                            <Image
+                              src={url()}
+                              class="absolute inset-0 h-full w-full object-cover"
+                              accessible={false}
+                            />
+                          )}
+                        </If>
+                        <If when={read().duration > 0}>
+                          <Text class="absolute bottom-1 right-1 rounded-sm bg-media-stage/75 px-1 text-xs tabular-nums text-media-controls-foreground">
+                            {formatMediaTime(read().duration)}
                           </Text>
                         </If>
                       </View>
-                      <If
-                        when={
-                          read().status !== "completed" &&
-                          read().totalBytes > 0
-                        }
-                      >
-                        <View class="h-1 w-full overflow-hidden rounded-full bg-muted">
-                          <View
-                            class="h-full rounded-full bg-primary"
-                            style={{ width: progressWidth(read()) }}
-                          />
-                        </View>
-                      </If>
-                      <If when={read().error}>
-                        {(message) => (
-                          <Text class="text-xs text-destructive">
-                            {message()}
-                          </Text>
-                        )}
-                      </If>
-                    </View>
 
-                    <View class="flex-row flex-wrap items-center justify-end gap-1">
-                      <If
-                        when={
-                          read().status === "queued" ||
-                          read().status === "downloading"
-                        }
-                      >
-                        <Button
-                          label="暂停"
-                          size="sm"
-                          disabled={busy() !== null}
-                          onPress={() =>
-                            void action(
-                              read(),
-                              () => downloadsApi.pause(read().id),
-                              "已暂停下载",
-                            )
+                      <View class="min-w-0 flex-1 gap-1">
+                        <Text class="truncate text-sm font-medium text-foreground">
+                          {read().title}
+                        </Text>
+                        <Text class="truncate text-xs text-muted-foreground">
+                          {read().author.trim() || "Bilibili"}，{downloadQualityLabel(read())}
+                        </Text>
+                        <View class="flex-row flex-wrap items-center gap-2">
+                          <Badge
+                            label={downloadStatusLabel(read().status)}
+                            tone={downloadStatusTone(read().status)}
+                            pill
+                          />
+                          <Text class="text-xs tabular-nums text-muted-foreground">
+                            {sizeLabel(read())}
+                          </Text>
+                          <If
+                            when={
+                              hasKnownTotal(read()) &&
+                              read().status !== "completed"
+                            }
+                          >
+                            <Text class="text-xs tabular-nums text-muted-foreground">
+                              {Math.round(downloadPercent(read()))}%
+                            </Text>
+                          </If>
+                        </View>
+                        <If
+                          when={
+                            read().status !== "completed" &&
+                            hasKnownTotal(read())
                           }
-                        />
-                      </If>
-                      <If
-                        when={
-                          read().status === "paused" ||
-                          read().status === "failed"
-                        }
-                      >
-                        <Button
-                          label={read().status === "failed" ? "重试" : "继续"}
-                          size="sm"
-                          disabled={busy() !== null}
-                          onPress={() =>
-                            void action(
-                              read(),
-                              () => downloadsApi.resume(read().id),
-                              "已继续下载",
-                            )
+                        >
+                          <View
+                            role="progressbar"
+                            accessibilityLabel={`${read().title} 下载进度`}
+                            accessibilityValue={{
+                              min: 0,
+                              max: 100,
+                              now: Math.round(downloadPercent(read())),
+                            }}
+                            class="h-1 w-full overflow-hidden rounded-full bg-muted"
+                          >
+                            <View
+                              class="h-full rounded-full bg-primary"
+                              style={{ width: progressWidth(read()) }}
+                            />
+                          </View>
+                        </If>
+                        <If when={read().error}>
+                          {(message) => (
+                            <Text class="text-xs text-destructive">
+                              {message()}
+                            </Text>
+                          )}
+                        </If>
+                      </View>
+
+                      <View class="shrink-0 flex-row items-center justify-end gap-1">
+                        <If
+                          when={
+                            read().status === "queued" ||
+                            read().status === "downloading"
                           }
-                        />
-                      </If>
-                      <If when={read().status === "completed"}>
-                        <Button
-                          label="播放"
-                          size="sm"
-                          disabled={busy() !== null}
-                          onPress={() => changePlayback(read())}
-                        />
-                        <Button
-                          label="系统播放器"
-                          size="sm"
-                          disabled={busy() !== null}
-                          onPress={() =>
-                            void action(read(), () =>
-                              downloadsApi.openExternal(read().id),
-                            )
+                        >
+                          <Button
+                            label="暂停"
+                            size="sm"
+                            testID={`download-pause:${read().id}`}
+                            disabled={busy() !== null}
+                            onPress={() =>
+                              void action(
+                                read(),
+                                () => downloadsApi.pause(read().id),
+                                "已暂停下载",
+                              )
+                            }
+                          />
+                        </If>
+                        <If
+                          when={
+                            read().status === "paused" ||
+                            read().status === "failed"
                           }
-                        />
+                        >
+                          <Button
+                            label={read().status === "failed" ? "重试" : "继续"}
+                            size="sm"
+                            testID={`download-resume:${read().id}`}
+                            disabled={busy() !== null}
+                            onPress={() =>
+                              void action(
+                                read(),
+                                () => downloadsApi.resume(read().id),
+                                "已继续下载",
+                              )
+                            }
+                          />
+                        </If>
+                        <If when={read().status === "completed"}>
+                          <Button
+                            label="播放"
+                            size="sm"
+                            testID={`download-play:${read().id}`}
+                            disabled={busy() !== null}
+                            onPress={() => changePlayback(read())}
+                          />
+                          <Button
+                            label="系统播放器"
+                            size="sm"
+                            testID={`download-external:${read().id}`}
+                            disabled={busy() !== null}
+                            onPress={() =>
+                              void action(read(), () =>
+                                downloadsApi.openExternal(read().id),
+                              )
+                            }
+                          />
+                          <Button
+                            label="定位"
+                            size="sm"
+                            testID={`download-reveal:${read().id}`}
+                            disabled={busy() !== null}
+                            onPress={() =>
+                              void action(read(), () =>
+                                downloadsApi.reveal(read().id),
+                              )
+                            }
+                          />
+                        </If>
                         <Button
-                          label="定位"
+                          label="删除"
+                          variant="danger"
                           size="sm"
+                          testID={`download-delete:${read().id}`}
                           disabled={busy() !== null}
-                          onPress={() =>
-                            void action(read(), () =>
-                              downloadsApi.reveal(read().id),
-                            )
-                          }
+                          onPress={() => deleting.set(read())}
                         />
-                      </If>
-                      <Button
-                        label="删除"
-                        variant="danger"
-                        size="sm"
-                        disabled={busy() !== null}
-                        onPress={() => deleting.set(read())}
-                      />
+                      </View>
                     </View>
-                  </View>
-                )}
-              </List>
+                  )}
+                </List>
+              </If>
             </CollectionLayout>
 
             <View class="absolute bottom-5 right-5 z-10">
@@ -457,6 +506,7 @@ export function DownloadsPage(props: {
                 icon="refresh-cw"
                 label="刷新下载"
                 loading={saved.loading()}
+                testID="downloads-reload"
                 onPress={() => void saved.refetch()}
               />
             </View>
@@ -505,5 +555,32 @@ export function DownloadsPage(props: {
         </View>
       </Dialog>
     </>
+  );
+}
+
+const skeletonRows = Array.from({ length: 4 }, (_, index) => index);
+
+function DownloadSkeleton() {
+  return (
+    <View
+      testID="downloads-loading"
+      accessibilityLabel="正在读取下载任务"
+      accessibilityLiveRegion="polite"
+      class="gap-3 px-px pt-px"
+    >
+      <Each of={skeletonRows}>
+        {() => (
+          <View class="min-h-[92px] animate-pulse flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+            <View class="h-[54px] w-24 shrink-0 rounded-[12px] bg-muted" />
+            <View class="min-w-0 flex-1 gap-2">
+              <View class="h-3.5 w-3/5 rounded-full bg-muted" />
+              <View class="h-3 w-2/5 rounded-full bg-muted" />
+              <View class="h-3 w-1/2 rounded-full bg-muted" />
+            </View>
+            <View class="h-8 w-16 shrink-0 rounded-lg bg-muted" />
+          </View>
+        )}
+      </Each>
+    </View>
   );
 }

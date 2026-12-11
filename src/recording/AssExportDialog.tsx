@@ -1,9 +1,10 @@
 import { cleanup, effect, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup, Switch } from "nsh/base";
+import type { ScrollbarTheme } from "nsh/base";
 import { Recording, type NativeAssPreferences, type NativeRecordingItem } from "rlive-native";
-import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
-import { Button, Icon } from "../ui";
+import { SettingsSectionFrame, settingsSwitchStyle } from "../settings/SettingsSectionFrame";
+import { Button, Icon, LoadingIndicator } from "../ui";
 import { recordingMessage } from "./recordingController";
 
 type AssOverflowPolicy = NativeAssPreferences["overflowPolicy"];
@@ -13,6 +14,14 @@ const overflowOptions: readonly { value: AssOverflowPolicy; label: string }[] = 
   { value: "drop", label: "丢弃" },
   { value: "overlap", label: "重叠" },
 ];
+
+const assScrollbar: ScrollbarTheme = {
+  mode: "hover",
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+  },
+};
 
 /**
  * ASS 导出样式对话框。
@@ -30,6 +39,7 @@ export function AssExportDialog(props: {
   const draft = signal<NativeAssPreferences | null>(null);
   const shieldDraft = signal("");
   const busy = signal<"save" | "export" | null>(null);
+  const loading = signal(false);
   const error = signal<string | null>(null);
   let initialized = false;
   let disposed = false;
@@ -48,6 +58,8 @@ export function AssExportDialog(props: {
   }
 
   async function load() {
+    if (loading()) return;
+    loading.set(true);
     loadError.set(null);
     try {
       const value = await Recording.assPreferences();
@@ -60,6 +72,8 @@ export function AssExportDialog(props: {
     } catch (reason) {
       if (disposed) return;
       loadError.set(recordingMessage(reason));
+    } finally {
+      if (!disposed) loading.set(false);
     }
   }
 
@@ -95,6 +109,11 @@ export function AssExportDialog(props: {
     props.onClose();
   }
 
+  function resetDefaults() {
+    if (!draft() || busy()) return;
+    applyPreferences(Recording.defaultAssPreferences());
+  }
+
   async function submit(exportAfterSave: boolean) {
     const current = currentPreferences();
     if (!current || busy()) return;
@@ -126,223 +145,287 @@ export function AssExportDialog(props: {
       accessibilityDescription="设置录制弹幕导出为 ASS 字幕时的画布、字体、排版和过滤选项。"
       animation={reduceMotion() ? "none" : "fade"}
       backdropClass="bg-overlay backdrop-blur-xs"
-      class="absolute left-1/2 top-1/2 w-[680px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+      class="absolute left-1/2 top-1/2 flex-col h-[540px] max-h-[92%] w-[680px] max-w-[92%] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {
         if (!open) close();
       }}
     >
-      <View class="gap-1 border-b border-border-subtle bg-muted/20 px-4 py-3">
+      <View class="shrink-0 gap-0.5 border-b border-border-subtle bg-muted/20 px-4 py-3">
         <Text role="header" accessibilityLevel={2} class="text-base font-semibold text-foreground">
           导出 ASS 弹幕字幕
         </Text>
         <Text class="truncate text-xs text-muted-foreground">{props.item.title}</Text>
       </View>
 
-      <If when={loadError()}>
-        {(message) => (
-          <View class="items-start gap-3 p-4">
-            <Text role="alert" class="text-sm text-destructive">
-              样式读取失败：{message()}
-            </Text>
-            <Button label="重试" size="sm" onPress={() => void load()} />
-          </View>
-        )}
-      </If>
-
       <If when={draft()}>
         {(current) => (
           <Scroll
             testID="recording-ass-scroll"
-            class="max-h-[420px] min-h-0"
-            contentClass="gap-4 px-4 py-4"
+            class="min-h-0 flex-1"
+            contentClass="gap-3 p-4"
+            scrollbar={assScrollbar}
+            scrollbarInset={{ top: 8, bottom: 8 }}
           >
-            <View class="flex-row flex-wrap gap-3">
-              <Field class="w-[316px]" label="视频分辨率" hint="与录像画布一致，播放器按此缩放字幕坐标。">
-                <View class="flex-row items-center gap-2">
+            <SettingsSectionFrame
+              testID="recording-ass-canvas"
+              title="画布与文字"
+              hint="分辨率应与录像画布一致，播放器按此缩放字幕坐标。字体名称需为系统已安装字体；找不到时使用字体回退。字号与描边按 ASS 画布像素计算。"
+            >
+              <View class="gap-3 p-4">
+                <View class="flex-row flex-wrap gap-3">
+                  <Field class="w-[300px]" label="视频分辨率">
+                    <View role="group" accessibilityLabel="ASS 视频分辨率" class="flex-row items-center gap-2">
+                      <AssNumberField
+                        label="宽"
+                        value={() => current().resolutionWidth}
+                        min={320}
+                        max={7680}
+                        unit="px"
+                        onChange={(resolutionWidth) => update({ resolutionWidth })}
+                      />
+                      <Text class="text-sm text-muted-foreground">×</Text>
+                      <AssNumberField
+                        label="高"
+                        value={() => current().resolutionHeight}
+                        min={240}
+                        max={4320}
+                        unit="px"
+                        onChange={(resolutionHeight) => update({ resolutionHeight })}
+                      />
+                    </View>
+                  </Field>
+
+                  <Field class="w-[300px]" label="弹幕字体">
+                    <Input
+                      testID="recording-ass-font-name"
+                      value={current().fontName}
+                      maxLength={80}
+                      accessibilityLabel="ASS 弹幕字体"
+                      accessibilityHint="填写系统已安装的字体名称，外部播放器找不到时会使用字体回退。"
+                      placeholder="例如 Microsoft YaHei"
+                      onChange={({ value }) => update({ fontName: value })}
+                      class={`${inputClass} w-full`}
+                    />
+                  </Field>
+
                   <AssNumberField
-                    label="宽度"
-                    value={() => current().resolutionWidth}
-                    min={320}
-                    max={7680}
+                    label="字体大小"
+                    value={() => current().fontSize}
+                    min={8}
+                    max={160}
                     unit="px"
-                    onChange={(resolutionWidth) => update({ resolutionWidth })}
+                    onChange={(fontSize) => update({ fontSize })}
                   />
-                  <Text class="text-sm text-muted-foreground">×</Text>
                   <AssNumberField
-                    label="高度"
-                    value={() => current().resolutionHeight}
-                    min={240}
-                    max={4320}
+                    label="不透明度"
+                    value={() => current().opacityPercent}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(opacityPercent) => update({ opacityPercent })}
+                  />
+                  <AssNumberField
+                    label="描边宽度"
+                    value={() => current().outline}
+                    min={0}
+                    max={4}
+                    step={0.5}
                     unit="px"
-                    onChange={(resolutionHeight) => update({ resolutionHeight })}
+                    onChange={(outline) => update({ outline })}
+                  />
+                  <AssNumberField
+                    label="阴影宽度"
+                    value={() => current().shadow}
+                    min={0}
+                    max={4}
+                    step={0.5}
+                    unit="px"
+                    onChange={(shadow) => update({ shadow })}
                   />
                 </View>
-              </Field>
-
-              <Field label="弹幕字体" hint="填写系统已安装的字体名称；播放器找不到时会回退。">
-                <Input
-                  testID="recording-ass-font-name"
-                  value={current().fontName}
-                  maxLength={80}
-                  accessibilityLabel="ASS 弹幕字体"
-                  onChange={({ value }) => update({ fontName: value })}
-                  class={inputClass}
+                <SwitchRow
+                  class="w-full"
+                  title="字体加粗"
+                  checked={current().bold}
+                  onChange={(bold) => update({ bold })}
+                  testID="recording-ass-bold"
                 />
-              </Field>
+              </View>
+            </SettingsSectionFrame>
 
-              <AssNumberField
-                label="字体大小"
-                value={() => current().fontSize}
-                min={8}
-                max={160}
-                unit="px"
-                onChange={(fontSize) => update({ fontSize })}
-              />
-              <AssNumberField
-                label="不透明度"
-                value={() => current().opacityPercent}
-                min={0}
-                max={100}
-                unit="%"
-                onChange={(opacityPercent) => update({ opacityPercent })}
-              />
-              <AssNumberField
-                label="描边宽度"
-                value={() => current().outline}
-                min={0}
-                max={4}
-                step={0.5}
-                unit="px"
-                onChange={(outline) => update({ outline })}
-              />
-              <AssNumberField
-                label="阴影宽度"
-                value={() => current().shadow}
-                min={0}
-                max={4}
-                step={0.5}
-                unit="px"
-                onChange={(shadow) => update({ shadow })}
-              />
-              <AssNumberField
-                label="滚动通过时间"
-                value={() => current().scrollDurationSeconds}
-                min={1}
-                max={60}
-                unit="秒"
-                onChange={(scrollDurationSeconds) => update({ scrollDurationSeconds })}
-              />
-              <AssNumberField
-                label="显示区域"
-                value={() => current().displayAreaPercent}
-                min={10}
-                max={100}
-                unit="%"
-                onChange={(displayAreaPercent) => update({ displayAreaPercent })}
-              />
-              <AssNumberField
-                label="重复合并窗口"
-                value={() => current().mergeWindowSeconds}
-                min={0}
-                max={30}
-                unit="秒"
-                onChange={(mergeWindowSeconds) => update({ mergeWindowSeconds })}
-              />
-              <If when={current().overflowPolicy === "delay"}>
-                <AssNumberField
-                  label="最大延迟"
-                  value={() => current().maxDelaySeconds}
-                  min={0}
-                  max={30}
-                  unit="秒"
-                  onChange={(maxDelaySeconds) => update({ maxDelaySeconds })}
-                />
-              </If>
-            </View>
+            <SettingsSectionFrame
+              testID="recording-ass-layout"
+              title="弹幕排版"
+              hint="轨道容量由显示区域、字号和滚动时间决定。排满时可延迟、丢弃或允许重叠；延迟策略还可限制最长等待时间。"
+            >
+              <View class="gap-3 p-4">
+                <View class="flex-row flex-wrap gap-3">
+                  <AssNumberField
+                    label="滚动通过时间"
+                    value={() => current().scrollDurationSeconds}
+                    min={1}
+                    max={60}
+                    unit="秒"
+                    onChange={(scrollDurationSeconds) => update({ scrollDurationSeconds })}
+                  />
+                  <AssNumberField
+                    label="显示区域"
+                    value={() => current().displayAreaPercent}
+                    min={10}
+                    max={100}
+                    unit="%"
+                    onChange={(displayAreaPercent) => update({ displayAreaPercent })}
+                  />
+                  <AssNumberField
+                    label="重复合并窗口"
+                    value={() => current().mergeWindowSeconds}
+                    min={0}
+                    max={30}
+                    unit="秒"
+                    onChange={(mergeWindowSeconds) => update({ mergeWindowSeconds })}
+                  />
+                  <If when={current().overflowPolicy === "delay"}>
+                    <AssNumberField
+                      label="最大延迟"
+                      value={() => current().maxDelaySeconds}
+                      min={0}
+                      max={30}
+                      unit="秒"
+                      onChange={(maxDelaySeconds) => update({ maxDelaySeconds })}
+                    />
+                  </If>
+                </View>
 
-            <Field label="轨道排满时" hint="滚动轨道由显示区域、字号和滚动时间决定。">
-              <RadioGroup axis="horizontal" accessibilityLabel="ASS 轨道排满策略" class="flex-row gap-2">
-                <Each of={overflowOptions} key={(option) => option.value}>
-                  {(option) => (
-                    <Radio
-                      checked={current().overflowPolicy === option().value}
-                      onChange={() => update({ overflowPolicy: option().value })}
-                      class="h-8 flex-1 items-center justify-center rounded-lg border border-border bg-background checked:border-primary checked:bg-primary/10 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Text class="text-xs font-medium text-foreground">{option().label}</Text>
-                    </Radio>
-                  )}
-                </Each>
-              </RadioGroup>
-            </Field>
+                <Field class="w-full" label="轨道排满时">
+                  <RadioGroup axis="horizontal" accessibilityLabel="ASS 轨道排满策略" class="flex-row gap-2">
+                    <Each of={overflowOptions} key={(option) => option.value}>
+                      {(option) => (
+                        <Radio
+                          checked={current().overflowPolicy === option().value}
+                          onChange={() => update({ overflowPolicy: option().value })}
+                          class="h-8 flex-1 items-center justify-center rounded-lg border border-border bg-background checked:border-primary checked:bg-primary/10 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Text class="text-xs font-medium text-foreground">{option().label}</Text>
+                        </Radio>
+                      )}
+                    </Each>
+                  </RadioGroup>
+                </Field>
+              </View>
+            </SettingsSectionFrame>
 
-            <View class="flex-row flex-wrap gap-3">
-              <SwitchRow
-                title="字体加粗"
-                description="在 ASS 样式中使用粗体字重。"
-                checked={current().bold}
-                onChange={(bold) => update({ bold })}
-                testID="recording-ass-bold"
-              />
-              <SwitchRow
-                title="过滤礼物消息"
-                description="不把礼物消息转换为滚动弹幕。"
-                checked={current().filterGifts}
-                onChange={(filterGifts) => update({ filterGifts })}
-                testID="recording-ass-filter-gifts"
-              />
-              <SwitchRow
-                title="显示醒目留言"
-                description="保留带 SC 标记的滚动弹幕。"
-                checked={current().showSuperChat}
-                onChange={(showSuperChat) => update({ showSuperChat })}
-                testID="recording-ass-super-chat"
-              />
-              <SwitchRow
-                title="正则表达式匹配"
-                description="屏蔽关键词的每一行按 Rust 正则表达式编译。"
-                checked={current().shieldRegex}
-                onChange={(shieldRegex) => update({ shieldRegex })}
-                testID="recording-ass-shield-regex"
-              />
-            </View>
+            <SettingsSectionFrame
+              testID="recording-ass-filter"
+              title="过滤"
+              hint="过滤只影响导出的 ASS 文件，不改变应用内弹幕显示。正则表达式开启后，屏蔽关键词的每一行都会作为独立 Rust 正则表达式编译。"
+            >
+              <View class="gap-3 p-4">
+                <View class="flex-row flex-wrap gap-3">
+                  <SwitchRow
+                    class="w-[194px]"
+                    title="过滤礼物消息"
+                    checked={current().filterGifts}
+                    onChange={(filterGifts) => update({ filterGifts })}
+                    testID="recording-ass-filter-gifts"
+                  />
+                  <SwitchRow
+                    class="w-[194px]"
+                    title="显示醒目留言"
+                    checked={current().showSuperChat}
+                    onChange={(showSuperChat) => update({ showSuperChat })}
+                    testID="recording-ass-super-chat"
+                  />
+                  <SwitchRow
+                    class="w-[194px]"
+                    title="正则表达式匹配"
+                    checked={current().shieldRegex}
+                    onChange={(shieldRegex) => update({ shieldRegex })}
+                    testID="recording-ass-shield-regex"
+                  />
+                </View>
 
-            <Field label="屏蔽关键词" hint="每行一条；连续空行会被忽略。">
-              <Input
-                testID="recording-ass-shield-rules"
-                value={shieldDraft()}
-                multiline
-                accessibilityLabel="ASS 屏蔽关键词"
-                placeholder="广告\n联系方式"
-                onChange={({ value }) => {
-                  shieldDraft.set(value);
-                  error.set(null);
-                }}
-                class={`${inputClass} min-h-24 items-start py-2`}
-              />
-            </Field>
-
-            <If when={error()}>
-              {(message) => (
-                <Text role="alert" accessibilityLiveRegion="polite" class="text-sm text-destructive">
-                  {message()}
-                </Text>
-              )}
-            </If>
+                <Field class="w-full" label="屏蔽关键词（每行一条）">
+                  <Input
+                    testID="recording-ass-shield-rules"
+                    value={shieldDraft()}
+                    multiline
+                    accessibilityLabel="ASS 屏蔽关键词"
+                    accessibilityHint="每行一条，连续空行会被忽略；最多 100 条，每条最多 200 个字符。"
+                    placeholder="广告\n联系方式"
+                    onChange={({ value }) => {
+                      shieldDraft.set(value);
+                      error.set(null);
+                    }}
+                    class={`${inputClass} min-h-24 w-full items-start py-2`}
+                  />
+                </Field>
+              </View>
+            </SettingsSectionFrame>
           </Scroll>
         )}
       </If>
 
-      <View class="flex-row items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-3">
+      <If when={!draft()}>
+        <View
+          testID="recording-ass-load-state"
+          class="min-h-0 flex-1 items-center justify-center gap-3 px-6 py-8"
+        >
+          <If when={loading()}>
+            <LoadingIndicator testID="recording-ass-loading" label="正在读取 ASS 导出样式" size={18} tone="muted" />
+            <Text class="text-sm text-muted-foreground">正在读取导出样式…</Text>
+          </If>
+          <If when={!loading() && loadError()}>
+            {(message) => (
+              <>
+                <Icon name="circle-alert" size={20} tone="destructive" />
+                <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-foreground">
+                  无法读取导出样式
+                </Text>
+                <Text
+                  testID="recording-ass-load-error"
+                  role="alert"
+                  accessibilityLiveRegion="polite"
+                  class="max-w-[420px] text-center text-sm leading-5 text-destructive"
+                >
+                  {message()}
+                </Text>
+                <Button
+                  label="重试读取"
+                  size="sm"
+                  testID="recording-ass-retry"
+                  onPress={() => void load()}
+                />
+              </>
+            )}
+          </If>
+        </View>
+      </If>
+
+      <If when={error()}>
+        {(message) => (
+          <View class="shrink-0 flex-row items-start gap-2 border-t border-destructive/25 bg-destructive/10 px-4 py-2.5">
+            <Icon name="circle-alert" size={14} tone="destructive" class="mt-0.5" />
+            <Text
+              role="alert"
+              accessibilityLiveRegion="polite"
+              class="min-w-0 flex-1 text-sm leading-5 text-destructive"
+            >
+              {message()}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <View class="shrink-0 flex-row items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-3">
         <Button
           size="sm"
           variant="ghost"
           accessibilityLabel="恢复 ASS 导出默认样式"
-          disabled={Boolean(busy())}
+          disabled={!draft() || Boolean(busy())}
           testID="recording-ass-reset"
-          onPress={() => applyPreferences(Recording.defaultAssPreferences())}
+          onPress={resetDefaults}
         >
           <Icon name="refresh-cw" size={14} tone="foreground" />
           <Text class="text-sm font-medium text-foreground">恢复默认</Text>
@@ -376,14 +459,11 @@ export function AssExportDialog(props: {
 const inputClass =
   "h-8 rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
-function Field(props: { label: string; hint?: string; children: JSX.Element; class?: string }) {
+function Field(props: { label: string; children: JSX.Element; class?: string }) {
   return (
-    <View class={`w-[300px] gap-1.5 ${props.class ?? ""}`}>
-      <Text class="text-xs font-medium text-foreground">{props.label}</Text>
+    <View class={`${props.class ?? "w-[300px]"} gap-1.5`}>
+      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
       {props.children}
-      <If when={props.hint}>
-        <Text class="text-xs leading-4 text-muted-foreground">{props.hint}</Text>
-      </If>
     </View>
   );
 }
@@ -421,12 +501,13 @@ function AssNumberField(props: {
   }
 
   return (
-    <View class="w-[140px] gap-1.5">
-      <Text class="text-xs font-medium text-foreground">{props.label}</Text>
+    <View class="w-[136px] gap-1.5">
+      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
       <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring">
         <Input
           value={text()}
           accessibilityLabel={`ASS ${props.label}`}
+          accessibilityHint={`${props.min} 至 ${props.max} ${props.unit}${props.step ? `，步进 ${props.step}` : ""}`}
           onFocus={() => focused.set(true)}
           onBlur={() => {
             focused.set(false);
@@ -438,25 +519,23 @@ function AssNumberField(props: {
         />
         <Text class="shrink-0 text-xs text-muted-foreground">{props.unit}</Text>
       </View>
-      <Text class="text-xs text-muted-foreground">
-        {props.min}–{props.max}
-      </Text>
     </View>
   );
 }
 
 function SwitchRow(props: {
   title: string;
-  description: string;
   checked: boolean;
   onChange: (value: boolean) => void;
   testID: string;
+  class?: string;
 }) {
   return (
-    <View class="w-[300px] flex-row items-center justify-between gap-3 rounded-(--radius) border border-border-subtle bg-background/60 px-3 py-2">
-      <View class="min-w-0 flex-1 gap-0.5">
+    <View
+      class={`${props.class ?? "w-[300px]"} min-h-10 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border-subtle bg-background/60 px-3 py-2`}
+    >
+      <View class="min-w-0 flex-1">
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
-        <Text class="text-xs leading-4 text-muted-foreground">{props.description}</Text>
       </View>
       <Switch
         {...settingsSwitchStyle}

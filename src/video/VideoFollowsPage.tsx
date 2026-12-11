@@ -363,16 +363,6 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
                 />
               )}
             </Each>
-            <If when={follows().length === 0}>
-              <Button
-                label="浏览视频"
-                size="compact"
-                variant="ghost"
-                accessibilityLabel="浏览视频并关注 UP 主"
-                testID="video-follow-browse"
-                onPress={props.onBrowseVideos}
-              />
-            </If>
           </>
         }
       >

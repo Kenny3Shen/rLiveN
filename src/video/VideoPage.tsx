@@ -26,9 +26,8 @@ export function VideoPage(props: {
 
   effect(() => {
     const current = active();
-    if (!current || current.kind === "author" || current.kind === "acfun-article") {
-      return keymap.bind("escape", back, { when: "notEditing" });
-    }
+    if (!current || (current.kind !== "author" && current.kind !== "acfun-article")) return;
+    return keymap.bind("escape", back, { when: "notEditing", scope: "window" });
   });
 
   return (

@@ -7,6 +7,7 @@ import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../fe
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
@@ -437,24 +438,12 @@ export function RecordingPlayback(props: {
         </If>
       </View>
       <If when={!fullScreen()}>
-        <View class="h-[41px] shrink-0 flex-row items-center justify-between gap-1.5 border-t border-border-subtle bg-sidebar px-3">
-          <Button variant="ghost" size="compact" accessibilityLabel="返回录制库" testID="recording-playback-footer-back" onPress={back}>
-            <Icon name="chevron-left" size={14} tone="foreground" />
-            <Text class="text-[12.8px] font-medium text-foreground">返回录制库</Text>
-          </Button>
-          <View class="flex-row gap-1.5">
-            <If when={canExport()}>
-              <Button variant="ghost" size="compact" accessibilityLabel="导出弹幕字幕" disabled={props.busy} onPress={props.onExportAss}>
-                <Icon name="captions" size={14} tone="foreground" />
-                <Text class="text-[12.8px] font-medium text-foreground">导出弹幕字幕</Text>
-              </Button>
-            </If>
-            <Button variant="ghost" size="compact" accessibilityLabel="打开文件位置" disabled={props.busy} onPress={props.onReveal}>
-              <Icon name="folder-open" size={14} tone="foreground" />
-              <Text class="text-[12.8px] font-medium text-foreground">打开文件位置</Text>
-            </Button>
-          </View>
-        </View>
+        <PlayerActionBar leading={<PlayerActionButton icon="chevron-left" label="返回录制库" testID="recording-playback-footer-back" onPress={back} />}>
+          <If when={canExport()}>
+            <PlayerActionButton icon="captions" label="导出弹幕字幕" disabled={props.busy} onPress={props.onExportAss} />
+          </If>
+          <PlayerActionButton icon="folder-open" label="打开文件位置" disabled={props.busy} onPress={props.onReveal} />
+        </PlayerActionBar>
       </If>
     </View>
   );

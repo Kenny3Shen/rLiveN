@@ -371,7 +371,9 @@ export function multiRoomGridStyle(
   if (filled) {
     return {
       display: "grid",
+      flexBasis: 0,
       flexGrow: 1,
+      flexShrink: 1,
       minWidth: 0,
       minHeight: 0,
       gridTemplateColumns: "1fr",
@@ -381,7 +383,9 @@ export function multiRoomGridStyle(
   if (layout === 2) {
     return {
       display: "grid",
+      flexBasis: 0,
       flexGrow: 1,
+      flexShrink: 1,
       minWidth: 0,
       minHeight: 0,
       gap: 1,
@@ -392,7 +396,9 @@ export function multiRoomGridStyle(
   if (layout === 4 && fourLayout === "equal") {
     return {
       display: "grid",
+      flexBasis: 0,
       flexGrow: 1,
+      flexShrink: 1,
       minWidth: 0,
       minHeight: 0,
       gap: 1,
@@ -402,7 +408,9 @@ export function multiRoomGridStyle(
   }
   return {
     display: "grid",
+    flexBasis: 0,
     flexGrow: 1,
+    flexShrink: 1,
     minWidth: 0,
     minHeight: 0,
     gap: 1,

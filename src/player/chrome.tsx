@@ -85,7 +85,7 @@ export function PlayerChromeBand(props: {
         class={
           top()
             ? "absolute inset-x-0 top-0 h-[95px] bg-linear-to-b from-media-stage/72 via-media-stage/24 via-66% to-transparent"
-            : "absolute inset-x-0 bottom-0 h-[68px] bg-linear-to-t from-media-stage/50 via-media-stage/30 via-25% to-transparent"
+            : "absolute inset-x-0 bottom-0 h-full min-h-[68px] bg-linear-to-t from-media-stage/50 via-media-stage/30 via-25% to-transparent"
         }
         style={{ pointerEvents: "none" }}
       />
