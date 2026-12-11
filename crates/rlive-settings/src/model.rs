@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// 因为旧记录不可能表达过对它的偏好。
 pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
     "room_card_preview_enabled",
+    "live_room_prefetch_enabled",
     "danmaku_blocked_users",
     "recording_max_concurrent",
     "dynamic_background_enabled",
@@ -282,6 +283,12 @@ pub struct AppSettings {
     /// 由这里的 serde default 补齐，避免升级后整份设置不可读。
     #[serde(default = "default_room_card_preview_enabled")]
     pub room_card_preview_enabled: bool,
+    /// 悬停或聚焦直播间入口时提前准备播放。
+    ///
+    /// 默认开启；旧设置和旧配置包由 serde default 回填开启，
+    /// 见 `BACKFILLED_SETTINGS_FIELDS`。
+    #[serde(default = "default_live_room_prefetch_enabled")]
+    pub live_room_prefetch_enabled: bool,
     /// 是否对所有直播关注发送开播事件。默认关闭；旧设置和旧配置包
     /// 由 serde default 回填关闭，见 `BACKFILLED_SETTINGS_FIELDS`。
     #[serde(default)]
@@ -385,6 +392,10 @@ fn default_room_card_preview_enabled() -> bool {
     true
 }
 
+fn default_live_room_prefetch_enabled() -> bool {
+    true
+}
+
 fn default_dynamic_background_enabled() -> bool {
     false
 }
@@ -425,6 +436,7 @@ impl Default for AppSettings {
             video_next_episode_preload: false,
             video_blocked_uploaders: Vec::new(),
             room_card_preview_enabled: default_room_card_preview_enabled(),
+            live_room_prefetch_enabled: default_live_room_prefetch_enabled(),
             live_start_notifications_enabled: false,
             dynamic_background_enabled: default_dynamic_background_enabled(),
             asr_enabled: false,

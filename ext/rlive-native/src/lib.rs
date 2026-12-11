@@ -150,6 +150,27 @@ impl Settings {
         .await
     }
 
+    /// 读取直播间预取开关；旧库缺少字段或数据库时默认开启。
+    pub async fn get_live_room_prefetch_enabled() -> Result<bool, String> {
+        run(
+            || match store::read(None, settings::get_live_room_prefetch_enabled) {
+                Err(error) if error.code() == "history_database_missing" => Ok(true),
+                result => result,
+            },
+        )
+        .await
+    }
+
+    /// 只更新直播间预取开关，保留其他字段并返回保存后的状态。
+    pub async fn set_live_room_prefetch_enabled(enabled: bool) -> Result<bool, String> {
+        run(move || {
+            store::write(None, |connection| {
+                settings::set_live_room_prefetch_enabled(connection, enabled)
+            })
+        })
+        .await
+    }
+
     /// 读取直播飘屏的透明度、字号、速度、显示区域与文字描边。
     pub async fn get_danmaku_appearance() -> Result<DanmakuAppearance, String> {
         run(|| store::read(None, settings::get_danmaku_appearance)).await

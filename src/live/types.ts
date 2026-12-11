@@ -173,7 +173,7 @@ export type LiveApi = {
   danmakuSend?: LiveDanmakuSendApi;
   danmakuSendHistory?: LiveDanmakuSendHistoryApi;
   roomPreparation?: {
-    prepare: (target: LiveRoomTarget) => Promise<LivePreparedRoom>;
+    prepare: (target: LiveRoomTarget, speculative?: boolean) => Promise<LivePreparedRoom>;
     play: (token: string, target: LiveRoomTarget) => Promise<LiveRoomSession>;
     discard: (token: string) => void;
   };

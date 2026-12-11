@@ -400,6 +400,10 @@ pub(crate) fn get_room_card_preview_enabled(connection: &Connection) -> Result<b
     Ok(read_preserved_settings(connection)?.room_card_preview_enabled)
 }
 
+pub(crate) fn get_live_room_prefetch_enabled(connection: &Connection) -> Result<bool> {
+    Ok(read_preserved_settings(connection)?.live_room_prefetch_enabled)
+}
+
 pub(crate) fn set_room_card_preview_enabled(
     connection: &Connection,
     enabled: bool,
@@ -422,6 +426,33 @@ pub(crate) fn set_room_card_preview_enabled(
             ..AppSettings::default()
         };
         insert_settings(&transaction, &settings, "无法保存卡片预览设置")?;
+    }
+    transaction.commit()?;
+    Ok(enabled)
+}
+
+pub(crate) fn set_live_room_prefetch_enabled(
+    connection: &Connection,
+    enabled: bool,
+) -> Result<bool> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if let Some(raw) = saved(&transaction)? {
+        decode_for_preserved_update(&raw)?;
+        transaction.execute(
+            "UPDATE settings_kv
+             SET value = json_set(
+                 value,
+                 '$.live_room_prefetch_enabled', json(?1)
+             )
+             WHERE key = ?2",
+            params![if enabled { "true" } else { "false" }, SETTINGS_KEY],
+        )?;
+    } else {
+        let settings = AppSettings {
+            live_room_prefetch_enabled: enabled,
+            ..AppSettings::default()
+        };
+        insert_settings(&transaction, &settings, "无法保存直播间预取设置")?;
     }
     transaction.commit()?;
     Ok(enabled)
@@ -1491,6 +1522,43 @@ mod tests {
             serde_json::json!({ "keep": true })
         );
         assert!(!get_room_card_preview_enabled(&connection).unwrap());
+    }
+
+    #[test]
+    fn live_room_prefetch_defaults_on_and_patches_legacy_fields_only() {
+        let connection = database();
+        assert!(get_live_room_prefetch_enabled(&connection).unwrap());
+        assert!(saved(&connection).unwrap().is_none());
+
+        let mut original = serde_json::to_value(AppSettings::default()).unwrap();
+        original
+            .as_object_mut()
+            .unwrap()
+            .remove("live_room_prefetch_enabled");
+        original["theme"] = "dark".into();
+        original["future_setting"] = serde_json::json!({ "keep": true });
+        let raw = original.to_string();
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1,?2)",
+                params![SETTINGS_KEY, raw],
+            )
+            .unwrap();
+
+        assert!(get_live_room_prefetch_enabled(&connection).unwrap());
+        assert_eq!(saved(&connection).unwrap().as_deref(), Some(raw.as_str()));
+
+        assert!(!set_live_room_prefetch_enabled(&connection, false).unwrap());
+        let updated =
+            serde_json::from_str::<serde_json::Value>(&saved(&connection).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(updated["live_room_prefetch_enabled"], false);
+        assert_eq!(updated["theme"], "dark");
+        assert_eq!(
+            updated["future_setting"],
+            serde_json::json!({ "keep": true })
+        );
+        assert!(!get_live_room_prefetch_enabled(&connection).unwrap());
     }
 
     #[test]

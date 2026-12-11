@@ -1,11 +1,49 @@
 import { expect, open, test } from "nsh/test";
 
+type PrepareStepInput = {
+  outcome: "success" | "fail";
+  afterMs: number;
+};
+
+type TestApp = Awaited<ReturnType<typeof open>>;
+
 async function openPage() {
   return open("./LiveRoomFollow.test-entry.tsx", {
     platform: "windows",
     width: 1200,
     height: 800,
   });
+}
+
+async function openHoverPreparation(
+  preparePlan?: Record<string, PrepareStepInput[]>,
+) {
+  return open("./LiveRoomFollow.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+    host: { params: { hoverPreparation: true, preparePlan } },
+  });
+}
+
+function callLog(app: TestApp): string {
+  return app.texts().join("\n");
+}
+
+function countCall(log: string, call: string): number {
+  return log.split(call).length - 1;
+}
+
+function runFor(app: TestApp, ms: number): Promise<void> {
+  if (!app.clock) throw new Error("悬停准备测试需要手动时钟");
+  return app.clock.runFor(ms);
+}
+
+async function openFollowTab(app: TestApp) {
+  await app.waitFor("label:取消关注 主播甲");
+  await app.press("id:live-room-tab-follow");
+  await app.waitFor("id:live-room-follow-open:twitch:200");
 }
 
 test("房间关注查询、新增与取消使用 openRoom 返回的正式房间号", async () => {
@@ -119,4 +157,196 @@ test("AcFun 公开链接原样交给桥，并以桥返回的正式房间号读�
   expect(app.texts().join("\n")).toContain("list:23682490");
   await app.waitFor("label:关注 AcFun 主播");
   expect(app.texts().join("\n")).not.toContain("add:acfun:https");
+}, 15_000);
+
+test("关注行悬停 150ms 只为在播非当前房准备一次，且不提前播放", async () => {
+  const app = await openHoverPreparation();
+  await openFollowTab(app);
+
+  const currentPrepares = countCall(callLog(app), "prepare:100");
+  expect(currentPrepares).toBeGreaterThan(0);
+  await app.hover("id:live-room-follow-open:twitch:100");
+  await runFor(app, 1000);
+  expect(countCall(callLog(app), "prepare:100")).toBe(currentPrepares);
+
+  await app.hover("id:live-room-follow-open:twitch:300");
+  await runFor(app, 1000);
+  expect(callLog(app)).not.toContain("prepare:300");
+
+  await app.hover("id:live-room-follow-open:twitch:200");
+  await runFor(app, 149);
+  expect(callLog(app)).not.toContain("prepare:200");
+
+  await runFor(app, 1);
+  expect(countCall(callLog(app), "prepare:200:1")).toBe(1);
+
+  await runFor(app, 1500);
+  const log = callLog(app);
+  expect(countCall(log, "prepare:200:1")).toBe(1);
+  expect(countCall(log, "prepare:200:2")).toBe(0);
+  expect(log).not.toContain("play:");
+  expect(log).not.toContain("discard:");
+  expect(app.shows("id:live-native-video")).toBe(false);
+}, 15_000);
+
+test("点击接管悬停准备时不重复 prepare，完成前不 play", async () => {
+  const app = await openHoverPreparation({
+    "200": [{ outcome: "success", afterMs: 500 }],
+  });
+  await openFollowTab(app);
+  const row = "id:live-room-follow-open:twitch:200";
+
+  await app.hover(row);
+  await runFor(app, 150);
+  expect(countCall(callLog(app), "prepare:200:1")).toBe(1);
+
+  await runFor(app, 400);
+  expect(callLog(app)).not.toContain("play:");
+
+  await app.press(row);
+  let log = callLog(app);
+  expect(countCall(log, "prepare:200:1")).toBe(1);
+  expect(log).not.toContain("prepare:200:2");
+  expect(log).not.toContain("play:");
+
+  await runFor(app, 150);
+  log = callLog(app);
+  expect(log).toContain("play:hover-token-200-1:200");
+  expect(log).not.toContain("prepare:200:2");
+  expect(log).not.toContain("discard:hover-token-200-1");
+
+  await app.waitFor("id:live-room-host >> text:主播乙");
+  expect(app.accessibility("id:live-room-tab-follow")?.selected).toBe(true);
+}, 15_000);
+
+test("关闭预取丢弃进行中的凭据，点击仍可进房", async () => {
+  const app = await openHoverPreparation({
+    "200": [{ outcome: "success", afterMs: 500 }],
+  });
+  await openFollowTab(app);
+  const row = "id:live-room-follow-open:twitch:200";
+  await app.hover(row);
+  await runFor(app, 150);
+  expect(callLog(app)).toContain("prepare:200:1");
+
+  await app.press("id:live-follow-test-disable-prefetch");
+  await runFor(app, 550);
+  expect(callLog(app)).toContain("discard:hover-token-200-1");
+  await app.hover(row);
+  await runFor(app, 550);
+  expect(callLog(app)).not.toContain("prepare:200:2");
+
+  await app.press(row);
+  await app.waitFor("id:live-room-host >> text:主播乙");
+  expect(callLog(app)).toContain("prepare:200:2");
+}, 15_000);
+
+test("悬停离开后迟到结果被丢弃，重新悬停点击会重新准备", async () => {
+  const app = await openHoverPreparation({
+    "200": [
+      { outcome: "success", afterMs: 500 },
+      { outcome: "success", afterMs: 500 },
+    ],
+  });
+  await openFollowTab(app);
+  const row = "id:live-room-follow-open:twitch:200";
+
+  await app.hover(row);
+  await runFor(app, 150);
+  expect(callLog(app)).toContain("prepare:200:1");
+
+  await app.press("id:live-room-tab-chat");
+  await runFor(app, 550);
+  let log = callLog(app);
+  expect(log).toContain("discard:hover-token-200-1");
+  expect(log).not.toContain("play:");
+
+  await app.press("id:live-room-tab-follow");
+  await app.waitFor(row);
+  await app.hover(row);
+  await runFor(app, 150);
+  log = callLog(app);
+  expect(countCall(log, "prepare:200:2")).toBe(1);
+
+  await app.press(row);
+  await runFor(app, 550);
+  log = callLog(app);
+  expect(log).toContain("play:hover-token-200-2:200");
+  expect(log).not.toContain("play:hover-token-200-1");
+  expect(log).not.toContain("prepare:200:3");
+}, 15_000);
+
+test("换候选会丢弃旧悬停准备，点击只接管当前候选", async () => {
+  const app = await openHoverPreparation({
+    "200": [{ outcome: "success", afterMs: 500 }],
+    "400": [{ outcome: "success", afterMs: 500 }],
+  });
+  await openFollowTab(app);
+  const row200 = "id:live-room-follow-open:twitch:200";
+  const row400 = "id:live-room-follow-open:twitch:400";
+
+  await app.hover(row200);
+  await runFor(app, 150);
+  expect(callLog(app)).toContain("prepare:200:1");
+
+  await app.hover(row400);
+  await runFor(app, 149);
+  expect(callLog(app)).not.toContain("prepare:400");
+  await runFor(app, 1);
+  expect(callLog(app)).toContain("prepare:400:1");
+
+  await runFor(app, 350);
+  let log = callLog(app);
+  expect(log).toContain("discard:hover-token-200-1");
+  expect(log).not.toContain("play:");
+
+  await app.press(row400);
+  await runFor(app, 500);
+  log = callLog(app);
+  expect(log).toContain("play:hover-token-400-1:400");
+  expect(log).not.toContain("play:hover-token-200-1");
+  expect(log).not.toContain("prepare:200:2");
+  await app.waitFor("id:live-room-host >> text:主播丁");
+}, 15_000);
+
+test("悬停失败静默，点击可接管；待决失败后回退到常规准备", async () => {
+  const app = await openHoverPreparation({
+    "400": [{ outcome: "fail", afterMs: 500 }],
+    "200": [
+      { outcome: "fail", afterMs: 500 },
+      { outcome: "success", afterMs: 500 },
+    ],
+  });
+  await openFollowTab(app);
+
+  await app.hover("id:live-room-follow-open:twitch:400");
+  await runFor(app, 150);
+  expect(callLog(app)).toContain("prepare:400:1");
+  await runFor(app, 550);
+  let log = callLog(app);
+  expect(log).toContain("prepare-fail:400:1");
+  expect(log).not.toContain("play:");
+  expect(app.shows("id:live-room-error")).toBe(false);
+  expect(app.shows("id:live-room-follow-notice")).toBe(false);
+  expect(app.shows("text:悬停准备失败")).toBe(false);
+
+  const row200 = "id:live-room-follow-open:twitch:200";
+  await app.hover(row200);
+  await runFor(app, 150);
+  expect(callLog(app)).toContain("prepare:200:1");
+
+  await app.press(row200);
+  await runFor(app, 550);
+  await runFor(app, 50);
+  log = callLog(app);
+  expect(log).toContain("prepare-fail:200:1");
+  expect(log).toContain("prepare:200:2");
+  expect(log).not.toContain("play:hover-token-200-1");
+  expect(app.shows("id:live-room-error")).toBe(false);
+
+  await runFor(app, 550);
+  log = callLog(app);
+  expect(log).toContain("play:hover-token-200-2:200");
+  expect(log).not.toContain("prepare:200:3");
+  await app.waitFor("id:live-room-host >> text:主播乙");
 }, 15_000);

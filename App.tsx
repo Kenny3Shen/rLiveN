@@ -18,11 +18,12 @@ import {
   mediaPreview,
 } from "./src/iptvNative";
 import { LivePage } from "./src/live/LivePage";
+import { createLiveRoomPrefetch } from "./src/live/liveRoomPrefetch";
 import { createAnchorFollowsApi, isNativeLiveSite, liveApi } from "./src/liveNative";
 import { initializePlayerAudioPreference } from "./src/player/playerAudioPreference";
 import { RecordingWindowFeedback } from "./src/recording/RecordingWindowFeedback";
 import { createRecordingController, recordingMessage, type RecordingController } from "./src/recording/recordingController";
-import { initializeThemePreference, proxySettingsApi, SettingsPage } from "./src/settings";
+import { initializeLiveRoomPrefetchPreference, initializeThemePreference, liveRoomPrefetchEnabled, proxySettingsApi, SettingsPage } from "./src/settings";
 import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { AppShell } from "./src/shell/AppShell";
@@ -30,6 +31,8 @@ import { AppShell } from "./src/shell/AppShell";
 function App(props: { recording: RecordingController }) {
   initializeThemePreference();
   initializePlayerAudioPreference();
+  initializeLiveRoomPrefetchPreference();
+  const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
   void DouyuCheckin.start().catch(() => {});
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts);
@@ -42,9 +45,11 @@ function App(props: { recording: RecordingController }) {
   return (
     <AppShell
       guardNavigation={props.recording.guardLeave}
+      onOpeningRoom={prefetch.retain}
       overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
       history={({ openRoom, openLive, state, rememberState }) => (
         <HistoryPage
+          prefetch={prefetch}
           onOpenLive={openLive}
           canOpenRoom={isNativeLiveSite}
           initialState={state}
@@ -57,6 +62,7 @@ function App(props: { recording: RecordingController }) {
       live={(target, onOpen, onBack, onBrowse, onWindowFillChange) => (
         <LivePage
           api={liveApi}
+          prefetch={prefetch}
           recording={props.recording}
           follows={follows}
           target={target()}
@@ -69,6 +75,7 @@ function App(props: { recording: RecordingController }) {
       follow={(actions) => (
         <FollowPage
           view={actions.activeView()}
+          prefetch={prefetch}
           recording={props.recording}
           onViewChange={actions.selectView}
           follows={follows}

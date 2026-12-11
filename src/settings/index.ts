@@ -1,5 +1,9 @@
 export { SettingsPage } from "./SettingsPage";
 export type { LiveStartNotificationControls } from "./LiveStartNotificationSettingsSection";
+export {
+  initializeLiveRoomPrefetchPreference,
+  liveRoomPrefetchEnabled,
+} from "./liveRoomPrefetchPreference";
 export { proxySettingsApi } from "./native";
 export {
   initializeThemePreference,

@@ -24,10 +24,11 @@ use rlive_live::sites::{
 use rlive_settings::proxy::ProxyRoute;
 use rlive_stream_proxy::MediaFormat;
 use sha2::{Digest, Sha256};
+use tokio::task::JoinHandle;
 
 use crate::account::configured_site_session;
 use crate::bilibili_tv;
-use crate::network::{RELAY, media_client};
+use crate::network::{RELAY, media_client, spawn_network};
 use crate::settings::normalize_saved_quality_level;
 use crate::{client_for_route, close_media, configured_proxy_route, run_network};
 
@@ -354,9 +355,8 @@ impl Live {
 
     /// 只读取房间详情并为在播房间签发短期一次性的播放凭据。
     ///
-    /// 该阶段只调用站点详情接口，不进入后续画质、线路及本机中继流程。AcFun
-    /// 使用公开房间资料，避免 `startPlay` 故障阻塞房间展示；实际取流仍由播放
-    /// 阶段的懒取流路径完成。部分站点详情附带流元数据，仍由 Rust 保留。
+    /// 在播房间会在后台解析默认画质和候选线路，但不建立本机中继或请求媒体分片。
+    /// AcFun 使用公开房间资料，避免 `startPlay` 故障阻塞房间展示。
     pub async fn prepare_room(
         site_id: String,
         room_id: String,
@@ -375,9 +375,21 @@ impl Live {
             let room_url = public_room_url(&detail.site_id, &detail.url);
             let chat_room_id = chat_room_id(detail);
             let live_started_at = live_started_at(detail);
-            let playback_token = detail
-                .status
-                .then(|| prepared_rooms().store(prepared, Instant::now()));
+            let playback_token = detail.status.then(|| {
+                let resolution = spawn_network({
+                    let prepared = prepared.clone();
+                    async move {
+                        tokio::time::timeout(
+                            PREPARED_ROOM_TTL,
+                            resolve_room_playback_sources(&prepared, None),
+                        )
+                        .await
+                        .map_err(|_| "进房准备已过期，请重新进入直播间".to_owned())?
+                    }
+                })
+                .ok();
+                prepared_rooms().store(prepared, resolution, Instant::now())
+            });
             Ok(LivePreparedRoom {
                 room,
                 room_url,
@@ -392,6 +404,9 @@ impl Live {
     /// 消费准备阶段的 token，复用同一份详情和站点客户端创建播放会话。
     ///
     /// token 取出后立即失效；即使后续取流失败也不会恢复，调用方需要重新准备。
+    /// 已完成的后台解析失败会在消费时正常重解析一次；消费时仍在进行的解析失败
+    /// 则直接返回错误。
+    ///
     /// 偏好只用于这次首次进房：稳定线路 ID 优先，其次夹取保存的展示顺位；两者
     /// 都无法定位时沿用上游默认优先级。偏好线路中继失败时，再尝试当前候选中的
     /// 默认线路。
@@ -407,13 +422,28 @@ impl Live {
         let preferred_source_id = preferred_source_id
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
-        let Some(prepared) = prepared_rooms().take(playback_token, Instant::now()) else {
+        let Some(stored) = prepared_rooms().take(playback_token, Instant::now()) else {
             return Err("进房凭据已失效，请重新进入直播间".into());
         };
+        let StoredPreparedRoom {
+            prepared,
+            resolution,
+            ..
+        } = stored;
         run_network(async move {
-            build_room_session(
+            let resolved = match resolution {
+                Some(resolution) => match await_prepared_resolution(resolution).await {
+                    Ok(resolved) => resolved,
+                    Err(PreparedResolutionFailure::Retry) => {
+                        resolve_room_playback_sources(&prepared, None).await?
+                    }
+                    Err(PreparedResolutionFailure::Expose(error)) => return Err(error),
+                },
+                None => resolve_room_playback_sources(&prepared, None).await?,
+            };
+            build_room_session_from_resolution(
                 &prepared,
-                None,
+                resolved,
                 None,
                 Some(PreparedSourcePreference {
                     id: preferred_source_id.as_deref(),
@@ -542,18 +572,22 @@ async fn resolve_room_playback(
 }
 
 async fn build_room_session(
-    PreparedRoom {
-        detail,
-        provider,
-        route,
-        quality_level,
-    }: &PreparedRoom,
+    prepared: &PreparedRoom,
     quality: Option<&str>,
     requested_source_id: Option<&str>,
     preferred_source: Option<PreparedSourcePreference<'_>>,
 ) -> Result<LiveRoomSession, String> {
-    let site = provider.site();
-    let mut session = LiveRoomSession {
+    let session = room_session(&prepared.detail);
+    if !prepared.detail.status {
+        return Ok(session);
+    }
+    let resolved = resolve_room_playback_sources(prepared, quality).await?;
+    build_room_session_from_resolution(prepared, resolved, requested_source_id, preferred_source)
+        .await
+}
+
+fn room_session(detail: &LiveRoomDetail) -> LiveRoomSession {
+    LiveRoomSession {
         room: detail.into(),
         room_url: public_room_url(&detail.site_id, &detail.url),
         chat_room_id: chat_room_id(detail),
@@ -564,11 +598,25 @@ async fn build_room_session(
         selected_source_id: None,
         playback_url: None,
         can_copy_playback_url: false,
-    };
-    if !detail.status {
-        return Ok(session);
     }
+}
 
+async fn resolve_room_playback_sources(
+    prepared: &PreparedRoom,
+    quality: Option<&str>,
+) -> Result<ResolvedRoomPlayback, String> {
+    let PreparedRoom {
+        detail,
+        provider,
+        quality_level,
+        ..
+    } = prepared;
+    if !detail.status {
+        return Ok(ResolvedRoomPlayback {
+            qualities: Vec::new(),
+            selected: None,
+        });
+    }
     let original_play_info = match provider {
         Provider::Bilibili(site)
             if quality.is_none() && normalize_saved_quality_level(quality_level) == "high" =>
@@ -582,24 +630,28 @@ async fn build_room_session(
         _ => None,
     };
     let queried_qualities;
-    let qualities = if let Some(info) = &original_play_info {
+    let available_qualities = if let Some(info) = &original_play_info {
         &info.qualities
     } else {
-        queried_qualities = site
+        queried_qualities = provider
+            .site()
             .get_play_qualities(detail)
             .await
             .map_err(|error| site_error(error, "读取可用画质"))?;
         &queried_qualities
     };
     let mut seen = HashSet::new();
-    session.qualities = qualities
+    let qualities = available_qualities
         .iter()
         .filter(|item| seen.insert(item.quality.as_str()))
         .map(|item| item.quality.clone())
         .collect();
-    let selected = select_quality(qualities, quality, quality_level)?;
+    let selected = select_quality(available_qualities, quality, quality_level)?;
     let Some(selected) = selected else {
-        return Ok(session);
+        return Ok(ResolvedRoomPlayback {
+            qualities,
+            selected: None,
+        });
     };
     let mut sources = original_play_info
         .as_ref()
@@ -614,6 +666,32 @@ async fn build_room_session(
     if sources.is_empty() {
         sources = load_playable_sources(provider, detail, selected).await?;
     }
+    Ok(ResolvedRoomPlayback {
+        qualities,
+        selected: Some(ResolvedRoomStream {
+            quality: selected.clone(),
+            sources,
+        }),
+    })
+}
+
+async fn build_room_session_from_resolution(
+    prepared: &PreparedRoom,
+    resolved: ResolvedRoomPlayback,
+    requested_source_id: Option<&str>,
+    preferred_source: Option<PreparedSourcePreference<'_>>,
+) -> Result<LiveRoomSession, String> {
+    let PreparedRoom {
+        detail,
+        provider,
+        route,
+        ..
+    } = prepared;
+    let mut session = room_session(detail);
+    session.qualities = resolved.qualities;
+    let Some(ResolvedRoomStream { quality, sources }) = resolved.selected else {
+        return Ok(session);
+    };
     session.sources = sources
         .iter()
         .map(|source| LiveRoomSource {
@@ -631,7 +709,7 @@ async fn build_room_session(
         return Ok(session);
     };
     let playback_url = match provider
-        .open_media(route, detail, selected, source.source.clone())
+        .open_media(route, detail, &quality, source.source.clone())
         .await
     {
         Ok(playback_url) => playback_url,
@@ -640,7 +718,7 @@ async fn build_room_session(
                 return Err(preferred_error);
             };
             match provider
-                .open_media(route, detail, selected, fallback.source.clone())
+                .open_media(route, detail, &quality, fallback.source.clone())
                 .await
             {
                 Ok(playback_url) => {
@@ -653,7 +731,7 @@ async fn build_room_session(
     };
     session.can_copy_playback_url = RELAY.shareable_source(&playback_url).is_some();
     session.playback_url = Some(playback_url);
-    session.selected_quality = Some(selected.quality.clone());
+    session.selected_quality = Some(quality.quality);
     session.selected_source_id = Some(source.id.clone());
     Ok(session)
 }
@@ -714,7 +792,12 @@ pub(crate) async fn resolve_recording_source(
     settings: &rlive_settings::model::AppSettings,
     cookie: Option<String>,
 ) -> Result<(LiveRoomDetail, PlayUrl, Option<String>), String> {
-    let PreparedRoom { detail, provider, quality_level, .. } = resolve_room_playback(
+    let PreparedRoom {
+        detail,
+        provider,
+        quality_level,
+        ..
+    } = resolve_room_playback(
         site_id,
         room_id,
         RoomPlaybackConfig {
@@ -728,19 +811,27 @@ pub(crate) async fn resolve_recording_source(
     if !detail.status {
         return Err("该直播间已下播，无法录制".into());
     }
-    let qualities = provider.site().get_play_qualities(&detail).await
+    let qualities = provider
+        .site()
+        .get_play_qualities(&detail)
+        .await
         .map_err(|error| site_error(error, "读取录制画质"))?;
-    let selected = select_quality(&qualities, quality, &quality_level)?
-        .ok_or("当前没有可用的直播画质")?;
+    let selected =
+        select_quality(&qualities, quality, &quality_level)?.ok_or("当前没有可用的直播画质")?;
     let sources = load_playable_sources(&provider, &detail, selected).await?;
     let source = if quality.is_some() {
         select_source(&sources, source_id)?
     } else {
-        prepared_source_selection(&sources, Some(PreparedSourcePreference {
-            id: source_id,
-            index: remembered_index,
-        })).selected
-    }.ok_or("当前没有可用的直播线路")?;
+        prepared_source_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: source_id,
+                index: remembered_index,
+            }),
+        )
+        .selected
+    }
+    .ok_or("当前没有可用的直播线路")?;
     let chat_id = chat_room_id(&detail);
     Ok((detail, source.source.clone(), chat_id))
 }
@@ -804,14 +895,15 @@ fn site_error(error: AppError, action: &str) -> String {
     }
 }
 
+#[derive(Clone)]
 enum Provider {
     Acfun(Arc<AcfunSite>),
     Bilibili(Arc<BilibiliSite>),
     Douyin(Arc<DouyinSite>),
     Douyu(Arc<DouyuSite>),
     Huya(Arc<HuyaSite>),
-    Twitch(TwitchSite),
-    Youtube(YoutubeSite),
+    Twitch(Arc<TwitchSite>),
+    Youtube(Arc<YoutubeSite>),
 }
 
 impl Provider {
@@ -855,8 +947,8 @@ impl Provider {
             Self::Douyin(site) => site.as_ref(),
             Self::Douyu(site) => site.as_ref(),
             Self::Huya(site) => site.as_ref(),
-            Self::Twitch(site) => site,
-            Self::Youtube(site) => site,
+            Self::Twitch(site) => site.as_ref(),
+            Self::Youtube(site) => site.as_ref(),
         }
     }
 
@@ -924,6 +1016,7 @@ impl Provider {
     }
 }
 
+#[derive(Clone)]
 struct PreparedRoom {
     detail: LiveRoomDetail,
     provider: Provider,
@@ -931,9 +1024,28 @@ struct PreparedRoom {
     quality_level: String,
 }
 
+struct ResolvedRoomStream {
+    quality: LivePlayQuality,
+    sources: Vec<PlayableSource>,
+}
+
+struct ResolvedRoomPlayback {
+    qualities: Vec<String>,
+    selected: Option<ResolvedRoomStream>,
+}
+
 struct StoredPreparedRoom {
     prepared: PreparedRoom,
+    resolution: Option<JoinHandle<Result<ResolvedRoomPlayback, String>>>,
     created_at: Instant,
+}
+
+impl StoredPreparedRoom {
+    fn abort_resolution(&self) {
+        if let Some(resolution) = &self.resolution {
+            resolution.abort();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -942,7 +1054,12 @@ struct PreparedRooms {
 }
 
 impl PreparedRooms {
-    fn store(&mut self, prepared: PreparedRoom, now: Instant) -> String {
+    fn store(
+        &mut self,
+        prepared: PreparedRoom,
+        resolution: Option<JoinHandle<Result<ResolvedRoomPlayback, String>>>,
+        now: Instant,
+    ) -> String {
         self.prune_expired(now);
         while self.entries.len() >= MAX_PREPARED_ROOMS {
             let Some(oldest) = self
@@ -953,7 +1070,9 @@ impl PreparedRooms {
             else {
                 break;
             };
-            self.entries.remove(&oldest);
+            if let Some(entry) = self.entries.remove(&oldest) {
+                entry.abort_resolution();
+            }
         }
         let token = loop {
             let token = next_prepared_token();
@@ -965,25 +1084,53 @@ impl PreparedRooms {
             token.clone(),
             StoredPreparedRoom {
                 prepared,
+                resolution,
                 created_at: now,
             },
         );
         token
     }
 
-    fn take(&mut self, token: &str, now: Instant) -> Option<PreparedRoom> {
+    fn take(&mut self, token: &str, now: Instant) -> Option<StoredPreparedRoom> {
         let entry = self.entries.remove(token)?;
-        (now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL)
-            .then_some(entry.prepared)
+        if now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL {
+            Some(entry)
+        } else {
+            entry.abort_resolution();
+            None
+        }
     }
 
     fn discard(&mut self, token: &str) {
-        self.entries.remove(token);
+        if let Some(entry) = self.entries.remove(token) {
+            entry.abort_resolution();
+        }
     }
 
     fn prune_expired(&mut self, now: Instant) {
-        self.entries
-            .retain(|_, entry| now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL);
+        self.entries.retain(|_, entry| {
+            let keep = now.saturating_duration_since(entry.created_at) < PREPARED_ROOM_TTL;
+            if !keep {
+                entry.abort_resolution();
+            }
+            keep
+        });
+    }
+}
+
+enum PreparedResolutionFailure {
+    Retry,
+    Expose(String),
+}
+
+async fn await_prepared_resolution(
+    resolution: JoinHandle<Result<ResolvedRoomPlayback, String>>,
+) -> Result<ResolvedRoomPlayback, PreparedResolutionFailure> {
+    let completed = resolution.is_finished();
+    match resolution.await {
+        Ok(Ok(resolved)) => Ok(resolved),
+        Ok(Err(error)) if !completed => Err(PreparedResolutionFailure::Expose(error)),
+        Ok(Err(_)) | Err(_) => Err(PreparedResolutionFailure::Retry),
     }
 }
 
@@ -1018,11 +1165,11 @@ fn resolve_site(site_id: &str, route: &ProxyRoute) -> Result<Provider, String> {
             client()?,
             String::new(),
         )))),
-        Some(SiteId::Twitch) => Ok(Provider::Twitch(TwitchSite::new(client()?))),
-        Some(SiteId::Youtube) => Ok(Provider::Youtube(YoutubeSite::new(
+        Some(SiteId::Twitch) => Ok(Provider::Twitch(Arc::new(TwitchSite::new(client()?)))),
+        Some(SiteId::Youtube) => Ok(Provider::Youtube(Arc::new(YoutubeSite::new(
             client()?,
             route.clone(),
-        ))),
+        )))),
         _ => Err("该平台尚未接入原生直播".into()),
     }
 }
@@ -2239,7 +2386,7 @@ mod tests {
                 url: format!("https://www.twitch.tv/{room_id}"),
                 raw: serde_json::Value::Null,
             },
-            provider: Provider::Twitch(TwitchSite::new(reqwest::Client::new())),
+            provider: Provider::Twitch(Arc::new(TwitchSite::new(reqwest::Client::new()))),
             route: ProxyRoute::Direct,
             quality_level: "high".into(),
         }
@@ -2249,12 +2396,15 @@ mod tests {
     fn prepared_tokens_are_single_use_and_expire() {
         let mut rooms = PreparedRooms::default();
         let start = Instant::now();
-        let token = rooms.store(prepared_room("first"), start);
+        let token = rooms.store(prepared_room("first"), None, start);
         assert!(token.starts_with("prepared_"));
-        assert_eq!(rooms.take(&token, start).unwrap().detail.room_id, "first");
+        assert_eq!(
+            rooms.take(&token, start).unwrap().prepared.detail.room_id,
+            "first"
+        );
         assert!(rooms.take(&token, start).is_none());
 
-        let expiring = rooms.store(prepared_room("expiring"), start);
+        let expiring = rooms.store(prepared_room("expiring"), None, start);
         assert!(rooms.take(&expiring, start + PREPARED_ROOM_TTL).is_none());
     }
 
@@ -2266,6 +2416,7 @@ mod tests {
         for index in 0..=MAX_PREPARED_ROOMS {
             tokens.push(rooms.store(
                 prepared_room(&index.to_string()),
+                None,
                 start + Duration::from_secs(index as u64),
             ));
         }
@@ -2284,16 +2435,106 @@ mod tests {
         );
 
         let mut rooms = PreparedRooms::default();
-        let old = rooms.store(prepared_room("old"), start);
-        let new = rooms.store(prepared_room("new"), start + Duration::from_secs(1));
+        let old = rooms.store(prepared_room("old"), None, start);
+        let new = rooms.store(prepared_room("new"), None, start + Duration::from_secs(1));
         rooms.prune_expired(start + PREPARED_ROOM_TTL);
         assert!(rooms.take(&old, start + PREPARED_ROOM_TTL).is_none());
         assert!(rooms.take(&new, start + PREPARED_ROOM_TTL).is_some());
 
-        let discarded = rooms.store(prepared_room("discarded"), start);
+        let discarded = rooms.store(prepared_room("discarded"), None, start);
         rooms.discard(&discarded);
         rooms.discard(&discarded);
         assert!(rooms.take(&discarded, start).is_none());
+    }
+
+    struct DropProbe(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn pending_resolution() -> (
+        JoinHandle<Result<ResolvedRoomPlayback, String>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe = DropProbe(Arc::clone(&dropped));
+        let resolution = tokio::spawn(async move {
+            let _probe = probe;
+            std::future::pending::<Result<ResolvedRoomPlayback, String>>().await
+        });
+        (resolution, dropped)
+    }
+
+    async fn wait_until_dropped(dropped: &std::sync::atomic::AtomicBool) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !dropped.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn unconsumed_preparations_are_aborted_on_discard_expiry_and_eviction() {
+        let start = Instant::now();
+        let mut rooms = PreparedRooms::default();
+
+        let (resolution, dropped) = pending_resolution();
+        let discarded = rooms.store(prepared_room("discard"), Some(resolution), start);
+        rooms.discard(&discarded);
+        wait_until_dropped(&dropped).await;
+
+        let (resolution, dropped) = pending_resolution();
+        let expiring = rooms.store(prepared_room("expire"), Some(resolution), start);
+        assert!(rooms.take(&expiring, start + PREPARED_ROOM_TTL).is_none());
+        wait_until_dropped(&dropped).await;
+
+        let (resolution, dropped) = pending_resolution();
+        let evicted = rooms.store(prepared_room("evicted"), Some(resolution), start);
+        for index in 1..MAX_PREPARED_ROOMS {
+            rooms.store(
+                prepared_room(&index.to_string()),
+                None,
+                start + Duration::from_secs(index as u64),
+            );
+        }
+        rooms.store(
+            prepared_room("new"),
+            None,
+            start + Duration::from_secs(MAX_PREPARED_ROOMS as u64),
+        );
+        wait_until_dropped(&dropped).await;
+        assert!(rooms.take(&evicted, start).is_none());
+    }
+
+    #[tokio::test]
+    async fn completed_preparation_failure_retries_but_pending_failure_is_exposed() {
+        let completed =
+            tokio::spawn(async { Err::<ResolvedRoomPlayback, String>("completed".into()) });
+        while !completed.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(
+            await_prepared_resolution(completed).await,
+            Err(PreparedResolutionFailure::Retry)
+        ));
+
+        let (release, released) = tokio::sync::oneshot::channel();
+        let pending = tokio::spawn(async move {
+            let _ = released.await;
+            Err::<ResolvedRoomPlayback, String>("pending".into())
+        });
+        let (result, _) = tokio::join!(await_prepared_resolution(pending), async {
+            let _ = release.send(());
+        });
+        assert!(matches!(
+            result,
+            Err(PreparedResolutionFailure::Expose(error)) if error == "pending"
+        ));
     }
 
     #[test]
@@ -2316,6 +2557,9 @@ mod tests {
         });
         assert_eq!(bridged.id, "3203");
         assert_eq!(bridged.parent_id, "100023");
-        assert_eq!(bridged.pic.as_deref(), Some("https://example.test/icon.png"));
+        assert_eq!(
+            bridged.pic.as_deref(),
+            Some("https://example.test/icon.png")
+        );
     }
 }

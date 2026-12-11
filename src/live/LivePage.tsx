@@ -32,6 +32,7 @@ import {
 } from "./liveModel";
 import { LiveBrowse } from "./LiveBrowse";
 import { dismissLiveRoomPreview } from "./liveRoomPreview";
+import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import { LiveRoomView } from "./LiveRoomView";
 import { rememberLiveSearch } from "./liveSearchHistory";
 
@@ -39,6 +40,7 @@ export type LivePageProps = {
   api: LiveApi;
   follows?: AnchorFollowApi;
   recording?: RecordingController;
+  prefetch?: LiveRoomPrefetch;
   target: LiveRoomTarget | null;
   onOpen: (target: LiveRoomTarget) => void;
   onBack: () => void;
@@ -428,6 +430,7 @@ export function LivePage(props: LivePageProps) {
           lookupRoom={props.api.lookupRoom}
           follows={props.follows}
           preview={props.api.roomPreview}
+          prefetch={props.prefetch}
           sites={enabledSites}
           sitesLoading={settingsLoading}
           sitesError={settingsErrorText}
@@ -457,6 +460,7 @@ export function LivePage(props: LivePageProps) {
           recording={props.recording}
           api={props.api}
           follows={props.follows}
+          prefetch={props.prefetch}
           target={() => props.target as LiveRoomTarget}
           disabledSiteIds={disabledSiteIds}
           onOpenRoom={props.onOpen}

@@ -267,6 +267,60 @@ test("关注卡片共用悬停轮廓与稳定热区，辅助动作不打开卡�
   }
 }, 15_000);
 
+test("关注页只为在播卡片预取，移开、滚动、换列表或离开页面取消", async () => {
+  const app = await openPage(undefined, {
+    height: 600,
+    host: { params: { manyLive: true } },
+  });
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-live-status:twitch:alpha");
+  const texts = () => app.texts().join("\n");
+  const count = (text: string) => texts().split(text).length - 1;
+  const card = "id:anchor-follow-open:twitch:alpha";
+  const schedule = "prefetch.schedule:twitch:alpha";
+  const cancel = "prefetch.cancel:twitch:alpha";
+
+  await app.hover(card);
+  await app.waitUntil(() => count(schedule) === 1);
+  await app.hover("id:follow-tab-anchors");
+  await app.waitUntil(() => count(cancel) === 1);
+
+  await app.hover("id:anchor-follow-open:huya:beta");
+  expect(texts()).not.toContain("prefetch.schedule:huya:beta");
+
+  await app.hover(card);
+  await app.waitUntil(() => count(schedule) === 2);
+  const listCancels = count("prefetch.cancel:*");
+  await app.press("id:anchor-follow-group-filter-option:game");
+  await app.waitUntil(() => count("prefetch.cancel:*") > listCancels);
+
+  await app.press("id:anchor-follow-group-filter-option:__all__");
+  await app.waitFor("id:anchor-follow-open:twitch:alpha");
+  await app.hover(card);
+  await app.waitUntil(() => count(schedule) === 3);
+  const scrollCancels = count("prefetch.cancel:*");
+  await app.scroll("id:anchor-follow-list", 120);
+  await app.waitUntil(() => count("prefetch.cancel:*") > scrollCancels);
+}, 15_000);
+
+test("关注卡片键盘焦点开始预取，焦点离开卡片取消", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-live-status:twitch:alpha");
+  const texts = () => app.texts().join("\n");
+  for (let step = 0; step < 30 && !texts().includes("prefetch.schedule:twitch:alpha"); step++) {
+    await app.keyboard.press("tab");
+  }
+  expect(texts()).toContain("prefetch.schedule:twitch:alpha");
+
+  for (let step = 0; step < 6 && !texts().includes("prefetch.cancel:twitch:alpha"); step++) {
+    await app.keyboard.press("tab");
+  }
+  expect(texts()).toContain("prefetch.cancel:twitch:alpha");
+}, 15_000);
+
 test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分组和未分组", async () => {
   const app = await openPage();
 

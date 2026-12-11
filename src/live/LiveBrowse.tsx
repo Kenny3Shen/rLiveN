@@ -2,7 +2,7 @@ import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Vi
 import type { ContextMenuEvent, InputRef, JSX, ViewRef } from "nsh";
 import type { SearchScope } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
-import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveSiteId, LiveSubCategory } from "./types";
+import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveRoomTarget, LiveSiteId, LiveSubCategory } from "./types";
 import {
   LIVE_SITE_LABELS,
   coverKey,
@@ -27,6 +27,7 @@ import {
   requestLiveRoomPreview,
   type LiveRoomPreviewHandle,
 } from "./liveRoomPreview";
+import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
 
@@ -112,6 +113,7 @@ function LiveRoomResults(props: {
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
   preview?: LiveRoomPreviewApi;
+  prefetch?: LiveRoomPrefetch;
   scrollTop?: number;
   onScroll?: (offset: number) => void;
   onLoadMore?: () => void;
@@ -191,7 +193,10 @@ function LiveRoomResults(props: {
     if (previewLayer()?.url === url) stopPreview();
   }
 
-  cleanup(() => stopPreview());
+  cleanup(() => {
+    stopPreview();
+    props.prefetch?.cancel();
+  });
   effect(() => {
     if (reduceMotion()) stopPreview();
   });
@@ -226,6 +231,7 @@ function LiveRoomResults(props: {
             lastScrollOffset = offset;
             stopPreview();
             cardActions.reset();
+            props.prefetch?.cancel();
           }
           props.onScroll?.(offset);
         }}
@@ -234,6 +240,7 @@ function LiveRoomResults(props: {
           <LiveRoomCard
             siteId={props.siteId}
             room={room}
+            prefetch={props.prefetch}
             failed={() => props.failedCovers().has(coverKey(props.siteId, room()))}
             onPreviewEnter={startPreview}
             onPreviewLeave={stopPreview}
@@ -372,6 +379,7 @@ export function LiveBrowse(props: {
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
   preview?: LiveRoomPreviewApi;
+  prefetch?: LiveRoomPrefetch;
   sites: () => ReadonlyArray<LiveSiteOption>;
   sitesLoading: () => boolean;
   sitesError: () => string | null;
@@ -649,6 +657,7 @@ export function LiveBrowse(props: {
                     lookupRoom={props.lookupRoom}
                     follows={props.follows}
                     preview={props.preview}
+                    prefetch={props.prefetch}
                     onCoverError={props.onCoverError}
                     onOpenRoom={props.onOpenRoom}
                     scrollTop={props.scrollTop(site, kind)}
@@ -749,6 +758,7 @@ export function LiveBrowse(props: {
 function LiveRoomCard(props: {
   siteId: LiveSiteId;
   room: () => LiveRoomItem;
+  prefetch?: LiveRoomPrefetch;
   onPreviewEnter: (cover: ViewRef, room: LiveRoomItem, audience: string | null) => void;
   onPreviewLeave: (cover: ViewRef) => void;
   failed: () => boolean;
@@ -758,7 +768,20 @@ function LiveRoomCard(props: {
 }) {
   let coverRef: ViewRef | null = null;
   const leave = () => { if (coverRef) props.onPreviewLeave(coverRef); };
-  cleanup(leave);
+  const target = (): LiveRoomTarget => ({
+    siteId: props.siteId,
+    roomId: props.room().roomId,
+  });
+  const schedulePrefetch = () => {
+    if (props.room().liveStatus !== false) props.prefetch?.schedule(target());
+  };
+  const cancelPrefetch = () => {
+    props.prefetch?.cancel(target());
+  };
+  cleanup(() => {
+    leave();
+    cancelPrefetch();
+  });
 
   const coverSource = createLiveCoverSource(() => props.siteId, () => props.room().cover);
   const offline = () => props.room().liveStatus === false;
@@ -788,63 +811,76 @@ function LiveRoomCard(props: {
   };
 
   return (
-    <Button
-      variant="ghost"
-      size="md"
-      accessibilityLabel={accessibilityLabel()}
-      accessibilityHint="右键或按 Shift+F10 查看房间操作"
-      testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-      class="min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
-      onPress={() => {
-        leave();
-        props.onOpen();
+    <View
+      class="min-w-0 w-full"
+      onMouseEnter={(event) => {
+        if (event.pointerType === "mouse") schedulePrefetch();
       }}
-      onContextMenu={props.onContextMenu}
+      onMouseLeave={cancelPrefetch}
+      onFocusIn={schedulePrefetch}
+      onFocusOut={cancelPrefetch}
     >
-      <View
-        ref={(node) => { coverRef = node; }}
-        class="relative w-full overflow-hidden bg-muted"
-        style={{ aspectRatio: "16 / 9" }}
-        onMouseEnter={(event) => {
-          if (event.pointerType === "mouse" && coverRef) {
-            props.onPreviewEnter(coverRef, props.room(), online());
-          }
+      <Button
+        variant="ghost"
+        size="md"
+        accessibilityLabel={accessibilityLabel()}
+        accessibilityHint="右键或按 Shift+F10 查看房间操作"
+        testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
+        class="w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+        onPress={() => {
+          leave();
+          props.onOpen();
         }}
-        onMouseLeave={leave}
+        onContextMenu={(event) => {
+          cancelPrefetch();
+          props.onContextMenu(event);
+        }}
       >
-        <If
-          when={props.failed() ? null : coverSource()}
-          else={
-            <View class="size-full items-center justify-center gap-1">
-              <Icon name="live" size={20} />
-              <Text class="text-sm text-muted-foreground">暂无封面</Text>
-            </View>
-          }
+        <View
+          ref={(node) => { coverRef = node; }}
+          class="relative w-full overflow-hidden bg-muted"
+          style={{ aspectRatio: "16 / 9" }}
+          onMouseEnter={(event) => {
+            if (event.pointerType === "mouse" && coverRef) {
+              props.onPreviewEnter(coverRef, props.room(), online());
+            }
+          }}
+          onMouseLeave={leave}
         >
-          {(src) => (
-            <Image
-              src={src()}
-              accessible={false}
-              accessibilityElementsHidden
-              class="size-full object-cover"
-              onError={props.onCoverError}
-            />
-          )}
-        </If>
-        <If when={coverLabel()}>
-          {(label) => (
-            <LiveCoverBadge
-              label={label()}
-              offline={offline()}
-              testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
-            />
-          )}
-        </If>
-      </View>
-      <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-        <Text class="truncate text-sm font-medium text-foreground">{title()}</Text>
-        <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
-      </View>
-    </Button>
+          <If
+            when={props.failed() ? null : coverSource()}
+            else={
+              <View class="size-full items-center justify-center gap-1">
+                <Icon name="live" size={20} />
+                <Text class="text-sm text-muted-foreground">暂无封面</Text>
+              </View>
+            }
+          >
+            {(src) => (
+              <Image
+                src={src()}
+                accessible={false}
+                accessibilityElementsHidden
+                class="size-full object-cover"
+                onError={props.onCoverError}
+              />
+            )}
+          </If>
+          <If when={coverLabel()}>
+            {(label) => (
+              <LiveCoverBadge
+                label={label()}
+                offline={offline()}
+                testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
+              />
+            )}
+          </If>
+        </View>
+        <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
+          <Text class="truncate text-sm font-medium text-foreground">{title()}</Text>
+          <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
+        </View>
+      </Button>
+    </View>
   );
 }

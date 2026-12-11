@@ -14,6 +14,7 @@ import type { ShellDestination } from "./navigation";
 
 export function AppShell(props: {
   guardNavigation?: (navigate: () => void) => void;
+  onOpeningRoom?: (target: LiveRoomTarget) => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
     openLive: () => void;
@@ -74,6 +75,7 @@ export function AppShell(props: {
     const current = roomTarget();
     if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
     navigate(() => {
+      props.onOpeningRoom?.(target);
       playerWindowFilled.set(false);
       if (origin !== "history") historyState.set(null);
       roomOrigin.set(origin);

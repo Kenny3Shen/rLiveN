@@ -40,11 +40,22 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 }];
 
 function TestEntry() {
-  const { checkLiveStatus } = host.params as { checkLiveStatus?: boolean };
+  const { checkLiveStatus, manyLive } = host.params as {
+    checkLiveStatus?: boolean;
+    manyLive?: boolean;
+  };
   const view = signal<FollowView>("iptv");
-  const rows = signal<AnchorFollowItem[]>(checkLiveStatus
+  const baseRows = checkLiveStatus
     ? INITIAL_FOLLOWS.map((item) => item.roomId === "alpha" ? { ...item, liveStatus: false } : item)
-    : INITIAL_FOLLOWS);
+    : INITIAL_FOLLOWS;
+  const bulkRows: AnchorFollowItem[] = Array.from({ length: 16 }, (_, index) => ({
+    siteId: "bilibili",
+    roomId: `bulk-${index}`,
+    userName: `批量主播${index}`,
+    liveStatus: true,
+    tagIds: ["favorite"],
+  }));
+  const rows = signal<AnchorFollowItem[]>(manyLive ? [...baseRows, ...bulkRows] : baseRows);
   const groups = signal<AnchorTag[]>(INITIAL_GROUPS);
   const channels = signal<IptvFavorite[]>(INITIAL_CHANNELS);
   const calls = signal<string[]>([]);
@@ -63,6 +74,23 @@ function TestEntry() {
   function record(call: string) {
     calls.update((current) => [...current, call]);
   }
+
+  const prefetch = {
+    schedule(target: { siteId: string; roomId: string }) {
+      record(`prefetch.schedule:${target.siteId}:${target.roomId}`);
+    },
+    cancel(target?: { siteId: string; roomId: string }) {
+      record(target
+        ? `prefetch.cancel:${target.siteId}:${target.roomId}`
+        : "prefetch.cancel:*");
+    },
+    retain(target: { siteId: string; roomId: string }) {
+      record(`prefetch.retain:${target.siteId}:${target.roomId}`);
+    },
+    take(_target: { siteId: string; roomId: string }) {
+      return undefined;
+    },
+  };
 
   const follows: AnchorFollowApi = {
     list: async () => {
@@ -214,6 +242,7 @@ function TestEntry() {
 
       <FollowPage
         view={view()}
+        prefetch={prefetch}
         onViewChange={view.set}
         follows={follows}
         onOpenRoom={(target) => {

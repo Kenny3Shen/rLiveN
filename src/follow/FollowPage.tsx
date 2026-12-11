@@ -1,5 +1,6 @@
 import type { JSX } from "nsh";
 import { signal, View } from "nsh";
+import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
@@ -12,6 +13,7 @@ export function FollowPage(props: {
   onViewChange: (view: FollowView) => void;
   follows: AnchorFollowApi;
   recording?: RecordingController;
+  prefetch?: LiveRoomPrefetch;
   onOpenRoom: (target: LiveRoomTarget) => void;
   onBrowseLive?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
@@ -56,7 +58,13 @@ export function FollowPage(props: {
       </If>
 
       <If when={props.view === "anchors"}>
-        <AnchorFollowPage api={props.follows} recording={props.recording} onOpenRoom={props.onOpenRoom} onBrowse={props.onBrowseLive} />
+        <AnchorFollowPage
+          api={props.follows}
+          recording={props.recording}
+          prefetch={props.prefetch}
+          onOpenRoom={props.onOpenRoom}
+          onBrowse={props.onBrowseLive}
+        />
       </If>
       <If when={props.view === "iptv"}>{() => props.iptv(iptvPlaying.set)}</If>
       <If when={props.view === "recording" ? props.recording : undefined}>

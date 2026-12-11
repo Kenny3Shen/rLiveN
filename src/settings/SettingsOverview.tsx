@@ -50,7 +50,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-playback",
     tileClass: "bg-settings-playback/12",
     searchText:
-      "播放 播放质量 清晰度 直播卡片 卡片 悬停 预览 卡片悬停预览 弹幕 飘屏 轨道 区域 文字 透明度 字号 速度 过滤 屏蔽词 恢复默认 语音字幕 字幕 本机识别 Qwen3 Qwen3-ASR xASR 热词 VAD 分句 标点 说话人 CPU CUDA 计算后端",
+      "播放 播放质量 清晰度 直播卡片 卡片 悬停 预览 卡片悬停预览 直播间预取 提前加载 起播 弹幕 飘屏 轨道 区域 文字 透明度 字号 速度 过滤 屏蔽词 恢复默认 语音字幕 字幕 本机识别 Qwen3 Qwen3-ASR xASR 热词 VAD 分句 标点 说话人 CPU CUDA 计算后端",
   },
   platform: {
     key: "platform",

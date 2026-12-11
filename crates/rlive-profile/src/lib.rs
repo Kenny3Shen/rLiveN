@@ -479,6 +479,7 @@ pub fn merge_into_db(
     }
     settings.video_blocked_uploaders = uploaders.into_iter().collect();
     settings.room_card_preview_enabled = package.settings.room_card_preview_enabled;
+    settings.live_room_prefetch_enabled = package.settings.live_room_prefetch_enabled;
     settings.live_start_notifications_enabled = package.settings.live_start_notifications_enabled;
     settings.dynamic_background_enabled = package.settings.dynamic_background_enabled;
     settings.recording_ass = package.settings.recording_ass.clone();

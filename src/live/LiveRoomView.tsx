@@ -76,6 +76,7 @@ import {
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
+import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import { LiveRoomSettingsPanel } from "./LiveRoomSettingsPanel";
 import {
   LiveRoomHostCard,
@@ -239,6 +240,7 @@ function RoomNotice(props: {
 
 export function LiveRoomView(props: {
   api: LiveApi;
+  prefetch?: LiveRoomPrefetch;
   follows?: AnchorFollowApi;
   recording?: RecordingController;
   target: () => LiveRoomTarget;
@@ -761,7 +763,15 @@ export function LiveRoomView(props: {
           ? props.api.openRoom(target, quality)
           : props.api.openRoom(target, quality, sourceId);
       }
-      const next = await preparation.prepare(target);
+      const prefetched = props.prefetch?.take(target);
+      let next: LivePreparedRoom;
+      try {
+        next = await (prefetched ?? preparation.prepare(target));
+      } catch (error) {
+        if (prefetched === undefined) throw error;
+        if (!isCurrent()) return null;
+        next = await preparation.prepare(target);
+      }
       if (!isCurrent()) {
         discardPreparedToken(next.playbackToken);
         return null;
@@ -1255,6 +1265,7 @@ export function LiveRoomView(props: {
 
   effect(() => {
     if (!sidebarVisible()) sidebarOverlay.set(null);
+    if (!sidebarVisible() || sideTab() !== "follow" || exiting()) props.prefetch?.cancel();
   });
 
   function lookupPlaybackLink(url: string): string | null {
@@ -1834,6 +1845,7 @@ export function LiveRoomView(props: {
                   disabledSiteIds={() => props.disabledSiteIds?.() ?? []}
                   revision={followRevision}
                   onOpen={openFollowRoom}
+                  prefetch={props.prefetch}
                   onFollowChange={retryFollowRead}
                   onBrowse={props.onBrowse ? () => leaveRoom(props.onBrowse) : undefined}
                 />

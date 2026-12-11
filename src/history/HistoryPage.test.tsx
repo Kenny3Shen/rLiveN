@@ -353,6 +353,89 @@ test("注入导航回调后，直播、视频与弹幕记录都能打开", async
   await app.waitFor("text:room:bilibili:room-cat");
 });
 
+test("观看直播卡片与弹幕房间入口预取，移开、滚动、切换视图取消且不预取视频", async () => {
+  const live = Array.from({ length: 12 }, (_, index) => ({
+    ...liveItem(`room-${index}`, `直播 ${index}`),
+    watchedAt: Date.now() - index * 60_000,
+  }));
+  const { modules } = standIns({
+    live,
+    video: [videoItem("ugc", "BV1", "视频一号")],
+    danmaku: [danmakuItem("room-cat", "这是一条已发送弹幕")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 600,
+  });
+
+  await app.waitFor("text:直播 0");
+  const texts = () => app.texts().join("\n");
+  const count = (text: string) => texts().split(text).length - 1;
+  const card = "id:open-watch:bilibili:room-0";
+  const schedule = "schedule:bilibili:room-0";
+  const cancel = "cancel:bilibili:room-0";
+
+  await app.hover(card);
+  await app.waitUntil(() => count(schedule) === 1);
+  await app.hover("id:history-tab-watch");
+  await app.waitUntil(() => count(cancel) === 1);
+
+  await app.hover(card);
+  await app.waitUntil(() => count(schedule) === 2);
+  const scrollCancels = count("cancel:*");
+  await app.scroll("id:history-list-watch", 200);
+  await app.waitUntil(() => count("cancel:*") > scrollCancels);
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:这是一条已发送弹幕");
+  const danmakuSchedule = "schedule:bilibili:room-cat";
+  const danmakuCancels = count("cancel:*");
+  await app.hover("label:打开 测试直播间");
+  await app.waitUntil(() => count(danmakuSchedule) === 1);
+  await app.press("id:history-tab-video");
+  await app.waitUntil(() => count("cancel:*") > danmakuCancels);
+
+  await app.waitFor("text:视频一号");
+  const schedules = count("schedule:");
+  await app.hover("id:open-video:video:ugc:BV1");
+  expect(count("schedule:")).toBe(schedules);
+
+  await app.press("id:history-tab-watch");
+  await app.waitFor("text:直播 0");
+  await app.hover(card);
+  const cancelsBeforeOpen = count(cancel);
+  await app.press(card);
+  await app.waitFor("text:room:bilibili:room-0");
+  expect(texts()).toContain("retain:bilibili:room-0");
+  expect(count(cancel)).toBe(cancelsBeforeOpen);
+}, 15_000);
+
+test("观看历史卡片的键盘焦点开始预取，失焦取消", async () => {
+  const { modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 600,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  const texts = () => app.texts().join("\n");
+  for (let step = 0; step < 20 && !texts().includes("schedule:bilibili:room-cat"); step++) {
+    await app.keyboard.press("tab");
+  }
+  expect(texts()).toContain("schedule:bilibili:room-cat");
+
+  for (let step = 0; step < 4 && !texts().includes("cancel:bilibili:room-cat"); step++) {
+    await app.keyboard.press("tab");
+  }
+  expect(texts()).toContain("cancel:bilibili:room-cat");
+}, 15_000);
+
 test("空状态入口只在注入对应回调时出现", async () => {
   const { modules } = standIns();
   const app = await open("./HistoryPage.test-entry.tsx", {

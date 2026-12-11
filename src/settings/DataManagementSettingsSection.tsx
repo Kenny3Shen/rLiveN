@@ -9,6 +9,7 @@ import {
 import { formatByteSize } from "../shared/formatByteSize";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
+import { reloadLiveRoomPrefetchPreference } from "./liveRoomPrefetchPreference";
 import type { LiveStartNotificationControls } from "./LiveStartNotificationSettingsSection";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -47,6 +48,7 @@ async function afterProfileImport(
   const themeReloaded = await reloadThemePreference();
   props.homeEntry?.reload();
   props.liveStartNotifications?.reload();
+  reloadLiveRoomPrefetchPreference();
   const summary = importSummary(result, action);
   return themeReloaded
     ? { kind: "success", text: summary }

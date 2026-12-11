@@ -106,8 +106,9 @@ export const liveApi: LiveApi = {
     );
   },
   roomPreparation: {
-    async prepare(target) {
-      const result = await diagnose("live-room", Live.prepareRoom(target.siteId, target.roomId));
+    async prepare(target, speculative) {
+      const operation = Live.prepareRoom(target.siteId, target.roomId);
+      const result = await (speculative ? operation : diagnose("live-room", operation));
       return {
         room: toRoomItem(result.room),
         roomUrl: normalizePublicRoomUrl(result.roomUrl),

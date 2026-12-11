@@ -81,6 +81,90 @@ test("大厅只显示启用平台，初始请求与进房都使用启用站点",
   );
 }, 15_000);
 
+test("直播卡片悬停或聚焦时预取，离开、右键和进房时取消", async () => {
+  const app = await openPage(
+    settingsModule(async () =>
+      preferences("bilibili", [
+        "douyu",
+        "huya",
+        "douyin",
+        "twitch",
+        "youtube",
+        "acfun",
+      ]),
+    ),
+    { hot: true, prefetch: true },
+  );
+  const card = "id:live-room-card-bilibili-bilibili-1";
+  const calls = () => app.texts().join("\n");
+  const count = (event: string) => calls().split(event).length - 1;
+  const scheduleEvent = "prefetch:schedule:bilibili:bilibili-1";
+  const cancelEvent = "prefetch:cancel:bilibili:bilibili-1";
+
+  await app.waitFor(card);
+  for (let step = 0; step < 40 && count(scheduleEvent) === 0; step++) {
+    await app.keyboard.press("tab");
+  }
+  expect(count(scheduleEvent)).toBeGreaterThan(0);
+  await app.keyboard.press("tab");
+  await app.waitUntil(() => count(cancelEvent) > 0);
+
+  const hoveredSchedules = count(scheduleEvent);
+  await app.hover(card);
+  await app.waitUntil(() => count(scheduleEvent) > hoveredSchedules);
+  const hoveredCancels = count(cancelEvent);
+  await app.hover("id:live-search-open");
+  await app.waitUntil(() => count(cancelEvent) > hoveredCancels);
+
+  const menuSchedules = count(scheduleEvent);
+  await app.hover(card);
+  await app.waitUntil(() => count(scheduleEvent) > menuSchedules);
+  const menuCancels = count(cancelEvent);
+  await app.rightClick(card);
+  await app.waitUntil(() => count(cancelEvent) > menuCancels);
+  await app.closeMenu();
+  await app.hover("id:live-search-open");
+
+  const pressedSchedules = count(scheduleEvent);
+  await app.hover(card);
+  await app.waitUntil(() => count(scheduleEvent) > pressedSchedules);
+  const pressedCancels = count(cancelEvent);
+  await app.press(card);
+  await app.waitUntil(() => calls().includes("open:bilibili:bilibili-1"));
+  expect(calls()).toContain("prefetch:retain:bilibili:bilibili-1");
+  await app.waitUntil(() => count(cancelEvent) > pressedCancels);
+  const events = calls();
+  expect(events.indexOf("prefetch:retain:bilibili:bilibili-1")).toBeLessThan(
+    events.lastIndexOf(cancelEvent),
+  );
+}, 20_000);
+
+test("直播结果滚动时取消预取", async () => {
+  const app = await openPage(
+    settingsModule(async () =>
+      preferences("bilibili", [
+        "douyu",
+        "huya",
+        "douyin",
+        "twitch",
+        "youtube",
+        "acfun",
+      ]),
+    ),
+    { hot: true, infinite: true, prefetch: true },
+  );
+  const card = "id:live-room-card-bilibili-bilibili-1";
+  const calls = () => app.texts().join("\n");
+
+  await app.waitFor(card);
+  await app.hover(card);
+  await app.waitUntil(() =>
+    calls().includes("prefetch:schedule:bilibili:bilibili-1"),
+  );
+  await app.scroll("id:live-room-list", 200);
+  await app.waitUntil(() => calls().includes("prefetch:cancel:*"));
+}, 15_000);
+
 test("Twitch 和 YouTube 直播封面通过原生代理客户端请求", async () => {
   const cover = "https://i.ytimg.com/vi/example/hqdefault.jpg";
   const requests: string[] = [];

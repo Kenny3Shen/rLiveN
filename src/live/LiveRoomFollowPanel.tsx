@@ -41,6 +41,7 @@ import folderOpenIcon from "../ui/icons/folder-open.svg";
 import followIcon from "../ui/icons/follow.svg";
 import listFilterIcon from "../ui/icons/list-filter.svg";
 import { targetKey } from "./liveModel";
+import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveRoomTarget } from "./types";
 
 const EMPTY_FOLLOWS: AnchorFollowItem[] = [];
@@ -68,6 +69,7 @@ export function LiveRoomFollowPanel(props: {
   disabledSiteIds: () => readonly string[];
   revision: () => number;
   onOpen: (target: LiveRoomTarget) => void;
+  prefetch?: LiveRoomPrefetch;
   onFollowChange?: () => void;
   onBrowse?: () => void;
 }) {
@@ -89,7 +91,16 @@ export function LiveRoomFollowPanel(props: {
   cleanup(() => {
     disposed = true;
     loadSequence++;
+    props.prefetch?.cancel();
   });
+
+  function warmRoom(target: LiveRoomTarget) {
+    if (!disposed && writingKey() === null) props.prefetch?.schedule(target);
+  }
+
+  function cancelWarmTarget(target?: LiveRoomTarget) {
+    props.prefetch?.cancel(target);
+  }
 
   async function load(mode: "initial" | "refresh"): Promise<boolean> {
     const request = ++loadSequence;
@@ -407,6 +418,7 @@ export function LiveRoomFollowPanel(props: {
           estimatedItemSize={56}
           class="min-h-0 flex-1"
           contentClass="gap-1 p-2 pb-14"
+          onScroll={() => props.prefetch?.cancel()}
         >
           {(item) => (
             <LiveRoomFollowRow
@@ -418,6 +430,8 @@ export function LiveRoomFollowPanel(props: {
               now={now}
               busy={busy}
               onOpen={open}
+              onWarmRoom={warmRoom}
+              onCancelWarmRoom={cancelWarmTarget}
               onRemove={(entry) => void confirmRemove(entry)}
               onMove={(entry, groupID) => void move(entry, groupID)}
             />
@@ -506,6 +520,8 @@ function LiveRoomFollowRow(props: {
   now: () => number;
   busy: () => boolean;
   onOpen: (item: AnchorFollowItem) => void;
+  onWarmRoom?: (target: LiveRoomTarget) => void;
+  onCancelWarmRoom?: (target: LiveRoomTarget) => void;
   onRemove: (item: AnchorFollowItem) => void;
   onMove: (item: AnchorFollowItem, groupID: string) => void;
 }) {
@@ -520,7 +536,20 @@ function LiveRoomFollowRow(props: {
       ? formatFollowLiveDuration(item().liveStartedAt, props.now())
       : null;
 
+  function startWarmup() {
+    const { siteId, roomId } = item();
+    if (isNativeAnchorSite(siteId) && liveStatus() === true && !current()) {
+      props.onWarmRoom?.({ siteId, roomId });
+    }
+  }
+
+  function cancelWarmup() {
+    const { siteId, roomId } = item();
+    if (isNativeAnchorSite(siteId)) props.onCancelWarmRoom?.({ siteId, roomId });
+  }
+
   function showMenu(event: ContextMenuEvent) {
+    cancelWarmup();
     const currentGroupID = anchorFollowGroupId(item(), props.groups());
     const busy = props.busy();
     const groupItems: DesktopMenuItem[] = props.groups().map((group) => ({
@@ -576,6 +605,10 @@ function LiveRoomFollowRow(props: {
         current: current() ? "page" : undefined,
       }}
       onPress={() => props.onOpen(item())}
+      onMouseEnter={startWarmup}
+      onMouseLeave={cancelWarmup}
+      onFocus={startWarmup}
+      onBlur={cancelWarmup}
       onContextMenu={showMenu}
       class={`flex-row items-center gap-2 rounded-lg border px-2 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         current()
@@ -627,6 +660,7 @@ function LiveRoomFollowRow(props: {
       />
     </View>
   );
+
 }
 
 function FollowStatusBadge(props: { status: boolean | null; testID?: string }) {

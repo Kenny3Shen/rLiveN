@@ -56,6 +56,7 @@ function TestEntry() {
     cover?: string;
     appendDelay?: number;
     categoriesDelay?: number;
+    prefetch?: boolean;
   };
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
@@ -71,16 +72,37 @@ function TestEntry() {
     calls.update((current) => [...current, call]);
   }
 
+  const prefetch = params.prefetch
+    ? {
+        schedule(target: LiveRoomTarget) {
+          record(`prefetch:schedule:${target.siteId}:${target.roomId}`);
+        },
+        cancel(target?: LiveRoomTarget) {
+          record(target
+            ? `prefetch:cancel:${target.siteId}:${target.roomId}`
+            : "prefetch:cancel:*");
+        },
+        retain(target: LiveRoomTarget) {
+          record(`prefetch:retain:${target.siteId}:${target.roomId}`);
+        },
+        take(_target: LiveRoomTarget) {
+          return undefined;
+        },
+      }
+    : undefined;
+
   function feedPage(siteId: LiveSiteId, page: number): LiveRoomPage {
     if (!params.infinite) {
       const room = roomFor(siteId, page);
       const item = { ...room, cover: params.cover ?? room.cover };
       return { items: [params.hot ? { ...item, online: 12_345, liveStatus: true } : item], hasMore: false };
     }
-    return {
-      items: Array.from({ length: page === 1 ? 60 : 49 }, (_, index) => roomFor(siteId, index + (page === 1 ? 1 : 60))),
-      hasMore: page === 1,
-    };
+    const items = Array.from(
+      { length: page === 1 ? 60 : 49 },
+      (_, index) => roomFor(siteId, index + (page === 1 ? 1 : 60)),
+    );
+    if (params.hot) items[0] = { ...items[0], online: 12_345, liveStatus: true };
+    return { items, hasMore: page === 1 };
   }
 
   const api: LiveApi = {
@@ -129,8 +151,12 @@ function TestEntry() {
       </Text>
       <LivePage
         api={api}
+        prefetch={prefetch}
         target={target()}
-        onOpen={(next) => target.set(next)}
+        onOpen={(next) => {
+          prefetch?.retain(next);
+          target.set(next);
+        }}
         onBack={() => target.set(null)}
       />
     </View>

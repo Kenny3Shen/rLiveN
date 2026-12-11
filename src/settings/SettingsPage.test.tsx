@@ -7,6 +7,8 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
       "Settings.setSiteEnabled": async () => [],
       "Settings.getQualityLevel": async () => "high",
       "Settings.setQualityLevel": async (level: string) => level,
+      "Settings.getLiveRoomPrefetchEnabled": async () => true,
+      "Settings.setLiveRoomPrefetchEnabled": async (enabled: boolean) => enabled,
       "Settings.setTheme": async () => undefined,
       ...overrides,
     },
@@ -299,6 +301,61 @@ test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", as
     await app.keyboard.press("tab");
   }
   expect(app.shows(hint)).toBe(true);
+}, 15_000);
+
+test("直播间预取读取已关闭值，切换后保存并刷新共享开关", async () => {
+  const calls: boolean[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getLiveRoomPrefetchEnabled": async () => false,
+      "Settings.setLiveRoomPrefetchEnabled": async (enabled: boolean) => {
+        calls.push(enabled);
+        return enabled;
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-live-room-prefetch");
+  expect(app.accessibility("id:settings-live-room-prefetch")?.checked).toBe("false");
+
+  await app.press("id:settings-live-room-prefetch");
+  await app.waitUntil(() => calls.length === 1);
+  expect(calls).toEqual([true]);
+  expect(app.accessibility("id:settings-live-room-prefetch")?.checked).toBe("true");
+}, 15_000);
+
+test("直播间预取保存失败回滚并可从错误提示重试", async () => {
+  let failWrites = true;
+  const calls: boolean[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.getLiveRoomPrefetchEnabled": async () => true,
+      "Settings.setLiveRoomPrefetchEnabled": async (enabled: boolean) => {
+        calls.push(enabled);
+        if (failWrites) throw new Error("settings read only");
+        return enabled;
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-live-room-prefetch");
+  await app.press("id:settings-live-room-prefetch");
+  await app.waitFor("id:settings-live-room-prefetch-save-error");
+  expect(app.accessibility("id:settings-live-room-prefetch")?.checked).toBe("true");
+
+  failWrites = false;
+  await app.press("id:settings-live-room-prefetch-save-retry");
+  await app.waitUntil(() => calls.length === 2);
+  expect(calls).toEqual([false, false]);
+  expect(app.accessibility("id:settings-live-room-prefetch")?.checked).toBe("false");
 }, 15_000);
 
 test("飘屏不透明度读取、拖动和保存回读均显示整数百分比", async () => {

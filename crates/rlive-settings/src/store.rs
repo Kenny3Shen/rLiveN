@@ -781,6 +781,7 @@ mod tests {
             "hidden_home_entry_ids",
             "video_blocked_uploaders",
             "room_card_preview_enabled",
+            "live_room_prefetch_enabled",
             "recording_max_concurrent",
             "dynamic_background_enabled",
             "live_start_notifications_enabled",
@@ -806,6 +807,7 @@ mod tests {
         assert!(actual.hidden_home_entry_ids.is_empty());
         assert!(actual.video_blocked_uploaders.is_empty());
         assert!(actual.room_card_preview_enabled);
+        assert!(actual.live_room_prefetch_enabled);
         assert!(!actual.dynamic_background_enabled);
         assert_eq!(actual.recording_max_concurrent, 4);
         assert!(!actual.live_start_notifications_enabled);

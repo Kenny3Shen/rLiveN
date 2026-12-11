@@ -2,6 +2,7 @@ import {
   cleanup,
   computed,
   createMotion,
+  effect,
   Image,
   LayoutAnimation,
   List,
@@ -9,9 +10,12 @@ import {
   resource,
   signal,
   Text,
+  untracked,
   View,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
+import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
+import type { LiveRoomTarget } from "../live/types";
 import { Button, EmptyState, FloatingAction, PageHeader, PageTab, PageTabs } from "../ui";
 import { Icon } from "../ui/Icon";
 import { SiteLogo } from "../ui/SiteLogo";
@@ -80,6 +84,7 @@ const CLEAR_COPY: Record<
 };
 
 export type HistoryPageProps = {
+  prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string) => void;
   canOpenRoom?: (siteId: string) => boolean;
   onOpenVideo?: (item: VideoHistoryItem) => void;
@@ -156,6 +161,7 @@ export function HistoryPage(props: HistoryPageProps) {
   cleanup(() => {
     disposed = true;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+    props.prefetch?.cancel();
   });
 
   function showNotice(next: Notice) {
@@ -250,6 +256,13 @@ export function HistoryPage(props: HistoryPageProps) {
       danmakuItemKey,
     ),
   );
+
+  effect(() => {
+    activeView();
+    liveRows();
+    danmakuRows();
+    untracked(() => props.prefetch?.cancel());
+  });
 
   const activeCount = computed(() => {
     if (activeView() === "video") return videoHistory()?.length ?? 0;
@@ -554,12 +567,14 @@ export function HistoryPage(props: HistoryPageProps) {
               contentClass="gap-2.5 pb-4"
               refreshing={liveHistory.state() === "refreshing"}
               onRefresh={() => void liveHistory.refetch()}
+              onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
                 <WatchTimelineRow
                   row={row}
                   index={index}
                   removingKey={removingKey}
+                  prefetch={props.prefetch}
                   onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
                   canOpen={props.canOpenRoom}
                   onRemove={(item) => void removeLiveHistory(item)}
@@ -692,11 +707,13 @@ export function HistoryPage(props: HistoryPageProps) {
               contentClass="gap-2.5 pb-4"
               refreshing={danmakuHistory.state() === "refreshing"}
               onRefresh={() => void danmakuHistory.refetch()}
+              onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
                 <DanmakuTimelineRow
                   row={row}
                   index={index}
+                  prefetch={props.prefetch}
                   onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
                   canOpenRoom={props.canOpenRoom}
                 />
@@ -947,6 +964,7 @@ function WatchTimelineRow(props: {
   row: () => TimelineRow<HistoryItem>;
   index: () => number;
   removingKey: () => string | null;
+  prefetch?: LiveRoomPrefetch;
   onOpen?: (siteId: string, roomId: string) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
@@ -959,6 +977,7 @@ function WatchTimelineRow(props: {
           item={() => itemOf(props.row)}
           index={props.index}
           removingKey={props.removingKey}
+          prefetch={props.prefetch}
           onOpen={props.onOpen}
           canOpen={props.canOpen}
           onRemove={props.onRemove}
@@ -974,6 +993,7 @@ function WatchCard(props: {
   item: () => HistoryItem;
   index: () => number;
   removingKey: () => string | null;
+  prefetch?: LiveRoomPrefetch;
   onOpen?: (siteId: string, roomId: string) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
@@ -988,6 +1008,22 @@ function WatchCard(props: {
     props.canOpen?.(props.item().siteId) !== false;
   const removing = () => props.removingKey() === key();
   const busy = () => props.removingKey() !== null;
+  const prefetchTarget = (): LiveRoomTarget | null => {
+    if (!openable()) return null;
+    const item = props.item();
+    const roomId = item.roomId.trim();
+    if (!roomId) return null;
+    return { siteId: item.siteId as LiveRoomTarget["siteId"], roomId };
+  };
+  const schedulePrefetch = () => {
+    const target = prefetchTarget();
+    if (target) props.prefetch?.schedule(target);
+  };
+  const cancelPrefetch = () => {
+    const target = prefetchTarget();
+    if (target) props.prefetch?.cancel(target);
+  };
+  cleanup(cancelPrefetch);
 
   const content = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-3">
@@ -1028,13 +1064,23 @@ function WatchCard(props: {
           </View>
         }
       >
-        <HistoryCardButton
-          testID={`open-watch:${testKey()}`}
-          accessibilityLabel={`打开 ${title()}`}
-          onPress={() => props.onOpen?.(props.item().siteId, props.item().roomId)}
+        <View
+          class="min-w-0 flex-1 flex-row items-center"
+          onMouseEnter={(event) => {
+            if (event.pointerType === "mouse") schedulePrefetch();
+          }}
+          onMouseLeave={cancelPrefetch}
+          onFocusIn={schedulePrefetch}
+          onFocusOut={cancelPrefetch}
         >
-          {content()}
-        </HistoryCardButton>
+          <HistoryCardButton
+            testID={`open-watch:${testKey()}`}
+            accessibilityLabel={`打开 ${title()}`}
+            onPress={() => props.onOpen?.(props.item().siteId, props.item().roomId)}
+          >
+            {content()}
+          </HistoryCardButton>
+        </View>
       </If>
       <HistoryIconButton
         icon="trash"
@@ -1162,6 +1208,7 @@ function VideoCard(props: {
 function DanmakuTimelineRow(props: {
   row: () => TimelineRow<DanmakuSendHistoryItem>;
   index: () => number;
+  prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string) => void;
   canOpenRoom?: (siteId: string) => boolean;
 }) {
@@ -1172,6 +1219,7 @@ function DanmakuTimelineRow(props: {
         <DanmakuCard
           item={() => itemOf(props.row)}
           index={props.index}
+          prefetch={props.prefetch}
           onOpenRoom={props.onOpenRoom}
           canOpenRoom={props.canOpenRoom}
         />
@@ -1185,6 +1233,7 @@ function DanmakuTimelineRow(props: {
 function DanmakuCard(props: {
   item: () => DanmakuSendHistoryItem;
   index: () => number;
+  prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string) => void;
   canOpenRoom?: (siteId: string) => boolean;
 }) {
@@ -1198,6 +1247,19 @@ function DanmakuCard(props: {
     props.onOpenRoom !== undefined &&
     roomId().length > 0 &&
     props.canOpenRoom?.(props.item().siteId) !== false;
+  const prefetchTarget = (): LiveRoomTarget | null =>
+    openable()
+      ? { siteId: props.item().siteId as LiveRoomTarget["siteId"], roomId: roomId() }
+      : null;
+  const schedulePrefetch = () => {
+    const target = prefetchTarget();
+    if (target) props.prefetch?.schedule(target);
+  };
+  const cancelPrefetch = () => {
+    const target = prefetchTarget();
+    if (target) props.prefetch?.cancel(target);
+  };
+  cleanup(cancelPrefetch);
 
   return (
     <View style={motion.style} class="rounded-[1.05rem] border border-border bg-card p-3">
@@ -1217,16 +1279,26 @@ function DanmakuCard(props: {
               </View>
             }
           >
-            <HistoryInlineButton
-              testID={`open-danmaku-room:${danmakuItemKey(props.item())}`}
-              accessibilityLabel={`打开 ${roomLabel()}`}
-              onPress={() => props.onOpenRoom?.(props.item().siteId, roomId())}
+            <View
+              class="min-w-0 flex-row items-center"
+              onMouseEnter={(event) => {
+                if (event.pointerType === "mouse") schedulePrefetch();
+              }}
+              onMouseLeave={cancelPrefetch}
+              onFocusIn={schedulePrefetch}
+              onFocusOut={cancelPrefetch}
             >
-              <Icon name="radio" size={14} />
-              <Text class="min-w-0 truncate text-sm font-medium text-foreground">
-                {roomLabel()}
-              </Text>
-            </HistoryInlineButton>
+              <HistoryInlineButton
+                testID={`open-danmaku-room:${danmakuItemKey(props.item())}`}
+                accessibilityLabel={`打开 ${roomLabel()}`}
+                onPress={() => props.onOpenRoom?.(props.item().siteId, roomId())}
+              >
+                <Icon name="radio" size={14} />
+                <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+                  {roomLabel()}
+                </Text>
+              </HistoryInlineButton>
+            </View>
           </If>
         </View>
         <View class="flex-row items-center gap-1">
