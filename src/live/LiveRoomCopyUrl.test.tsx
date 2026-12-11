@@ -108,3 +108,37 @@ test("复制反馈区分写入、请求、拒绝与剪贴板异常", async () =>
     }),
   ).toBe("无法访问剪贴板，请重试。");
 }, 15_000);
+
+test("复制成功提示自动消失，失败提示可关闭", async () => {
+  let fail = false;
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+    modules: {
+      nsh: {
+        "Clipboard.writeText": async () => {
+          if (fail) throw new Error("clipboard unavailable");
+          return "written";
+        },
+      },
+    },
+  });
+
+  const feedback = "id:live-copy-room-url-feedback";
+  await app.waitUntil(() => app.enabled("id:live-copy-room-url"));
+  await app.press("id:live-copy-room-url");
+  await app.waitFor(feedback);
+  expect(app.accessibility(feedback)?.name).toBe("房间链接已复制");
+
+  await app.wait(3600);
+  await app.waitFor(feedback, { state: "gone" });
+
+  fail = true;
+  await app.press("id:live-copy-room-url");
+  await app.waitFor(feedback);
+  expect(app.accessibility(feedback)?.name).toBe("无法访问剪贴板，请重试。");
+  await app.press("id:live-copy-room-url-feedback-dismiss");
+  await app.waitFor(feedback, { state: "gone" });
+}, 15_000);

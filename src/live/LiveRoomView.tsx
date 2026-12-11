@@ -5,6 +5,8 @@ import {
   effect,
   Image,
   keymap,
+  Overlay,
+  reduceMotion,
   resource,
   signal,
   Text,
@@ -13,6 +15,7 @@ import {
   View,
 } from "nsh";
 import type { ClipboardWrite, ViewRef } from "nsh";
+import { Toast, ToastManager, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Settings } from "rlive-native";
 import { reportFailure } from "../diagnostics";
@@ -95,6 +98,8 @@ type CopyFeedback = {
 const AUTO_RECONNECT_STABLE_SECONDS = 5;
 const PLAYER_VOLUME_KEY_STEP = 5;
 const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
+const COPY_TOAST_ID = "copy-link";
+const COPY_TOAST_TIMEOUT_MS = 3200;
 
 function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback {
   switch (result) {
@@ -105,6 +110,95 @@ function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback 
     case "failed":
       return { kind: "error", text: `复制${label}失败，请重试。` };
   }
+}
+
+function createCopyLinkToast() {
+  const manager = new ToastManager({ duration: 150, exitDuration: 150 });
+  const entry = signal<ToastEntry | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function sync() {
+    entry.set(manager.entries()[0] ?? null);
+    schedule();
+  }
+
+  function schedule() {
+    const needsAdvance = manager.entries().some(
+      (entry) => entry.status !== "present" || (entry.value as CopyFeedback).kind !== "error",
+    );
+    if (needsAdvance && timer === undefined) timer = setTimeout(advance, 50);
+  }
+
+  function advance() {
+    timer = undefined;
+    if (manager.advance().changed) sync();
+    else schedule();
+  }
+
+  cleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    manager.dispose();
+  });
+
+  return {
+    clear() {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      manager.dismissAll();
+      entry.set(null);
+    },
+    dismiss() {
+      if (manager.dismiss(COPY_TOAST_ID)) sync();
+    },
+    entry,
+    show(feedback: CopyFeedback) {
+      manager.push(COPY_TOAST_ID, feedback, {
+        timeout: feedback.kind === "error" ? null : COPY_TOAST_TIMEOUT_MS,
+      });
+      sync();
+    },
+  };
+}
+
+function CopyLinkToast(props: {
+  entry: ToastEntry;
+  onDismiss: () => void;
+}) {
+  const feedback = () => props.entry.value as CopyFeedback;
+  const error = () => feedback().kind === "error";
+  return (
+    <Toast
+      testID="live-copy-room-url-feedback"
+      transitionStatus={props.entry.status}
+      startingClass={reduceMotion() ? undefined : "opacity-0"}
+      endingClass={reduceMotion() ? undefined : "opacity-0"}
+      accessibilityLabel={feedback().text}
+      class="w-full flex-row items-center gap-2.5 rounded-xl border border-media-controls-foreground/16 bg-media-popover px-3 py-2 shadow-lg transition-opacity duration-150 ease-out motion-reduce:transition-none"
+      onDismissRequest={props.onDismiss}
+    >
+      <Icon
+        name={feedback().kind === "success" ? "clipboard-check" : error() ? "circle-alert" : "info"}
+        size={16}
+        tone={error() ? "destructive" : "primary"}
+      />
+      <Text class="min-w-0 flex-1 text-sm leading-5 text-media-controls-foreground">
+        {feedback().text}
+      </Text>
+      <If when={error()}>
+        <IconButton
+          icon="x"
+          iconSize={14}
+          label="关闭复制提示"
+          size="iconXs"
+          class="-mr-1 size-7"
+          testID="live-copy-room-url-feedback-dismiss"
+          onPress={props.onDismiss}
+        />
+      </If>
+    </Toast>
+  );
 }
 
 function RoomNotice(props: {
@@ -181,7 +275,8 @@ export function LiveRoomView(props: {
   const followChecking = signal(false);
   const followDialog = signal<"add" | "remove" | null>(null);
   const followRevision = signal(0);
-  const copyFeedback = signal<CopyFeedback | null>(null);
+  const copyToast = createCopyLinkToast();
+  const copyToastAnchor = signal<ViewRef | null>(null);
   const copyPending = signal(false);
   const sidebarOpen = signal(true);
   const sideTab = signal<LiveRoomSideTab>("chat");
@@ -342,7 +437,7 @@ export function LiveRoomView(props: {
       clearSuperChatMessages();
       session.set(null);
       prepared.set(null);
-      copyFeedback.set(null);
+      copyToast.clear();
     });
     try {
       if (props.api.closeRoomsForExit) await props.api.closeRoomsForExit();
@@ -793,7 +888,7 @@ export function LiveRoomView(props: {
     followError.set(null);
     copySequence++;
     copyPending.set(false);
-    copyFeedback.set(null);
+    copyToast.clear();
     requestStream("open", null);
   });
 
@@ -1173,19 +1268,19 @@ export function LiveRoomView(props: {
     const request = ++copySequence;
     const isCurrent = () => !disposed && copySequence === request && candidate() === url;
     copyPending.set(true);
-    copyFeedback.set(null);
+    copyToast.clear();
     try {
       const value = kind === "room" ? url : lookupPlaybackLink(url);
       if (!value) {
-        copyFeedback.set({ kind: "error", text: "当前播放直链不可用，请刷新播放后重试。" });
+        copyToast.show({ kind: "error", text: "当前播放直链不可用，请刷新播放后重试。" });
         return;
       }
       const result = await Clipboard.writeText(value);
       if (isCurrent()) {
-        copyFeedback.set(clipboardFeedback(result, kind === "room" ? "房间链接" : "播放直链"));
+        copyToast.show(clipboardFeedback(result, kind === "room" ? "房间链接" : "播放直链"));
       }
     } catch {
-      if (isCurrent()) copyFeedback.set({ kind: "error", text: "无法访问剪贴板，请重试。" });
+      if (isCurrent()) copyToast.show({ kind: "error", text: "无法访问剪贴板，请重试。" });
     } finally {
       if (!disposed && request === copySequence) copyPending.set(false);
     }
@@ -1489,16 +1584,27 @@ export function LiveRoomView(props: {
           </If>
         </PlayerChromeBand>
 
+        <View
+          ref={copyToastAnchor.set}
+          accessible={false}
+          class="pointer-events-none absolute right-3 top-12 size-0"
+        />
+        <If when={copyToast.entry()}>
+          {(entry) => (
+            <Overlay
+              anchor={copyToastAnchor()}
+              placement="bottom"
+              align="end"
+              margin={12}
+              class="w-[360px]"
+              style={{ pointerEvents: "box-none" }}
+            >
+              <CopyLinkToast entry={entry()} onDismiss={copyToast.dismiss} />
+            </Overlay>
+          )}
+        </If>
+
         <View class="absolute inset-x-3 top-12 z-20 gap-2" style={{ pointerEvents: "box-none" }}>
-          <If when={copyFeedback()}>
-            {(feedback) => (
-              <RoomNotice
-                testID="live-copy-room-url-feedback"
-                message={feedback().text}
-                error={feedback().kind === "error"}
-              />
-            )}
-          </If>
           <If when={followDialog() === null ? followError() : null}>
             {(message) => (
               <RoomNotice
