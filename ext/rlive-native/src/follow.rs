@@ -348,11 +348,18 @@ pub struct AnchorFollows;
 
 #[module]
 impl AnchorFollows {
-    pub async fn set_auto_record(site_id: String, room_id: String, enabled: bool) -> Result<(), String> {
-        run_database(move || store::write_database(|connection| {
-            rlive_follow::set_auto_record(connection, &site_id, &room_id, enabled)
-                .map_err(|error| error.to_string())
-        })).await
+    pub async fn set_auto_record(
+        site_id: String,
+        room_id: String,
+        enabled: bool,
+    ) -> Result<(), String> {
+        run_database(move || {
+            store::write_database(|connection| {
+                rlive_follow::set_auto_record(connection, &site_id, &room_id, enabled)
+                    .map_err(|error| error.to_string())
+            })
+        })
+        .await
     }
 
     /// 返回全部关注，按最近更新时间从新到旧排列。
@@ -639,8 +646,11 @@ async fn refresh_live_statuses(mode: RefreshMode) -> Result<AnchorFollowRefreshS
 
 pub(crate) fn auto_record_enabled(site_id: &str, room_id: &str) -> Result<bool, String> {
     store::read_database(|connection| {
-        let enabled = rlive_follow::list_auto_record(connection).map_err(|error| error.to_string())?;
-        Ok(enabled.iter().any(|item| item.site_id == site_id && item.room_id == room_id))
+        let enabled =
+            rlive_follow::list_auto_record(connection).map_err(|error| error.to_string())?;
+        Ok(enabled
+            .iter()
+            .any(|item| item.site_id == site_id && item.room_id == room_id))
     })
 }
 
@@ -648,7 +658,9 @@ pub(crate) async fn poll_auto_recording() -> Result<Vec<AutoRecordingTarget>, St
     let (targets, route) = run_database(|| {
         let loaded = store::read(None, |connection| {
             let settings = crate::settings::read_settings(connection)?;
-            let enabled = rlive_settings::site::enabled_site_ids(settings.disabled_site_ids.iter().map(String::as_str));
+            let enabled = rlive_settings::site::enabled_site_ids(
+                settings.disabled_site_ids.iter().map(String::as_str),
+            );
             let targets = rlive_follow::list_auto_record(connection)
                 .map_err(|error| rlive_history::HistoryError::new(error.code(), error.message()))?
                 .into_iter()
@@ -658,23 +670,34 @@ pub(crate) async fn poll_auto_recording() -> Result<Vec<AutoRecordingTarget>, St
             Ok((targets, settings.proxy_route()))
         });
         match loaded {
-            Err(error) if error.code() == "history_database_missing" => Ok((Vec::new(), ProxyRoute::Direct)),
+            Err(error) if error.code() == "history_database_missing" => {
+                Ok((Vec::new(), ProxyRoute::Direct))
+            }
             result => result.map_err(|error| error.to_string()),
         }
-    }).await?;
-    if targets.is_empty() { return Ok(Vec::new()); }
+    })
+    .await?;
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
     run_network(async move {
         let probes = probe_statuses(targets.clone(), route).await;
-        Ok(targets.into_iter().map(|target| {
-            let probe = probes.iter().find(|probe| probe.site_id == target.site_id && probe.room_id == target.room_id);
-            AutoRecordingTarget {
-                site_id: target.site_id,
-                room_id: target.room_id,
-                live: probe.map(|entry| entry.status.status),
-                live_started_at: probe.and_then(|entry| entry.status.live_started_at),
-            }
-        }).collect())
-    }).await
+        Ok(targets
+            .into_iter()
+            .map(|target| {
+                let probe = probes.iter().find(|probe| {
+                    probe.site_id == target.site_id && probe.room_id == target.room_id
+                });
+                AutoRecordingTarget {
+                    site_id: target.site_id,
+                    room_id: target.room_id,
+                    live: probe.map(|entry| entry.status.status),
+                    live_started_at: probe.and_then(|entry| entry.status.live_started_at),
+                }
+            })
+            .collect())
+    })
+    .await
 }
 
 async fn probe_statuses(targets: Vec<ProbeTarget>, route: ProxyRoute) -> Vec<ProbeStatus> {

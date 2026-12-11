@@ -349,9 +349,21 @@ pub(crate) fn set_live_caption_preferences(
             params![
                 &preferences.model,
                 &preferences.provider,
-                if preferences.vad_enabled { "true" } else { "false" },
-                if preferences.punctuation_enabled { "true" } else { "false" },
-                if preferences.speaker_enabled { "true" } else { "false" },
+                if preferences.vad_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                if preferences.punctuation_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                if preferences.speaker_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
                 hotwords,
                 f64::from(preferences.window_seconds),
                 i64::from(preferences.font_size),
@@ -570,7 +582,7 @@ pub fn configured_proxy_route() -> Result<rlive_settings::proxy::ProxyRoute> {
 }
 
 pub(crate) fn configured_live_caption_preferences()
-    -> Result<(rlive_settings::proxy::ProxyRoute, LiveCaptionPreferences)> {
+-> Result<(rlive_settings::proxy::ProxyRoute, LiveCaptionPreferences)> {
     read_configured_settings(|connection| match connection {
         Some(connection) => {
             let settings = read_preserved_settings(connection)?;

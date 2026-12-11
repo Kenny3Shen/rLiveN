@@ -42,7 +42,9 @@ struct ReplayRequest {
 impl Drop for ReplayRequest {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Some(manager) = MANAGER.get() && let Some(lease) = self.lease.as_deref() {
+        if let Some(manager) = MANAGER.get()
+            && let Some(lease) = self.lease.as_deref()
+        {
             manager.release_native_playback(lease);
         }
     }
@@ -110,13 +112,15 @@ impl From<RecordingItem> for NativeRecordingItem {
                 PlaybackProtocol::MpegTs => "mpeg_ts",
                 PlaybackProtocol::Native => "native",
                 PlaybackProtocol::Unknown => "unknown",
-            }.into(),
+            }
+            .into(),
             status: match item.status {
                 RecordingStatus::Recording => "recording",
                 RecordingStatus::Completed => "completed",
                 RecordingStatus::Interrupted => "interrupted",
                 RecordingStatus::Failed => "failed",
-            }.into(),
+            }
+            .into(),
             started_at: item.started_at,
             duration_ms: item.duration_ms,
             size_bytes: item.size_bytes,
@@ -160,7 +164,11 @@ impl From<AppSettings> for NativeRecordingPreferences {
 
 impl From<RecordingStorageInfo> for NativeRecordingStorage {
     fn from(info: RecordingStorageInfo) -> Self {
-        Self { path: info.path, is_default: info.is_default, available_bytes: info.available_bytes }
+        Self {
+            path: info.path,
+            is_default: info.is_default,
+            available_bytes: info.available_bytes,
+        }
     }
 }
 
@@ -170,13 +178,24 @@ pub struct Recording;
 #[module]
 impl Recording {
     pub fn active() -> Vec<NativeRecordingItem> {
-        MANAGER.get().into_iter().flat_map(|manager| manager.active_items())
-            .map(NativeRecordingItem::from).collect()
+        MANAGER
+            .get()
+            .into_iter()
+            .flat_map(|manager| manager.active_items())
+            .map(NativeRecordingItem::from)
+            .collect()
     }
 
     pub async fn list() -> Result<Vec<NativeRecordingItem>, String> {
-        with_library(|manager| Ok(manager.list().map_err(message)?
-            .into_iter().map(NativeRecordingItem::from).collect())).await
+        with_library(|manager| {
+            Ok(manager
+                .list()
+                .map_err(message)?
+                .into_iter()
+                .map(NativeRecordingItem::from)
+                .collect())
+        })
+        .await
     }
 
     pub async fn start_live(request: LiveRecordingRequest) -> Result<NativeRecordingItem, String> {
@@ -187,37 +206,67 @@ impl Recording {
         let (settings, cookie) = configured_site_session(Some(site.clone())).await?;
         run_network(async move {
             let (detail, source, chat_id) = resolve_recording_source(
-                &site_id, &room_id, request.quality.as_deref(), request.source_id.as_deref(),
-                request.remembered_index, &settings, cookie.clone(),
-            ).await?;
+                &site_id,
+                &room_id,
+                request.quality.as_deref(),
+                request.source_id.as_deref(),
+                request.remembered_index,
+                &settings,
+                cookie.clone(),
+            )
+            .await?;
             let route = settings.proxy_route();
-            if request.automatic == Some(true) && !crate::follow::auto_record_enabled(&site_id, &room_id)? {
+            if request.automatic == Some(true)
+                && !crate::follow::auto_record_enabled(&site_id, &room_id)?
+            {
                 return Err("已取消此主播的自动录制".into());
             }
-            let include_danmaku = request.include_danmaku.unwrap_or(settings.recording_include_danmaku);
+            let include_danmaku = request
+                .include_danmaku
+                .unwrap_or(settings.recording_include_danmaku);
             let source_key = format!("live:{site_id}:{room_id}");
-            let item = start(&manager, &settings, RecordingStartInput {
-                source,
-                source_key: source_key.clone(),
-                source_kind: "live".into(),
-                site_id: Some(site_id.clone()),
-                room_id: Some(detail.room_id),
-                title: detail.title,
-                user_name: detail.user_name,
-                cover: detail.cover,
-                user_avatar: detail.user_avatar,
-                include_danmaku: Some(include_danmaku),
-                continue_on_leave: request.continue_on_leave,
-            }).await?;
+            let item = start(
+                &manager,
+                &settings,
+                RecordingStartInput {
+                    source,
+                    source_key: source_key.clone(),
+                    source_kind: "live".into(),
+                    site_id: Some(site_id.clone()),
+                    room_id: Some(detail.room_id),
+                    title: detail.title,
+                    user_name: detail.user_name,
+                    cover: detail.cover,
+                    user_avatar: detail.user_avatar,
+                    include_danmaku: Some(include_danmaku),
+                    continue_on_leave: request.continue_on_leave,
+                },
+            )
+            .await?;
             if include_danmaku && let Some(chat_id) = chat_id {
-                let chat_cookie = matches!(site, SiteId::Bilibili | SiteId::Douyin).then_some(cookie).flatten();
+                let chat_cookie = matches!(site, SiteId::Bilibili | SiteId::Douyin)
+                    .then_some(cookie)
+                    .flatten();
                 let public_room_id = if site == SiteId::Douyin {
-                    Url::parse(&detail.url).ok().and_then(|url| url.path_segments()?.next().map(str::to_owned))
-                } else { None };
-                HOST.capture(manager, source_key, &site_id, &chat_id, public_room_id, route, chat_cookie);
+                    Url::parse(&detail.url)
+                        .ok()
+                        .and_then(|url| url.path_segments()?.next().map(str::to_owned))
+                } else {
+                    None
+                };
+                HOST.capture(
+                    manager,
+                    source_key,
+                    &site_id,
+                    &chat_id,
+                    public_room_id,
+                    route,
+                    chat_cookie,
+                );
             }
             Ok(item.into())
-        }).await
+        })
+        .await
     }
 
     pub async fn start_iptv(request: IptvRecordingRequest) -> Result<NativeRecordingItem, String> {
@@ -232,9 +281,14 @@ impl Recording {
             _ => return Err("当前频道格式不支持录制".into()),
         };
         let mut headers = HashMap::new();
-        if let Some(value) = request.user_agent { headers.insert("user-agent".into(), value); }
-        if let Some(value) = request.referer { headers.insert("referer".into(), value); }
-        let source = PlayUrl::inferred(channel_id, "IPTV", 0, request.url, headers).with_protocol(protocol);
+        if let Some(value) = request.user_agent {
+            headers.insert("user-agent".into(), value);
+        }
+        if let Some(value) = request.referer {
+            headers.insert("referer".into(), value);
+        }
+        let source =
+            PlayUrl::inferred(channel_id, "IPTV", 0, request.url, headers).with_protocol(protocol);
         let (settings, _) = configured_site_session(None).await?;
         let manager = with_library(Ok).await?;
         let input = RecordingStartInput {
@@ -255,15 +309,26 @@ impl Recording {
 
     pub async fn stop(id: String) -> Result<NativeRecordingItem, String> {
         let manager = MANAGER.get().ok_or("没有正在进行的录制")?;
-        run_network(async move { manager.stop(id.trim()).await.map(Into::into).map_err(message) }).await
+        run_network(async move {
+            manager
+                .stop(id.trim())
+                .await
+                .map(Into::into)
+                .map_err(message)
+        })
+        .await
     }
 
     /// 将当前录制切换为离页后继续。
     pub async fn continue_after_leave(id: String) -> Result<NativeRecordingItem, String> {
         let manager = MANAGER.get().ok_or("没有正在进行的录制")?;
         run_network(async move {
-            manager.set_continue_on_leave(id.trim(), true).map(Into::into).map_err(message)
-        }).await
+            manager
+                .set_continue_on_leave(id.trim(), true)
+                .map(Into::into)
+                .map_err(message)
+        })
+        .await
     }
 
     pub async fn delete(id: String) -> Result<(), String> {
@@ -272,36 +337,53 @@ impl Recording {
 
     pub async fn reveal(id: String) -> Result<(), String> {
         let path = saved_media_path(id).await?;
-        reveal_path(path).await.map_err(|_| "无法在资源管理器中显示该文件".into())
+        reveal_path(path)
+            .await
+            .map_err(|_| "无法在资源管理器中显示该文件".into())
     }
 
     pub async fn play_external(id: String) -> Result<(), String> {
         let path = saved_media_path(id).await?;
-        open_path(path).await.map_err(|_| "无法打开文件，请检查是否已安装支持该格式的播放器".into())
+        open_path(path)
+            .await
+            .map_err(|_| "无法打开文件，请检查是否已安装支持该格式的播放器".into())
     }
 
     pub async fn start_replay(id: String, key: u64) -> Result<String, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         *REPLAY.lock().unwrap_or_else(|error| error.into_inner()) = Some(ReplayRequest {
-            key, cancelled: cancelled.clone(), lease: None,
+            key,
+            cancelled: cancelled.clone(),
+            lease: None,
         });
         let manager = with_library(Ok).await?;
         run_network(async move {
-            let preview = manager.native_playback(id.trim(), cancelled.clone()).await.map_err(message)?;
+            let preview = manager
+                .native_playback(id.trim(), cancelled.clone())
+                .await
+                .map_err(message)?;
             let mut replay = REPLAY.lock().unwrap_or_else(|error| error.into_inner());
-            if let Some(current) = replay.as_mut().filter(|current| Arc::ptr_eq(&current.cancelled, &cancelled)) {
+            if let Some(current) = replay
+                .as_mut()
+                .filter(|current| Arc::ptr_eq(&current.cancelled, &cancelled))
+            {
                 current.lease = preview.lease;
                 Ok(preview.url)
             } else {
-                if let Some(lease) = preview.lease { manager.release_native_playback(&lease); }
+                if let Some(lease) = preview.lease {
+                    manager.release_native_playback(&lease);
+                }
                 Err("已取消回放".into())
             }
-        }).await
+        })
+        .await
     }
 
     pub fn close_replay(key: u64) {
         let mut replay = REPLAY.lock().unwrap_or_else(|error| error.into_inner());
-        if replay.as_ref().is_some_and(|current| current.key == key) { replay.take(); }
+        if replay.as_ref().is_some_and(|current| current.key == key) {
+            replay.take();
+        }
     }
 
     pub async fn replay_danmaku_url(id: String) -> Result<Option<String>, String> {
@@ -314,7 +396,13 @@ impl Recording {
         let options = AssExportOptions::try_from_settings(&settings)
             .map_err(|_| "ASS 弹幕屏蔽正则表达式无效")?;
         let manager = with_library(Ok).await?;
-        run_network(async move { manager.export_danmaku_ass(id.trim(), options).await.map_err(message) }).await
+        run_network(async move {
+            manager
+                .export_danmaku_ass(id.trim(), options)
+                .await
+                .map_err(message)
+        })
+        .await
     }
 
     pub async fn storage() -> Result<NativeRecordingStorage, String> {
@@ -322,12 +410,20 @@ impl Recording {
     }
 
     pub async fn set_storage(path: Option<String>) -> Result<NativeRecordingStorage, String> {
-        with_library(move |manager| manager.set_storage_path(path).map(Into::into).map_err(message)).await
+        with_library(move |manager| {
+            manager
+                .set_storage_path(path)
+                .map(Into::into)
+                .map_err(message)
+        })
+        .await
     }
 
     pub async fn reveal_storage() -> Result<(), String> {
         let path = with_library(|manager| Ok(PathBuf::from(manager.storage_info().path))).await?;
-        reveal_path(path).await.map_err(|_| "无法打开录制保存位置".into())
+        reveal_path(path)
+            .await
+            .map_err(|_| "无法打开录制保存位置".into())
     }
 
     pub async fn default_include_danmaku() -> Result<bool, String> {
@@ -340,10 +436,15 @@ impl Recording {
         Ok(settings.into())
     }
 
-    pub async fn save_preferences(preferences: NativeRecordingPreferences) -> Result<NativeRecordingPreferences, String> {
-        crate::run(move || crate::store::write(None, |connection| {
-            settings::set_recording_preferences(connection, preferences)
-        })).await
+    pub async fn save_preferences(
+        preferences: NativeRecordingPreferences,
+    ) -> Result<NativeRecordingPreferences, String> {
+        crate::run(move || {
+            crate::store::write(None, |connection| {
+                settings::set_recording_preferences(connection, preferences)
+            })
+        })
+        .await
     }
 
     pub async fn poll_auto_targets() -> Result<Vec<AutoRecordingTarget>, String> {
@@ -352,13 +453,22 @@ impl Recording {
 
     pub async fn shutdown() -> Result<(), String> {
         CLOSING.store(true, Ordering::Release);
-        REPLAY.lock().unwrap_or_else(|error| error.into_inner()).take();
+        REPLAY
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
         let manager = blocking(|| {
             let _guard = INITIALIZE.lock().unwrap_or_else(|error| error.into_inner());
             MANAGER.get().cloned()
-        }).await.map_err(|_| "等待录制收尾失败")?;
+        })
+        .await
+        .map_err(|_| "等待录制收尾失败")?;
         if let Some(manager) = manager {
-            run_network(async move { manager.stop_all_graceful().await; Ok(()) }).await?;
+            run_network(async move {
+                manager.stop_all_graceful().await;
+                Ok(())
+            })
+            .await?;
         }
         Ok(())
     }
@@ -366,19 +476,29 @@ impl Recording {
 
 async fn saved_media_path(id: String) -> Result<PathBuf, String> {
     with_library(move |manager| {
-        let item = manager.list().map_err(message)?.into_iter()
+        let item = manager
+            .list()
+            .map_err(message)?
+            .into_iter()
             .find(|item| item.id == id.trim() && item.status != RecordingStatus::Recording)
             .ok_or("录制尚未保存或已不存在")?;
         let path = PathBuf::from(item.file_path);
-        if !path.is_file() { return Err("录制文件不存在".into()); }
+        if !path.is_file() {
+            return Err("录制文件不存在".into());
+        }
         Ok(path)
-    }).await
+    })
+    .await
 }
 
 fn manager() -> Result<Arc<RecordingManager>, String> {
     let _guard = INITIALIZE.lock().unwrap_or_else(|error| error.into_inner());
-    if CLOSING.load(Ordering::Acquire) { return Err("应用正在退出".into()); }
-    if let Some(manager) = MANAGER.get() { return Ok(manager.clone()); }
+    if CLOSING.load(Ordering::Acquire) {
+        return Err("应用正在退出".into());
+    }
+    if let Some(manager) = MANAGER.get() {
+        return Ok(manager.clone());
+    }
     let directory = native_data_directory("recording", "nsh-recording")?;
     let manager = Arc::new(RecordingManager::new(&directory).map_err(message)?);
     manager.attach_host(HOST.clone());
@@ -389,20 +509,33 @@ fn manager() -> Result<Arc<RecordingManager>, String> {
 async fn with_library<T: Send + 'static>(
     operation: impl FnOnce(Arc<RecordingManager>) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    blocking(move || operation(manager()?)).await.map_err(|_| "无法访问录制库")?
+    blocking(move || operation(manager()?))
+        .await
+        .map_err(|_| "无法访问录制库")?
 }
 
-async fn start(manager: &RecordingManager, settings: &AppSettings, input: RecordingStartInput) -> Result<RecordingItem, String> {
-    if CLOSING.load(Ordering::Acquire) { return Err("应用正在退出".into()); }
-    manager.start_with_ffmpeg_options(
-        input,
-        &settings.proxy_route(),
-        FfmpegRecordingOptions::from_settings(settings),
-        settings.recording_max_concurrent as usize,
-    ).await.map_err(message)
+async fn start(
+    manager: &RecordingManager,
+    settings: &AppSettings,
+    input: RecordingStartInput,
+) -> Result<RecordingItem, String> {
+    if CLOSING.load(Ordering::Acquire) {
+        return Err("应用正在退出".into());
+    }
+    manager
+        .start_with_ffmpeg_options(
+            input,
+            &settings.proxy_route(),
+            FfmpegRecordingOptions::from_settings(settings),
+            settings.recording_max_concurrent as usize,
+        )
+        .await
+        .map_err(message)
 }
 
-fn message(error: AppError) -> String { error.message }
+fn message(error: AppError) -> String {
+    error.message
+}
 
 #[derive(Default)]
 struct NativeRecordingHost {
@@ -417,35 +550,59 @@ struct ChatCapture {
 
 impl NativeRecordingHost {
     fn take_capture(&self, source: &str) -> Option<ChatCapture> {
-        self.chat.lock().unwrap_or_else(|error| error.into_inner()).remove(source)
+        self.chat
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(source)
     }
 
     fn capture(
-        &self, manager: Arc<RecordingManager>, source: String, site_id: &str,
-        room_id: &str, public_room_id: Option<String>, route: ProxyRoute, cookie: Option<String>,
+        &self,
+        manager: Arc<RecordingManager>,
+        source: String,
+        site_id: &str,
+        room_id: &str,
+        public_room_id: Option<String>,
+        route: ProxyRoute,
+        cookie: Option<String>,
     ) {
         let mut captures = self.chat.lock().unwrap_or_else(|error| error.into_inner());
         if !manager.active_items().iter().any(|item| {
-            item.source_key == source && item.include_danmaku && item.status == RecordingStatus::Recording
-        }) { return; }
+            item.source_key == source
+                && item.include_danmaku
+                && item.status == RecordingStatus::Recording
+        }) {
+            return;
+        }
         let (messages, mut inbox) = mpsc::channel(512);
         let seen = Mutex::new(MessageIdCache::default());
-        let chat = room_chat_task(site_id, room_id, public_room_id, route, cookie, move |update| {
-            let event = match update {
-                ChatUpdate::Event(event) => event,
-                ChatUpdate::EventWithId { message_id, event } => {
-                    if let Some(id) = message_id {
-                        let mut seen = seen.lock().unwrap_or_else(|error| error.into_inner());
-                        if seen.contains(&id) { return; }
-                        seen.remember(&id);
+        let chat = room_chat_task(
+            site_id,
+            room_id,
+            public_room_id,
+            route,
+            cookie,
+            move |update| {
+                let event = match update {
+                    ChatUpdate::Event(event) => event,
+                    ChatUpdate::EventWithId { message_id, event } => {
+                        if let Some(id) = message_id {
+                            let mut seen = seen.lock().unwrap_or_else(|error| error.into_inner());
+                            if seen.contains(&id) {
+                                return;
+                            }
+                            seen.remember(&id);
+                        }
+                        event
                     }
-                    event
-                }
-                _ => return,
-            };
-            let _ = messages.try_send(event);
-        });
-        let Ok(mut chat) = chat else { return; };
+                    _ => return,
+                };
+                let _ = messages.try_send(event);
+            },
+        );
+        let Ok(mut chat) = chat else {
+            return;
+        };
         let (cancel, mut cancelled) = oneshot::channel();
         let task_source = source.clone();
         let task = tokio::spawn(async move {
@@ -459,12 +616,16 @@ impl NativeRecordingHost {
                     _ = timer.tick() => false,
                 };
                 for _ in 0..512 {
-                    let Ok(event) = inbox.try_recv() else { break; };
+                    let Ok(event) = inbox.try_recv() else {
+                        break;
+                    };
                     batch.push(event);
                 }
                 manager.capture_danmaku(&task_source, &batch);
                 batch.clear();
-                if done { break; }
+                if done {
+                    break;
+                }
             }
         });
         captures.insert(source, ChatCapture { cancel, task });
@@ -474,9 +635,13 @@ impl NativeRecordingHost {
 #[async_trait]
 impl RecordingHost for NativeRecordingHost {
     fn release_background_danmaku(&self, source_key: &str) {
-        if MANAGER.get().is_some_and(|manager| !manager.has_background_danmaku_recording(source_key))
+        if MANAGER
+            .get()
+            .is_some_and(|manager| !manager.has_background_danmaku_recording(source_key))
             && let Some(capture) = self.take_capture(source_key)
-        { let _ = capture.cancel.send(()); }
+        {
+            let _ = capture.cancel.send(());
+        }
     }
 
     async fn prepare_danmaku_finish(&self, source_key: &str) {
@@ -486,14 +651,30 @@ impl RecordingHost for NativeRecordingHost {
         }
     }
 
-    async fn prepare_ffmpeg_input(&self, source: PlayUrl, route: ProxyRoute, _id: &str, _cancel: watch::Receiver<bool>) -> AppResult<RecordingInput> {
+    async fn prepare_ffmpeg_input(
+        &self,
+        source: PlayUrl,
+        route: ProxyRoute,
+        _id: &str,
+        _cancel: watch::Receiver<bool>,
+    ) -> AppResult<RecordingInput> {
         let fail = |error| AppError::new("recording_proxy_start", error);
         let upstream = Url::parse(&source.url).map_err(|_| fail("录制地址无效".to_owned()))?;
         let client = media_client(&route, source_headers(&source).map_err(fail)?).map_err(fail)?;
-        let format = if source.protocol == PlaybackProtocol::Hls { MediaFormat::Hls } else { MediaFormat::Raw };
-        let url = self.relay.open(client, upstream, format).await.map_err(fail)?;
+        let format = if source.protocol == PlaybackProtocol::Hls {
+            MediaFormat::Hls
+        } else {
+            MediaFormat::Raw
+        };
+        let url = self
+            .relay
+            .open(client, upstream, format)
+            .await
+            .map_err(fail)?;
         let relay = self.relay.clone();
         let local = url.clone();
-        Ok(RecordingInput::relayed(source, url, move || relay.close(&local)))
+        Ok(RecordingInput::relayed(source, url, move || {
+            relay.close(&local)
+        }))
     }
 }
