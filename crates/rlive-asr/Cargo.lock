@@ -1058,6 +1058,7 @@ dependencies = [
  "futures-util",
  "hex",
  "md-5",
+ "native-tls",
  "percent-encoding",
  "regex",
  "reqwest",

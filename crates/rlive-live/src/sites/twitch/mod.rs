@@ -19,8 +19,10 @@ mod playback;
 mod room;
 
 use reqwest::Client;
+use rlive_settings::proxy::ProxyRoute;
 
 use crate::error::{AppError, AppResult};
+use crate::http_client::twitch_client_for_route;
 use crate::models::live::{
     LiveCategory, LivePlayQuality, LiveRoomDetail, LiveRoomStatus, LiveSubCategory, PlayUrl,
     RoomListPage, SiteId,
@@ -39,6 +41,10 @@ pub struct TwitchSite {
 }
 
 impl TwitchSite {
+    pub fn for_route(route: &ProxyRoute) -> AppResult<Self> {
+        twitch_client_for_route(route).map(Self::new)
+    }
+
     pub fn new(client: Client) -> Self {
         Self {
             client,

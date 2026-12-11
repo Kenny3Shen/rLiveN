@@ -118,6 +118,23 @@ pub fn client_for_route(route: &ProxyRoute) -> AppResult<Client> {
     }
 }
 
+pub(crate) fn twitch_client_for_route(route: &ProxyRoute) -> AppResult<Client> {
+    static CLIENTS: LazyLock<Mutex<HashMap<String, Client>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    cached_client(&CLIENTS, route, |route| {
+        let tls = native_tls::TlsConnector::builder()
+            .request_alpns(&["http/1.1"])
+            .build()
+            .map_err(|_| AppError::new("http_client_build", "Twitch TLS 初始化失败"))?;
+        client_builder(route)?
+            .use_preconfigured_tls(tls)
+            .http1_only()
+            .build()
+            .map_err(|_| AppError::new("http_client_build", "Twitch 网络客户端初始化失败"))
+    })
+}
+
 /// 构建长时间运行的直播录制所用的原始 HTTP/1.1 客户端。
 ///
 /// 与 API 请求不同，健康的直播响应可以无限期保持打开，
@@ -337,6 +354,56 @@ mod tests {
 
         assert_eq!(response.text().await.unwrap(), "via-proxy");
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn twitch_proxy_tunnel_advertises_http1_over_tls() {
+        use std::time::Duration;
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let route = ProxyRoute::Custom(format!("http://{address}"));
+        let client = super::twitch_client_for_route(&route).unwrap();
+        let request = client.get("https://gql.twitch.invalid/gql").send();
+        let proxy = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "CONNECT gql.twitch.invalid:443 HTTP/1.1\r\n");
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+
+            let mut record_header = [0; 5];
+            stream.read_exact(&mut record_header).await.unwrap();
+            assert_eq!(record_header[0], 22);
+            let record_len = u16::from_be_bytes([record_header[3], record_header[4]]);
+            let mut handshake = vec![0; usize::from(record_len)];
+            stream.read_exact(&mut handshake).await.unwrap();
+            let http1_alpn_extension = b"\x00\x10\x00\x0b\x00\x09\x08http/1.1";
+            assert!(
+                handshake
+                    .windows(http1_alpn_extension.len())
+                    .any(|window| window == http1_alpn_extension)
+            );
+        };
+
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(request, proxy)
+        })
+        .await
+        .unwrap();
+        assert!(response.is_err());
     }
 
     /// 只为子进程设置环境，不在并行测试进程里修改全局环境。

@@ -1165,7 +1165,9 @@ fn resolve_site(site_id: &str, route: &ProxyRoute) -> Result<Provider, String> {
             client()?,
             String::new(),
         )))),
-        Some(SiteId::Twitch) => Ok(Provider::Twitch(Arc::new(TwitchSite::new(client()?)))),
+        Some(SiteId::Twitch) => TwitchSite::for_route(route)
+            .map(|site| Provider::Twitch(Arc::new(site)))
+            .map_err(|error| error.message),
         Some(SiteId::Youtube) => Ok(Provider::Youtube(Arc::new(YoutubeSite::new(
             client()?,
             route.clone(),
