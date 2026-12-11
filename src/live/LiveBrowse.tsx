@@ -21,6 +21,7 @@ import { Button, EmptyState, FloatingAction, Icon, IconButton, PageHeader } from
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
+import { createLiveCoverSource } from "./liveCoverSource";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
 import {
   requestLiveRoomPreview,
@@ -760,6 +761,7 @@ function LiveRoomCard(props: {
   const leave = () => { if (coverRef) props.onPreviewLeave(coverRef); };
   cleanup(leave);
 
+  const coverSource = createLiveCoverSource(() => props.siteId, () => props.room().cover);
   const offline = () => props.room().liveStatus === false;
   const title = () => {
     const room = props.room();
@@ -812,7 +814,7 @@ function LiveRoomCard(props: {
         onMouseLeave={leave}
       >
         <If
-          when={!!props.room().cover && !props.failed()}
+          when={props.failed() ? null : coverSource()}
           else={
             <View class="size-full items-center justify-center gap-1">
               <Icon name="live" size={20} />
@@ -820,13 +822,15 @@ function LiveRoomCard(props: {
             </View>
           }
         >
-          <Image
-            src={props.room().cover}
-            accessible={false}
-            accessibilityElementsHidden
-            class="size-full object-cover"
-            onError={props.onCoverError}
-          />
+          {(src) => (
+            <Image
+              src={src()}
+              accessible={false}
+              accessibilityElementsHidden
+              class="size-full object-cover"
+              onError={props.onCoverError}
+            />
+          )}
         </If>
         <If when={coverLabel()}>
           {(label) => (

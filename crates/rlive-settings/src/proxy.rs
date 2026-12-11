@@ -2,7 +2,7 @@
 //!
 //! reqwest 客户端、FFmpeg 录制与弹幕 WebSocket 的 CONNECT 隧道共用这一份解析结果。
 //!
-//! 「自动」的解析顺序是环境变量优先、操作系统设置兜底：
+//! 「自动」按目标协议使用有效的环境变量，缺失时读取操作系统设置：
 //! - 环境变量：`ALL_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` 与 `NO_PROXY`
 //!   （大小写都认，与 curl 一致）；
 //! - Windows：`Internet Settings` 里的 `ProxyEnable` / `ProxyServer` /
@@ -221,20 +221,29 @@ pub fn system_proxy() -> Option<SystemProxy> {
 }
 
 fn detect_system_proxy() -> Option<SystemProxy> {
-    // 环境变量优先：显式设置了环境变量的进程应当覆盖图形界面里的系统设置，
-    // 这与 curl / reqwest 的取值顺序一致。
-    if let Some(from_env) = proxy_from_env() {
+    let from_env = proxy_from_env();
+    if from_env.http.is_some() && from_env.https.is_some() {
         return Some(from_env);
     }
     #[cfg(windows)]
-    if let Some(proxy) = windows_proxy() {
-        return Some(proxy);
-    }
+    let system = windows_proxy();
     #[cfg(target_os = "macos")]
-    if let Some(proxy) = macos_proxy() {
-        return Some(proxy);
+    let system = macos_proxy();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let system = None;
+    merge_proxy_sources(from_env, system)
+}
+
+fn merge_proxy_sources(
+    mut from_env: SystemProxy,
+    system: Option<SystemProxy>,
+) -> Option<SystemProxy> {
+    if let Some(system) = system {
+        from_env.http = from_env.http.or(system.http);
+        from_env.https = from_env.https.or(system.https);
+        from_env.bypass.extend(system.bypass);
     }
-    None
+    (!from_env.is_empty()).then_some(from_env)
 }
 
 fn env_first(names: &[&str]) -> Option<String> {
@@ -246,22 +255,17 @@ fn env_first(names: &[&str]) -> Option<String> {
     })
 }
 
-fn proxy_from_env() -> Option<SystemProxy> {
-    let all = env_first(&["all_proxy", "ALL_PROXY"]);
-    let http = env_first(&["http_proxy", "HTTP_PROXY"]).or_else(|| all.clone());
-    let https = env_first(&["https_proxy", "HTTPS_PROXY"]).or(all);
+fn proxy_from_env() -> SystemProxy {
+    let endpoint = |names: &[&str]| env_first(names).as_deref().and_then(normalize_proxy_url);
+    let all = endpoint(&["all_proxy", "ALL_PROXY"]);
     let bypass = env_first(&["no_proxy", "NO_PROXY"])
         .map(|value| split_bypass(&value))
         .unwrap_or_default();
-    if http.is_none() && https.is_none() {
-        return None;
-    }
-    let proxy = SystemProxy {
-        http: http.as_deref().and_then(normalize_proxy_url),
-        https: https.as_deref().and_then(normalize_proxy_url),
+    SystemProxy {
+        http: endpoint(&["http_proxy", "HTTP_PROXY"]).or_else(|| all.clone()),
+        https: endpoint(&["https_proxy", "HTTPS_PROXY"]).or(all),
         bypass,
-    };
-    Some(proxy)
+    }
 }
 
 /// 把系统或用户给出的代理取值规范成 `http(s)://host:port`。
@@ -671,6 +675,33 @@ mod tests {
         assert!(!host_matches_pattern("::/129", "::1"));
         assert!(!host_matches_pattern("例子.test", "example.test"));
         assert!(!host_matches_pattern("<local>", "::1"));
+    }
+
+    #[test]
+    fn http_environment_proxy_does_not_hide_the_system_https_proxy() {
+        let (http, https) = parse_windows_proxy_server("127.0.0.1:7890");
+        let system = SystemProxy {
+            http,
+            https,
+            bypass: vec!["*.lan.test".into()],
+        };
+        let from_env = SystemProxy {
+            http: normalize_proxy_url("127.0.0.1:8080"),
+            https: normalize_proxy_url("socks5://127.0.0.1:1080"),
+            bypass: vec!["localhost".into()],
+        };
+        let route = ProxyRoute::System(merge_proxy_sources(from_env, Some(system)));
+        assert_eq!(route.upstream("http"), Some("http://127.0.0.1:8080/"));
+        for host in [
+            "gql.twitch.tv",
+            "www.youtube.com",
+            "manifest.googlevideo.com",
+        ] {
+            let url = url::Url::parse(&format!("https://{host}/")).unwrap();
+            assert_eq!(route.upstream_for_url(&url), Some("http://127.0.0.1:7890/"));
+        }
+        assert!(route.bypasses("localhost"));
+        assert!(route.bypasses("box.lan.test"));
     }
 
     #[test]

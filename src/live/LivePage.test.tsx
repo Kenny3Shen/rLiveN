@@ -79,6 +79,27 @@ test("大厅只显示启用平台，初始请求与进房都使用启用站点",
   );
 }, 15_000);
 
+test("Twitch 和 YouTube 直播封面通过原生代理客户端请求", async () => {
+  const cover = "https://i.ytimg.com/vi/example/hqdefault.jpg";
+  const requests: string[] = [];
+  const modules = settingsModule(async () => preferences("twitch", []));
+  const app = await openPage({
+    "rlive-native": {
+      ...modules["rlive-native"],
+      "ImageCache.source": async (url: string) => {
+        requests.push(url);
+        return url;
+      },
+    },
+  }, { cover });
+
+  await app.waitUntil(() => requests.includes(cover));
+  requests.length = 0;
+  await app.press("id:live-site-youtube");
+  await app.waitFor("id:live-room-card-youtube-youtube-1");
+  await app.waitUntil(() => requests.includes(cover));
+});
+
 test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房", async () => {
   const app = await openPage(
     settingsModule(async () =>

@@ -58,6 +58,7 @@ import { Button, EmptyState, Icon, IconButton } from "../ui";
 import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveChatSession } from "./liveChatSession";
+import { createLiveCoverSource } from "./liveCoverSource";
 import { LiveDanmakuComposer } from "./LiveDanmakuComposer";
 import { LiveDanmakuFavoritesDialog } from "./LiveDanmakuFavoritesDialog";
 import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
@@ -1020,7 +1021,8 @@ export function LiveRoomView(props: {
 
   const siteLabel = () => LIVE_SITE_LABELS[props.target().siteId];
   const offline = () => currentRoom()?.liveStatus === false;
-  const offlineCover = () => (offline() ? currentRoom()?.cover || null : null);
+  const coverSource = createLiveCoverSource(() => props.target().siteId, () => currentRoom()?.cover || "");
+  const offlineCover = () => offline() ? coverSource() : null;
   const playbackUrl = () => session()?.playbackUrl ?? null;
   const playableUrl = () => {
     if (status() !== "ready" || offline()) return null;
@@ -1327,7 +1329,7 @@ export function LiveRoomView(props: {
                   accessibilityLabel={liveVideoAccessibilityLabel()}
                   accessibilityElementsHidden={audioOnly()}
                   src={url()}
-                  poster={session()?.room.cover || undefined}
+                  poster={coverSource() ?? undefined}
                   controls={false}
                   paused={paused()}
                   muted={playerAudioMuted()}

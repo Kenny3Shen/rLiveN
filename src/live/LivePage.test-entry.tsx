@@ -49,7 +49,7 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 }
 
 function TestEntry() {
-  const params = host.params as { externalRoom?: boolean; infinite?: boolean; hot?: boolean };
+  const params = host.params as { externalRoom?: boolean; infinite?: boolean; hot?: boolean; cover?: string };
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
   );
@@ -63,7 +63,8 @@ function TestEntry() {
   function feedPage(siteId: LiveSiteId, page: number): LiveRoomPage {
     if (!params.infinite) {
       const room = roomFor(siteId, page);
-      return { items: [params.hot ? { ...room, online: 12_345, liveStatus: true } : room], hasMore: false };
+      const item = { ...room, cover: params.cover ?? room.cover };
+      return { items: [params.hot ? { ...item, online: 12_345, liveStatus: true } : item], hasMore: false };
     }
     return {
       items: Array.from({ length: page === 1 ? 60 : 49 }, (_, index) => roomFor(siteId, index + (page === 1 ? 1 : 60))),
