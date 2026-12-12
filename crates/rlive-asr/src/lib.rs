@@ -100,11 +100,6 @@ const ASR_PROVIDER_CUDA: &str = "cuda";
 const ASR_MODEL_QWEN3: &str = "qwen3";
 const ASR_MODEL_XASR: &str = "xasr";
 
-/// xASR 的 causal/chunk 卷积实际使用 K=8/16/31，CrispASR v0.8.48 的
-/// CUDA `ssm_conv` 只实现 3/4/5/9/15，选中 GPU 后会在运行库内部直接 abort。
-/// 这是当前运行库的能力边界，不代表 xASR 本身不能使用 GPU。
-const XASR_CUDA_CONV_SUPPORTED: bool = false;
-
 const ASR_THREAD_LIMIT: usize = 8;
 const SPEAKER_THREADS: i32 = 4;
 const SPEAKER_MATCH_THRESHOLD: f32 = 0.55;
@@ -303,10 +298,6 @@ fn asr_model_supports_hotwords(model: &str) -> bool {
     normalize_asr_model(model) == ASR_MODEL_QWEN3
 }
 
-fn asr_model_cuda_supported(model: &str) -> bool {
-    normalize_asr_model(model) != ASR_MODEL_XASR || XASR_CUDA_CONV_SUPPORTED
-}
-
 fn asr_hotwords_count(model: &str, hotwords: &[String]) -> u32 {
     if asr_model_supports_hotwords(model) {
         hotwords.len() as u32
@@ -316,11 +307,7 @@ fn asr_hotwords_count(model: &str, hotwords: &[String]) -> u32 {
 }
 
 fn asr_model_prefers_gpu(options: &AsrRuntimeOptions) -> bool {
-    prefers_gpu(&options.provider) && asr_model_cuda_supported(&options.model)
-}
-
-fn asr_session_use_gpu(model: &str, requested: bool) -> bool {
-    requested && asr_model_cuda_supported(model)
+    prefers_gpu(&options.provider)
 }
 
 /// 运行库包加上当前配置需要的模型文件的总下载体积。
@@ -512,7 +499,6 @@ impl NativeAsrSession {
         options: &AsrRuntimeOptions,
     ) -> Result<Self, String> {
         let model = asr_model_file(&options.model);
-        let use_gpu = asr_session_use_gpu(&options.model, use_gpu);
         let mut asr = crispasr::Session::open(
             &assets.path(model),
             normalize_asr_model(&options.model),
@@ -1601,9 +1587,7 @@ fn loaded_cpu_only_package() -> bool {
 }
 
 fn effective_asr_provider(model: &str, preference: &str) -> &'static str {
-    if prefers_gpu(preference) && !asr_model_cuda_supported(model) {
-        return ASR_PROVIDER_CPU;
-    }
+    let _ = model;
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         match normalize_asr_provider(preference) {
@@ -1628,21 +1612,16 @@ fn effective_asr_provider(model: &str, preference: &str) -> &'static str {
 /// 那是「真正启用」才该付的代价。应用启动时的状态快照只需要一个占位值，
 /// 解析留给 `enable`。
 fn asr_provider_placeholder(model: &str, preference: &str) -> String {
+    let _ = model;
     if cfg!(all(windows, target_arch = "x86_64")) {
-        if prefers_gpu(preference) && !asr_model_cuda_supported(model) {
-            ASR_PROVIDER_CPU.to_string()
-        } else {
-            normalize_asr_provider(preference).to_string()
-        }
+        normalize_asr_provider(preference).to_string()
     } else {
         ASR_PROVIDER_CPU.to_string()
     }
 }
 
 fn asr_provider_fallback_message(model: &str, preference: &str) -> Option<String> {
-    if !asr_model_cuda_supported(model) {
-        return None;
-    }
+    let _ = model;
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         let normalized = normalize_asr_provider(preference);
@@ -1716,9 +1695,9 @@ mod tests {
     use super::{
         ASR_MODEL_QWEN3, ASR_MODEL_XASR, AsrRuntimeOptions, QWEN3_MODEL, SPEAKER_MODEL,
         SpeakerClusters, VAD_MODEL, XASR_MODEL, asr_hotwords_count, asr_model_prefers_gpu,
-        asr_provider_fallback_message, asr_session_use_gpu, asr_thread_count_for_available,
-        configured_download_size, decode_base64_pcm, hotword_prompt, normalize_asr_model,
-        normalize_asr_provider, normalize_hotwords, required_models,
+        asr_provider_fallback_message, asr_thread_count_for_available, configured_download_size,
+        decode_base64_pcm, hotword_prompt, normalize_asr_model, normalize_asr_provider,
+        normalize_hotwords, required_models,
     };
     use base64::Engine;
 
@@ -1841,7 +1820,7 @@ mod tests {
     }
 
     #[test]
-    fn xasr_uses_only_its_model_skips_gpu_package_and_ignores_hotwords() {
+    fn xasr_uses_its_model_allows_gpu_and_ignores_hotwords() {
         let gpu_options = AsrRuntimeOptions {
             model: ASR_MODEL_XASR.into(),
             provider: "cuda".into(),
@@ -1851,8 +1830,7 @@ mod tests {
         let models = required_models(&gpu_options);
         let file_names: Vec<_> = models.iter().map(|model| model.file_name).collect();
         assert_eq!(file_names, vec![XASR_MODEL.file_name, VAD_MODEL.file_name]);
-        assert!(!asr_model_prefers_gpu(&gpu_options));
-        assert!(!asr_session_use_gpu(ASR_MODEL_XASR, true));
+        assert!(asr_model_prefers_gpu(&gpu_options));
         assert_eq!(
             asr_hotwords_count(&gpu_options.model, &gpu_options.hotwords),
             0
@@ -1862,7 +1840,12 @@ mod tests {
             provider: "auto".into(),
             ..gpu_options
         };
-        assert!(!asr_model_prefers_gpu(&auto_options));
+        assert!(asr_model_prefers_gpu(&auto_options));
+        assert!(!asr_model_prefers_gpu(&AsrRuntimeOptions {
+            model: ASR_MODEL_XASR.into(),
+            provider: "cpu".into(),
+            ..AsrRuntimeOptions::default()
+        }));
         assert!(asr_model_prefers_gpu(&AsrRuntimeOptions {
             model: ASR_MODEL_QWEN3.into(),
             provider: "cuda".into(),
@@ -1876,11 +1859,11 @@ mod tests {
     }
 
     #[test]
-    fn xasr_has_no_provider_fallback_message() {
+    fn xasr_and_qwen3_share_provider_fallback_policy() {
         for provider in ["auto", "cpu", "cuda"] {
             assert_eq!(
                 asr_provider_fallback_message(ASR_MODEL_XASR, provider),
-                None
+                asr_provider_fallback_message(ASR_MODEL_QWEN3, provider)
             );
         }
     }
@@ -1917,8 +1900,18 @@ mod tests {
                 ..AsrRuntimeOptions::default()
             })
             .unwrap();
-        assert_eq!(xasr_gpu.provider, "cpu");
-        assert_eq!(xasr_gpu.cuda_runtime_extra_bytes, 0);
+        assert_eq!(
+            xasr_gpu.provider,
+            if cfg!(all(windows, target_arch = "x86_64")) {
+                "cuda"
+            } else {
+                "cpu"
+            }
+        );
+        assert_eq!(
+            xasr_gpu.cuda_runtime_extra_bytes,
+            super::runtime::cuda_extra_bytes(&root.join(super::RUNTIME_DIR_NAME), true)
+        );
         assert_eq!(xasr_gpu.message, None);
 
         let xasr_auto = manager
@@ -1928,8 +1921,18 @@ mod tests {
                 ..AsrRuntimeOptions::default()
             })
             .unwrap();
-        assert_eq!(xasr_auto.provider, "cpu");
-        assert_eq!(xasr_auto.cuda_runtime_extra_bytes, 0);
+        assert_eq!(
+            xasr_auto.provider,
+            if cfg!(all(windows, target_arch = "x86_64")) {
+                "auto"
+            } else {
+                "cpu"
+            }
+        );
+        assert_eq!(
+            xasr_auto.cuda_runtime_extra_bytes,
+            xasr_gpu.cuda_runtime_extra_bytes
+        );
         assert_eq!(xasr_auto.message, None);
 
         let xasr_cpu = manager
@@ -2015,9 +2018,7 @@ mod tests {
             "model={} provider_preference={} requested_gpu={} actual_provider={}",
             options.model, options.provider, requested_gpu, session.provider
         );
-        if normalize_asr_model(&options.model) == ASR_MODEL_XASR {
-            assert_eq!(session.provider, "cpu");
-        }
+        assert_eq!(session.provider, if requested_gpu { "cuda" } else { "cpu" });
 
         let wav = std::fs::read(env("RLIVE_CRISPASR_WAV")).unwrap();
         let data = wav.windows(4).position(|window| window == b"data").unwrap() + 8;

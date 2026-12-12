@@ -84,6 +84,12 @@ impl Default for DanmakuFilter {
 /// 直播字幕的识别与展示偏好。
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct LiveCaptionPreferences {
+    /// 是否启用字幕翻译。
+    pub translation_enabled: bool,
+    /// 翻译源语言，`auto` 或设置支持的语言代码。
+    pub translation_from: String,
+    /// 翻译目标语言，`auto` 或设置支持的语言代码。
+    pub translation_to: String,
     /// `qwen3` 或 `xasr`。
     pub model: String,
     /// `auto`、`cpu` 或 `cuda`。
@@ -105,7 +111,25 @@ pub struct LiveCaptionPreferences {
 impl From<AppSettings> for LiveCaptionPreferences {
     fn from(mut settings: AppSettings) -> Self {
         normalize_asr_recognition_preferences(&mut settings);
+        if settings.asr_translation_from != "auto"
+            && !crate::caption_translation::is_supported_language(&settings.asr_translation_from)
+        {
+            settings.asr_translation_from = "auto".into();
+        }
+        if settings.asr_translation_to != "auto"
+            && !crate::caption_translation::is_supported_language(&settings.asr_translation_to)
+        {
+            settings.asr_translation_to = "zh-CN".into();
+        }
+        if settings.asr_translation_from != "auto"
+            && settings.asr_translation_from == settings.asr_translation_to
+        {
+            settings.asr_translation_from = "auto".into();
+        }
         Self {
+            translation_enabled: settings.asr_translation_enabled,
+            translation_from: settings.asr_translation_from,
+            translation_to: settings.asr_translation_to,
             model: settings.asr_model,
             provider: settings.asr_provider,
             vad_enabled: settings.asr_vad_enabled,
@@ -127,6 +151,9 @@ impl Default for LiveCaptionPreferences {
 impl LiveCaptionPreferences {
     fn normalized(self) -> Self {
         Self::from(AppSettings {
+            asr_translation_enabled: self.translation_enabled,
+            asr_translation_from: self.translation_from,
+            asr_translation_to: self.translation_to,
             asr_model: self.model,
             asr_provider: self.provider,
             asr_vad_enabled: self.vad_enabled,
@@ -251,9 +278,7 @@ fn set_home_entry_visible(connection: &Connection, id: &str, visible: bool) -> R
             .hidden_home_entry_ids
             .retain(|entry_id| entry_id != id);
     } else {
-        settings
-            .hidden_home_entry_ids
-            .push(id.into());
+        settings.hidden_home_entry_ids.push(id.into());
     }
 
     if raw.is_some() {
@@ -360,9 +385,12 @@ pub(crate) fn set_live_caption_preferences(
                  '$.asr_speaker_diarization_enabled', json(?5),
                  '$.asr_hotwords', json(?6),
                  '$.asr_window_seconds', ?7,
-                 '$.asr_font_size', ?8
+                 '$.asr_font_size', ?8,
+                 '$.asr_translation_enabled', json(?9),
+                 '$.asr_translation_from', ?10,
+                 '$.asr_translation_to', ?11
              )
-             WHERE key = ?9",
+             WHERE key = ?12",
             params![
                 &preferences.model,
                 &preferences.provider,
@@ -384,11 +412,21 @@ pub(crate) fn set_live_caption_preferences(
                 hotwords,
                 f64::from(preferences.window_seconds),
                 i64::from(preferences.font_size),
+                if preferences.translation_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                &preferences.translation_from,
+                &preferences.translation_to,
                 SETTINGS_KEY
             ],
         )?;
     } else {
         let settings = AppSettings {
+            asr_translation_enabled: preferences.translation_enabled,
+            asr_translation_from: preferences.translation_from.clone(),
+            asr_translation_to: preferences.translation_to.clone(),
             asr_model: preferences.model.clone(),
             asr_provider: preferences.provider.clone(),
             asr_vad_enabled: preferences.vad_enabled,
@@ -1063,6 +1101,114 @@ mod tests {
             .execute_batch("CREATE TABLE settings_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
         connection
+    }
+
+    #[test]
+    fn caption_translation_preferences_round_trip_and_preserve_other_settings() {
+        let connection = database();
+        let defaults = get_live_caption_preferences(&connection).unwrap();
+        assert!(!defaults.translation_enabled);
+        assert_eq!(defaults.translation_from, "auto");
+        assert_eq!(defaults.translation_to, "zh-CN");
+        let preferences = LiveCaptionPreferences {
+            translation_enabled: true,
+            translation_from: "ja".into(),
+            translation_to: "zh-TW".into(),
+            window_seconds: 0.5,
+            ..defaults
+        };
+        let first = set_live_caption_preferences(&connection, preferences).unwrap();
+        assert_eq!(get_live_caption_preferences(&connection).unwrap(), first);
+        let mut original: serde_json::Value =
+            serde_json::from_str(&saved(&connection).unwrap().unwrap()).unwrap();
+        assert_eq!(original["asr_translation_enabled"], true);
+        assert_eq!(original["asr_translation_from"], "ja");
+        assert_eq!(original["asr_translation_to"], "zh-TW");
+        original["theme"] = "dark".into();
+        original["future_setting"] = serde_json::json!({"keep": true});
+        connection
+            .execute(
+                "UPDATE settings_kv SET value = ?1 WHERE key = ?2",
+                params![original.to_string(), SETTINGS_KEY],
+            )
+            .unwrap();
+        let second = set_live_caption_preferences(
+            &connection,
+            LiveCaptionPreferences {
+                translation_enabled: false,
+                translation_from: "en".into(),
+                translation_to: "auto".into(),
+                ..first
+            },
+        )
+        .unwrap();
+        assert_eq!(get_live_caption_preferences(&connection).unwrap(), second);
+        let updated: serde_json::Value =
+            serde_json::from_str(&saved(&connection).unwrap().unwrap()).unwrap();
+        original["asr_translation_enabled"] = false.into();
+        original["asr_translation_from"] = "en".into();
+        original["asr_translation_to"] = "auto".into();
+        assert_eq!(updated, original);
+    }
+
+    #[test]
+    fn caption_translation_languages_follow_store_normalization_on_read_and_write() {
+        for (from, to, expected_from, expected_to) in [
+            ("unknown", "unknown", "auto", "zh-CN"),
+            ("en", "en", "auto", "en"),
+            ("auto", "auto", "auto", "auto"),
+            ("zh-CN", "zh-TW", "zh-CN", "zh-TW"),
+        ] {
+            let connection = database();
+            let settings = AppSettings {
+                asr_translation_enabled: true,
+                asr_translation_from: from.into(),
+                asr_translation_to: to.into(),
+                ..AppSettings::default()
+            };
+            insert_settings(&connection, &settings, "测试设置写入失败").unwrap();
+            let read = get_live_caption_preferences(&connection).unwrap();
+            assert!(read.translation_enabled);
+            assert_eq!(read.translation_from, expected_from);
+            assert_eq!(read.translation_to, expected_to);
+            let written = set_live_caption_preferences(
+                &connection,
+                LiveCaptionPreferences {
+                    translation_from: from.into(),
+                    translation_to: to.into(),
+                    ..read.clone()
+                },
+            )
+            .unwrap();
+            assert_eq!(written, read);
+            assert_eq!(get_live_caption_preferences(&connection).unwrap(), read);
+        }
+        for language in [
+            "ar", "de", "en", "es", "fr", "hi", "id", "it", "ja", "ko", "ms", "nl", "pl", "pt",
+            "ru", "th", "tr", "uk", "vi", "zh-CN", "zh-TW",
+        ] {
+            let normalized = LiveCaptionPreferences {
+                translation_from: language.into(),
+                translation_to: "auto".into(),
+                ..LiveCaptionPreferences::default()
+            }
+            .normalized();
+            assert_eq!(normalized.translation_from, language);
+            assert_eq!(normalized.translation_to, "auto");
+        }
+    }
+
+    #[test]
+    fn caption_translation_types_match_the_ts_contract() {
+        let typescript = nsh_core::element::declarations(&crate::registry(), &[]);
+        for signature in [
+            "translate(text: string, from: string, to: string): Promise<string>;",
+            "translationEnabled: boolean;",
+            "translationFrom: string;",
+            "translationTo: string;",
+        ] {
+            assert!(typescript.contains(signature), "缺少 {signature}");
+        }
     }
 
     #[test]

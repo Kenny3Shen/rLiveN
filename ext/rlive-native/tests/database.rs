@@ -193,6 +193,9 @@ fn live_caption_preferences_preserve_v9_settings() {
     assert_eq!(read.hotwords, vec!["旧热词"]);
     assert_eq!(read.window_seconds, 0.5);
     assert_eq!(read.font_size, 28);
+    assert!(read.translation_enabled);
+    assert_eq!(read.translation_from, "ja");
+    assert_eq!(read.translation_to, "zh-CN");
 
     let saved = runtime
         .block_on(Settings::set_live_caption_preferences(
@@ -211,6 +214,7 @@ fn live_caption_preferences_preserve_v9_settings() {
                 ],
                 window_seconds: 5.0,
                 font_size: 99,
+                ..read
             },
         ))
         .unwrap();

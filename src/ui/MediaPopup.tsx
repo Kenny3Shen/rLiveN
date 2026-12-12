@@ -1,6 +1,8 @@
-import { Overlay, signal, split, windowSize, type Bounds, type ViewStyle } from "nsh";
-import { Menu, Popover, type MenuProps, type PopoverProps } from "nsh/base";
+import { cleanup, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { Menu, MenuItem, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
+import { Icon } from "./Icon";
+import { colorMotion, popupMotion } from "./motion";
 
 const glassClass = "border border-media-controls-foreground/16 bg-media-popover-glass";
 const glassStyle: ViewStyle = {
@@ -80,5 +82,73 @@ export function MediaMenu(props: MenuProps & MediaPopupProps) {
       <Glass />
       <Menu {...native} popupClass={popupClass(surface.popupClass)} onPosition={onPosition} onClose={onClose} />
     </>
+  );
+}
+
+export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupProps & {
+  trigger: (events: { onMouseEnter: () => void; onMouseLeave: () => void }) => JSX.Element;
+}) {
+  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass"]);
+  const open = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function cancelTimer() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+  function change(next: boolean) {
+    cancelTimer();
+    open.set(next);
+    own.onOpenChange?.({ open: next, reason: "hover" });
+  }
+  function schedule(next: boolean) {
+    cancelTimer();
+    timer = setTimeout(() => change(next), next ? 150 : 250);
+  }
+  cleanup(() => {
+    cancelTimer();
+    if (open()) own.onOpenChange?.({ open: false, reason: "cancel" });
+  });
+  return (
+    <MediaMenu
+      {...native}
+      open={open()}
+      popupClass={`${own.popupClass ?? ""} ${popupMotion}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      onOpenChange={(event) => {
+        cancelTimer();
+        open.set(event.open);
+        own.onOpenChange?.(event);
+      }}
+      trigger={own.trigger({ onMouseEnter: () => schedule(true), onMouseLeave: () => schedule(false) })}
+    >
+      <View onMouseEnter={cancelTimer} onMouseLeave={() => schedule(false)}>
+        {own.children}
+      </View>
+    </MediaMenu>
+  );
+}
+
+export function MediaMenuOption(props: {
+  label: string;
+  checked?: boolean;
+  toggle?: boolean;
+  disabled?: boolean;
+  testID?: string;
+  onSelect: () => void;
+}) {
+  return (
+    <MenuItem
+      role={props.checked === undefined ? "menuitem" : props.toggle ? "menuitemcheckbox" : "menuitemradio"}
+      checked={props.checked}
+      disabled={props.disabled}
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      onSelect={props.onSelect}
+      class={`min-h-8 flex-row items-center gap-2 rounded-lg px-2.5 checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
+    >
+      <Text class="min-w-0 flex-1 text-sm text-media-controls-foreground">{props.label}</Text>
+      <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
+    </MenuItem>
   );
 }

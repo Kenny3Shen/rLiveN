@@ -369,6 +369,9 @@ test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归�
     hotwords: ["主播名"],
     windowSeconds: 0.2,
     fontSize: 20,
+    translationEnabled: false,
+    translationFrom: "auto",
+    translationTo: "zh-CN",
   };
   const saved: string[][] = [];
   const app = await open("./SettingsPage.test-entry.tsx", {
@@ -419,6 +422,147 @@ test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归�
   await app.press("id:settings-live-captions-save");
   await app.waitFor("id:settings-live-captions-save-success");
   expect(saved).toEqual([["游戏名"]]);
+}, 15_000);
+
+test("语音字幕使用更新间隔文案，保存失败保留全部草稿并用返回值刷新", async () => {
+  const preferences: LiveCaptionPreferences = {
+    model: "qwen3",
+    provider: "auto",
+    vadEnabled: true,
+    punctuationEnabled: true,
+    speakerEnabled: false,
+    hotwords: ["主播名"],
+    windowSeconds: 0.2,
+    fontSize: 20,
+    translationEnabled: false,
+    translationFrom: "auto",
+    translationTo: "zh-CN",
+  };
+  let failWrites = true;
+  const saved: LiveCaptionPreferences[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 720,
+    modules: nativeModules({
+      "Settings.getLiveCaptionPreferences": async () => preferences,
+      "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+        saved.push(next);
+        if (failWrites) throw new Error("settings read only");
+        return { ...next, fontSize: 24 };
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-live-captions-model");
+  expect(app.texts().join("\n")).toContain("推理后端");
+  expect(app.texts().join("\n")).toContain("更新间隔");
+  expect(app.texts().join("\n")).not.toContain("识别窗口");
+  expect(app.enabled("id:settings-live-captions-save")).toBe(false);
+  await app.press("id:settings-live-captions-provider");
+  await app.press("text:CPU");
+  await app.press("id:settings-live-captions-vad");
+  await app.press("id:settings-live-captions-punctuation");
+  await app.press("id:settings-live-captions-speaker");
+  await app.drag("label:更新间隔", { x: 24, y: 0 });
+  await app.drag("label:字幕字号", { x: 24, y: 0 });
+  expect(saved).toEqual([]);
+
+  await app.press("id:settings-live-captions-save");
+  await app.waitFor("id:settings-live-captions-save-error");
+  expect(app.enabled("id:settings-live-captions-save")).toBe(true);
+  expect(app.accessibility("id:settings-live-captions-vad")?.checked).toBe("false");
+  expect(app.accessibility("id:settings-live-captions-punctuation")?.checked).toBe("false");
+  expect(app.accessibility("id:settings-live-captions-speaker")?.checked).toBe("true");
+  expect(saved[0]).toMatchObject({
+    provider: "cpu", vadEnabled: false, punctuationEnabled: false, speakerEnabled: true,
+    hotwords: ["主播名"],
+  });
+  expect(saved[0].windowSeconds).toBeGreaterThan(0.2);
+  expect(saved[0].fontSize).toBeGreaterThan(20);
+
+  failWrites = false;
+  await app.press("id:settings-live-captions-save");
+  await app.waitFor("id:settings-live-captions-save-success");
+  expect(saved).toHaveLength(2);
+  expect(saved[1]).toEqual(saved[0]);
+  expect(app.texts().join("\n")).toContain("24px");
+  expect(app.enabled("id:settings-live-captions-save")).toBe(false);
+}, 15_000);
+
+test("320 宽直播侧栏可访问全部字幕设置，热词保留草稿且两种主题下控件不溢出", async () => {
+  const preferences: LiveCaptionPreferences = {
+    model: "qwen3",
+    provider: "auto",
+    vadEnabled: true,
+    punctuationEnabled: true,
+    speakerEnabled: false,
+    hotwords: ["主播名"],
+    windowSeconds: 0.2,
+    fontSize: 20,
+    translationEnabled: false,
+    translationFrom: "auto",
+    translationTo: "zh-CN",
+  };
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    const saved: LiveCaptionPreferences[] = [];
+    const app = await open("../live/LiveRoomAccessibility.test-entry.tsx", {
+      platform: "windows",
+      width: 960,
+      height: 600,
+      colorScheme,
+      reducedMotion: true,
+      modules: nativeModules({
+        "Settings.getLiveCaptionPreferences": async () => preferences,
+        "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+          saved.push(next);
+          return next;
+        },
+      }),
+    });
+
+    await app.press("id:live-room-tab-settings");
+    await app.waitFor("id:settings-live-captions-model");
+    expect(app.layout("id:live-room-settings-panel")?.width).toBe(319);
+    const section = app.layout("id:settings-live-captions");
+    expect(section).not.toBeNull();
+    for (const field of ["model", "provider", "vad", "punctuation", "speaker", "hotwords-manage", "window", "font-size", "save"]) {
+      const control = app.layout(`id:settings-live-captions-${field}`);
+      expect(control).not.toBeNull();
+      expect(control!.width).toBeGreaterThan(0);
+      expect(control!.x).toBeGreaterThanOrEqual(section!.x);
+      expect(control!.x + control!.width).toBeLessThanOrEqual(section!.x + section!.width);
+    }
+
+    await app.press("id:settings-live-captions-model");
+    await app.press("text:xASR");
+    expect(app.enabled("id:settings-live-captions-hotwords-manage")).toBe(false);
+    expect(app.texts().join("\n")).toContain("xASR 不支持，词表会保留");
+    await app.press("id:settings-live-captions-model");
+    await app.press("text:Qwen3-ASR");
+    expect(app.enabled("id:settings-live-captions-hotwords-manage")).toBe(true);
+    await app.press("id:settings-live-captions-hotwords-manage");
+    await app.waitFor("id:settings-live-captions-hotwords-drawer");
+    await app.type("id:settings-live-captions-hotwords-input", "游戏名");
+    await app.submit("id:settings-live-captions-hotwords-input");
+    await app.press("role:button[编辑游戏名]");
+    await app.type("id:settings-live-captions-hotwords-edit-input", "未提交的修改");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:settings-live-captions-hotwords-edit-input", { state: "gone" });
+    await app.keyboard.press("escape");
+    await app.waitFor("id:settings-live-captions-hotwords-drawer", { state: "gone" });
+    await app.keyboard.press("return");
+    await app.waitFor("id:settings-live-captions-hotwords-drawer");
+    expect(app.shows("text:游戏名")).toBe(true);
+    await app.press("id:settings-live-captions-hotwords-close");
+    expect(saved).toEqual([]);
+    await app.press("id:settings-live-captions-save");
+    await app.waitFor("id:settings-live-captions-save-success");
+    expect(saved).toHaveLength(1);
+    expect(saved[0].hotwords).toEqual(["主播名", "游戏名"]);
+  }
 }, 15_000);
 
 test("TV 和 Web 账号用标准行、同排状态徽章及紧凑操作按钮", async () => {

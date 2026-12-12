@@ -14,6 +14,7 @@
 
 mod account;
 mod bilibili_tv;
+mod caption_translation;
 mod chat;
 mod chat_send;
 mod danmaku_favorite;

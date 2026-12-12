@@ -1,5 +1,7 @@
 import { Image, token } from "nsh";
 import activityIcon from "./icons/activity.svg";
+import appWindowIcon from "./icons/app-window.svg";
+import minusIcon from "./icons/minus.svg";
 import arrowLeftIcon from "./icons/arrow-left.svg";
 import arrowDownToLineIcon from "./icons/arrow-down-to-line.svg";
 import banIcon from "./icons/ban.svg";
@@ -87,7 +89,9 @@ import xIcon from "./icons/x.svg";
 import { iconToneColor, type IconTone } from "./tokens";
 
 const sources = {
+  minus: minusIcon,
   activity: activityIcon,
+  "app-window": appWindowIcon,
   "arrow-left": arrowLeftIcon,
   "arrow-down-to-line": arrowDownToLineIcon,
   ban: banIcon,

@@ -68,6 +68,7 @@ import { createLiveDanmakuSendSession } from "./liveDanmakuSendSession";
 import { LiveDurationClock } from "./LiveDurationClock";
 import { LiveCaptionConsentDialog } from "./LiveCaptionConsentDialog";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
+import { LiveCaptionControls } from "./LiveCaptionControls";
 import {
   createLiveCaptionSession,
   grantLiveCaptionConsent,
@@ -294,6 +295,8 @@ export function LiveRoomView(props: {
   };
   const volumePopoverOpen = signal(false);
   const settingsPopoverOpen = signal(false);
+  const captionMenuOpen = signal(false);
+  const captionToolbarActive = signal(false);
   const moreActionsOpen = signal(false);
   const superChatMenuOpen = signal(false);
   const liveCaptionConsentOpen = signal(false);
@@ -315,7 +318,7 @@ export function LiveRoomView(props: {
   const windowFill = signal(false);
   const window = currentWindow();
   const popupOpen = () =>
-    volumePopoverOpen() || settingsPopoverOpen() || sidebarDialogOpen() || moreActionsOpen()
+    volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
     || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || recordingDialogOpen() || followDialog() !== null
     || Boolean(props.recording?.leaveRequest());
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
@@ -351,6 +354,8 @@ export function LiveRoomView(props: {
 
   const roomKey = () => targetKey(props.target());
   const liveCaptions = createLiveCaptionSession({
+    sourceKey: roomKey,
+    sourceTitle: () => currentRoom()?.title || currentRoom()?.userName || "直播字幕",
     playbackUrl: () => session()?.playbackUrl ?? null,
     canRun: () =>
       !exiting() &&
@@ -1507,6 +1512,7 @@ export function LiveRoomView(props: {
 
         <If when={liveCaptions.enabled() && !audioOnly()}>
           <LiveCaptionOverlay
+            session={liveCaptions}
             phase={liveCaptions.phase}
             text={liveCaptions.text}
             message={liveCaptions.message}
@@ -1514,6 +1520,9 @@ export function LiveRoomView(props: {
             fontSize={liveCaptions.fontSize}
             retryDisabled={() => !playbackConfirmed() || paused() || pendingKind() !== null}
             onRetry={liveCaptions.retry}
+            onClose={() => { captionToolbarActive.set(false); liveCaptions.disable(); }}
+            onInteractionChange={captionToolbarActive.set}
+            onFontSizeChange={liveCaptions.setFontSize}
           />
         </If>
 
@@ -1774,19 +1783,12 @@ export function LiveRoomView(props: {
                   onPress={toggleDanmaku}
                 />
               </If>
-              <IconButton
-                icon={liveCaptions.enabled() ? "captions" : "captions-off"}
-                label="语音字幕"
-                size="media"
-                selected={liveCaptions.enabled()}
+              <LiveCaptionControls
+                session={liveCaptions}
                 disabled={liveCaptionToggleDisabled()}
-                accessibilityHint={
-                  liveCaptions.enabled()
-                    ? "关闭语音字幕并停止本机识别"
-                    : "缺少本机识别资源时会下载模型，直播音频只在本机处理"
-                }
                 testID="live-captions-toggle"
-                onPress={toggleLiveCaptions}
+                onToggle={toggleLiveCaptions}
+                onOpenChange={captionMenuOpen.set}
               />
               <If when={!fullScreen()}>
                 <IconButton
@@ -1867,6 +1869,7 @@ export function LiveRoomView(props: {
           </If>
           <If when={sideTab() === "settings"}>
             <LiveRoomSettingsPanel
+              onCaptionSaved={(preferences) => liveCaptions.applyPreferences(preferences)}
               showSuperChat={superChatSupported()}
               onAppearanceSaved={(appearance) => danmakuAppearance.mutate(appearance)}
               onFilterSaved={chatSession.updateFilter}

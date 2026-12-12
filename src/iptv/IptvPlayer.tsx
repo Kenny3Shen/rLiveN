@@ -15,6 +15,7 @@ import {
 } from "../player/PlayerAudioControls";
 import { LiveCaptionConsentDialog } from "../live/LiveCaptionConsentDialog";
 import { LiveCaptionOverlay } from "../live/LiveCaptionOverlay";
+import { LiveCaptionControls } from "../live/LiveCaptionControls";
 import {
   createLiveCaptionSession,
   grantLiveCaptionConsent,
@@ -88,6 +89,8 @@ export function IptvPlayer(props: {
     mediaIssue() === null &&
     reconnectAttempt() === 0;
   const liveCaptions = createLiveCaptionSession({
+    sourceKey: () => `iptv:${captionChannelKey(channel())}`,
+    sourceTitle: () => channel().name,
     playbackUrl: () => captionMedia()?.url ?? null,
     canRun: captionsRunnable,
   });
@@ -120,12 +123,14 @@ export function IptvPlayer(props: {
     },
   );
   const audioPopoverOpen = signal(false);
+  const captionMenuOpen = signal(false);
+  const captionToolbarActive = signal(false);
   const windowFill = signal(false);
   const stageFocused = signal(false);
   const failureDismissed = signal(false);
   let stageRef: ViewRef | undefined;
   const recordingDialogOpen = signal(false);
-  const popupOpen = () => audioPopoverOpen() || captionConsentOpen() || recordingDialogOpen() ||
+  const popupOpen = () => audioPopoverOpen() || captionMenuOpen() || captionToolbarActive() || captionConsentOpen() || recordingDialogOpen() ||
     Boolean(props.recording?.leaveRequest());
   const mediaNodes = () => {
     const current = media();
@@ -437,6 +442,7 @@ export function IptvPlayer(props: {
 
           <If when={liveCaptions.enabled() && !audioOnly() && captionsAvailable()}>
             <LiveCaptionOverlay
+              session={liveCaptions}
               phase={liveCaptions.phase}
               text={liveCaptions.text}
               message={liveCaptions.message}
@@ -444,6 +450,9 @@ export function IptvPlayer(props: {
               fontSize={liveCaptions.fontSize}
               retryDisabled={() => !captionsRunnable()}
               onRetry={liveCaptions.retry}
+              onClose={() => { captionToolbarActive.set(false); liveCaptions.disable(); }}
+              onInteractionChange={captionToolbarActive.set}
+              onFontSizeChange={liveCaptions.setFontSize}
             />
           </If>
 
@@ -614,19 +623,12 @@ export function IptvPlayer(props: {
               style={{ pointerEvents: "box-none" }}
             >
               <If when={captionsAvailable()}>
-                <IconButton
-                  icon={liveCaptions.enabled() ? "captions" : "captions-off"}
-                  label="语音字幕"
-                  size="media"
-                  selected={liveCaptions.enabled()}
+                <LiveCaptionControls
+                  session={liveCaptions}
                   disabled={captionToggleDisabled()}
-                  accessibilityHint={
-                    liveCaptions.enabled()
-                      ? "关闭语音字幕并停止本机识别"
-                      : "缺少本机识别资源时会下载模型，频道音频只在本机处理"
-                  }
                   testID={playerTestID("captions-toggle")}
-                  onPress={toggleCaptions}
+                  onToggle={toggleCaptions}
+                  onOpenChange={captionMenuOpen.set}
                 />
               </If>
               <If when={!fullScreen()}>

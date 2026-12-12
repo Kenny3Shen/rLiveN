@@ -15,7 +15,7 @@
     "openUrl": { "schemes": ["https"] },
     "clipboard": true,
     "notifications": true,
-    "windows": { "kinds": ["normal"], "max": 1 },
+    "windows": { "kinds": ["normal"], "max": 2 },
     "network": { "hosts": ["*"] }
   },
   "window": {

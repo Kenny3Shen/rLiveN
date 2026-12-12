@@ -1,6 +1,10 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { LiveCaptionControls } from "./LiveCaptionControls";
+import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
+import { createLiveCaptionSession } from "./liveCaptionSession";
+import { captionTranscript } from "./liveCaptionTranscript";
 import type {
   LiveApi,
   LiveChatApi,
@@ -38,13 +42,61 @@ function sessionFor(
   };
 }
 
+function CaptionTestEntry() {
+  const captions = createLiveCaptionSession({
+    playbackUrl: () => OLD_PLAYBACK_URL,
+    canRun: () => true,
+    sourceKey: () => "caption-test-room",
+    sourceTitle: () => "字幕测试直播间",
+  });
+  captions.enable();
+
+  return (
+    <View class="relative min-h-0 flex-1 bg-media-stage">
+      <Text testID="caption-test-state" class="px-4 py-2 text-sm text-media-controls-foreground">
+        字幕测试状态 {JSON.stringify({
+          enabled: captions.enabled(),
+          active: captionTranscript.active(),
+          partial: captionTranscript.partial(),
+          entries: captionTranscript.entries().filter((entry) => entry.kind === "caption")
+            .map((entry) => ({ text: entry.text, speakerId: entry.speakerId, ...(entry.translation ? { translation: entry.translation } : {}) })),
+        })}
+      </Text>
+      <If when={captions.enabled()}>
+        <LiveCaptionOverlay
+          session={captions}
+          phase={captions.phase}
+          text={captions.text}
+          message={captions.message}
+          speakerId={captions.speakerId}
+          fontSize={captions.fontSize}
+          onRetry={captions.retry}
+          onClose={captions.disable}
+          onFontSizeChange={captions.setFontSize}
+        />
+      </If>
+      <View class="absolute bottom-4 left-4">
+        <LiveCaptionControls
+          session={captions}
+          disabled={false}
+          testID="live-captions-toggle"
+          onToggle={() => captions.enabled() ? captions.disable() : captions.enable()}
+          onOpenChange={() => {}}
+        />
+      </View>
+    </View>
+  );
+}
+
 function TestEntry() {
   const params = host.params as {
+    captionTest?: boolean;
     chatCount?: number;
     chatTest?: boolean;
     composer?: boolean;
     mediaUrl?: string;
   };
+  if (params.captionTest) return <CaptionTestEntry />;
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);

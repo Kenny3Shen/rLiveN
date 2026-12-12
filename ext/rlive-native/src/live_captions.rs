@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +25,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const MODEL_PREPARE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const PREPARE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const TEXT_RETENTION: Duration = Duration::from_secs(8);
+const MAX_SEGMENTS: usize = 256;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -36,10 +38,10 @@ static ASR: LazyLock<Result<AsrManager, String>> = LazyLock::new(|| {
 });
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-/// 当前直播字幕的短快照。
+/// 当前直播字幕的会话快照。
 ///
 /// `text` 只保留最近一段识别结果，超过短展示窗口后自动清空；`speakerId`
-/// 与文本同时过期，避免字幕停下后仍固定显示上一条。
+/// 与文本同时过期。`segments` 在会话内保留最近最多 256 条定稿，不受展示过期影响。
 #[derive(Debug, Clone, JsObject)]
 pub struct LiveCaptionSnapshot {
     /// `preparing`、`listening` 或 `failed`。
@@ -48,6 +50,21 @@ pub struct LiveCaptionSnapshot {
     pub message: Option<String>,
     pub speaker_id: Option<u32>,
     pub font_size: u32,
+    /// 按提交顺序排列的定稿，仅保存在当前会话的内存中。
+    pub segments: Vec<LiveCaptionSegment>,
+    /// 当前在途假设，后续结果可替换或清空，超过短展示窗口后不再返回。
+    pub partial: Option<String>,
+}
+
+/// 当前会话内的一条字幕定稿。
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct LiveCaptionSegment {
+    /// 从 1 开始、在会话内单调递增的提交序号，相同文本仍分别编号。
+    pub seq: u64,
+    /// 定稿文本。
+    pub text: String,
+    /// 匿名说话人编号；未启用说话人区分时为空。
+    pub speaker_id: Option<u32>,
 }
 
 /// 当前直播流的本机语音字幕。
@@ -56,6 +73,13 @@ pub struct LiveCaptions;
 
 #[module]
 impl LiveCaptions {
+    /// 通过应用代理调用 Google 翻译；源语言与目标语言支持 `auto` 或设置中的语言代码。
+    /// `auto` 直接交由 Google 翻译服务决定。
+    /// 单次最多 5000 个字符，网络请求最多等待 8 秒，失败时返回中文原因。
+    pub async fn translate(text: String, from: String, to: String) -> Result<String, String> {
+        crate::caption_translation::translate(text, from, to).await
+    }
+
     /// 为当前播放器签发的本机 HLS 会话登记字幕并返回会话标识。
     ///
     /// 登记后由后台先检查音频，成功后才准备或加载语音模型；预检可被
@@ -116,16 +140,7 @@ async fn start_session(playback_url: String) -> Result<String, String> {
     stop_current().await;
 
     let session_id = next_session_id();
-    let shared = Arc::new(SessionShared {
-        font_size,
-        state: Mutex::new(CaptionState {
-            state: "preparing".into(),
-            text: None,
-            message: Some("正在准备语音字幕".into()),
-            speaker_id: None,
-            text_at: None,
-        }),
-    });
+    let shared = Arc::new(SessionShared::new(font_size));
     let (cancel, cancelled) = watch::channel(false);
     let task = crate::network::spawn_network(run_session(
         shared.clone(),
@@ -535,9 +550,28 @@ struct CaptionState {
     message: Option<String>,
     speaker_id: Option<u32>,
     text_at: Option<Instant>,
+    segments: VecDeque<LiveCaptionSegment>,
+    next_seq: u64,
+    partial: Option<String>,
 }
 
 impl SessionShared {
+    fn new(font_size: u32) -> Self {
+        Self {
+            font_size,
+            state: Mutex::new(CaptionState {
+                state: "preparing".into(),
+                text: None,
+                message: Some("正在准备语音字幕".into()),
+                speaker_id: None,
+                text_at: None,
+                segments: VecDeque::new(),
+                next_seq: 1,
+                partial: None,
+            }),
+        }
+    }
+
     fn snapshot(&self) -> LiveCaptionSnapshot {
         let state = self
             .state
@@ -552,6 +586,8 @@ impl SessionShared {
             message: state.message.clone(),
             speaker_id: (!expired).then_some(state.speaker_id).flatten(),
             font_size: self.font_size,
+            segments: state.segments.iter().cloned().collect(),
+            partial: (!expired).then(|| state.partial.clone()).flatten(),
         }
     }
 
@@ -582,6 +618,7 @@ impl SessionShared {
         state.text = None;
         state.speaker_id = None;
         state.text_at = None;
+        state.partial = None;
         state.message = Some(message);
     }
 
@@ -598,6 +635,27 @@ impl SessionShared {
             .as_deref()
             .map(str::trim)
             .filter(|text| !text.is_empty());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for segment in &result.segments {
+            let text = segment.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let seq = state.next_seq;
+            state.next_seq += 1;
+            if state.segments.len() == MAX_SEGMENTS {
+                state.segments.pop_front();
+            }
+            state.segments.push_back(LiveCaptionSegment {
+                seq,
+                text: text.to_owned(),
+                speaker_id: segment.speaker_id,
+            });
+        }
+        state.partial = partial.map(str::to_owned);
         let text = match (committed.is_empty(), partial) {
             (true, None) => return,
             (true, Some(partial)) => partial.to_owned(),
@@ -608,10 +666,6 @@ impl SessionShared {
             .segments
             .last()
             .and_then(|segment| segment.speaker_id);
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.text = Some(text);
         state.speaker_id = speaker_id;
         state.text_at = Some(Instant::now());
@@ -623,5 +677,152 @@ struct StreamingGuard(AsrManager);
 impl Drop for StreamingGuard {
     fn drop(&mut self) {
         self.0.streaming_stopped();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rlive_asr::AsrCaptionSegment;
+
+    fn committed(text: &str, speaker_id: Option<u32>) -> AsrCaptionSegment {
+        AsrCaptionSegment {
+            text: text.to_owned(),
+            start_ms: 0,
+            end_ms: 1_000,
+            speaker_id,
+        }
+    }
+
+    #[test]
+    fn partial_stays_out_of_segments_and_tracks_current_hypothesis() {
+        let shared = SessionShared::new(28);
+        shared.apply(&AsrTranscribeResult {
+            segments: Vec::new(),
+            partial: Some(" 在途假设 ".into()),
+        });
+        let snapshot = shared.snapshot();
+        assert!(snapshot.segments.is_empty());
+        assert_eq!(snapshot.partial.as_deref(), Some("在途假设"));
+        assert_eq!(snapshot.text.as_deref(), Some("在途假设"));
+
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed(" 最终定稿 ", Some(2))],
+            partial: Some("下一句".into()),
+        });
+        let snapshot = shared.snapshot();
+        assert_eq!(snapshot.segments.len(), 1);
+        assert_eq!(snapshot.segments[0].seq, 1);
+        assert_eq!(snapshot.segments[0].text, "最终定稿");
+        assert_eq!(snapshot.segments[0].speaker_id, Some(2));
+        assert_eq!(snapshot.partial.as_deref(), Some("下一句"));
+        assert_eq!(snapshot.text.as_deref(), Some("最终定稿\n下一句"));
+        assert_eq!(snapshot.speaker_id, Some(2));
+        assert_eq!(snapshot.font_size, 28);
+
+        shared.apply(&AsrTranscribeResult {
+            segments: Vec::new(),
+            partial: Some("下一句修订".into()),
+        });
+        assert_eq!(shared.snapshot().partial.as_deref(), Some("下一句修订"));
+        shared.apply(&AsrTranscribeResult {
+            segments: Vec::new(),
+            partial: None,
+        });
+        let snapshot = shared.snapshot();
+        assert!(snapshot.partial.is_none());
+        assert_eq!(snapshot.segments.len(), 1);
+    }
+
+    #[test]
+    fn identical_commits_receive_distinct_increasing_sequences() {
+        let shared = SessionShared::new(28);
+        let result = AsrTranscribeResult {
+            segments: vec![committed("同一句", None), committed("同一句", Some(1))],
+            partial: None,
+        };
+        shared.apply(&result);
+        shared.apply(&result);
+        let snapshot = shared.snapshot();
+        assert_eq!(snapshot.segments.len(), 4);
+        assert_eq!(
+            snapshot
+                .segments
+                .iter()
+                .map(|segment| segment.seq)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        assert!(
+            snapshot
+                .segments
+                .iter()
+                .all(|segment| segment.text == "同一句")
+        );
+        assert_eq!(shared.snapshot().segments, snapshot.segments);
+    }
+
+    #[test]
+    fn display_expiry_keeps_committed_segments() {
+        let shared = SessionShared::new(28);
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed("保留定稿", Some(3))],
+            partial: Some("过期假设".into()),
+        });
+        let segments = shared.snapshot().segments;
+        shared.state.lock().unwrap().text_at =
+            Some(Instant::now() - TEXT_RETENTION - Duration::from_millis(1));
+
+        let snapshot = shared.snapshot();
+        assert!(snapshot.text.is_none());
+        assert!(snapshot.speaker_id.is_none());
+        assert!(snapshot.partial.is_none());
+        assert_eq!(snapshot.segments, segments);
+        assert_eq!(shared.snapshot().segments, segments);
+    }
+
+    #[test]
+    fn committed_history_retains_only_latest_256_without_reusing_sequences() {
+        let shared = SessionShared::new(28);
+        shared.apply(&AsrTranscribeResult {
+            segments: (1..=300)
+                .map(|sequence| committed(&format!("定稿 {sequence}"), None))
+                .collect(),
+            partial: None,
+        });
+        let snapshot = shared.snapshot();
+        assert_eq!(snapshot.segments.len(), 256);
+        for (index, segment) in snapshot.segments.iter().enumerate() {
+            let sequence = index as u64 + 45;
+            assert_eq!(segment.seq, sequence);
+            assert_eq!(segment.text, format!("定稿 {sequence}"));
+        }
+
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed("继续定稿", None)],
+            partial: None,
+        });
+        let snapshot = shared.snapshot();
+        assert_eq!(snapshot.segments.len(), 256);
+        assert_eq!(snapshot.segments.first().unwrap().seq, 46);
+        assert_eq!(snapshot.segments.last().unwrap().seq, 301);
+    }
+
+    #[test]
+    fn failure_clears_partial_but_preserves_committed_history() {
+        let shared = SessionShared::new(28);
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed("已定稿", None)],
+            partial: Some("未定稿".into()),
+        });
+        let segments = shared.snapshot().segments;
+        shared.fail("音频中断".into());
+        let snapshot = shared.snapshot();
+        assert_eq!(snapshot.state, "failed");
+        assert_eq!(snapshot.message.as_deref(), Some("音频中断"));
+        assert!(snapshot.text.is_none());
+        assert!(snapshot.partial.is_none());
+        assert_eq!(snapshot.segments, segments);
+        assert!(SessionShared::new(28).snapshot().segments.is_empty());
     }
 }

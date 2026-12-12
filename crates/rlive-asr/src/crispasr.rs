@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use libloading::Library;
 
-/// `crispasr_open_params_v1`，`abi_version = 2` 时启用 flash_attn 与 n_gpu_layers。
+/// CrispASR v0.8.59 的 `crispasr_open_params_v1`，布局仍为 ABI v2（48 字节）。
 #[repr(C)]
 struct OpenParams {
     abi_version: c_int,
@@ -34,7 +34,8 @@ struct VadContextParams {
 type SessionOpen =
     unsafe extern "C" fn(*const c_char, *const c_char, *const OpenParams) -> *mut c_void;
 type SessionClose = unsafe extern "C" fn(*mut c_void);
-type SessionTranscribe = unsafe extern "C" fn(*mut c_void, *const f32, c_int) -> *mut c_void;
+type SessionTranscribe =
+    unsafe extern "C" fn(*mut c_void, *const f32, c_int, *const c_char) -> *mut c_void;
 type SessionSetHotwords = unsafe extern "C" fn(*mut c_void, *const c_char, f32) -> c_int;
 type ResultSegments = unsafe extern "C" fn(*mut c_void) -> c_int;
 type ResultSegmentText = unsafe extern "C" fn(*mut c_void, c_int) -> *const c_char;
@@ -47,6 +48,9 @@ type VadFree = unsafe extern "C" fn(*mut c_void);
 type TitanetInit = unsafe extern "C" fn(*const c_char, i32) -> *mut c_void;
 type TitanetEmbed = unsafe extern "C" fn(*mut c_void, *const f32, i32, *mut f32) -> i32;
 type TitanetFree = unsafe extern "C" fn(*mut c_void);
+type RuntimeVersion = unsafe extern "C" fn() -> *const c_char;
+
+const C_API_VERSION: &str = "0.7.1";
 
 struct Api {
     session_open: SessionOpen,
@@ -145,10 +149,21 @@ unsafe fn resolve(library: &Library) -> Result<Api, String> {
             })
     }
     unsafe {
+        let runtime_version: RuntimeVersion = symbol(library, b"whisper_version\0")?;
+        let c_api_version: RuntimeVersion = symbol(library, b"crispasr_c_api_version\0")?;
+        let runtime_version = runtime_version();
+        let c_api_version = c_api_version();
+        if runtime_version.is_null() || c_api_version.is_null() {
+            return Err("CrispASR 运行库未返回版本信息".to_string());
+        }
+        check_versions(
+            &CStr::from_ptr(runtime_version).to_string_lossy(),
+            &CStr::from_ptr(c_api_version).to_string_lossy(),
+        )?;
         Ok(Api {
             session_open: symbol(library, b"crispasr_session_open_with_params\0")?,
             session_close: symbol(library, b"crispasr_session_close\0")?,
-            session_transcribe: symbol(library, b"crispasr_session_transcribe\0")?,
+            session_transcribe: symbol(library, b"crispasr_session_transcribe_lang\0")?,
             session_set_hotwords: symbol(library, b"crispasr_session_set_hotwords\0")?,
             result_segments: symbol(library, b"crispasr_session_result_n_segments\0")?,
             result_segment_text: symbol(library, b"crispasr_session_result_segment_text\0")?,
@@ -164,6 +179,16 @@ unsafe fn resolve(library: &Library) -> Result<Api, String> {
             titanet_free: symbol(library, b"crispasr_titanet_free\0")?,
         })
     }
+}
+
+fn check_versions(runtime: &str, c_api: &str) -> Result<(), String> {
+    if runtime != super::runtime::RELEASE_VERSION || c_api != C_API_VERSION {
+        return Err(format!(
+            "CrispASR 运行库版本不兼容：{runtime} / C ABI {c_api}，需要 {} / C ABI {C_API_VERSION}",
+            super::runtime::RELEASE_VERSION
+        ));
+    }
+    Ok(())
 }
 
 fn path_cstring(path: &Path) -> Result<CString, String> {
@@ -204,12 +229,15 @@ impl Session {
         Ok(Self { handle })
     }
 
-    /// 以自动语言识别转写一段 16 kHz 单声道 PCM。模型自带标点；
-    /// 纯噪声通常返回空串。
+    /// 以 `language = "auto"` 转写一段 16 kHz 单声道 PCM，等效于 CLI 的 `-l auto`。
+    /// Qwen3 不预填语言提示，由模型生成语言头，C API 去掉该头后返回原语言文本。
+    /// 模型自带标点；纯噪声通常返回空串。
     pub fn transcribe(&mut self, pcm: &[f32]) -> Result<String, String> {
         let api = api()?;
         let samples = sample_count(pcm)?;
-        let result = unsafe { (api.session_transcribe)(self.handle, pcm.as_ptr(), samples) };
+        let result = unsafe {
+            (api.session_transcribe)(self.handle, pcm.as_ptr(), samples, c"auto".as_ptr())
+        };
         if result.is_null() {
             return Err("CrispASR transcription failed".to_string());
         }
@@ -351,5 +379,32 @@ impl Drop for SpeakerEmbedder {
         if let Ok(api) = api() {
             unsafe { (api.titanet_free)(self.handle) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn ffi_layout_matches_release_headers() {
+        assert_eq!(size_of::<OpenParams>(), 48);
+        assert_eq!(align_of::<OpenParams>(), 4);
+        assert_eq!(offset_of!(OpenParams, flash_attn), 16);
+        assert_eq!(offset_of!(OpenParams, n_gpu_layers), 20);
+        assert_eq!(offset_of!(OpenParams, reserved), 24);
+        assert_eq!(size_of::<VadContextParams>(), 12);
+        assert_eq!(align_of::<VadContextParams>(), 4);
+        assert_eq!(offset_of!(VadContextParams, use_gpu), 4);
+        assert_eq!(offset_of!(VadContextParams, gpu_device), 8);
+    }
+
+    #[test]
+    fn only_the_pinned_release_and_c_abi_are_accepted() {
+        assert!(check_versions("0.8.59", "0.7.1").is_ok());
+        assert!(check_versions("0.8.48", "0.7.1").is_err());
+        assert!(check_versions("0.8.59", "0.7.0").is_err());
+        assert!(check_versions("0.8.60", "0.8.0").is_err());
     }
 }

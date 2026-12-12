@@ -1,6 +1,6 @@
 //! 按平台选择、安装与校验 CrispASR 预编译运行库。
 //!
-//! 运行库在首次启用字幕时从 CrispASR v0.8.48 release 下载，核对固定大小与 SHA-256
+//! 运行库在首次启用字幕时从 CrispASR v0.8.59 release 下载，核对固定大小与 SHA-256
 //! 后只解出加载所需的文件：版本化的 `.so` / `.dylib` 直接改名为它的 soname /
 //! install name，不需要符号链接。最后写入版本标记并整体改名为正式目录。
 //!
@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 
 use rlive_live::error::{AppError, AppResult};
 
-const RELEASE_BASE: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.48/";
+pub(super) const RELEASE_VERSION: &str = "0.8.59";
+const RELEASE_BASE: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.59/";
 const VERSION_FILE: &str = ".rlive-runtime-version";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,27 +74,27 @@ impl RuntimePackage {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 static PACKAGE: RuntimePackage = RuntimePackage {
-    id: "crispasr-0.8.48-linux-x86_64",
+    id: "crispasr-0.8.59-linux-x86_64",
     archive: "libcrispasr-linux-x86_64.tar.gz",
-    size: 22_695_928,
-    sha256: "b510d11b24dbc747d6c8e2bd90f3ee13e5225404a7f29c20fb85d8f720eac8a9",
+    size: 24_050_646,
+    sha256: "0c80faa075d70d303ab2c5f23283c5166766af7558889c95ee72595467b8ea51",
     format: ArchiveFormat::TarGz,
     files: &[
         (
-            "libcrispasr-linux-x86_64/lib/libcrispasr.so.0.8.48",
+            "libcrispasr-linux-x86_64/lib/libcrispasr.so.0.8.59",
             "libcrispasr.so.1",
         ),
         (
-            "libcrispasr-linux-x86_64/lib/libggml.so.0.26.0",
-            "libggml.so.0",
+            "libcrispasr-linux-x86_64/lib/libggml.so.1.0.0",
+            "libggml.so.1",
         ),
         (
-            "libcrispasr-linux-x86_64/lib/libggml-base.so.0.26.0",
-            "libggml-base.so.0",
+            "libcrispasr-linux-x86_64/lib/libggml-base.so.1.0.0",
+            "libggml-base.so.1",
         ),
         (
-            "libcrispasr-linux-x86_64/lib/libggml-cpu.so.0.26.0",
-            "libggml-cpu.so.0",
+            "libcrispasr-linux-x86_64/lib/libggml-cpu.so.1.0.0",
+            "libggml-cpu.so.1",
         ),
         ("libcrispasr-linux-x86_64/lib/libgomp.so.1", "libgomp.so.1"),
         (
@@ -114,27 +115,27 @@ static PACKAGE: RuntimePackage = RuntimePackage {
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 static PACKAGE: RuntimePackage = RuntimePackage {
-    id: "crispasr-0.8.48-linux-arm64",
+    id: "crispasr-0.8.59-linux-arm64",
     archive: "libcrispasr-linux-arm64.tar.gz",
-    size: 17_285_520,
-    sha256: "97d44ec4fab6a1055a2e5c92e0b5a8da8e9b32adc28563cb40d18f591b541f63",
+    size: 18_495_534,
+    sha256: "7dbac8b28744e4b7aca1f577e8a53fb0ebeb01571b78dec2ba2392d65b9c241a",
     format: ArchiveFormat::TarGz,
     files: &[
         (
-            "libcrispasr-linux-arm64/lib/libcrispasr.so.0.8.48",
+            "libcrispasr-linux-arm64/lib/libcrispasr.so.0.8.59",
             "libcrispasr.so.1",
         ),
         (
-            "libcrispasr-linux-arm64/lib/libggml.so.0.26.0",
-            "libggml.so.0",
+            "libcrispasr-linux-arm64/lib/libggml.so.1.0.0",
+            "libggml.so.1",
         ),
         (
-            "libcrispasr-linux-arm64/lib/libggml-base.so.0.26.0",
-            "libggml-base.so.0",
+            "libcrispasr-linux-arm64/lib/libggml-base.so.1.0.0",
+            "libggml-base.so.1",
         ),
         (
-            "libcrispasr-linux-arm64/lib/libggml-cpu.so.0.26.0",
-            "libggml-cpu.so.0",
+            "libcrispasr-linux-arm64/lib/libggml-cpu.so.1.0.0",
+            "libggml-cpu.so.1",
         ),
         ("libcrispasr-linux-arm64/lib/libgomp.so.1", "libgomp.so.1"),
         (
@@ -151,35 +152,35 @@ static PACKAGE: RuntimePackage = RuntimePackage {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 static PACKAGE: RuntimePackage = RuntimePackage {
-    id: "crispasr-0.8.48-macos-arm64",
+    id: "crispasr-0.8.59-macos-arm64",
     archive: "libcrispasr-macos-arm64.tar.gz",
-    size: 9_278_378,
-    sha256: "4116c1484fae68a5cb1a29808e77fdf6b52f574e88af0df25c5ca5f793e33042",
+    size: 10_479_628,
+    sha256: "a4013d796af0382d66ebe9b55a26d604d33b7c5233e13bc9da1197789a8c5300",
     format: ArchiveFormat::TarGz,
     files: &[
         (
-            "libcrispasr-macos-arm64/lib/libcrispasr.0.8.48.dylib",
+            "libcrispasr-macos-arm64/lib/libcrispasr.0.8.59.dylib",
             "libcrispasr.1.dylib",
         ),
         (
-            "libcrispasr-macos-arm64/lib/libggml.0.26.0.dylib",
-            "libggml.0.dylib",
+            "libcrispasr-macos-arm64/lib/libggml.1.0.0.dylib",
+            "libggml.1.dylib",
         ),
         (
-            "libcrispasr-macos-arm64/lib/libggml-base.0.26.0.dylib",
-            "libggml-base.0.dylib",
+            "libcrispasr-macos-arm64/lib/libggml-base.1.0.0.dylib",
+            "libggml-base.1.dylib",
         ),
         (
-            "libcrispasr-macos-arm64/lib/libggml-cpu.0.26.0.dylib",
-            "libggml-cpu.0.dylib",
+            "libcrispasr-macos-arm64/lib/libggml-cpu.1.0.0.dylib",
+            "libggml-cpu.1.dylib",
         ),
         (
-            "libcrispasr-macos-arm64/lib/libggml-blas.0.26.0.dylib",
-            "libggml-blas.0.dylib",
+            "libcrispasr-macos-arm64/lib/libggml-blas.1.0.0.dylib",
+            "libggml-blas.1.dylib",
         ),
         (
-            "libcrispasr-macos-arm64/lib/libggml-metal.0.26.0.dylib",
-            "libggml-metal.0.dylib",
+            "libcrispasr-macos-arm64/lib/libggml-metal.1.0.0.dylib",
+            "libggml-metal.1.dylib",
         ),
     ],
     library: "libcrispasr.1.dylib",
@@ -187,10 +188,10 @@ static PACKAGE: RuntimePackage = RuntimePackage {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 static PACKAGE: RuntimePackage = RuntimePackage {
-    id: "crispasr-0.8.48-windows-x86_64-cpu",
+    id: "crispasr-0.8.59-windows-x86_64-cpu",
     archive: "libcrispasr-windows-x86_64.tar.gz",
-    size: 58_546_043,
-    sha256: "a717cf95e0c217fa5ffbfd4ba6c363fabe7dbe883fa1e788f93f9af2b1e0f428",
+    size: 65_106_878,
+    sha256: "fbdc216da9407c98d1ec8eb2c76bc4c815d024e1411a502e2b71af4ff7ba19b2",
     format: ArchiveFormat::TarGz,
     files: &[
         (
@@ -217,10 +218,10 @@ static PACKAGE: RuntimePackage = RuntimePackage {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 static CUDA_PACKAGE: RuntimePackage = RuntimePackage {
-    id: "crispasr-0.8.48-windows-x86_64-cuda126",
+    id: "crispasr-0.8.59-windows-x86_64-cuda126",
     archive: "crispasr-windows-x86_64-cuda126.zip",
-    size: 713_524_258,
-    sha256: "a035cbbedb776fc49ae4c29bfe9644bf4c4156b9207b6488c2fbc7c3e71b41f4",
+    size: 786_115_781,
+    sha256: "025678443bf6ba71c9f5eb4f0d2d3793af7d9745fc08aa64a8a456ca26610031",
     format: ArchiveFormat::Zip,
     files: &[
         (
@@ -776,5 +777,52 @@ mod tests {
         assert_eq!(file_index(&TEST_PACKAGE, "pkg\\LICENSE"), Some(1));
         assert_eq!(file_index(&TEST_PACKAGE, "pkg/lib/../LICENSE"), None);
         assert_eq!(file_index(&TEST_PACKAGE, "other/pkg/LICENSE"), None);
+    }
+
+    #[test]
+    fn release_packages_have_versioned_downloads_and_fixed_integrity_metadata() {
+        let mut packages: Vec<&RuntimePackage> = platform_package().into_iter().collect();
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        packages.push(&CUDA_PACKAGE);
+        for package in packages.drain(..) {
+            assert!(package.id.contains(RELEASE_VERSION));
+            assert!(package.url().contains(&format!("/v{RELEASE_VERSION}/")));
+            assert!(package.partial_name().starts_with(package.id));
+            assert!(package.size > 0);
+            assert_eq!(hex::decode(package.sha256).unwrap().len(), 32);
+            assert!(
+                package
+                    .files
+                    .iter()
+                    .any(|(_, name)| *name == package.library)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "需要 RLIVE_CRISPASR_ARCHIVE 指向已下载的本平台 release 归档"]
+    fn release_archive_installs_and_resolves_the_pinned_abi() {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+
+        let archive = PathBuf::from(std::env::var_os("RLIVE_CRISPASR_ARCHIVE").unwrap());
+        let package = platform_package().unwrap();
+        assert_eq!(std::fs::metadata(&archive).unwrap().len(), package.size);
+        let mut file = File::open(&archive).unwrap();
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            let count = file.read(&mut buffer).unwrap();
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+        }
+        assert_eq!(hex::encode(digest.finalize()), package.sha256);
+        let root = temp_root();
+        install(package, &archive, &root).unwrap();
+        load(package, &root).unwrap();
+        #[cfg(not(windows))]
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,4 +1,5 @@
-import { expect, open, test, type App } from "nsh/test";
+import { expect, open, test, type App, type OpenOptions } from "nsh/test";
+import type { LiveCaptionPreferences, LiveCaptionSnapshot } from "rlive-native";
 import theme from "../../theme.json";
 
 const CHAT_LIST_ID = "id:live-chat-messages";
@@ -32,6 +33,327 @@ function expectRowAtBottom(app: App, id: number) {
   expect(row.y).toBeGreaterThanOrEqual(list.y - 1);
   expect(list.y + list.height - (row.y + row.height)).toBeLessThanOrEqual(16);
 }
+
+function captionModules(overrides: NonNullable<OpenOptions["modules"]>[string] = {}) {
+  let preferences: LiveCaptionPreferences = {
+    model: "qwen3",
+    provider: "auto",
+    vadEnabled: true,
+    punctuationEnabled: true,
+    speakerEnabled: false,
+    hotwords: [],
+    windowSeconds: 0.2,
+    fontSize: 20,
+    translationEnabled: false,
+    translationFrom: "auto",
+    translationTo: "zh-CN",
+  };
+  return {
+    "rlive-native": {
+      "Settings.getLiveCaptionPreferences": async () => preferences,
+      "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+        preferences = next;
+        return next;
+      },
+      "LiveCaptions.start": async () => "caption-test-session",
+      "LiveCaptions.snapshot": async (): Promise<LiveCaptionSnapshot> => ({
+        state: "listening", text: "字幕样例", fontSize: 20, segments: [], partial: null,
+      }),
+      "LiveCaptions.stop": async () => {},
+      ...overrides,
+    },
+  };
+}
+
+function captionTestState(app: App): {
+  enabled: boolean;
+  active: boolean;
+  partial: string | null;
+  entries: { text: string; speakerId: number | null; translation?: string }[];
+} {
+  const prefix = "字幕测试状态 ";
+  const state = app.texts().find((text) => text.startsWith(prefix));
+  if (!state) throw new Error("字幕测试状态未显示");
+  return JSON.parse(state.slice(prefix.length));
+}
+
+test("字幕菜单支持悬停移出、点击和 Escape，首次本地开启须确认且选项选择后关闭", async () => {
+  const starts: string[] = [];
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+    reducedMotion: true,
+    modules: captionModules({
+      "LiveCaptions.start": async (url: string) => {
+        starts.push(url);
+        return "caption-test-session";
+      },
+    }),
+  });
+  const trigger = "id:live-captions-toggle";
+  const local = `${trigger}-local`;
+  const off = `${trigger}-off`;
+  const consent = "id:live-captions-consent";
+
+  await app.waitFor("id:live-native-video");
+  await app.hover(trigger);
+  await app.waitFor(local);
+  expect(app.accessibility(off)?.checked).toBe("true");
+  expect(app.enabled(local)).toBe(true);
+  await app.hover("id:live-room-tab-chat");
+  await app.waitFor(local, { state: "gone" });
+
+  await app.press(trigger);
+  await app.waitFor(local);
+  await app.keyboard.press("escape");
+  await app.waitFor(local, { state: "gone" });
+  await app.keyboard.press("return");
+  await app.waitFor(local);
+  await app.press(local);
+  await app.waitFor(local, { state: "gone" });
+  await app.waitFor(consent);
+  expect(app.accessibility(consent)?.role).toBe("alertdialog");
+  expect(app.accessibility(trigger)?.selected).toBe(false);
+  expect(starts).toEqual([]);
+  await app.press("id:live-captions-consent-cancel");
+  await app.waitFor(consent, { state: "gone" });
+  expect(app.accessibility(trigger)?.selected).toBe(false);
+
+  await app.press(trigger);
+  await app.press(local);
+  await app.waitFor(consent);
+  await app.press("id:live-captions-consent-enable");
+  await app.waitFor(consent, { state: "gone" });
+  expect(app.accessibility(trigger)?.selected).toBe(true);
+  await app.press(trigger);
+  await app.waitFor(off);
+  expect(app.accessibility(local)?.checked).toBe("true");
+  await app.press(off);
+  await app.waitFor(off, { state: "gone" });
+  expect(app.accessibility(trigger)?.selected).toBe(false);
+}, 15_000);
+
+test("字幕浮层字号保存失败回滚，重试成功后更新文字并可关闭会话", async () => {
+  let failWrites = true;
+  const sizes: number[] = [];
+  const stops: string[] = [];
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } },
+    platform: "windows",
+    width: 960,
+    height: 600,
+    clock: {},
+    reducedMotion: true,
+    modules: captionModules({
+      "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+        sizes.push(next.fontSize);
+        if (failWrites) throw new Error("字幕设置只读");
+        return next;
+      },
+      "LiveCaptions.stop": async (sessionId: string) => { stops.push(sessionId); },
+    }),
+  });
+
+  await app.waitFor("id:live-caption-text");
+  expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(20);
+  await app.press("label:增大字幕字号");
+  await app.waitFor("text:字幕字号保存失败，请重试。");
+  expect(app.shows("text:20px")).toBe(true);
+  expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(20);
+  expect(app.enabled("label:增大字幕字号")).toBe(true);
+
+  failWrites = false;
+  await app.press("label:增大字幕字号");
+  await app.waitFor("text:22px");
+  await app.waitUntil(() => app.enabled("label:增大字幕字号"));
+  expect(app.shows("text:字幕字号保存失败，请重试。")).toBe(false);
+  expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(22);
+  expect(sizes).toEqual([22, 22]);
+
+  await app.press("label:关闭字幕");
+  await app.waitFor("id:live-caption-overlay", { state: "gone" });
+  await app.waitUntil(() => stops.length === 1);
+  expect(stops).toEqual(["caption-test-session"]);
+  expect(app.accessibility("id:live-captions-toggle")?.selected).toBe(false);
+  expect(captionTestState(app)).toMatchObject({ enabled: false, active: false, partial: null });
+}, 15_000);
+
+test("字幕转录只保存定稿，重复快照不重复且相同文本的新序号仍保留", async () => {
+  let polls = 0;
+  let snapshot: LiveCaptionSnapshot = {
+    state: "listening", text: "未定稿甲", partial: "未定稿甲", fontSize: 20, segments: [],
+  };
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } },
+    platform: "windows",
+    width: 960,
+    height: 600,
+    clock: {},
+    reducedMotion: true,
+    modules: captionModules({
+      "LiveCaptions.snapshot": async () => { polls++; return snapshot; },
+    }),
+  });
+
+  await app.waitUntil(() => captionTestState(app).partial === "未定稿甲");
+  expect(captionTestState(app)).toMatchObject({ active: true, entries: [] });
+  snapshot = {
+    ...snapshot, text: "定稿甲", partial: "未定稿乙",
+    segments: [{ seq: 1, text: "定稿甲", speakerId: 1 }],
+  };
+  await app.waitUntil(() => captionTestState(app).partial === "未定稿乙");
+  expect(captionTestState(app).entries).toEqual([{ text: "定稿甲", speakerId: 1 }]);
+  const previousPolls = polls;
+  await app.waitUntil(() => polls >= previousPolls + 2);
+  expect(captionTestState(app).entries).toEqual([{ text: "定稿甲", speakerId: 1 }]);
+
+  snapshot = {
+    ...snapshot, partial: null,
+    segments: [...snapshot.segments, { seq: 2, text: "定稿甲", speakerId: 2 }],
+  };
+  await app.waitUntil(() => captionTestState(app).entries.length === 2);
+  const finalized = [{ text: "定稿甲", speakerId: 1 }, { text: "定稿甲", speakerId: 2 }];
+  expect(captionTestState(app)).toMatchObject({ partial: null, entries: finalized });
+  await app.press("label:关闭字幕");
+  await app.waitUntil(() => !captionTestState(app).active);
+  expect(captionTestState(app).entries).toEqual(finalized);
+}, 15_000);
+
+test("独立字幕窗口重复打开复用，关闭窗口后字幕会话继续且可以重开", async () => {
+  const starts: string[] = [];
+  const stops: string[] = [];
+  let polls = 0;
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } },
+    platform: "windows",
+    width: 960,
+    height: 600,
+    clock: {},
+    reducedMotion: true,
+    modules: captionModules({
+      "LiveCaptions.start": async (url: string) => {
+        starts.push(url);
+        return "caption-test-session";
+      },
+      "LiveCaptions.snapshot": async (): Promise<LiveCaptionSnapshot> => {
+        polls++;
+        return { state: "listening", text: "窗口字幕", fontSize: 20, segments: [], partial: null };
+      },
+      "LiveCaptions.stop": async (sessionId: string) => { stops.push(sessionId); },
+    }),
+  });
+
+  await app.waitFor("id:live-caption-text");
+  expect(app.windowIds()).toEqual(["main"]);
+  await app.press("label:在独立窗口显示字幕");
+  await app.waitUntil(() => app.windowIds().includes("live-captions"));
+  await app.press("label:在独立窗口显示字幕");
+  expect(app.windowIds()).toEqual(["main", "live-captions"]);
+  expect(app.window("live-captions").state()).not.toBeNull();
+
+  await app.window("live-captions").pressClose();
+  await app.waitUntil(() => app.windowIds().length === 1);
+  expect(app.windowIds()).toEqual(["main"]);
+  const previousPolls = polls;
+  await app.waitUntil(() => polls > previousPolls);
+  expect(stops).toEqual([]);
+  expect(starts).toEqual(["https://example.com/live-old.m3u8"]);
+  expect(captionTestState(app)).toMatchObject({ enabled: true, active: true });
+  expect(app.shows("id:live-caption-overlay")).toBe(true);
+
+  await app.press("label:在独立窗口显示字幕");
+  await app.waitUntil(() => app.windowIds().includes("live-captions"));
+  expect(app.windowIds()).toEqual(["main", "live-captions"]);
+  await app.window("live-captions").pressClose();
+  expect(stops).toEqual([]);
+  await app.press("label:关闭字幕");
+  await app.waitUntil(() => stops.length === 1);
+}, 15_000);
+
+test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭翻译后保留原文", async () => {
+  const requests: { text: string; from: string; to: string }[] = [];
+  let snapshot: LiveCaptionSnapshot = {
+    state: "listening", text: "Hello", partial: "下一句假设", fontSize: 20,
+    segments: [{ seq: 1, text: "Hello" }],
+  };
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } }, platform: "windows", width: 960, height: 600,
+    clock: {}, reducedMotion: true,
+    modules: captionModules({
+      "LiveCaptions.snapshot": async () => snapshot,
+      "LiveCaptions.translate": async (text: string, from: string, to: string) => {
+        requests.push({ text, from, to });
+        return to === "ja" ? "こんにちは" : "第一段中文译文";
+      },
+    }),
+  });
+  await app.waitFor("id:live-caption-text");
+  await app.waitUntil(() => app.enabled("label:开启翻译"));
+  expect(requests.length).toBe(0);
+  await app.press("id:live-caption-translation-from");
+  await app.keyboard.press("e");
+  await app.keyboard.press("return");
+  await app.waitUntil(() => app.enabled("label:开启翻译"));
+  await app.press("label:开启翻译");
+  await app.waitUntil(() => requests.length === 1);
+  expect(requests[0]).toMatchObject({ text: "Hello", from: "en", to: "zh-CN" });
+  await app.waitFor("id:live-caption-translation");
+  await app.press("id:live-caption-translation-to");
+  await app.waitFor("role:option[日本语]");
+  await app.press("role:option[日本语]");
+  await app.waitUntil(() => app.enabled("label:开启翻译"));
+  await app.waitFor("text:日本语");
+  await app.waitUntil(() => requests.length === 2);
+  expect(requests[1]).toMatchObject({ text: "Hello", from: "en", to: "ja" });
+  await app.waitFor("id:live-caption-translation");
+  await app.waitUntil(() => captionTestState(app).entries[0]?.translation === "こんにちは");
+  expect(app.shows("text:第一段中文译文")).toBe(false);
+  await app.press("label:在独立窗口显示字幕");
+  await app.waitUntil(() => app.windowIds().includes("live-captions"));
+  expect(app.texts()).toContain("こんにちは");
+  await app.window("live-captions").pressClose();
+  await app.press("label:开启翻译");
+  await app.waitFor("id:live-caption-translation", { state: "gone" });
+  snapshot = { ...snapshot, text: "Bye", partial: null, segments: [...snapshot.segments, { seq: 2, text: "Bye" }] };
+  await app.waitUntil(() => captionTestState(app).entries.length === 2);
+  expect(requests.length).toBe(2);
+  expect(app.shows("id:live-caption-text")).toBe(true);
+  await app.press("label:关闭字幕");
+}, 15_000);
+
+test("说话人移至顶栏，保存失败可重试，成功后重启识别且来源菜单只包含来源", async () => {
+  let failWrites = true;
+  const speakers: boolean[] = [];
+  let starts = 0;
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } }, platform: "windows", width: 720, height: 600,
+    clock: {}, reducedMotion: true,
+    modules: captionModules({
+      "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+        speakers.push(next.speakerEnabled);
+        if (failWrites) throw new Error("只读设置");
+        return next;
+      },
+      "LiveCaptions.start": async () => `caption-${++starts}`,
+    }),
+  });
+  await app.waitUntil(() => app.enabled("label:区分说话人"));
+  await app.press("label:区分说话人");
+  await app.waitFor("text:字幕设置保存失败，请重试。");
+  expect(starts).toBe(1);
+  failWrites = false;
+  await app.press("label:区分说话人");
+  await app.waitUntil(() => starts === 2);
+  expect(speakers).toEqual([true, true]);
+  await app.press("id:live-captions-toggle");
+  await app.waitFor("id:live-captions-toggle-local");
+  expect(app.shows("id:live-captions-toggle-speaker")).toBe(false);
+  expect(app.shows("id:live-captions-toggle-window")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.press("label:关闭字幕");
+}, 15_000);
 
 test("原生直播 Video 直接暴露等待播放位置标签，且不新增视觉文字", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {

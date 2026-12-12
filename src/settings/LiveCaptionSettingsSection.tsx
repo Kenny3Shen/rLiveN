@@ -1,8 +1,10 @@
-import { computed, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, resource, signal, Text, View, type ViewRef } from "nsh";
 import { Select, Switch } from "nsh/base";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
+import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
 import { Button, Icon } from "../ui";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
+import { SettingsEntryListEditor, SettingsEntryListManageButton } from "./SettingsEntryListEditor";
 import {
   SettingsLabel,
   SettingsRow,
@@ -37,9 +39,9 @@ const PROVIDER_ITEMS = [
 const SELECT_POPUP_CLASS =
   "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  "rounded-(--radius-sm) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+  "rounded-sm px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 
-function windowTenths(value: number): number {
+function intervalTenths(value: number): number {
   return Math.round(value * 10);
 }
 
@@ -50,7 +52,7 @@ function samePreferences(left: LiveCaptionPreferences, right: LiveCaptionPrefere
     left.vadEnabled === right.vadEnabled &&
     left.punctuationEnabled === right.punctuationEnabled &&
     left.speakerEnabled === right.speakerEnabled &&
-    windowTenths(left.windowSeconds) === windowTenths(right.windowSeconds) &&
+    intervalTenths(left.windowSeconds) === intervalTenths(right.windowSeconds) &&
     left.fontSize === right.fontSize &&
     left.hotwords.length === right.hotwords.length &&
     left.hotwords.every((word: string, index: number) => word === right.hotwords[index])
@@ -82,7 +84,89 @@ function PreferenceSelect(props: PreferenceSelectProps) {
   );
 }
 
-export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: boolean) => void }) {
+function CompactCaptionHotwordsSetting(props: {
+  entries: readonly string[];
+  supported: boolean;
+  saving: boolean;
+  onChange: (entries: string[]) => void;
+  onDialogOpenChange: (open: boolean) => void;
+}) {
+  const id = "settings-live-captions-hotwords";
+  const open = signal(false);
+  const disabled = () => props.saving || !props.supported;
+  let manageButton: ViewRef | null = null;
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function close() {
+    if (!open()) return;
+    open.set(false);
+    props.onDialogOpenChange(false);
+    focusTimer = setTimeout(() => {
+      focusTimer = undefined;
+      if (!open()) manageButton?.focus();
+    }, 0);
+  }
+
+  cleanup(() => {
+    clearTimeout(focusTimer);
+    if (open()) props.onDialogOpenChange(false);
+  });
+
+  return (
+    <>
+      <SettingsRow
+        compact
+        testID={`${id}-row`}
+        title="热词"
+        hint="帮助识别专有名词；编辑后需保存字幕设置。xASR 不支持热词，切回 Qwen3-ASR 后可继续编辑。"
+        status={props.supported ? `已添加 ${props.entries.length} / 100 条` : "xASR 不支持，词表会保留"}
+        class="py-3"
+        control={
+          <SettingsEntryListManageButton
+            id={id}
+            title="热词"
+            disabled={disabled()}
+            viewRef={(view) => { manageButton = view; }}
+            onPress={() => {
+              if (disabled() || open()) return;
+              clearTimeout(focusTimer);
+              open.set(true);
+              props.onDialogOpenChange(true);
+            }}
+          />
+        }
+      />
+      <If when={open()}>
+        <SettingsEntryListEditor
+          id={id}
+          config={{
+            title: "热词",
+            noun: "热词",
+            insensitive: true,
+            placeholder: "输入热词，回车添加",
+            empty: "还没有热词。",
+            entryMaxLength: 80,
+            maxEntries: 100,
+          }}
+          entries={props.entries}
+          saving={disabled()}
+          onCommit={(entries) => {
+            if (disabled()) return false;
+            props.onChange(entries);
+            return true;
+          }}
+          onClose={close}
+        />
+      </If>
+    </>
+  );
+}
+
+export function LiveCaptionSettingsSection(props: {
+  compact?: boolean;
+  onDialogOpenChange: (open: boolean) => void;
+  onSaved?: (preferences: LiveCaptionPreferences) => void;
+}) {
   const loaded = resource(() => Settings.getLiveCaptionPreferences());
   const draft = signal<LiveCaptionPreferences | null>(null);
   const saving = signal(false);
@@ -118,12 +202,22 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
     saving.set(true);
     feedback.set(null);
     try {
-      const saved = await Settings.setLiveCaptionPreferences(value);
+      const saved = await updateLiveCaptionPreferences({
+        model: value.model,
+        provider: value.provider,
+        vadEnabled: value.vadEnabled,
+        punctuationEnabled: value.punctuationEnabled,
+        speakerEnabled: value.speakerEnabled,
+        hotwords: value.hotwords,
+        windowSeconds: value.windowSeconds,
+        fontSize: value.fontSize,
+      });
       loaded.mutate(saved);
       draft.set(null);
+      props.onSaved?.(saved);
       feedback.set({
         kind: "success",
-        text: "语音字幕设置已保存，于下一次开启直播字幕时生效。",
+        text: "语音字幕设置已保存。识别选项于下次开启字幕时生效。",
       });
     } catch {
       feedback.set({
@@ -144,7 +238,7 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
   return (
     <SettingsSectionFrame title="语音字幕" testID="settings-live-captions">
       <If when={loading()}>
-        <SettingsRow testID="settings-live-captions-loading" title="正在读取语音字幕设置" last />
+        <SettingsRow testID="settings-live-captions-loading" title="正在读取语音字幕设置" compact={props.compact} last />
       </If>
 
       <If when={loadError()}>
@@ -169,9 +263,10 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
         {(preferences) => (
           <View class="flex-col">
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-model-row"
               title={
-                <SettingsLabel title="识别模型" hint="Qwen3-ASR 覆盖面更广，xASR 体积更小。" />
+                <SettingsLabel compact={props.compact} title="识别模型" hint="Qwen3-ASR 支持更多语言和热词；xASR 模型更小，适合中英混合语音。" />
               }
               control={
                 <PreferenceSelect
@@ -186,16 +281,18 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-provider-row"
               title={
                 <SettingsLabel
-                  title="计算后端"
+                  compact={props.compact}
+                  title="推理后端"
                   hint="自动会优先尝试可用的硬件加速，不可用时回退 CPU。"
                 />
               }
               control={
                 <PreferenceSelect
-                  label="计算后端"
+                  label="推理后端"
                   testID="settings-live-captions-provider"
                   items={PROVIDER_ITEMS}
                   value={preferences().provider}
@@ -206,15 +303,16 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-vad-row"
-              title="分句（VAD）"
-              hint="根据静音切分语句，减少长停顿。"
+              title="VAD 分句"
+              hint="根据语音停顿检测句子边界。"
               control={
                 <Switch
                   testID="settings-live-captions-vad"
                   checked={preferences().vadEnabled}
                   disabled={saving()}
-                  accessibilityLabel="分句（VAD）"
+                  accessibilityLabel="VAD 分句"
                   accessibilityDescription={
                     preferences().vadEnabled ? "已根据静音切分语句" : "未根据静音切分语句"
                   }
@@ -225,9 +323,10 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-punctuation-row"
               title="自动标点"
-              hint="为识别结果补充标点。"
+              hint="保留识别结果中的标点；关闭后去掉标点。"
               control={
                 <Switch
                   testID="settings-live-captions-punctuation"
@@ -235,7 +334,7 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
                   disabled={saving()}
                   accessibilityLabel="自动标点"
                   accessibilityDescription={
-                    preferences().punctuationEnabled ? "已补充标点" : "不补充标点"
+                    preferences().punctuationEnabled ? "保留标点" : "去掉标点"
                   }
                   {...settingsSwitchStyle}
                   onChange={({ checked }) => update({ punctuationEnabled: checked })}
@@ -244,6 +343,7 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-speaker-row"
               title="说话人区分"
               hint="在字幕前标记不同说话人。"
@@ -262,25 +362,37 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
               }
             />
 
-            <CaptionHotwordsSetting
-              entries={preferences().hotwords}
-              supported={preferences().model !== "xasr"}
-              saving={saving()}
-              onChange={(hotwords) => update({ hotwords })}
-              onDialogOpenChange={props.onDialogOpenChange}
-            />
+            <If when={props.compact} else={
+              <CaptionHotwordsSetting
+                entries={preferences().hotwords}
+                supported={preferences().model !== "xasr"}
+                saving={saving()}
+                onChange={(hotwords) => update({ hotwords })}
+                onDialogOpenChange={props.onDialogOpenChange}
+              />
+            }>
+              <CompactCaptionHotwordsSetting
+                entries={preferences().hotwords}
+                supported={preferences().model !== "xasr"}
+                saving={saving()}
+                onChange={(hotwords) => update({ hotwords })}
+                onDialogOpenChange={props.onDialogOpenChange}
+              />
+            </If>
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-window-row"
               title={
-                <SettingsLabel title="识别窗口" hint="较短窗口延迟更低，较长窗口上下文更完整。" />
+                <SettingsLabel compact={props.compact} title="更新间隔" hint="音频分片的提交间隔；越短，字幕刷新越快。" />
               }
               control={
                 <SettingsSlider
                   testID="settings-live-captions-window"
-                  label="识别窗口"
-                  value={windowTenths(preferences().windowSeconds)}
-                  displayValue={`${(windowTenths(preferences().windowSeconds) / 10).toFixed(1)} 秒`}
+                  compact={props.compact}
+                  label="更新间隔"
+                  value={intervalTenths(preferences().windowSeconds)}
+                  displayValue={`${(intervalTenths(preferences().windowSeconds) / 10).toFixed(1)} 秒`}
                   min={2}
                   max={10}
                   step={1}
@@ -292,11 +404,13 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-font-size-row"
-              title={<SettingsLabel title="字幕字号" hint="直播画面中字幕文字的大小。" />}
+              title={<SettingsLabel compact={props.compact} title="字幕字号" hint="播放器字幕文字的大小。" />}
               control={
                 <SettingsSlider
                   testID="settings-live-captions-font-size"
+                  compact={props.compact}
                   label="字幕字号"
                   value={preferences().fontSize}
                   displayValue={`${preferences().fontSize}px`}
@@ -311,9 +425,10 @@ export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: b
             />
 
             <SettingsRow
+              compact={props.compact}
               testID="settings-live-captions-save-row"
               title="保存字幕设置"
-              hint="下次开启直播字幕时生效；保存不会下载模型或启动识别。"
+              hint="识别选项下次开启字幕时生效；保存不会下载模型或启动识别。"
               last={feedback() === null}
               control={
                 <Button

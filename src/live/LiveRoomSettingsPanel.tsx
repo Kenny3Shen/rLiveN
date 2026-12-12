@@ -1,6 +1,6 @@
 import { cleanup, effect, Scroll, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
-import type { DanmakuAppearance, DanmakuFilter } from "rlive-native";
+import type { DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences } from "rlive-native";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import {
   createDanmakuFilterState,
@@ -8,6 +8,7 @@ import {
   DanmakuFilterSettingsContent,
 } from "../settings/DanmakuFilterSettingsSection";
 import { QualitySettingsSection } from "../settings/QualitySettingsSection";
+import { LiveCaptionSettingsSection } from "../settings/LiveCaptionSettingsSection";
 import type { LiveRoomSidebarOverlay } from "./LiveRoomSidebar";
 
 const panelScrollbar: ScrollbarTheme = {
@@ -21,6 +22,7 @@ const panelScrollbar: ScrollbarTheme = {
 export function LiveRoomSettingsPanel(props: {
   onAppearanceSaved: (appearance: DanmakuAppearance) => void;
   onFilterSaved: (filter: DanmakuFilter) => void;
+  onCaptionSaved?: (preferences: LiveCaptionPreferences) => void;
   onDialogOpenChange: (open: boolean) => void;
   onOverlayChange: (overlay: LiveRoomSidebarOverlay | null) => void;
   showSuperChat?: boolean;
@@ -76,6 +78,11 @@ export function LiveRoomSettingsPanel(props: {
         importantForAccessibility={editorOpen() ? "no-hide-descendants" : "auto"}
       >
         <QualitySettingsSection compact />
+        <LiveCaptionSettingsSection
+          compact
+          onSaved={props.onCaptionSaved}
+          onDialogOpenChange={props.onDialogOpenChange}
+        />
         <DanmakuAppearanceSettingsSection compact onSaved={props.onAppearanceSaved} />
         <DanmakuFilterSettingsContent
           state={filter}

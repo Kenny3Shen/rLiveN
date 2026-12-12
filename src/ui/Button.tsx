@@ -80,6 +80,8 @@ export function Button(props: {
   viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
   onContextMenu?: (event: ContextMenuEvent) => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }) {
   const variant = () => props.variant ?? "secondary";
   const size = () => props.size ?? "md";
@@ -97,6 +99,8 @@ export function Button(props: {
       testID={props.testID}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
     >
       {props.label ? <Text class={labelClass(variant())}>{props.label}</Text> : props.children}
     </BaseButton>
