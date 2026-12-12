@@ -24,14 +24,15 @@ export function PageTabs(props: {
   label: string;
   indicatorColor?: string;
   compact?: boolean;
+  equalWidth?: boolean;
   children?: JSX.Element;
 }) {
   return (
     <Tabs
       accessibilityLabel={props.label}
       orientation="horizontal"
-      class="h-full min-w-0 flex-row items-stretch justify-center gap-1"
-      indicatorClass={`bottom-0 h-0.5 rounded-full bg-primary ${props.compact ? "mx-2" : "mx-3"}`}
+      class={`h-full min-w-0 flex-row items-stretch justify-center ${props.equalWidth ? "w-full px-2" : "gap-1"}`}
+      indicatorClass={`bottom-0 h-0.5 ${props.equalWidth ? "bg-foreground" : `rounded-full bg-primary ${props.compact ? "mx-2" : "mx-3"}`}`}
       indicatorStyle={props.indicatorColor ? { backgroundColor: props.indicatorColor } : undefined}
     >
       {props.children}
@@ -41,12 +42,14 @@ export function PageTabs(props: {
 
 export function PageTab(props: {
   label: string;
+  count?: string;
   selected: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
   accessibilityDescription?: string;
   icon?: JSX.Element;
   compact?: boolean;
+  equalWidth?: boolean;
   testID?: string;
   onPress?: () => void;
 }) {
@@ -57,13 +60,16 @@ export function PageTab(props: {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityDescription={props.accessibilityDescription}
       testID={props.testID}
-      class={`group h-full min-w-0 flex-row items-center justify-center gap-2 hover:bg-muted/45 active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${props.compact ? "px-3" : "px-4"} ${colorMotion}`}
+      class={`group h-full min-w-0 flex-row items-center justify-center hover:bg-muted/45 active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${props.equalWidth ? "flex-1 gap-1.5 px-1" : `gap-2 ${props.compact ? "px-3" : "px-4"}`} ${colorMotion}`}
       onPress={props.onPress}
     >
       {props.icon}
-      <Text class="shrink-0 text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
+      <Text class={`${props.equalWidth ? "min-w-0 shrink truncate" : "shrink-0"} text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground`}>
         {props.label}
       </Text>
+      <If when={props.count}>
+        <Text class="shrink-0 text-xs leading-5 tabular-nums text-muted-foreground group-selected:text-foreground">{props.count}</Text>
+      </If>
     </Tab>
   );
 }

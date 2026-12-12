@@ -23,6 +23,7 @@ import downloadIcon from "./icons/download.svg";
 import ellipsisIcon from "./icons/ellipsis.svg";
 import expandIcon from "./icons/expand.svg";
 import externalLinkIcon from "./icons/external-link.svg";
+import eyeIcon from "./icons/eye.svg";
 import flameIcon from "./icons/flame.svg";
 import folderCogIcon from "./icons/folder-cog.svg";
 import followIcon from "./icons/follow.svg";
@@ -76,6 +77,8 @@ import timerIcon from "./icons/timer.svg";
 import trashIcon from "./icons/trash.svg";
 import uploadIcon from "./icons/upload.svg";
 import userRoundIcon from "./icons/user-round.svg";
+import usersIcon from "./icons/users.svg";
+import videoCameraIcon from "./icons/video-camera.svg";
 import videoOffIcon from "./icons/video-off.svg";
 import videoIcon from "./icons/video.svg";
 import volume2Icon from "./icons/volume-2.svg";
@@ -108,6 +111,7 @@ const sources = {
   ellipsis: ellipsisIcon,
   expand: expandIcon,
   "external-link": externalLinkIcon,
+  eye: eyeIcon,
   flame: flameIcon,
   follow: followIcon,
   "folder-cog": folderCogIcon,
@@ -161,6 +165,8 @@ const sources = {
   trash: trashIcon,
   upload: uploadIcon,
   "user-round": userRoundIcon,
+  users: usersIcon,
+  "video-camera": videoCameraIcon,
   "video-off": videoOffIcon,
   video: videoIcon,
   "volume-2": volume2Icon,

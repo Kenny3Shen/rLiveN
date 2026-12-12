@@ -365,6 +365,7 @@ fn detail_from_video(detail: AcfunVideoDetail) -> VideoDetail {
                 season_id: None,
             })
             .collect(),
+        collection: None,
         related: Vec::new(),
         article_blocks: Vec::new(),
     }
@@ -389,6 +390,7 @@ fn detail_from_article(detail: crate::model::AcfunArticleDetail) -> VideoDetail 
         tags: detail.tags,
         dimension: None,
         parts: Vec::new(),
+        collection: None,
         related: Vec::new(),
         article_blocks: detail.blocks.into_iter().map(article_block).collect(),
     }

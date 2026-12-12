@@ -12,7 +12,7 @@ pub use model::{
     DownloadRequest, DownloadSource, MediaProtocol, MediaTrack, VideoArticleBlock,
     VideoArticleInline, VideoCard, VideoComment, VideoCommentPage, VideoDanmakuItem,
     VideoDanmakuPage, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
-    VideoPlaybackTrack, VideoQuality, VideoSection, VideoSite, VideoSubtitle,
+    VideoPlaybackTrack, VideoQuality, VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle,
 };
 
 pub use rlive_live::error::AppError as VideoError;
@@ -131,6 +131,17 @@ pub async fn detail(
         }
         _ => Err(VideoError::new("video_kind_invalid", "不支持的视频类型")),
     }
+}
+
+pub async fn sidebar_stats(
+    bvid: &str,
+    cid: i64,
+    author_id: Option<&str>,
+    route: &ProxyRoute,
+) -> VideoResult<VideoSidebarStats> {
+    Ok(BilibiliClient::new(route_client(route, None)?, "", route)
+        .sidebar_stats(bvid, cid, author_id)
+        .await)
 }
 
 pub async fn comments(

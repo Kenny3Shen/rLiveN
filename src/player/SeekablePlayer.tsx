@@ -21,6 +21,7 @@ export function SeekablePlayer(props: {
   resume?: number;
   duration?: number;
   error?: string | null;
+  loadingLabel?: string;
   onBack: () => void;
   onRetry: (position: number) => void;
   onClock?: (clock: PlaybackClock) => void;
@@ -241,9 +242,7 @@ export function SeekablePlayer(props: {
       </If>
       <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
       <If when={!failure() && (!props.src || buffering() || (!paused() && !advanced()))}>
-        <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-          <LoadingIndicator label={buffering() ? "正在缓冲" : "正在加载视频"} tone="media" size={24} />
-        </View>
+        <LoadingIndicator label={buffering() ? "正在缓冲" : props.loadingLabel ?? "正在加载视频"} class="absolute inset-0" tone="media" size={24} />
       </If>
       <If when={failure()}>
         {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={back} onRetry={() => props.onRetry(position())} />}

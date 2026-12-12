@@ -1,31 +1,24 @@
-import { batch, cleanup, Clipboard, computed, Image, openUrl, resource, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, openUrl, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
-import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioOnlyButton } from "../player/PlayerAudioOnly";
 import { createPlayerFullscreen } from "../player/fullscreen";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
-import { Button, EmptyState, Icon, IconButton, LoadingIndicator, PageTab, PageTabs, Surface } from "../ui";
+import { Button, IconButton } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
-import { formatMediaTime } from "../ui/MediaTimeline";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
-import { videoCover, videoErrorText } from "./VideoCatalog";
+import { videoErrorText } from "./videoFeed";
 import { VideoDanmakuList, createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
-import { videoPageUrl, workRoute, type VideoRoute, type VideoWorkKind } from "./routes";
+import { VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
+import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
 import { isVideoFinished, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
-
-const SIDEBAR_TABS = [
-  { id: "related", label: "相关视频" }, { id: "comments", label: "评论" },
-  { id: "danmaku", label: "弹幕" }, { id: "settings", label: "设置" },
-] as const;
-type SidebarTab = (typeof SIDEBAR_TABS)[number]["id"];
 
 function matchesHistory(part: VideoPart, record: VideoHistoryItem): boolean {
   if (record.kind === "acfun") return part.id === record.partId;
@@ -44,6 +37,16 @@ function resumePosition(part: VideoPart, record: VideoHistoryItem | null): numbe
   return record && matchesHistory(part, record) && record.progress >= 3 && !isVideoFinished(record.progress, record.duration) ? record.progress : 0;
 }
 
+function followingPart(work: VideoDetail, part: VideoPart) {
+  const index = work.parts.findIndex((entry) => entry.id === part.id);
+  const next = index < 0 ? undefined : work.parts[index + 1];
+  if (next) return { part: next, collection: false };
+  const collection = work.collection?.parts;
+  const collectionIndex = collection?.findIndex((entry) => entry.bvid === work.id) ?? -1;
+  const nextWork = collectionIndex < 0 ? undefined : collection?.[collectionIndex + 1];
+  return nextWork ? { part: nextWork, collection: true } : undefined;
+}
+
 let queuedProgress = Promise.resolve();
 
 function savePlaybackProgress(item: VideoHistoryItem) {
@@ -60,12 +63,14 @@ export function VideoPlayback(props: {
   onNextShort?: () => void;
   onPrevShort?: () => void;
 }) {
-  const detail = resource(async () => {
-    const work = await NativeVideo.detail(props.route.kind, props.route.id);
-    const history = await videoLibrary.get(props.route.kind, work.id).catch(() => null);
-    const first = selectPart(work, props.route, history);
+  const selectedWork = signal<WorkRoute | null>(null);
+  const activeWork = computed(() => selectedWork() ?? props.route);
+  const detail = resource(activeWork, async (route) => {
+    const work = await NativeVideo.detail(route.kind, route.id);
+    const history = await videoLibrary.get(route.kind, work.id).catch(() => null);
+    const first = selectPart(work, route, history);
     if (!first) throw new Error("平台未提供可播放的分集。");
-    return { work, first, history };
+    return { route, work, first, history };
   });
   const partId = signal<string | null>(null);
   const preferredQuality = signal<string | null>(null);
@@ -75,6 +80,8 @@ export function VideoPlayback(props: {
   const showDanmaku = signal(!props.compact);
   const audioOnly = signal(false);
   const panel = signal<SidebarTab>("related");
+  const partsOpen = signal(true);
+  const collectionOpen = signal<boolean | null>(null);
   const windowFill = signal(false);
   const popupOpen = signal(false);
   const fullscreen = createPlayerFullscreen({
@@ -93,40 +100,62 @@ export function VideoPlayback(props: {
   const currentPart = computed(() => {
     if (detail.state() !== "ready") return [];
     const ready = detail();
-    if (!ready) return [];
+    if (!ready || ready.route !== activeWork()) return [];
     const part = ready.work.parts.find((part) => part.id === partId()) ?? ready.first;
     return [{ work: ready.work, part, resume: resumePosition(part, ready.history) }];
   });
 
+  function selectCollectionPart(part: VideoPart) {
+    if (!part.bvid || part.bvid === currentPart()[0]?.work.id) return;
+    const id = part.bvid;
+    batch(() => {
+      partId.set(null);
+      selectedWork.set({ kind: "ugc", id, partId: part.id });
+    });
+  }
+
   function nextPart() {
     const current = currentPart()[0];
-    if (!current) return;
-    const next = current.work.parts[current.work.parts.findIndex((part) => part.id === current.part.id) + 1];
-    if (next) partId.set(next.id);
+    const next = current && followingPart(current.work, current.part);
+    if (!next) return;
+    if (next.collection) selectCollectionPart(next.part);
+    else partId.set(next.part.id);
   }
 
   return (
     <View class="min-h-0 flex-1" testID="video-playback">
-      <If when={detail.loading()}>
-        <View class="min-h-0 flex-1">
-          <View class="flex-row px-3 py-2"><IconButton icon="arrow-left" label="返回" onPress={props.onBack} /></View>
-          <View class="flex-1 items-center justify-center"><LoadingIndicator label="正在加载视频资料" size={24} /></View>
+      <If when={!currentPart().length}>
+        <View class="min-h-0 flex-1 bg-background">
+          <View class="min-h-0 flex-1 flex-row">
+            <SeekablePlayer
+              title=""
+              loadingLabel="正在加载视频资料"
+              error={detail.state() === "errored" ? videoErrorText(detail.error(), "无法获取视频资料。") : null}
+              onBack={props.onBack} onRetry={() => void detail.refetch()}
+              fullscreen={fullscreen} windowFill={windowFill()} onWindowFillChange={setWindowFill}
+              hudLeading={<VideoHomeButton onPress={props.onHome} />}
+              panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => sidebar.update((value) => !value)} /></If>}
+            />
+            <If when={sidebar() && !immersive()}>
+              <VideoSidebarFrame>
+                <If when={detail.state() !== "errored"}><VideoSidebarSkeleton /></If>
+              </VideoSidebarFrame>
+            </If>
+          </View>
+          <If when={!immersive() && (!props.compact || sidebar())}><VideoPlaybackActions kind={props.route.kind} /></If>
         </View>
       </If>
-      <If when={detail.state() === "errored"}>
-        <EmptyState title="无法打开视频" description={videoErrorText(detail.error(), "请稍后重试。")} icon="circle-alert" action={
-          <View class="flex-row gap-2"><Button label="返回" onPress={props.onBack} /><Button label="重试" onPress={() => void detail.refetch()} /></View>
-        } />
-      </If>
-      <Each of={currentPart()} key={(entry) => entry.part.id}>
+      <Each of={currentPart()} key={(entry) => `${entry.work.kind}:${entry.work.id}:${entry.part.id}`}>
         {(data) => <VideoPartPlayback
           detail={data().work} part={data().part} kind={props.route.kind} resume={data().resume}
           compact={props.compact === true} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
           onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
           onPopupChange={popupOpen.set}
           onNextShort={props.onNextShort} onPrevShort={props.onPrevShort}
-          onNextPart={data().part.id === data().work.parts.at(-1)?.id ? undefined : nextPart}
-          onSelectPart={partId.set}
+          onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
+          onSelectPart={(part) => partId.set(part.id)} onSelectCollectionPart={selectCollectionPart}
+          partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? data().work.parts.length <= 1}
+          onPartsOpenChange={partsOpen.set} onCollectionOpenChange={collectionOpen.set}
           selectedQuality={preferredQuality()} onQuality={preferredQuality.set}
           repeat={repeat()} onRepeat={() => repeat.update((value) => !value)}
           autoNext={autoNext()} onAutoNext={() => autoNext.update((value) => !value)}
@@ -138,6 +167,38 @@ export function VideoPlayback(props: {
         />}
       </Each>
     </View>
+  );
+}
+
+function VideoHomeButton(props: { onPress: () => void }) {
+  return <IconButton icon="home" label="返回视频首页" placement="bottom" size="media" tone="media" onPress={props.onPress} />;
+}
+
+function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
+  return <IconButton icon={props.visible ? "panel-right-close" : "panel-right-open"} label={props.visible ? "隐藏侧栏" : "显示侧栏"} testID="video-sidebar-toggle" size="media" tone="media" selected={props.visible} onPress={props.onPress} />;
+}
+
+function VideoSidebarFrame(props: { children: JSX.Element }) {
+  return <View role="region" accessibilityLabel="视频侧栏" testID="video-playback-sidebar" class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]">{props.children}</View>;
+}
+
+function VideoPlaybackActions(props: {
+  kind: VideoWorkKind;
+  notice?: string;
+  onDownload?: () => void;
+  onCopy?: () => void;
+  onOpenLink?: () => void;
+}) {
+  return (
+    <PlayerActionBar testID="video-playback-actions" leading={
+      <If when={props.notice}><Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.notice}</Text></If>
+    }>
+      <If when={props.kind !== "acfun"}>
+        <PlayerActionButton icon="download" label="下载当前集…" testID="video-download-current" disabled={!props.onDownload} onPress={() => props.onDownload?.()} />
+      </If>
+      <PlayerActionButton icon="link-2" label="复制链接" disabled={!props.onCopy} onPress={() => props.onCopy?.()} />
+      <PlayerActionButton icon="external-link" label="在浏览器中打开" disabled={!props.onOpenLink} onPress={() => props.onOpenLink?.()} />
+    </PlayerActionBar>
   );
 }
 
@@ -158,7 +219,12 @@ function VideoPartPlayback(props: {
   onNextShort?: () => void;
   onPrevShort?: () => void;
   onNextPart?: () => void;
-  onSelectPart: (id: string) => void;
+  onSelectPart: (part: VideoPart) => void;
+  onSelectCollectionPart: (part: VideoPart) => void;
+  partsOpen: boolean;
+  collectionOpen: boolean;
+  onPartsOpenChange: (open: boolean) => void;
+  onCollectionOpenChange: (open: boolean) => void;
   selectedQuality: string | null;
   onQuality: (id: string) => void;
   repeat: boolean;
@@ -194,7 +260,6 @@ function VideoPartPlayback(props: {
   const captionOpen = signal(false);
   const actionsOpen = signal(false);
   const filterOpen = signal(false);
-  const descriptionOpen = signal(false);
   const selectedCaption = signal<string | null>(null);
   const lease = resource(() => ({ quality: props.selectedQuality, request: request() }), async ({ quality }, { signal: abort }) => {
     if (sessionId) NativeVideo.close(sessionId);
@@ -217,6 +282,8 @@ function VideoPartPlayback(props: {
   const danmaku = createVideoDanmaku({ kind, id: work.id, partId: part.id, clock,
     initialPosition: props.resume, active: () => (props.showDanmaku && !props.audioOnly) || (props.sidebar && props.panel === "danmaku"),
   });
+  const sidebarStats = resource(() => kind === "ugc" && (!props.compact || props.sidebar) && (part.cid ?? 0) > 0, () =>
+    NativeVideo.sidebarStats(work.id, part.cid ?? 0, work.authorId).catch(() => undefined));
   const follows = resource(() => kind === "ugc" && Boolean(work.authorId), () => videoLibrary.load());
   const followed = () => follows()?.follows.some((value) => value.mid === work.authorId) ?? false;
   const savingFollow = signal(false);
@@ -314,7 +381,7 @@ function VideoPartPlayback(props: {
           dialogOpen={download() !== null || actionsOpen() || captionOpen() || filterOpen()}
           onDialogOpenChange={props.onPopupChange}
           renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={captionSource() && captionCues.state() === "ready" ? captionCues() ?? [] : []} />}
-          hudLeading={<IconButton icon="home" label="返回视频首页" placement="bottom" size="media" tone="media" onPress={props.onHome} />}
+          hudLeading={<VideoHomeButton onPress={props.onHome} />}
           hudActions={<>
             <PlayerAudioOnlyButton active={props.audioOnly} disabled={!clock().advanced} testID="video-audio-only" onPress={props.onAudioOnly} />
             <If when={kind === "ugc" && !props.compact}>
@@ -346,7 +413,7 @@ function VideoPartPlayback(props: {
             </If>
             <View class="flex-row flex-wrap gap-1">
               <Button variant="media" size="compact" label="循环播放" selected={props.repeat} onPress={props.onRepeat} />
-              <If when={work.parts.length > 1}><Button variant="media" size="compact" label="自动切集" selected={props.autoNext} onPress={props.onAutoNext} /></If>
+              <If when={work.parts.length > 1 || work.collection?.parts.length}><Button variant="media" size="compact" label="自动切集" selected={props.autoNext} onPress={props.onAutoNext} /></If>
             </View>
           </>}
           overlayAction={<>
@@ -369,7 +436,7 @@ function VideoPartPlayback(props: {
           </>}
           panelAction={
             <If when={!props.immersive}>
-              <IconButton icon={props.sidebar ? "panel-right-close" : "panel-right-open"} label={props.sidebar ? "隐藏侧栏" : "显示侧栏"} testID="video-sidebar-toggle" size="media" tone="media" selected={props.sidebar} onPress={props.onSidebar} />
+              <VideoSidebarToggle visible={props.sidebar} onPress={props.onSidebar} />
             </If>
           }
         />
@@ -379,111 +446,32 @@ function VideoPartPlayback(props: {
           </View>}
         </If>
         <If when={props.sidebar}>
-          <View role="region" accessibilityLabel="视频侧栏" testID="video-playback-sidebar" class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]">
-          <View class="h-11 shrink-0 border-b border-border-subtle">
-            <PageTabs label="视频侧栏" compact>
-              <Each of={SIDEBAR_TABS} key={(tab) => tab.id}>
-                {(tab) => <PageTab compact label={tab().label} testID={`video-sidebar-${tab().id}`} selected={props.panel === tab().id} onPress={() => props.onPanel(tab().id)} />}
-              </Each>
-            </PageTabs>
-          </View>
-          <If when={props.panel === "comments"}>
-            <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} />
-          </If>
-          <If when={props.panel === "danmaku"}>
-            <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
-          </If>
-          <If when={props.panel === "settings"}>
-            <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-3">
-              <DanmakuAppearanceSettingsSection title="视频飘屏" compact onSaved={danmaku.setAppearance} />
-              <DanmakuFilterSettingsSection compact video onSaved={danmaku.setFilter} onDialogOpenChange={filterOpen.set} />
-            </Scroll>
-          </If>
-          <If when={props.panel === "related"}>
-            <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-3">
-              <Surface class="gap-2 p-3">
-              <If when={work.author || work.authorId}>
-                <View class="min-w-0 flex-row items-center gap-2">
-                  <AnchorAvatar name={() => work.author || "视频作者"} face={() => work.authorAvatar} class="size-11" />
-                  <If when={kind === "ugc" ? work.authorId : null} else={<Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{work.author}</Text>}>
-                    {(mid) => <>
-                      <Button variant="row" size="compact" class="min-w-0 flex-1 shrink justify-start" accessibilityLabel={`查看 ${work.author || "作者"} 的投稿`} onPress={() => props.onOpen({ kind: "author", id: mid(), title: work.author || mid() })}>
-                        <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{work.author || "查看投稿"}</Text>
-                      </Button>
-                      <Button label={followed() ? "已关注" : "关注作者"} variant="ghost" size="compact" selected={followed()} disabled={follows.loading() || follows.state() === "errored"} loading={savingFollow()} onPress={() => void changeFollow()} />
-                    </>}
-                  </If>
-                </View>
-              </If>
-                <Text role="header" class="text-base font-semibold leading-6 text-foreground">{work.title}</Text>
-                <If when={kind === "pgc" && part.title}><Text class="text-sm font-medium text-foreground">{part.title}</Text></If>
-                <View class="min-w-0 flex-row flex-wrap gap-x-3 gap-y-1">
-                  <If when={work.playCount > 0}><Text class="text-xs text-muted-foreground">{work.playCount.toLocaleString("zh-CN")} 播放</Text></If>
-                  <If when={work.danmakuCount > 0}><Text class="text-xs text-muted-foreground">{work.danmakuCount.toLocaleString("zh-CN")} 弹幕</Text></If>
-                  <If when={work.commentCount > 0}><Text class="text-xs text-muted-foreground">{work.commentCount.toLocaleString("zh-CN")} 评论</Text></If>
-                </View>
-                <If when={work.description || work.tags?.length}>
-                  <Button variant="row" size="compact" class="self-start" label={descriptionOpen() ? "收起简介" : "展开简介"} selected={descriptionOpen()} onPress={() => descriptionOpen.update((open) => !open)} />
-                  <If when={descriptionOpen()}>
-                    <If when={work.description}><Text class="text-sm leading-relaxed text-muted-foreground">{work.description}</Text></If>
-                    <If when={work.tags?.length}><Text class="text-xs leading-5 text-muted-foreground">{work.tags.join("  ")}</Text></If>
-                  </If>
-                </If>
-              </Surface>
-              <If when={work.parts.length > 1}>
-                <Surface class="gap-1 p-2">
-                  <View class="flex-row items-center justify-between px-2 pb-1">
-                    <Text role="header" class="text-sm font-semibold text-foreground">{kind === "pgc" ? "分集" : "选集"}</Text>
-                    <Text class="text-xs tabular-nums text-muted-foreground">{work.parts.findIndex((entry) => entry.id === part.id) + 1}/{work.parts.length}</Text>
-                  </View>
-                  <Each of={work.parts} key={(entry) => entry.id}>
-                    {(entry) => {
-                      const title = () => entry().title || `第 ${entry().index} 集`;
-                      return (
-                        <Button variant="row" size="compact" class="w-full min-w-0 justify-start" selected={entry().id === part.id} accessibilityLabel={title()} onPress={() => props.onSelectPart(entry().id)}>
-                          <Text class="w-8 shrink-0 text-xs tabular-nums text-muted-foreground">{kind === "ugc" ? `P${entry().index}` : entry().index}</Text>
-                          <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title()}</Text>
-                          <If when={entry().duration > 0}><Text class="shrink-0 text-xs tabular-nums text-muted-foreground">{formatMediaTime(entry().duration)}</Text></If>
-                        </Button>
-                      );
-                    }}
-                  </Each>
-                </Surface>
-              </If>
-              <If when={work.related.length}>
-                <Text role="header" class="px-1 pt-1 text-sm font-semibold text-foreground">相关视频</Text>
-                <Each of={work.related} key={(entry) => `${entry.kind}:${entry.id}`}>
-                  {(entry) => <Button variant="row" size="compact" class="h-auto min-h-16 min-w-0 justify-start p-1" accessibilityLabel={`打开 ${entry().title}`} onPress={() => {
-                    const next = workRoute(entry().kind, entry().id);
-                    if (next) props.onOpen(next);
-                  }}>
-                    <View class="h-[54px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
-                      <If when={videoCover(entry().cover)} else={<Icon name="video" size={16} tone="muted" />}>
-                        {(cover) => <Image src={cover()} class="size-full object-cover" accessible={false} />}
-                      </If>
-                    </View>
-                    <View class="min-w-0 flex-1 gap-1">
-                      <Text class="line-clamp-2 text-sm font-medium leading-5 text-foreground">{entry().title}</Text>
-                      <If when={entry().author}><Text class="truncate text-xs text-muted-foreground">{entry().author}</Text></If>
-                    </View>
-                  </Button>}
-                </Each>
-              </If>
-            </Scroll>
-          </If>
-          </View>
+          <VideoSidebarFrame>
+            <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
+            <If when={props.panel === "comments"}>
+              <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} />
+            </If>
+            <If when={props.panel === "danmaku"}>
+              <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
+            </If>
+            <If when={props.panel === "settings"}>
+              <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-3">
+                <DanmakuAppearanceSettingsSection title="视频飘屏" compact onSaved={danmaku.setAppearance} />
+                <DanmakuFilterSettingsSection compact video onSaved={danmaku.setFilter} onDialogOpenChange={filterOpen.set} />
+              </Scroll>
+            </If>
+            <If when={props.panel === "related"}>
+              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
+                followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
+                onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
+                partsOpen={props.partsOpen} collectionOpen={props.collectionOpen}
+                onPartsOpenChange={props.onPartsOpenChange} onCollectionOpenChange={props.onCollectionOpenChange} />
+            </If>
+          </VideoSidebarFrame>
         </If>
       </View>
       <If when={!props.immersive && (!props.compact || props.sidebar)}>
-        <PlayerActionBar testID="video-playback-actions" leading={
-          <If when={notice()}><Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{notice()}</Text></If>
-        }>
-          <If when={kind !== "acfun"}>
-            <PlayerActionButton icon="download" label="下载当前集…" testID="video-download-current" disabled={!canDownload()} onPress={chooseDownload} />
-          </If>
-          <PlayerActionButton icon="link-2" label="复制链接" onPress={copyLink} />
-          <PlayerActionButton icon="external-link" label="在浏览器中打开" onPress={openLink} />
-        </PlayerActionBar>
+        <VideoPlaybackActions kind={kind} notice={notice()} onDownload={canDownload() ? chooseDownload : undefined} onCopy={copyLink} onOpenLink={openLink} />
       </If>
       <DownloadDialog open={download() !== null} target={download()} onOpenChange={(open) => { if (!open) download.set(null); }} onStarted={() => notice.set("已加入下载队列，可到关注页查看。")} />
     </View>

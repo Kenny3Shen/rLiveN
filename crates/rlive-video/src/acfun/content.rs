@@ -262,15 +262,13 @@ impl AcfunContentClient {
         )
         .map_err(|_| Self::error("acfun_search_invalid", "AcFun 搜索参数无效"))?;
         let value = self.get_json(url, "视频搜索").await?;
-        api_result(&value, "视频搜索")?;
-        let items = parse_required_items(
-            required_array(&value, "videoList", "AcFun 视频搜索")?,
-            "AcFun 视频搜索",
+        let (items, has_more) = parse_indexed_search(
+            &value,
+            page,
+            "videoList",
+            "视频搜索",
             video_item_from_search,
         )?;
-        required_total(&value, "totalNum", "AcFun 视频搜索")?;
-        let page_count = required_total(&value, "pageNum", "AcFun 视频搜索")?;
-        let has_more = indexed_page_has_more(page, page_count, items.len());
         Ok(AcfunVideoListPage {
             items,
             has_more,
@@ -605,15 +603,13 @@ impl AcfunContentClient {
         )
         .map_err(|_| Self::error("acfun_search_invalid", "AcFun 搜索参数无效"))?;
         let value = self.get_json(url, "文章搜索").await?;
-        api_result(&value, "文章搜索")?;
-        let items = parse_required_items(
-            required_array(&value, "articleList", "AcFun 文章搜索")?,
-            "AcFun 文章搜索",
+        let (items, has_more) = parse_indexed_search(
+            &value,
+            page,
+            "articleList",
+            "文章搜索",
             article_item_from_search,
         )?;
-        required_total(&value, "totalNum", "AcFun 文章搜索")?;
-        let page_count = required_total(&value, "pageNum", "AcFun 文章搜索")?;
-        let has_more = indexed_page_has_more(page, page_count, items.len());
         Ok(AcfunArticleListPage {
             items,
             has_more,
@@ -798,6 +794,25 @@ fn total_has_more(page: u32, page_size: usize, total: u64, item_count: usize) ->
 
 fn indexed_page_has_more(page: u32, page_count: u64, item_count: usize) -> bool {
     item_count > 0 && u64::from(page) < page_count
+}
+
+fn parse_indexed_search<T>(
+    value: &Value,
+    page: u32,
+    field: &str,
+    action: &str,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> AppResult<(Vec<T>, bool)> {
+    api_result(value, action)?;
+    let what = format!("AcFun {action}");
+    let total = required_total(value, "totalNum", &what)?;
+    let page_count = required_total(value, "pageNum", &what)?;
+    if total == 0 && page_count == 0 && value.get(field).is_none() {
+        return Ok((Vec::new(), false));
+    }
+    let items = parse_required_items(required_array(value, field, &what)?, &what, parse)?;
+    let has_more = indexed_page_has_more(page, page_count, items.len());
+    Ok((items, has_more))
 }
 
 fn parse_error(message: impl Into<String>) -> AppError {
@@ -2134,9 +2149,10 @@ mod tests {
         AcfunArticleBlock, AcfunArticleInline, AcfunCommentSort, VIDEO_PAGE_SIZE, api_result,
         article_channels_from_navigation, article_item_from_feed, article_next_cursor,
         decode_html_entities, extract_js_object, indexed_page_has_more, parse_article_blocks,
-        parse_comment_page, parse_comment_reply_page, parse_duration, parse_play_source,
-        parse_required_items, parse_video_search_suggestions, required_array, required_total,
-        safe_media_url, total_has_more, video_item_from_feed, video_item_from_search,
+        parse_comment_page, parse_comment_reply_page, parse_duration, parse_indexed_search,
+        parse_play_source, parse_required_items, parse_video_search_suggestions, required_array,
+        required_total, safe_media_url, total_has_more, video_item_from_feed,
+        video_item_from_search,
     };
 
     #[test]
@@ -2430,6 +2446,24 @@ mod tests {
         let item = video_item_from_search(&value).unwrap();
         assert_eq!(item.id, "16171259");
         assert_eq!(item.comment_count, Some(2142));
+    }
+
+    #[test]
+    fn indexed_search_accepts_an_omitted_list_only_for_zero_matches() {
+        let empty = serde_json::json!({"result": 0, "totalNum": 0, "pageNum": 0});
+        for (field, action) in [("videoList", "视频搜索"), ("articleList", "文章搜索")] {
+            let parse = |root| parse_indexed_search(root, 1, field, action, |item| item.as_u64());
+            assert_eq!(parse(&empty).unwrap(), (Vec::new(), false));
+            let malformed = serde_json::json!({"result": 0, "totalNum": 1, "pageNum": 1});
+            assert_eq!(
+                parse(&malformed).unwrap_err().code,
+                "acfun_content_parse_error"
+            );
+            let rejected = serde_json::json!({"result": -1, "error_msg": "搜索服务不可用"});
+            let error = parse(&rejected).unwrap_err();
+            assert_eq!(error.code, "acfun_content_api_error");
+            assert_eq!(error.message, "搜索服务不可用");
+        }
     }
 
     #[test]

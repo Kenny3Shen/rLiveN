@@ -71,6 +71,19 @@ pub struct VideoPart {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct VideoCollection {
+    pub title: String,
+    pub parts: Vec<VideoPart>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoSidebarStats {
+    pub follower_count: Option<i64>,
+    pub archive_count: Option<i64>,
+    pub online_total: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoDetail {
     pub kind: String,
     pub site_id: String,
@@ -88,6 +101,7 @@ pub struct VideoDetail {
     pub tags: Vec<String>,
     pub dimension: Option<VideoDimension>,
     pub parts: Vec<VideoPart>,
+    pub collection: Option<VideoCollection>,
     pub related: Vec<VideoCard>,
     pub article_blocks: Vec<VideoArticleBlock>,
 }
@@ -282,6 +296,7 @@ pub(crate) struct BiliArchive {
     pub danmaku: i64,
     pub reply: i64,
     pub pubdate: i64,
+    pub duration: i64,
     pub dimension: Option<VideoDimension>,
     pub pages: Vec<BiliPage>,
     pub ugc_season: Option<BiliUgcSeason>,
@@ -297,6 +312,7 @@ pub(crate) struct BiliPage {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BiliUgcSeason {
+    pub title: String,
     pub episodes: Vec<BiliSeasonEpisode>,
 }
 

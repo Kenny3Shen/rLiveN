@@ -91,7 +91,10 @@ export interface VideoDetail {
   commentCount: number;
   tags: string[];
   dimension: VideoDimension | null;
+  /** 所打开稿件内的分 P，或番剧分集。 */
   parts: VideoPart[];
+  /** B 站稿件所属合集。各条目按原顺序保存自己的 bvid 和 cid，不混入稿件的分 P。 */
+  collection?: { title: string; parts: VideoPart[] } | null;
   related: VideoCard[];
   /** AcFun 文章使用；视频为空数组。 */
   articleBlocks: VideoArticleBlock[];
@@ -239,6 +242,12 @@ export interface VideoModule {
   /** 竖屏短视频流；seed 为当前 bvid，更多时传 true。 */
   shorts(siteId: string, seed: string | null, more: boolean): Promise<VideoPage>;
   detail(kind: string, id: string): Promise<VideoDetail>;
+  /** B 站稿件的公开粉丝数、投稿数和分 P 在线人数；字段不可用时为空，不影响播放。 */
+  sidebarStats(bvid: string, cid: number, authorId?: string | null): Promise<{
+    followerCount: number | null;
+    archiveCount: number | null;
+    onlineTotal: string | null;
+  }>;
   comments(
     kind: string,
     id: string,
@@ -381,10 +390,7 @@ impl MediaRelay {
 
 ## 首版可播放链路与限制
 
-- Bilibili UGC：`x/player/wbi/playurl` 的 html5 渐进式 `durl` 首段，经现有
-  MP4 中继交给 NSH `<Video>`。仅当 `durl` 只有一段时成立；多段长视频返回
-  `mode = "dash"`，不静默只播首段。
-- Bilibili PGC：优先 html5 渐进式单段；否则 DASH 转本机 HLS。
+- Bilibili UGC 和 PGC 播放优先使用 html5 渐进式单段 MP4。先检查主地址或备用地址的文件头；直链失效或返回多段时，使用同一分 P 或分集的 DASH 转本机 HLS，不静默只播首段。
 - AcFun：`ksPlayJson` 的 HLS 地址，经现有 HLS 中继交给 NSH `<Video>`。
 - NSH Windows `<Video>` 只接受单一 `src`，没有 WinRT `AdaptiveMediaSource`
   或 MPD 接口；`rlive-stream-proxy::MediaFormat` 也不支持 DASH。

@@ -186,9 +186,16 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.waitUntil(() => favoriteRequests === 1);
 }, 25_000);
 
-test("最小窗口的点播时间线、侧栏和下载入口彼此独立", async () => {
+test("最小窗口的点播加载、侧栏与选集切换", async () => {
   const id = "BV1GJ411x7h7";
+  const otherId = "BV1xx411c7mD";
   const card = { id, kind: "ugc", siteId: "bilibili", title: "点播排版测试", cover: "", author: "测试作者", duration: 95 };
+  const first = { id: "11", bvid: id, cid: 11, index: 1, title: "稿件第一段", duration: 95 };
+  const second = { id: "12", bvid: id, cid: 12, index: 2, title: "稿件第二段", duration: 88 };
+  const other = { id: "21", bvid: otherId, cid: 21, index: 1, title: "合集下一首", duration: 75 };
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const loading = { started: false, release: null as (() => void) | null };
   const app = await open("./App.tsx", {
     platform: "windows",
     width: 960,
@@ -197,36 +204,63 @@ test("最小窗口的点播时间线、侧栏和下载入口彼此独立", async
       "rlive-native": {
         ...baseNativeModules,
         "Video.browse": async () => ({ items: [card], hasMore: false, nextCursor: null }),
-        "Video.detail": async () => ({
-          ...card,
-          description: "播放页布局回归",
-          parts: [{ id: "1", cid: 1, title: "第一集", duration: 95 }],
-          related: [],
-        }),
+        "Video.detail": async (_kind: string, workId: string) => {
+          if (workId === id) await new Promise<void>((resolve) => {
+            loading.started = true;
+            loading.release = resolve;
+          });
+          return {
+            ...card, id: workId, title: workId === id ? card.title : other.title,
+            description: "播放页布局回归", commentCount: 9800, danmakuCount: 1281,
+            parts: workId === id ? [first, second] : [other],
+            collection: { title: "中文歌", parts: [first, other] },
+            related: [],
+          };
+        },
         "VideoLibrary.videoHistoryGet": async () => null,
-        "Video.open": async () => ({
-          sessionId: "layout-check",
-          url: "",
-          qualities: [{ id: "32", label: "480P", available: true }],
-          quality: "32",
-        }),
-        "Video.close": () => undefined,
+        "Video.open": async (_kind: string, workId: string, partId: string) => {
+          const sessionId = `${workId}:${partId}`;
+          opened.push(sessionId);
+          return { sessionId, url: "", qualities: [{ id: "32", label: "480P", available: true }], quality: "32" };
+        },
+        "Video.close": (sessionId: string) => { closed.push(sessionId); },
         "Video.subtitles": async () => [],
-        "Video.danmaku": async () => ({ items: [] }),
+        "Video.danmaku": async () => ({ items: Array.from({ length: 78 }, (_, index) => ({
+          id: String(index), progressMs: index * 1000, mode: 1, fontSize: 25, color: 0xffffff,
+          content: `测试弹幕 ${index}`, weight: 1, pool: 0,
+        })) }),
+        "Video.sidebarStats": async () => ({ followerCount: 317000, archiveCount: 150, onlineTotal: "51" }),
       },
     },
   });
 
   await app.press("id:nav-video");
   await app.waitFor("label:打开 点播排版测试");
-  await app.press("label:打开 点播排版测试");
-  await app.waitFor("id:seekable-player-controls");
+  const openVideo = app.press("label:打开 点播排版测试");
+  await app.waitUntil(() => loading.started);
+  const initialStage = app.layout("id:seekable-player");
+  const initialActions = app.layout("id:video-playback-actions");
+  const hasLoadingIndicator = app.shows("label:正在加载视频资料");
+  loading.release?.();
+  await openVideo;
+  expect(hasLoadingIndicator).toBe(true);
+  await app.waitFor("id:video-sidebar-related");
+  expect(app.layout("id:seekable-player")).toEqual(initialStage);
+  expect(app.layout("id:video-playback-actions")).toEqual(initialActions);
   const timeline = app.layout("id:seekable-timeline-row");
   const controls = app.layout("id:seekable-player-controls");
   expect(timeline?.height).toBe(28);
   expect(controls?.y).toBeGreaterThan((timeline?.y ?? 0) + (timeline?.height ?? 0));
   expect(app.layout("id:video-playback-sidebar")?.width).toBe(320);
   expect(app.layout("id:video-playback-actions")).toMatchObject({ height: 41, width: 892 });
+  const tabWidths = ["related", "comments", "danmaku", "settings"].map((tab) => app.layout(`id:video-sidebar-${tab}`)?.width ?? 0);
+  expect(Math.min(...tabWidths)).toBeGreaterThan(70);
+  expect(Math.max(...tabWidths) - Math.min(...tabWidths)).toBeLessThanOrEqual(1);
+  await app.waitFor("text:78");
+  expect(app.texts()).not.toContain("1.3k");
+  await app.waitFor("text:31.7万");
+  expect(app.texts()).toContain("150");
+  expect(app.texts()).toContain("51");
 
   await app.press("id:video-sidebar-danmaku");
   await app.waitFor("id:video-danmaku-list");
@@ -244,6 +278,22 @@ test("最小窗口的点播时间线、侧栏和下载入口彼此独立", async
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:download-dialog"));
   expect(app.shows("id:seekable-player")).toBe(true);
+
+  await app.press("id:video-sidebar-related");
+  await app.press("id:video-parts-toggle");
+  await app.waitUntil(() => !app.shows("id:video-parts-12"));
+  await app.press("id:video-parts-toggle");
+  await app.press("id:video-parts-12");
+  await app.waitUntil(() => opened.length === 2 && closed.includes(`${id}:11`));
+  expect(opened[1]).toBe(`${id}:12`);
+
+  await app.press("id:video-collection-toggle");
+  await app.press("label:合集下一首");
+  await app.waitUntil(() => opened.includes(`${otherId}:21`));
+  expect(opened).toEqual([`${id}:11`, `${id}:12`, `${otherId}:21`]);
+  expect(closed).toContain(`${id}:12`);
+  expect(app.shows("id:video-parts-toggle")).toBe(false);
+  await app.waitFor("text:2/2");
 });
 
 test("视频列表滚动追加，尾部失败后重试保留旧结果", async () => {
@@ -622,3 +672,97 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
   await app.waitFor("id:settings-route");
   expect(stopped).toBe("parity-b");
 }, 15_000);
+
+test("视频搜索按平台和文章入口请求，原生失败可重试", async () => {
+  const queries: string[][] = [];
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 960, height: 600,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async (site: string, section: string, keyword: string | null, page: number) => {
+          if (!keyword) return { items: [], hasMore: false };
+          queries.push([site, section, keyword, String(page)]);
+          if (queries.length === 2) throw new Error("AcFun 视频搜索服务暂不可用");
+          const title = site === "bilibili" ? "B 站搜索结果" : "AcFun 视频搜索结果";
+          return {
+            items: section === "article-search" ? [] : [{
+              id: site === "bilibili" ? "BV1search" : "ac123", kind: site === "bilibili" ? "ugc" : "acfun",
+              siteId: site, title, cover: "", author: "测试作者", duration: 30,
+            }],
+            hasMore: false,
+          };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-video");
+  await app.press("id:video-search-open");
+  await app.waitFor("id:video-search-hint");
+  expect(app.shows("id:video-refresh")).toBe(false);
+  await app.type("id:video-search-input", " 动画 ");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:打开 B 站搜索结果");
+
+  await app.press("id:video-site-acfun");
+  await app.waitFor("text:AcFun 视频搜索服务暂不可用");
+  await app.press("role:button[重试]");
+  await app.waitFor("label:打开 AcFun 视频搜索结果");
+
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-search-open");
+  await app.press("id:video-section-acfun-article");
+  await app.press("id:video-search-open");
+  await app.waitFor("text:没有找到相关文章");
+  expect(queries).toEqual([
+    ["bilibili", "search", "动画", "1"],
+    ["acfun", "search", "动画", "1"],
+    ["acfun", "search", "动画", "1"],
+    ["acfun", "article-search", "动画", "1"],
+  ]);
+});
+
+test("视频发现浮动刷新失败保留位置，成功回到首屏", async () => {
+  let requests = 0;
+  const items = Array.from({ length: 60 }, (_, index) => ({
+    id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `发现视频 ${index}`,
+    cover: "", author: "测试作者", duration: 30,
+  }));
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 960, height: 600,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async () => {
+          requests++;
+          if (requests === 2) throw new Error("测试刷新失败");
+          return { items: requests === 1 ? items : [{ ...items[0], title: "刷新后的首屏" }, ...items.slice(1)], hasMore: false };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-video");
+  const first = "label:打开 发现视频 0";
+  await app.waitFor(first);
+  const categoryBar = app.layout("id:video-category-bar")!;
+  const tabs = ["recommend", "popular", "bangumi", "movie"].map((id) => app.layout(`id:video-section-bilibili-${id}`)!);
+  expect(tabs.map(({ width }) => width)).toEqual([88, 88, 88, 88]);
+  expect(Math.abs((tabs[0].x + tabs[3].x + tabs[3].width) / 2 - (categoryBar.x + categoryBar.width / 2))).toBeLessThanOrEqual(1);
+  expect(app.layout("id:video-refresh")).toMatchObject({ width: 44, height: 44 });
+  expect(app.shows("id:video-catalog-footer")).toBe(false);
+  await app.scroll("id:video-cards", 2000);
+  await app.waitUntil(() => !app.shows(first));
+
+  await app.press("id:video-refresh");
+  await app.waitFor("id:video-refresh-warning");
+  await app.press("id:video-search-open");
+  await app.press("id:video-search-back");
+  await app.waitFor("id:video-cards");
+  expect(app.shows(first)).toBe(false);
+
+  await app.press("id:video-refresh");
+  await app.waitFor("label:打开 刷新后的首屏");
+  expect(requests).toBe(3);
+});

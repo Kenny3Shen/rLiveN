@@ -87,6 +87,19 @@ pub struct VideoPart {
 }
 
 #[derive(JsObject)]
+pub struct VideoCollection {
+    pub title: String,
+    pub parts: Vec<VideoPart>,
+}
+
+#[derive(JsObject)]
+pub struct VideoSidebarStats {
+    pub follower_count: Option<i64>,
+    pub archive_count: Option<i64>,
+    pub online_total: Option<String>,
+}
+
+#[derive(JsObject)]
 pub struct VideoDetail {
     pub kind: String,
     pub site_id: String,
@@ -104,6 +117,7 @@ pub struct VideoDetail {
     pub tags: Vec<String>,
     pub dimension: Option<VideoDimension>,
     pub parts: Vec<VideoPart>,
+    pub collection: Option<VideoCollection>,
     pub related: Vec<VideoCard>,
     pub article_blocks: Vec<VideoArticleBlock>,
 }
@@ -287,6 +301,27 @@ impl Video {
                 .await
                 .map(detail)
                 .map_err(error)
+        })
+        .await
+    }
+
+    /// 优先展示可用的公开粉丝、投稿及分 P 在线人数，不参与起播。
+    pub async fn sidebar_stats(
+        bvid: String,
+        cid: i64,
+        author_id: Option<String>,
+    ) -> Result<VideoSidebarStats, String> {
+        run_network(async move {
+            let route = crate::settings::configured_proxy_route()
+                .map_err(|error| error.message().to_owned())?;
+            let stats = source::sidebar_stats(&bvid, cid, author_id.as_deref(), &route)
+                .await
+                .map_err(error)?;
+            Ok(VideoSidebarStats {
+                follower_count: stats.follower_count,
+                archive_count: stats.archive_count,
+                online_total: stats.online_total,
+            })
         })
         .await
     }
@@ -659,6 +694,10 @@ fn detail(value: source::VideoDetail) -> VideoDetail {
         tags: value.tags,
         dimension: value.dimension.map(dimension),
         parts: value.parts.into_iter().map(part).collect(),
+        collection: value.collection.map(|collection| VideoCollection {
+            title: collection.title,
+            parts: collection.parts.into_iter().map(part).collect(),
+        }),
         related: value.related.into_iter().map(card).collect(),
         article_blocks: value.article_blocks.into_iter().map(article_block).collect(),
     }

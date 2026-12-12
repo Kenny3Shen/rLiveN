@@ -1,4 +1,4 @@
-import { computed, Image, List, resource, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { computed, Image, List, resource, signal, Text, View, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
@@ -18,29 +18,27 @@ export function LiveCategoryBar(props: Props & {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
     <View testID="live-category-bar" class="mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle px-5">
-      <Scroll horizontal class="h-full min-w-0 flex-1">
-        <ChipTabs label="直播分类">
-          <ChipTab
-            label="推荐"
-            selected={props.selected === null}
-            testID="live-category-recommend"
-            onPress={() => props.onSelect(null)}
-          />
-          <Each of={strip().chips} key={({ category }) => liveCategoryKey(category)}>
-            {(chip) => (
-              <ChipTab
-                label={chip().label}
-                selected={props.selected !== null && liveCategoryKey(props.selected) === liveCategoryKey(chip().category)}
-                testID={`live-category-chip-${chip().category.parentId}-${chip().category.id}`}
-                onPress={() => props.onSelect(chip().category)}
-              />
-            )}
-          </Each>
-          <If when={props.directory.status === "loading"}>
-            <LoadingIndicator label="正在读取分类" testID="live-category-loading" size={16} class="mx-2" />
-          </If>
-        </ChipTabs>
-      </Scroll>
+      <ChipTabs label="直播分类">
+        <ChipTab
+          label="推荐"
+          selected={props.selected === null}
+          testID="live-category-recommend"
+          onPress={() => props.onSelect(null)}
+        />
+        <Each of={strip().chips} key={({ category }) => liveCategoryKey(category)}>
+          {(chip) => (
+            <ChipTab
+              label={chip().label}
+              selected={props.selected !== null && liveCategoryKey(props.selected) === liveCategoryKey(chip().category)}
+              testID={`live-category-chip-${chip().category.parentId}-${chip().category.id}`}
+              onPress={() => props.onSelect(chip().category)}
+            />
+          )}
+        </Each>
+        <If when={props.directory.status === "loading"}>
+          <LoadingIndicator label="正在读取分类" testID="live-category-loading" size={16} class="mx-2" />
+        </If>
+      </ChipTabs>
       <If when={props.directory.status === "error"}>
         <Button label="重试加载分类" size="sm" variant="ghost" onPress={props.onRetry} />
       </If>

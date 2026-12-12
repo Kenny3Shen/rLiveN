@@ -5,7 +5,6 @@ import {
   Image,
   keymap,
   List,
-  Scroll,
   signal,
   Text,
   token,
@@ -18,7 +17,7 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import { Video as NativeVideo, type VideoCard } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { SiteLogo } from "../ui/SiteLogo";
 import { liveContentTextStyle } from "../ui/tokens";
@@ -58,8 +57,7 @@ export function createVideoCatalog(active: () => boolean) {
   const section = signal("recommend");
   const input = signal("");
   const query = signal("");
-  let browseOffset = 0;
-  let searchOffset = 0;
+  const scrollPositions: Partial<Record<CatalogView, { generation: number; offset: number }>> = {};
 
   const discovery = createVideoFeed(
     (page, cursor) => NativeVideo.browse(site(), section(), null, page, cursor),
@@ -92,8 +90,6 @@ export function createVideoCatalog(active: () => boolean) {
 
   function selectSite(next: Site) {
     if (next === site()) return;
-    browseOffset = 0;
-    searchOffset = 0;
     batch(() => {
       site.set(next);
       section.set("recommend");
@@ -104,8 +100,6 @@ export function createVideoCatalog(active: () => boolean) {
 
   function selectSection(next: string) {
     if (next === section()) return;
-    browseOffset = 0;
-    searchOffset = 0;
     batch(() => {
       section.set(next);
       discovery.invalidate();
@@ -123,7 +117,6 @@ export function createVideoCatalog(active: () => boolean) {
 
   function runSearch() {
     const next = input().trim();
-    searchOffset = 0;
     if (next === query().trim()) {
       if (next) search.refresh();
       else search.invalidate();
@@ -136,7 +129,6 @@ export function createVideoCatalog(active: () => boolean) {
   }
 
   function clearSearch() {
-    searchOffset = 0;
     batch(() => {
       input.set("");
       query.set("");
@@ -149,8 +141,6 @@ export function createVideoCatalog(active: () => boolean) {
   }
 
   function refresh() {
-    if (view() === "search") searchOffset = 0;
-    else browseOffset = 0;
     currentFeed().refresh();
   }
 
@@ -159,12 +149,12 @@ export function createVideoCatalog(active: () => boolean) {
   }
 
   function scrollTop() {
-    return view() === "search" ? searchOffset : browseOffset;
+    const position = scrollPositions[view()];
+    return position?.generation === currentFeed().state().generation ? position.offset : 0;
   }
 
   function rememberScroll(next: number) {
-    if (view() === "search") searchOffset = next;
-    else browseOffset = next;
+    scrollPositions[view()] = { generation: currentFeed().state().generation, offset: Math.max(0, next) };
   }
 
   return {
@@ -198,7 +188,6 @@ export function VideoCatalog(props: {
   const state = () => feed().state();
   const items = () => state().items;
   const loading = () => state().status === "loading" || state().status === "refreshing";
-  const refreshing = () => state().status === "refreshing" || state().status === "more-loading";
   const hasItems = () => items().length > 0;
   const searchHint = () => view() === "search" && catalog.query().trim().length === 0;
   const searchEmpty = () =>
@@ -247,14 +236,14 @@ export function VideoCatalog(props: {
 
   effect(() => {
     if (view() === "search") {
-      return keymap.bind("escape", closeSearch, { scope: "window" });
+      return keymap.bind("escape", closeSearch, { scope: "app" });
     }
     if (!props.onBack) return;
-    return keymap.bind("escape", props.onBack, { scope: "window" });
+    return keymap.bind("escape", props.onBack, { scope: "app" });
   });
 
   return (
-    <View testID="video-catalog" class="min-h-0 flex-1 bg-background">
+    <View testID="video-catalog" class="relative min-h-0 flex-1 bg-background">
       <PageHeader
         leading={view() === "search" ? (
           <IconButton
@@ -319,20 +308,18 @@ export function VideoCatalog(props: {
           testID="video-category-bar"
           class="mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle px-5"
         >
-          <Scroll horizontal class="h-full min-w-0 flex-1">
-            <ChipTabs label="视频分类">
-              <Each of={SECTIONS[catalog.site()]} key={(entry) => entry.id}>
-                {(entry) => (
-                  <ChipTab
-                    label={entry().label}
-                    selected={catalog.section() === entry().id}
-                    testID={`video-section-${catalog.site()}-${entry().id}`}
-                    onPress={() => catalog.selectSection(entry().id)}
-                  />
-                )}
-              </Each>
-            </ChipTabs>
-          </Scroll>
+          <ChipTabs label="视频分类">
+            <Each of={SECTIONS[catalog.site()]} key={(entry) => entry.id}>
+              {(entry) => (
+                <ChipTab
+                  label={entry().label}
+                  selected={catalog.section() === entry().id}
+                  testID={`video-section-${catalog.site()}-${entry().id}`}
+                  onPress={() => catalog.selectSection(entry().id)}
+                />
+              )}
+            </Each>
+          </ChipTabs>
         </View>
       </If>
 
@@ -502,20 +489,19 @@ export function VideoCatalog(props: {
           </If>
         </View>
 
-        <View
-          testID="video-catalog-footer"
-          class="shrink-0 flex-row items-center justify-end border-t border-border-subtle pt-3"
-        >
-          <Button
-            label="刷新"
-            size="compact"
-            variant="ghost"
-            disabled={searchHint() || loading() || refreshing()}
-            accessibilityLabel={view() === "search" ? "刷新搜索结果" : "刷新视频列表"}
-            onPress={() => catalog.refresh()}
+      </View>
+      <If when={!searchHint()}>
+        <View class="absolute bottom-5 right-5 z-10">
+          <FloatingAction
+            icon="refresh-cw"
+            label={view() === "search" ? "刷新搜索结果" : "刷新视频列表"}
+            testID="video-refresh"
+            loading={loading()}
+            disabled={state().status === "more-loading"}
+            onPress={catalog.refresh}
           />
         </View>
-      </View>
+      </If>
     </View>
   );
 }

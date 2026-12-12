@@ -1,8 +1,9 @@
 mod danmaku;
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
-use reqwest::Client;
+use reqwest::{Client, Url, header};
 use rlive_settings::proxy::ProxyRoute;
 use serde_json::Value;
 
@@ -13,12 +14,11 @@ use crate::http::{
 use crate::model::{
     BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
     BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
-    VideoCard, VideoComment, VideoCommentPage, VideoDanmakuPage, VideoDetail, VideoDimension,
-    VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoQuality, VideoSection,
-    VideoSubtitle, media_error, orientation, visual_dimension,
+    VideoCard, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage, VideoDetail,
+    VideoDimension, VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoQuality,
+    VideoSection, VideoSidebarStats, VideoSubtitle, media_error, orientation, visual_dimension,
 };
 
-const SEARCH_ORDERS: &[&str] = &["", "click", "pubdate", "dm", "stow", "scores"];
 const ZONES: &[(&str, i64)] = &[
     ("全站", 0),
     ("动画", 1005),
@@ -158,24 +158,9 @@ impl BilibiliClient {
     }
 
     async fn search(&self, keyword: &str, page: u32) -> VideoResult<VideoPage> {
-        let keyword = keyword.trim();
-        if keyword.is_empty() {
-            return Err(media_error("bilibili_search_empty", "搜索缺少关键词"));
-        }
-        let root = self
-            .http
-            .json(
-                "https://api.bilibili.com/x/web-interface/search/type",
-                &[
-                    ("search_type".into(), "video".into()),
-                    ("keyword".into(), keyword.into()),
-                    ("page".into(), page.max(1).to_string()),
-                    ("order".into(), SEARCH_ORDERS[0].into()),
-                    ("duration".into(), "0".into()),
-                    ("tids".into(), "0".into()),
-                ],
-            )
-            .await?;
+        let page = page.max(1);
+        let (url, params) = search_request(keyword, page)?;
+        let root = self.http.signed_json(url, params).await?;
         parse_search(&root, page)
     }
 
@@ -282,10 +267,49 @@ impl BilibiliClient {
         }
     }
 
+    pub async fn sidebar_stats(
+        &self,
+        bvid: &str,
+        cid: i64,
+        author_id: Option<&str>,
+    ) -> VideoSidebarStats {
+        let author = async {
+            let id = author_id.filter(|id| id.parse::<u64>().is_ok_and(|value| value > 0))?;
+            self.http
+                .public_json(
+                    "https://api.bilibili.com/x/web-interface/card",
+                    &[("mid".into(), id.into()), ("photo".into(), "false".into())],
+                )
+                .await
+                .ok()
+        };
+        let online = async {
+            if cid <= 0
+                || bvid.len() != 12
+                || !bvid.starts_with("BV")
+                || !bvid.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            {
+                return None;
+            }
+            self.http
+                .public_json(
+                    "https://api.bilibili.com/x/player/online/total",
+                    &[
+                        ("bvid".into(), bvid.into()),
+                        ("cid".into(), cid.to_string()),
+                    ],
+                )
+                .await
+                .ok()
+        };
+        let (author, online) = tokio::join!(author, online);
+        parse_sidebar_stats(author.as_ref(), online.as_ref())
+    }
+
     async fn detail_ugc(&self, bvid: &str) -> VideoResult<VideoDetail> {
         let archive = self.archive(bvid).await?;
         let related = self
-            .related(bvid)
+            .related(&archive.bvid)
             .await
             .map(|page| page.items)
             .unwrap_or_default();
@@ -316,7 +340,7 @@ impl BilibiliClient {
                 part_id: archive.cid.to_string(),
                 index: 1,
                 title: archive.title.clone(),
-                duration: 0,
+                duration: archive.duration,
                 cover: (!archive.cover.is_empty()).then(|| archive.cover.clone()),
                 bvid: Some(archive.bvid.clone()),
                 aid: Some(archive.aid.clone()),
@@ -324,32 +348,6 @@ impl BilibiliClient {
                 ep_id: None,
                 season_id: None,
             });
-        }
-        if let Some(season) = &archive.ugc_season
-            && season.episodes.len() > 1
-        {
-            let known = parts
-                .iter()
-                .filter_map(|part| part.cid)
-                .collect::<HashSet<_>>();
-            for (index, episode) in season.episodes.iter().enumerate() {
-                if known.contains(&episode.cid) {
-                    continue;
-                }
-                parts.push(VideoPart {
-                    id: episode.cid.to_string(),
-                    part_id: episode.cid.to_string(),
-                    index: (index + 1) as i64,
-                    title: episode.title.clone(),
-                    duration: episode.duration,
-                    cover: (!episode.cover.is_empty()).then(|| episode.cover.clone()),
-                    bvid: Some(episode.bvid.clone()),
-                    aid: Some(episode.aid.clone()),
-                    cid: Some(episode.cid),
-                    ep_id: None,
-                    season_id: None,
-                });
-            }
         }
         Ok(VideoDetail {
             kind: "ugc".into(),
@@ -368,16 +366,34 @@ impl BilibiliClient {
             tags: archive.tags,
             dimension: archive.dimension,
             parts,
+            collection: archive.ugc_season.map(|season| VideoCollection {
+                title: season.title,
+                parts: season
+                    .episodes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, episode)| VideoPart {
+                        id: episode.cid.to_string(),
+                        part_id: episode.cid.to_string(),
+                        index: (index + 1) as i64,
+                        title: episode.title,
+                        duration: episode.duration,
+                        cover: (!episode.cover.is_empty()).then_some(episode.cover),
+                        bvid: Some(episode.bvid),
+                        aid: (!episode.aid.is_empty()).then_some(episode.aid),
+                        cid: Some(episode.cid),
+                        ep_id: None,
+                        season_id: None,
+                    })
+                    .collect(),
+            }),
             related,
             article_blocks: Vec::new(),
         })
     }
 
     async fn detail_pgc(&self, id: &str) -> VideoResult<VideoDetail> {
-        let season = match self.season(Some(id), None).await {
-            Ok(season) if !season.episodes.is_empty() => season,
-            _ => self.season(None, Some(id)).await?,
-        };
+        let season = self.season_for_work(id).await?;
         let parts = season
             .episodes
             .iter()
@@ -417,6 +433,7 @@ impl BilibiliClient {
             tags: Vec::new(),
             dimension: None,
             parts,
+            collection: None,
             related: Vec::new(),
             article_blocks: Vec::new(),
         })
@@ -447,7 +464,11 @@ impl BilibiliClient {
             return Err(media_error("bilibili_archive_missing", "稿件详情缺少 bvid"));
         }
         let mut params = BTreeMap::new();
-        params.insert("bvid".into(), bvid.into());
+        if let Some(aid) = bvid.strip_prefix("av") {
+            params.insert("aid".into(), aid.into());
+        } else {
+            params.insert("bvid".into(), bvid.into());
+        }
         let detail = self
             .http
             .signed_json("https://api.bilibili.com/x/web-interface/view", params)
@@ -457,7 +478,7 @@ impl BilibiliClient {
             .http
             .public_json(
                 "https://api.bilibili.com/x/tag/archive/tags",
-                &[("bvid".into(), bvid.into())],
+                &[("bvid".into(), archive.bvid.clone())],
             )
             .await;
         if let Ok(tags) = tags {
@@ -492,6 +513,36 @@ impl BilibiliClient {
         parse_season(&root)
     }
 
+    async fn season_for_work(&self, id: &str) -> VideoResult<BiliSeason> {
+        if let Some(episode_id) = id.strip_prefix("ep") {
+            return self.season(None, Some(episode_id)).await;
+        }
+        if let Some(season_id) = id.strip_prefix("ss") {
+            return self.season(Some(season_id), None).await;
+        }
+        match self.season(Some(id), None).await {
+            Ok(season) if !season.episodes.is_empty() => Ok(season),
+            _ => self.season(None, Some(id)).await,
+        }
+    }
+
+    async fn episode(&self, id: &str, part_id: Option<&str>) -> VideoResult<BiliEpisode> {
+        let requested = part_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.trim_start_matches("ep"))
+            .or_else(|| id.strip_prefix("ep"));
+        let season = match requested {
+            Some(episode_id) => self.season(None, Some(episode_id)).await?,
+            None => self.season_for_work(id).await?,
+        };
+        season
+            .episodes
+            .into_iter()
+            .find(|episode| requested.is_none_or(|episode_id| episode.ep_id == episode_id))
+            .ok_or_else(|| media_error("bilibili_pgc_empty", "找不到指定的可播放分集"))
+    }
+
     pub async fn playback(
         &self,
         kind: &str,
@@ -500,7 +551,7 @@ impl BilibiliClient {
         quality: Option<&str>,
     ) -> VideoResult<VideoPlayback> {
         let request = self.play_request(kind, id, part_id, quality).await?;
-        let selection = self.play_selection(&request).await?;
+        let selection = self.play_selection(&request, true).await?;
         let headers = media_headers();
         let tracks = tracks_from_selection(&selection);
         let is_dash = selection.video.index_range != "" || selection.audio.is_some();
@@ -563,24 +614,11 @@ impl BilibiliClient {
                 })
             }
             "pgc" => {
-                let requested = part_id.map(str::trim).filter(|value| !value.is_empty());
-                let season = match requested {
-                    Some(ep) => self.season(None, Some(ep.trim_start_matches("ep"))).await?,
-                    None => self.season(Some(id), None).await?,
-                };
-                let requested_ep = requested.map(|value| value.trim_start_matches("ep"));
-                let episode = season
-                    .episodes
-                    .iter()
-                    .find(|episode| {
-                        requested_ep.is_some_and(|requested| episode.ep_id == requested)
-                    })
-                    .or_else(|| season.episodes.first())
-                    .ok_or_else(|| media_error("bilibili_pgc_empty", "该剧集没有可播放分集"))?;
+                let episode = self.episode(id, part_id).await?;
                 Ok(BiliPlayRequest {
-                    bvid: (!episode.bvid.is_empty()).then(|| episode.bvid.clone()),
+                    bvid: (!episode.bvid.is_empty()).then_some(episode.bvid),
                     cid: episode.cid,
-                    ep_id: Some(episode.ep_id.clone()),
+                    ep_id: Some(episode.ep_id),
                     qn,
                     audio_only: false,
                 })
@@ -589,23 +627,38 @@ impl BilibiliClient {
         }
     }
 
-    async fn play_selection(&self, request: &BiliPlayRequest) -> VideoResult<BiliPlaySelection> {
+    async fn play_selection(
+        &self,
+        request: &BiliPlayRequest,
+        verify_progressive: bool,
+    ) -> VideoResult<BiliPlaySelection> {
         if request.cid <= 0 {
             return Err(media_error("bilibili_cid_missing", "播放请求缺少 cid"));
         }
         let html5 = self.play_url(request, true).await?;
-        if let Some(durl) = html5.get("durl").and_then(Value::as_array) {
-            if durl.len() == 1
-                && let Some(urls) = durl.first().map(durl_urls).filter(|urls| !urls.is_empty())
-            {
-                let duration = durl
-                    .first()
-                    .and_then(|item| item.get("length"))
+        if let Some([part]) = html5
+            .get("durl")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        {
+            let urls = durl_urls(part);
+            let url = if verify_progressive {
+                available_progressive(self.http.client(), &urls).await
+            } else {
+                urls.first()
+            };
+            if let Some(url) = url.cloned() {
+                let duration = part
+                    .get("length")
                     .and_then(Value::as_f64)
                     .map(|millis| millis / 1000.0)
                     .unwrap_or(0.0);
                 let actual = json_i64_opt(html5.get("quality"));
-                let actual = if actual > 0 { actual } else { request.qn.unwrap_or(64) };
+                let actual = if actual > 0 {
+                    actual
+                } else {
+                    request.qn.unwrap_or(64)
+                };
                 let actual_id = actual.to_string();
                 let mut qualities = accepted_qualities(&html5, |quality| quality <= actual);
                 if !qualities.iter().any(|quality| quality.id == actual_id) {
@@ -618,8 +671,11 @@ impl BilibiliClient {
                 return Ok(BiliPlaySelection {
                     video: MediaTrack {
                         role: "video".into(),
-                        url: urls[0].clone(),
-                        backup_urls: urls.into_iter().skip(1).collect(),
+                        backup_urls: urls
+                            .into_iter()
+                            .filter(|candidate| candidate != &url)
+                            .collect(),
+                        url,
                         ..MediaTrack::default()
                     },
                     audio: None,
@@ -703,7 +759,7 @@ impl BilibiliClient {
                 request.quality.as_deref(),
             )
             .await?;
-        let selection = self.play_selection(&play).await?;
+        let selection = self.play_selection(&play, false).await?;
         let tracks = media_tracks_from_selection(&selection);
         let is_dash = selection.video.index_range != "" || selection.audio.is_some();
         Ok(DownloadSource {
@@ -824,30 +880,12 @@ impl BilibiliClient {
     }
 
     async fn resolve_cid(&self, kind: &str, id: &str, part_id: Option<&str>) -> VideoResult<i64> {
-        if let Some(cid) = part_id.and_then(|value| value.parse::<i64>().ok())
-            && cid > 0
-        {
-            return Ok(cid);
-        }
         match kind {
-            "ugc" => Ok(self.archive(id).await?.cid),
-            "pgc" => {
-                let requested = part_id
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(|value| value.trim_start_matches("ep"));
-                let season = match requested {
-                    Some(ep) => self.season(None, Some(ep)).await?,
-                    None => self.season(Some(id), None).await?,
-                };
-                season
-                    .episodes
-                    .iter()
-                    .find(|episode| requested.is_some_and(|requested| episode.ep_id == requested))
-                    .or_else(|| season.episodes.first())
-                    .map(|episode| episode.cid)
-                    .ok_or_else(|| media_error("bilibili_cid_missing", "找不到可播放分集"))
-            }
+            "ugc" => match part_id.and_then(|value| value.parse::<i64>().ok()) {
+                Some(cid) if cid > 0 => Ok(cid),
+                _ => Ok(self.archive(id).await?.cid),
+            },
+            "pgc" => Ok(self.episode(id, part_id).await?.cid),
             _ => Err(media_error("bilibili_kind_invalid", "不支持的视频类型")),
         }
     }
@@ -981,6 +1019,61 @@ fn durl_urls(item: &Value) -> Vec<String> {
         }
     }
     urls
+}
+
+async fn available_progressive<'urls>(
+    client: &Client,
+    urls: &'urls [String],
+) -> Option<&'urls String> {
+    for url in urls.iter().take(3) {
+        if mp4_prefix_available(client, url).await {
+            return Some(url);
+        }
+    }
+    None
+}
+
+async fn mp4_prefix_available(client: &Client, raw_url: &str) -> bool {
+    let Ok(url) = Url::parse(raw_url) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.path().to_ascii_lowercase().ends_with(".mp4")
+    {
+        return false;
+    }
+    let Ok(mut response) = client
+        .get(url)
+        .header(
+            header::USER_AGENT,
+            rlive_live::sites::bilibili::api::DEFAULT_USER_AGENT,
+        )
+        .header(header::REFERER, VIDEO_REFERER)
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::RANGE, "bytes=0-7")
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    let mut prefix = [0; 8];
+    let mut filled = 0;
+    while filled < prefix.len() {
+        let Ok(Some(chunk)) = response.chunk().await else {
+            return false;
+        };
+        let size = chunk.len().min(prefix.len() - filled);
+        prefix[filled..filled + size].copy_from_slice(&chunk[..size]);
+        filled += size;
+    }
+    matches!(
+        &prefix[4..],
+        b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide"
+    )
 }
 
 fn tracks_from_selection(selection: &BiliPlaySelection) -> Vec<VideoPlaybackTrack> {
@@ -1314,6 +1407,44 @@ fn parse_zone(root: &Value) -> VideoResult<VideoPage> {
     })
 }
 
+fn search_request(
+    keyword: &str,
+    page: u32,
+) -> VideoResult<(&'static str, BTreeMap<String, String>)> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Err(media_error("bilibili_search_empty", "搜索缺少关键词"));
+    }
+    Ok((
+        "https://api.bilibili.com/x/web-interface/wbi/search/type",
+        BTreeMap::from([
+            ("search_type".into(), "video".into()),
+            ("keyword".into(), keyword.into()),
+            ("page".into(), page.to_string()),
+            ("order".into(), String::new()),
+            ("duration".into(), "0".into()),
+            ("tids".into(), "0".into()),
+        ]),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn search_uses_wbi_video_endpoint_with_keyword_and_page() {
+    let (url, params) = search_request("  动画 & 游戏  ", 2).unwrap();
+    assert_eq!(
+        url,
+        "https://api.bilibili.com/x/web-interface/wbi/search/type"
+    );
+    assert_eq!(params["search_type"], "video");
+    assert_eq!(params["keyword"], "动画 & 游戏");
+    assert_eq!(params["page"], "2");
+    assert_eq!(
+        search_request("  ", 1).unwrap_err().code,
+        "bilibili_search_empty"
+    );
+}
+
 fn parse_search(root: &Value, page: u32) -> VideoResult<VideoPage> {
     let items = root
         .pointer("/data/result")
@@ -1485,6 +1616,7 @@ fn parse_archive(root: &Value) -> VideoResult<BiliArchive> {
             .map(json_i64)
             .unwrap_or(0),
         pubdate: data.get("pubdate").map(json_i64).unwrap_or(0),
+        duration: data.get("duration").map(json_i64).unwrap_or(0),
         dimension: parse_dimension(data.get("dimension")),
         pages: parse_pages(data),
         ugc_season: parse_ugc_season(data),
@@ -1518,7 +1650,9 @@ fn parse_pages(data: &Value) -> Vec<BiliPage> {
 
 fn parse_ugc_season(data: &Value) -> Option<BiliUgcSeason> {
     let season = data.get("ugc_season")?;
+    let title = season.get("title").map(json_string).unwrap_or_default();
     let mut episodes = Vec::new();
+    let mut seen = HashSet::new();
     for section in season.get("sections").and_then(Value::as_array)? {
         for episode in section
             .get("episodes")
@@ -1532,36 +1666,35 @@ fn parse_ugc_season(data: &Value) -> Option<BiliUgcSeason> {
                 .map(json_i64)
                 .filter(|cid| *cid > 0)
                 .unwrap_or_else(|| episode.pointer("/page/cid").map(json_i64).unwrap_or(0));
-            if bvid.is_empty() || cid <= 0 {
+            if bvid.is_empty() || cid <= 0 || !seen.insert(bvid.clone()) {
                 continue;
             }
-            let long_title = episode
-                .get("long_title")
-                .map(json_string)
-                .unwrap_or_default();
-            let arc_title = episode
-                .pointer("/arc/title")
-                .map(json_string)
+            let title = ["/title", "/long_title", "/arc/title"]
+                .into_iter()
+                .filter_map(|pointer| episode.pointer(pointer).map(json_string))
+                .find(|value| !value.trim().is_empty())
                 .unwrap_or_default();
             episodes.push(BiliSeasonEpisode {
                 bvid,
                 cid,
-                title: if long_title.is_empty() {
-                    arc_title
-                } else {
-                    long_title
-                },
+                title,
                 aid: episode.get("aid").map(json_string).unwrap_or_default(),
                 duration: episode
                     .pointer("/arc/duration")
                     .map(json_i64)
                     .or_else(|| episode.pointer("/page/duration").map(json_i64))
                     .unwrap_or(0),
-                cover: episode.get("cover").map(json_string).unwrap_or_default(),
+                cover: video_cover(
+                    &episode
+                        .get("cover")
+                        .or_else(|| episode.pointer("/arc/pic"))
+                        .map(json_string)
+                        .unwrap_or_default(),
+                ),
             });
         }
     }
-    (episodes.len() > 1).then_some(BiliUgcSeason { episodes })
+    (episodes.len() > 1).then_some(BiliUgcSeason { title, episodes })
 }
 
 fn parse_season(root: &Value) -> VideoResult<BiliSeason> {
@@ -1601,6 +1734,28 @@ fn parse_season(root: &Value) -> VideoResult<BiliSeason> {
         evaluate: result.get("evaluate").map(json_string).unwrap_or_default(),
         episodes,
     })
+}
+
+fn parse_sidebar_stats(author: Option<&Value>, online: Option<&Value>) -> VideoSidebarStats {
+    let author_count = |field| {
+        let value = author?.get("data")?.get(field)?;
+        value
+            .as_i64()
+            .or_else(|| value.as_str()?.parse().ok())
+            .filter(|count| *count >= 0)
+    };
+    let online_total = online
+        .and_then(|value| value.get("data"))
+        .filter(|data| data.pointer("/show_switch/total").and_then(Value::as_bool) != Some(false))
+        .and_then(|data| data.get("total"))
+        .map(json_string)
+        .map(|value| value.trim().to_string())
+        .filter(|value| value.trim_end_matches('+').parse::<u64>().is_ok());
+    VideoSidebarStats {
+        follower_count: author_count("follower"),
+        archive_count: author_count("archive_count"),
+        online_total,
+    }
 }
 
 fn parse_archive_tags(root: &Value) -> Vec<String> {
@@ -1846,6 +2001,97 @@ fn parse_subtitles(list: Option<&Value>) -> Vec<VideoSubtitle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn skips_missing_and_non_media_progressive_sources() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let origin = tokio::spawn(async move {
+            let mp4_prefix = b"\x00\x00\x00\x20ftyp".as_slice();
+            for (path, status, body) in [
+                ("/missing.mp4", "404 Not Found", mp4_prefix),
+                ("/invalid.mp4", "206 Partial Content", &b"not mp4!"[..]),
+                ("/backup.mp4", "206 Partial Content", mp4_prefix),
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                assert!(request.starts_with(&format!("get {path} ")));
+                assert!(request.contains("\r\nrange: bytes=0-7\r\n"));
+                let mut response = format!("HTTP/1.1 {status}\r\nContent-Length: 8\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n").into_bytes();
+                response.extend_from_slice(body);
+                stream.write_all(&response).await.unwrap();
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let urls = [
+            format!("{root}/missing.mp4"),
+            format!("{root}/invalid.mp4"),
+            format!("{root}/backup.mp4"),
+        ];
+        assert_eq!(available_progressive(&client, &urls).await, Some(&urls[2]));
+        origin.await.unwrap();
+    }
+
+    #[test]
+    fn archive_pages_and_collection_keep_their_own_playback_ids() {
+        let root = serde_json::json!({
+            "data": {
+                "bvid": "BV1first",
+                "cid": 10,
+                "pages": [{"cid": 10, "page": 1}, {"cid": 11, "page": 2}],
+                "ugc_season": {
+                    "title": "中文歌",
+                    "sections": [{"episodes": [
+                        {"bvid": "BV1other", "cid": 20, "title": "合集首集"},
+                        {"bvid": "BV1first", "page": {"cid": 10, "duration": 70}},
+                        {"bvid": "BV1other", "cid": 20}
+                    ]}]
+                }
+            }
+        });
+        let archive = parse_archive(&root).unwrap();
+        assert_eq!(
+            archive
+                .pages
+                .iter()
+                .map(|page| page.cid)
+                .collect::<Vec<_>>(),
+            [10, 11]
+        );
+        let collection = archive.ugc_season.unwrap();
+        assert_eq!(collection.title, "中文歌");
+        assert_eq!(collection.episodes.len(), 2);
+        assert_eq!(collection.episodes[0].bvid, "BV1other");
+        assert_eq!(collection.episodes[0].cid, 20);
+        assert_eq!(collection.episodes[0].title, "合集首集");
+        assert_eq!(collection.episodes[1].bvid, "BV1first");
+        assert_eq!(collection.episodes[1].cid, 10);
+        assert_eq!(collection.episodes[1].duration, 70);
+    }
+
+    #[test]
+    fn sidebar_stats_keep_zero_and_respect_platform_visibility() {
+        let author = serde_json::json!({"data": {"follower": "317000", "archive_count": 0}});
+        let online = serde_json::json!({"data": {"total": "10+", "show_switch": {"total": true}}});
+        let stats = parse_sidebar_stats(Some(&author), Some(&online));
+        assert_eq!(stats.follower_count, Some(317000));
+        assert_eq!(stats.archive_count, Some(0));
+        assert_eq!(stats.online_total.as_deref(), Some("10+"));
+        let hidden = serde_json::json!({"data": {"total": "51", "count": "2", "show_switch": {"total": false}}});
+        assert_eq!(
+            parse_sidebar_stats(None, Some(&hidden)),
+            VideoSidebarStats::default()
+        );
+    }
 
     #[test]
     fn popular_cards_keep_comment_and_danmaku_counts() {
