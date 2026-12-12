@@ -26,6 +26,7 @@ const MODEL_PREPARE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const PREPARE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const TEXT_RETENTION: Duration = Duration::from_secs(8);
 const MAX_SEGMENTS: usize = 256;
+const SILENCE_NOTICE_SAMPLES: usize = SAMPLE_RATE * 3 / 2;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -82,8 +83,9 @@ impl LiveCaptions {
 
     /// 为当前播放器签发的本机 HLS 会话登记字幕并返回会话标识。
     ///
-    /// 登记后由后台先检查音频，成功后才准备或加载语音模型；预检可被
-    /// `stop` 取消，也会在播放中继关闭时结束。模型下载和识别都在后台进行，
+    /// Windows build 20348+ 从本进程实际播放的音频识别，静音时暂停生成字幕；
+    /// 旧版系统保留独立 FFmpeg 兼容采样，字幕可能与播放器缓冲不同步。
+    /// 模型下载和识别在后台进行，`stop` 或播放中继关闭会结束采样，
     /// 调用方通过 `snapshot` 读取准备进度、短字幕或中文失败原因。
     pub async fn start(playback_url: String) -> Result<String, String> {
         crate::network::spawn_network(start_session(playback_url))?
@@ -99,7 +101,7 @@ impl LiveCaptions {
         Ok(shared.snapshot())
     }
 
-    /// 停止指定会话，等待 FFmpeg 退出并重置流式识别状态。
+    /// 停止指定会话，释放音频采样或等待 FFmpeg 退出并重置流式识别状态。
     ///
     /// 未知或已经停止的标识静默成功，避免离房与关闭事件重复触发时报错。
     pub async fn stop(session_id: String) -> Result<(), String> {
@@ -114,9 +116,15 @@ async fn start_session(playback_url: String) -> Result<String, String> {
     if playback_url.is_empty() || !crate::network::RELAY.is_active_live_hls(&playback_url) {
         return Err("只能为当前正在播放的本机直播流开启字幕".into());
     }
-    let ffmpeg = rlive_stream_proxy::ffmpeg_path().map_err(|_| {
-        "语音字幕需要 FFmpeg，请将 ffmpeg.exe 加入 PATH 或设置 RLIVE_FFMPEG_PATH".to_owned()
-    })?;
+    // Windows 10 build 20348+ uses the actual rendered audio of this process.
+    // Older Windows releases retain the existing HLS/FFmpeg path, with its live-edge timing limitation.
+    let ffmpeg = if crate::live_captions_audio::process_loopback_supported() {
+        None
+    } else {
+        Some(rlive_stream_proxy::ffmpeg_path().map_err(|_| {
+            "语音字幕需要 FFmpeg，请将 ffmpeg.exe 加入 PATH 或设置 RLIVE_FFMPEG_PATH".to_owned()
+        })?)
+    };
 
     let (route, preferences) =
         configured_live_caption_preferences().map_err(|error| error.to_string())?;
@@ -204,7 +212,7 @@ async fn run_session(
     options: AsrRuntimeOptions,
     route: ProxyRoute,
     window_bytes: usize,
-    ffmpeg: PathBuf,
+    ffmpeg: Option<PathBuf>,
     mut cancel: watch::Receiver<bool>,
 ) {
     let result = run_pipeline(
@@ -214,7 +222,7 @@ async fn run_session(
         options,
         route,
         window_bytes,
-        &ffmpeg,
+        ffmpeg.as_deref(),
         &mut cancel,
     )
     .await;
@@ -236,13 +244,15 @@ async fn run_pipeline(
     options: AsrRuntimeOptions,
     route: ProxyRoute,
     window_bytes: usize,
-    ffmpeg: &Path,
+    ffmpeg: Option<&Path>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
-    shared.preparing("正在检查直播音频".into());
-    preflight_audio(ffmpeg, playback_url, cancel).await?;
-    if !crate::network::RELAY.is_active_live_hls(playback_url) {
-        return Err("直播播放已结束，请重新打开直播间".into());
+    if let Some(ffmpeg) = ffmpeg {
+        shared.preparing("正在检查直播音频".into());
+        preflight_audio(ffmpeg, playback_url, cancel).await?;
+        if !crate::network::RELAY.is_active_live_hls(playback_url) {
+            return Err("直播播放已结束，请重新打开直播间".into());
+        }
     }
     shared.preparing("正在准备语音字幕模型".into());
     manager.streaming_started();
@@ -265,17 +275,33 @@ async fn run_pipeline(
     if !crate::network::RELAY.is_active_live_hls(playback_url) {
         return Err("直播播放已结束，请重新打开直播间".into());
     }
-    let mut child = spawn_decoder(ffmpeg, playback_url, false)?;
-    let Some(mut stdout) = child.stdout.take() else {
-        terminate(&mut child).await;
-        return Err("无法读取 FFmpeg 音频输出".into());
-    };
     shared.listen();
-
-    let result = read_and_transcribe(shared, manager, &mut stdout, window_bytes, cancel).await;
-    drop(stdout);
-    terminate(&mut child).await;
-    result
+    if crate::live_captions_audio::process_loopback_supported() {
+        let window_samples = window_bytes / SAMPLE_BYTES;
+        let mut audio = crate::live_captions_audio::RenderedAudio::start(window_samples)?;
+        let result = read_rendered_audio_and_transcribe(
+            shared,
+            manager,
+            &mut audio.windows,
+            window_samples,
+            playback_url,
+            cancel,
+        )
+        .await;
+        audio.shutdown().await;
+        result
+    } else {
+        let ffmpeg = ffmpeg.ok_or_else(|| "旧版 Windows 字幕需要 FFmpeg".to_owned())?;
+        let mut child = spawn_decoder(ffmpeg, playback_url, false)?;
+        let Some(mut stdout) = child.stdout.take() else {
+            terminate(&mut child).await;
+            return Err("无法读取 FFmpeg 音频输出".into());
+        };
+        let result = read_and_transcribe(shared, manager, &mut stdout, window_bytes, cancel).await;
+        drop(stdout);
+        terminate(&mut child).await;
+        result
+    }
 }
 
 async fn wait_for_model(
@@ -303,6 +329,76 @@ async fn wait_for_model(
             _ = tokio::time::sleep(PREPARE_POLL_INTERVAL) => {}
         }
         *initial = manager.status().map_err(|error| error.message)?;
+    }
+}
+
+async fn read_rendered_audio_and_transcribe(
+    shared: &SessionShared,
+    manager: &AsrManager,
+    windows: &mut tokio::sync::mpsc::Receiver<Result<Vec<f32>, String>>,
+    window_samples: usize,
+    playback_url: &str,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    let relay_closed = crate::network::RELAY.wait_until_closed(playback_url);
+    tokio::pin!(relay_closed);
+    let mut silent_samples = 0_usize;
+    let mut silence_reported = false;
+    loop {
+        if *cancel.borrow() {
+            return Ok(());
+        }
+        let packet = tokio::select! {
+            biased;
+            _ = cancel.changed() => {
+                if *cancel.borrow() { return Ok(()); }
+                continue;
+            }
+            _ = &mut relay_closed => return Err("直播播放已结束，请重新打开直播间".into()),
+            packet = windows.recv() => packet.ok_or_else(|| "播放器音频采样已停止".to_owned())?,
+        }?;
+        if *cancel.borrow() {
+            return Ok(());
+        }
+        if packet.len() != window_samples {
+            return Err("播放器音频采样窗口大小不一致".into());
+        }
+
+        if crate::live_captions_audio::is_silent(&packet) {
+            silent_samples = silent_samples.saturating_add(packet.len());
+            // 把首次静音送进 VAD，允许已实际播放的句尾正常定稿；稳定静音后停止空转推理。
+            if silence_reported {
+                continue;
+            }
+            let result = manager.transcribe_pcm(packet).await;
+            if *cancel.borrow() {
+                return Ok(());
+            }
+            if !crate::network::RELAY.is_active_live_hls(playback_url) {
+                return Err("直播播放已结束，请重新打开直播间".into());
+            }
+            shared.apply(&result.map_err(|error| error.message)?);
+            if silent_samples >= SILENCE_NOTICE_SAMPLES {
+                manager.reset_stream().map_err(|error| error.message)?;
+                shared.set_silent(true);
+                silence_reported = true;
+            }
+        } else {
+            silent_samples = 0;
+            if silence_reported {
+                manager.reset_stream().map_err(|error| error.message)?;
+                shared.set_silent(false);
+                silence_reported = false;
+            }
+            let result = manager.transcribe_pcm(packet).await;
+            if *cancel.borrow() {
+                return Ok(());
+            }
+            if !crate::network::RELAY.is_active_live_hls(playback_url) {
+                return Err("直播播放已结束，请重新打开直播间".into());
+            }
+            shared.apply(&result.map_err(|error| error.message)?);
+        }
     }
 }
 
@@ -609,6 +705,23 @@ impl SessionShared {
         state.message = None;
     }
 
+    fn set_silent(&self, silent: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.state != "listening" {
+            return;
+        }
+        state.message = silent.then(|| "暂未采集到播放声音，静音时暂停识别".into());
+        if silent {
+            state.text = None;
+            state.speaker_id = None;
+            state.text_at = None;
+            state.partial = None;
+        }
+    }
+
     fn fail(&self, message: String) {
         let mut state = self
             .state
@@ -732,6 +845,58 @@ mod tests {
         let snapshot = shared.snapshot();
         assert!(snapshot.partial.is_none());
         assert_eq!(snapshot.segments.len(), 1);
+    }
+
+    #[test]
+    fn silence_notice_clears_display_and_resumes_without_erasing_history() {
+        let shared = SessionShared::new(28);
+        shared.listen();
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed("已播放音频", Some(1))],
+            partial: Some("句尾".into()),
+        });
+        shared.set_silent(true);
+        let silent = shared.snapshot();
+        assert_eq!(silent.state, "listening");
+        assert_eq!(
+            silent.message.as_deref(),
+            Some("暂未采集到播放声音，静音时暂停识别")
+        );
+        assert!(silent.text.is_none());
+        assert!(silent.partial.is_none());
+        assert!(silent.speaker_id.is_none());
+        assert_eq!(silent.segments.len(), 1);
+        shared.set_silent(false);
+        let resumed = shared.snapshot();
+        assert!(resumed.message.is_none());
+        assert_eq!(resumed.segments, silent.segments);
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![committed("恢复播放", None)],
+            partial: None,
+        });
+        assert_eq!(shared.snapshot().text.as_deref(), Some("恢复播放"));
+        shared.fail("采样失败".into());
+        shared.set_silent(false);
+        assert_eq!(shared.snapshot().state, "failed");
+        assert_eq!(shared.snapshot().message.as_deref(), Some("采样失败"));
+    }
+
+    #[tokio::test]
+    async fn stopped_session_discards_already_queued_rendered_audio() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = AsrManager::new(directory.path(), tokio::runtime::Handle::current());
+        let shared = SessionShared::new(28);
+        shared.listen();
+        let (sender, mut windows) = tokio::sync::mpsc::channel(1);
+        sender.send(Ok(vec![0.5; 3200])).await.unwrap();
+        let (_stop, mut cancel) = watch::channel(true);
+        // A cancelled call must return before reading the queued packet, touching the model or relay.
+        read_rendered_audio_and_transcribe(&shared, &manager, &mut windows, 3200, "", &mut cancel)
+            .await
+            .unwrap();
+        assert_eq!(windows.len(), 1);
+        assert!(shared.snapshot().text.is_none());
+        assert!(shared.snapshot().segments.is_empty());
     }
 
     #[test]

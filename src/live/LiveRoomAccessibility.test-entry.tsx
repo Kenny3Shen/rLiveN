@@ -56,6 +56,10 @@ function CaptionTestEntry() {
       <Text testID="caption-test-state" class="px-4 py-2 text-sm text-media-controls-foreground">
         字幕测试状态 {JSON.stringify({
           enabled: captions.enabled(),
+          displayLines: captions.displayLines(),
+          text: captions.text(),
+          message: captions.message(),
+          translation: captions.translation(),
           active: captionTranscript.active(),
           partial: captionTranscript.partial(),
           entries: captionTranscript.entries().filter((entry) => entry.kind === "caption")

@@ -67,6 +67,10 @@ function captionModules(overrides: NonNullable<OpenOptions["modules"]>[string] =
 
 function captionTestState(app: App): {
   enabled: boolean;
+  displayLines: { id: string; text: string; speakerId: number | null; translation?: string | null; partial?: boolean }[];
+  text: string | null;
+  message: string | null;
+  translation: string | null;
   active: boolean;
   partial: string | null;
   entries: { text: string; speakerId: number | null; translation?: string }[];
@@ -157,6 +161,25 @@ test("字幕浮层字号保存失败回滚，重试成功后更新文字并可�
   });
 
   await app.waitFor("id:live-caption-text");
+  const toolbar = app.layout("id:live-caption-toolbar")!;
+  const close = app.layout("label:关闭字幕")!;
+  const source = app.layout("id:live-caption-translation-from")!;
+  expect(close.y).toBe(source.y);
+  expect(close.x + close.width).toBe(toolbar.x + toolbar.width - 8);
+  await app.setViewport(640, 600);
+  const narrowToolbar = app.layout("id:live-caption-toolbar")!;
+  const narrowClose = app.layout("label:关闭字幕")!;
+  const narrowSeparateWindow = app.layout("label:在独立窗口显示字幕")!;
+  expect(narrowClose.y).toBe(narrowToolbar.y + 8);
+  expect(narrowClose.x + narrowClose.width).toBe(narrowToolbar.x + narrowToolbar.width - 8);
+  expect(narrowSeparateWindow.y).toBe(narrowClose.y);
+  expect(narrowSeparateWindow.x + narrowSeparateWindow.width).toBeLessThanOrEqual(narrowClose.x);
+  expect(app.layout("label:开启翻译")!.y).toBeGreaterThan(narrowClose.y);
+  await app.setViewport(1440, 600);
+  const wideToolbar = app.layout("id:live-caption-toolbar")!;
+  expect(wideToolbar.width).toBeGreaterThan(1280);
+  expect(app.layout("label:关闭字幕")!.x + app.layout("label:关闭字幕")!.width).toBe(wideToolbar.x + wideToolbar.width - 8);
+  expect(app.layout("label:开启翻译")!.y).toBe(app.layout("label:关闭字幕")!.y);
   expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(20);
   await app.press("label:增大字幕字号");
   await app.waitFor("text:字幕字号保存失败，请重试。");
@@ -205,6 +228,7 @@ test("字幕转录只保存定稿，重复快照不重复且相同文本的新�
   };
   await app.waitUntil(() => captionTestState(app).partial === "未定稿乙");
   expect(captionTestState(app).entries).toEqual([{ text: "定稿甲", speakerId: 1 }]);
+  expect(captionTestState(app).displayLines.map((line) => line.text)).toEqual(["定稿甲", "未定稿乙"]);
   const previousPolls = polls;
   await app.waitUntil(() => polls >= previousPolls + 2);
   expect(captionTestState(app).entries).toEqual([{ text: "定稿甲", speakerId: 1 }]);
@@ -216,6 +240,11 @@ test("字幕转录只保存定稿，重复快照不重复且相同文本的新�
   await app.waitUntil(() => captionTestState(app).entries.length === 2);
   const finalized = [{ text: "定稿甲", speakerId: 1 }, { text: "定稿甲", speakerId: 2 }];
   expect(captionTestState(app)).toMatchObject({ partial: null, entries: finalized });
+  expect(captionTestState(app).displayLines.map((line) => line.speakerId)).toEqual([1, 2]);
+  expect(captionTestState(app).displayLines[0].id).not.toBe(captionTestState(app).displayLines[1].id);
+  snapshot = { ...snapshot, text: null, message: "暂未采集到播放声音；静音时暂停识别" };
+  await app.waitUntil(() => captionTestState(app).message === "暂未采集到播放声音；静音时暂停识别");
+  expect(captionTestState(app).displayLines.map((line) => line.text)).toEqual(["定稿甲", "定稿甲"]);
   await app.press("label:关闭字幕");
   await app.waitUntil(() => !captionTestState(app).active);
   expect(captionTestState(app).entries).toEqual(finalized);
@@ -299,7 +328,7 @@ test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭�
   await app.press("label:开启翻译");
   await app.waitUntil(() => requests.length === 1);
   expect(requests[0]).toMatchObject({ text: "Hello", from: "en", to: "zh-CN" });
-  await app.waitFor("id:live-caption-translation");
+  await app.waitUntil(() => captionTestState(app).displayLines.some((line) => !!line.translation));
   await app.press("id:live-caption-translation-to");
   await app.waitFor("role:option[日本语]");
   await app.press("role:option[日本语]");
@@ -307,15 +336,16 @@ test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭�
   await app.waitFor("text:日本语");
   await app.waitUntil(() => requests.length === 2);
   expect(requests[1]).toMatchObject({ text: "Hello", from: "en", to: "ja" });
-  await app.waitFor("id:live-caption-translation");
+  await app.waitUntil(() => captionTestState(app).displayLines.some((line) => !!line.translation));
   await app.waitUntil(() => captionTestState(app).entries[0]?.translation === "こんにちは");
-  expect(app.shows("text:第一段中文译文")).toBe(false);
+  expect(app.texts()).not.toContain("Hello 第一段中文译文");
+  expect(app.spanStyle("id:live-caption-text >> text:こんにちは").fontSize).toBe(20);
   await app.press("label:在独立窗口显示字幕");
   await app.waitUntil(() => app.windowIds().includes("live-captions"));
   expect(app.texts()).toContain("こんにちは");
   await app.window("live-captions").pressClose();
   await app.press("label:开启翻译");
-  await app.waitFor("id:live-caption-translation", { state: "gone" });
+  await app.waitUntil(() => captionTestState(app).displayLines.every((line) => !line.translation));
   snapshot = { ...snapshot, text: "Bye", partial: null, segments: [...snapshot.segments, { seq: 2, text: "Bye" }] };
   await app.waitUntil(() => captionTestState(app).entries.length === 2);
   expect(requests.length).toBe(2);

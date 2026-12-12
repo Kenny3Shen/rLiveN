@@ -25,6 +25,7 @@ mod follow;
 mod images;
 mod live;
 mod live_captions;
+mod live_captions_audio;
 mod live_cast;
 mod network;
 mod profile;

@@ -1,8 +1,8 @@
-import { batch, cleanup, effect, signal } from "nsh";
+import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { LiveCaptions, Settings } from "rlive-native";
 import type { LiveCaptionPreferences, LiveCaptionSnapshot } from "rlive-native";
-import { patchCaptionTranslation, publishCaptionTranscript, releaseCaptionTranscript, type CaptionTranscriptEntry } from "./liveCaptionTranscript";
+import { patchCaptionTranslation, publishCaptionTranscript, releaseCaptionTranscript } from "./liveCaptionTranscript";
 import { updateLiveCaptionPreferences } from "./liveCaptionPreferences";
 
 const SNAPSHOT_INTERVAL_MS = 250;
@@ -22,10 +22,20 @@ export function grantLiveCaptionConsent(): void {
 
 export type LiveCaptionPhase = "idle" | "waiting" | "preparing" | "listening" | "failed";
 
+/** 当前会话的展示句子；定稿按 seq 保持身份，临时句不会进入转录历史。 */
+export type LiveCaptionDisplayLine = {
+  id: string;
+  text: string;
+  speakerId: number | null;
+  translation?: string | null;
+  partial?: boolean;
+};
+
 export type LiveCaptionSession = {
   enabled: Accessor<boolean>;
   phase: Accessor<LiveCaptionPhase>;
   text: Accessor<string | null>;
+  displayLines: Accessor<LiveCaptionDisplayLine[]>;
   message: Accessor<string | null>;
   speakerId: Accessor<number | null>;
   fontSize: Accessor<number>;
@@ -49,6 +59,7 @@ type ActiveSession = {
   target: DesiredSession;
   sessionId: string;
   lastSequence: number;
+  displayId: number;
 };
 
 function failureMessage(error: unknown): string {
@@ -82,6 +93,18 @@ export function createLiveCaptionSession(options: {
   const speakerId = signal<number | null>(null);
   const fontSize = signal(DEFAULT_FONT_SIZE);
   const partial = signal<string | null>(null);
+  const finalizedLines = signal<LiveCaptionDisplayLine[]>([]);
+  const currentPartial = signal<LiveCaptionDisplayLine | null>(null);
+  const fallbackLine = signal<LiveCaptionDisplayLine | null>(null);
+  // 展示只读本会话的两条定稿，不从可跨房间保留的全局转录反推。
+  const displayLines = computed(() => {
+    const pending = currentPartial();
+    const finalized = finalizedLines();
+    if (pending) return [...finalized.slice(-1), pending];
+    if (finalized.length) return finalized;
+    const fallback = fallbackLine();
+    return fallback ? [fallback] : [];
+  });
   const preferences = signal<LiveCaptionPreferences | null>(null);
   const preferenceError = signal<string | null>(null);
   const preferencesSaving = signal(false);
@@ -92,53 +115,50 @@ export function createLiveCaptionSession(options: {
   let fontSizeOverride = false;
   let preferenceRevision = 0;
   let translationGeneration = 0;
-  let latestEntry: CaptionTranscriptEntry | null = null;
-  let translationRunning = false;
-  let translationQueue: CaptionTranscriptEntry[] = [];
+  let displaySessionId = 0;
+  const transcriptIds = new Map<string, number>();
+  let translationRequests = new Set<string>();
+
+  function syncLegacyTranslation() {
+    const latest = finalizedLines().at(-1);
+    // 旧接口只返回与 text 完全对应的定稿译文，不能将上一句译文配给 partial。
+    translation.set(latest && latest.text === text() ? latest.translation || null : null);
+  }
 
   function resetTranslation() {
     translationGeneration++;
-    translationQueue = [];
-    translation.set(null);
-    translationMessage.set(null);
+    translationRequests = new Set();
+    batch(() => {
+      finalizedLines.update((lines) => lines.map((line) => ({ ...line, translation: null })));
+      translation.set(null);
+      translationMessage.set(null);
+    });
   }
 
-  async function translateEntry(entry: CaptionTranscriptEntry) {
+  async function translateLine(line: LiveCaptionDisplayLine) {
     const settings = preferences();
-    if (disposed || !enabled() || !settings?.translationEnabled) return;
+    if (disposed || !enabled() || !settings?.translationEnabled || translationRequests.has(line.id)) return;
+    translationRequests.add(line.id);
     const generation = translationGeneration;
     try {
-      const result = await LiveCaptions.translate(entry.text, settings.translationFrom, settings.translationTo);
-      if (disposed || generation !== translationGeneration) return;
-      patchCaptionTranslation(entry.id, result);
-      if (latestEntry?.id === entry.id && text()) translation.set(result || null);
-      translationMessage.set(null);
+      const result = await LiveCaptions.translate(line.text, settings.translationFrom, settings.translationTo);
+      if (disposed || !enabled() || generation !== translationGeneration) return;
+      const transcriptId = transcriptIds.get(line.id);
+      batch(() => {
+        if (transcriptId !== undefined) patchCaptionTranslation(transcriptId, result);
+        finalizedLines.update((lines) => lines.map((current) => current.id === line.id ? { ...current, translation: result || null } : current));
+        syncLegacyTranslation();
+        translationMessage.set(null);
+      });
     } catch (error) {
-      if (disposed || generation !== translationGeneration) return;
+      if (disposed || !enabled() || generation !== translationGeneration) return;
       translationMessage.set(`字幕翻译失败：${failureMessage(error)}`);
     }
   }
 
-  function enqueueTranslations(entries: CaptionTranscriptEntry[]) {
-    if (!entries.length) return;
-    latestEntry = entries[entries.length - 1];
-    translation.set(null);
-    if (!preferences()?.translationEnabled) return;
-    translationQueue = [...translationQueue, ...entries].slice(-64);
-    void translateQueued();
-  }
-
-  async function translateQueued() {
-    if (translationRunning || disposed) return;
-    translationRunning = true;
-    try {
-      while (!disposed && translationQueue.length) {
-        const entry = translationQueue.shift();
-        if (entry) await translateEntry(entry);
-      }
-    } finally {
-      translationRunning = false;
-    }
+  function enqueueTranslations(lines: LiveCaptionDisplayLine[]) {
+    // 各句独立请求；旧语言或旧会话中未完成的请求不能阻塞当前显示句子。
+    for (const line of lines) if (!line.partial) void translateLine(line);
   }
 
   function applyPreferences(value: LiveCaptionPreferences) {
@@ -150,9 +170,7 @@ export function createLiveCaptionSession(options: {
     const languageChanged = previous?.translationFrom !== value.translationFrom || previous?.translationTo !== value.translationTo;
     if (previous?.translationEnabled !== value.translationEnabled || languageChanged) {
       resetTranslation();
-      if (enabled() && latestEntry && value.translationEnabled) {
-        enqueueTranslations([latestEntry]);
-      }
+      if (enabled() && value.translationEnabled) enqueueTranslations(finalizedLines());
     }
   }
 
@@ -170,7 +188,7 @@ export function createLiveCaptionSession(options: {
   }
 
   function publish(segments: { text: string; speakerId?: number | null }[] = [], partial: string | null = null) {
-    const entries = publishCaptionTranscript({
+    return publishCaptionTranscript({
       owner: transcriptOwner,
       sourceKey: options.sourceKey(),
       sourceTitle: options.sourceTitle(),
@@ -180,7 +198,6 @@ export function createLiveCaptionSession(options: {
       fontSize: fontSize(),
       segments,
     });
-    enqueueTranslations(entries);
   }
 
   let disposed = false;
@@ -196,8 +213,11 @@ export function createLiveCaptionSession(options: {
   }
 
   function clearCaption() {
-    latestEntry = null;
     resetTranslation();
+    transcriptIds.clear();
+    finalizedLines.set([]);
+    currentPartial.set(null);
+    fallbackLine.set(null);
     partial.set(null);
     batch(() => {
       text.set(null);
@@ -207,8 +227,11 @@ export function createLiveCaptionSession(options: {
   }
 
   function resetCaption() {
-    latestEntry = null;
     resetTranslation();
+    transcriptIds.clear();
+    finalizedLines.set([]);
+    currentPartial.set(null);
+    fallbackLine.set(null);
     partial.set(null);
     fontSizeOverride = false;
     batch(() => {
@@ -247,7 +270,7 @@ export function createLiveCaptionSession(options: {
         phase.set("listening");
         text.set(nextText);
         speakerId.set(nextText ? nextSpeakerId : null);
-        message.set(null);
+        message.set(nextMessage);
         if (!nextText) translation.set(null);
         return;
       }
@@ -256,10 +279,38 @@ export function createLiveCaptionSession(options: {
       speakerId.set(null);
       message.set(nextMessage ?? "正在准备语音字幕");
     });
-    const segments = (snapshot.segments ?? []).filter((segment) => segment.seq > session.lastSequence);
+    if (state !== "listening") {
+      clearCaption();
+      message.set(nextMessage ?? (state === "failed" ? "语音字幕启动失败，请重试。" : "正在准备语音字幕"));
+      publish();
+      return state === "failed";
+    }
+    // 快照会重复带回有限历史；按提交序号排序去重，而非按文本去重。
+    const segments = (snapshot.segments ?? [])
+      .filter((segment) => Number.isInteger(segment.seq) && segment.seq > session.lastSequence)
+      .sort((left, right) => left.seq - right.seq)
+      .filter((segment, index, all) => index === 0 || segment.seq !== all[index - 1].seq);
+    const entries = publish(segments, snapshot.partial ?? null);
+    const incoming = segments.map((segment, index): LiveCaptionDisplayLine => {
+      const id = `${session.displayId}:seq:${segment.seq}`;
+      if (entries[index]) transcriptIds.set(id, entries[index].id);
+      return { id, text: segment.text, speakerId: normalizedSpeakerId(segment.speakerId ?? null), translation: null, partial: false };
+    });
     if (segments.length) session.lastSequence = segments[segments.length - 1].seq;
-    publish(segments, state === "listening" ? snapshot.partial ?? null : null);
-    return state === "failed";
+    batch(() => {
+      if (incoming.length) finalizedLines.update((lines) => [...lines, ...incoming].slice(-2));
+      const pending = snapshot.partial?.trim() || null;
+      currentPartial.set(pending ? {
+        id: `${session.displayId}:partial:${session.lastSequence}`,
+        text: pending, speakerId: nextSpeakerId, partial: true,
+      } : null);
+      fallbackLine.set(nextText && !session.lastSequence && !pending ? {
+        id: `${session.displayId}:fallback`, text: nextText, speakerId: nextSpeakerId, partial: true,
+      } : null);
+      syncLegacyTranslation();
+    });
+    enqueueTranslations(incoming);
+    return false;
   }
 
   function startPolling(session: ActiveSession) {
@@ -279,8 +330,7 @@ export function createLiveCaptionSession(options: {
         clearPoll();
         batch(() => {
           phase.set("failed");
-          text.set(null);
-          speakerId.set(null);
+          clearCaption();
           message.set(`语音字幕读取失败：${failureMessage(error)}`);
         });
         void stopSession(session.sessionId);
@@ -369,6 +419,7 @@ export function createLiveCaptionSession(options: {
           target,
           sessionId,
           lastSequence: 0,
+          displayId: ++displaySessionId,
         };
         current = session;
         startPolling(session);
@@ -384,6 +435,7 @@ export function createLiveCaptionSession(options: {
     const active = enabled();
     const url = active && options.canRun() ? options.playbackUrl() : null;
     clearPoll();
+    clearCaption();
     desired = url === null ? null : { url };
 
     if (!active) {
@@ -410,7 +462,7 @@ export function createLiveCaptionSession(options: {
     options.canRun();
     options.playbackUrl();
     options.sourceKey();
-    reconcile();
+    untracked(reconcile);
   });
 
   effect(() => {
@@ -442,6 +494,7 @@ export function createLiveCaptionSession(options: {
     enabled,
     phase,
     text,
+    displayLines,
     message,
     speakerId,
     fontSize,
