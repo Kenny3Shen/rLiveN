@@ -1,6 +1,6 @@
 import { computed, effect, resource, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
-import { Button } from "../ui";
+import { Button, Separator } from "../ui";
 import {
   initializeLiveRoomPrefetchPreference,
   liveRoomPrefetchEnabled,
@@ -108,7 +108,7 @@ export function RoomCardPreviewSettingsSection() {
           testID="settings-room-card-preview-row"
           title="直播卡片悬停预览"
           hint="悬停时播放静音低画质预览；开启减少动态效果时不播放。"
-          last={feedback() === null}
+          last
           control={
             <Switch
               testID="settings-room-card-preview"
@@ -160,6 +160,8 @@ export function RoomCardPreviewSettingsSection() {
           </View>
         )}
       </If>
+
+      <Separator class="bg-border-subtle" />
 
       <If when={prefetchLoading()}>
         <SettingsRow

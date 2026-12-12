@@ -2,9 +2,8 @@ import { cleanup, resource, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { BilibiliTv, type BilibiliTvProfile } from "rlive-native";
 import { Button } from "../ui";
-import { SiteLogo } from "../ui/SiteLogo";
+import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
 import { QrLoginDialog } from "./QrLoginDialog";
-import { SettingsRow } from "./SettingsSectionFrame";
 
 function expiryDate(value: number | null | undefined): string | null {
   if (!value || value <= 0) return null;
@@ -13,18 +12,15 @@ function expiryDate(value: number | null | undefined): string | null {
   return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
-function tvStatus(profile: BilibiliTvProfile | undefined): string {
-  if (!profile) return "未授权";
-  if (!profile.hasToken) return "未授权";
+function tvStatus(profile: BilibiliTvProfile | undefined): AccountRowStatus {
+  if (!profile?.hasToken) return { label: "未授权", tone: "outline" };
   switch (profile.status) {
     case "valid":
-      return "已授权";
+      return { label: "已授权", tone: "secondary" };
     case "expired":
-      return "授权已失效，请重新扫码";
-    case "unknown":
-      return "已保存，暂无法验证";
+      return { label: "授权已失效", tone: "danger" };
     default:
-      return "已保存，暂无法验证";
+      return { label: "已保存，暂无法验证", tone: "outline" };
   }
 }
 
@@ -111,78 +107,29 @@ export function BilibiliTvAccountRow(props: {
     props.onAuthorizationChanged?.();
   }
 
-  function statusText() {
-    if (profile.state() === "errored") return "无法读取本机授权状态";
-    if (profile.loading() && profile() === undefined) return "正在检查授权状态";
+  function status(): AccountRowStatus {
+    if (profile.state() === "errored") {
+      return { label: "无法读取本机授权状态", tone: "outline" };
+    }
+    if (profile.loading() && profile() === undefined) {
+      return { label: "正在检查授权状态", tone: "outline" };
+    }
     return tvStatus(profile());
   }
 
-  const destructive = () => profile.state() === "errored" || profile()?.status === "expired";
-
   return (
     <>
-      <SettingsRow
-        testID="account-bilibili-tv-row"
-        compact
-        title={
-          <View class="min-w-0 flex-row items-center gap-3">
-            <SiteLogo siteId="bilibili" />
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="shrink-0 text-sm font-medium leading-5 text-foreground">
-                Bilibili TV 账号
-              </Text>
-              <Text
-                testID="account-bilibili-tv-status"
-                accessibilityLiveRegion="polite"
-                class={`text-sm leading-5 ${destructive() ? "text-destructive" : "text-muted-foreground"}`}
-              >
-                {statusText()}
-              </Text>
-              <If when={tvMeta(profile())}>
-                {(meta) => <Text class="text-sm leading-5 text-muted-foreground">{meta()}</Text>}
-              </If>
-              <Text class="text-sm leading-5 text-muted-foreground">
-                仅用于个性化直播推荐，不替换 Web Cookie。
-              </Text>
-              <If when={notice()}>
-                {(message) => (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    class="text-sm leading-5 text-muted-foreground"
-                  >
-                    {message()}
-                  </Text>
-                )}
-              </If>
-              <If when={actionError()}>
-                {(message) => (
-                  <Text
-                    role="alert"
-                    accessibilityLiveRegion="polite"
-                    class="text-sm leading-5 text-destructive"
-                  >
-                    {message()}
-                  </Text>
-                )}
-              </If>
-            </View>
-          </View>
-        }
+      <AccountSettingsRow
+        id="account-bilibili-tv"
+        siteId="bilibili"
+        title="Bilibili TV 账号"
+        hint="仅用于个性化直播推荐，不替换 Web Cookie。"
+        status={status()}
+        metadata={tvMeta(profile())}
         control={
-          <View class="flex-row items-center gap-2">
-            <If when={profile.state() === "errored" || profile()?.status === "unknown"}>
-              <Button
-                label="重试检查"
-                size="compact"
-                variant="ghost"
-                accessibilityLabel="重新检查 Bilibili TV 授权状态"
-                testID="account-bilibili-tv-retry"
-                onPress={refresh}
-              />
-            </If>
-            <Button
+          <>
+            <AccountSettingsAction
               label={profile()?.hasToken ? "重新扫码" : "扫码授权"}
-              size="compact"
               disabled={busy() || profile.loading()}
               accessibilityLabel={
                 profile()?.hasToken ? "重新扫码授权 Bilibili TV" : "扫码授权 Bilibili TV"
@@ -190,20 +137,42 @@ export function BilibiliTvAccountRow(props: {
               testID="account-bilibili-tv-scan"
               onPress={openQr}
             />
+            <If when={profile.state() === "errored" || profile()?.status === "unknown"}>
+              <AccountSettingsAction
+                label="重试检查"
+                accessibilityLabel="重试检查 Bilibili TV 授权状态"
+                testID="account-bilibili-tv-retry"
+                onPress={refresh}
+              />
+            </If>
             <If when={profile()?.hasToken}>
-              <Button
+              <AccountSettingsAction
                 label="移除授权"
-                size="compact"
-                variant="ghost"
+                variant="danger"
                 disabled={busy()}
                 accessibilityLabel="移除 Bilibili TV 授权"
                 testID="account-bilibili-tv-clear"
                 onPress={openClear}
               />
             </If>
-          </View>
+          </>
         }
-      />
+      >
+        <If when={notice()}>
+          {(message) => (
+            <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-muted-foreground">
+              {message()}
+            </Text>
+          )}
+        </If>
+        <If when={actionError()}>
+          {(message) => (
+            <Text role="alert" accessibilityLiveRegion="polite" class="text-sm leading-5 text-destructive">
+              {message()}
+            </Text>
+          )}
+        </If>
+      </AccountSettingsRow>
       <If when={dialog() === "qr"}>
         <QrLoginDialog
           title="Bilibili TV 扫码授权"

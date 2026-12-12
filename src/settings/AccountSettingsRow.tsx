@@ -1,0 +1,96 @@
+import type { JSX } from "nsh";
+import { Text, View } from "nsh";
+import { Badge, Button } from "../ui";
+import { SiteLogo } from "../ui/SiteLogo";
+import { SettingsLabel, SettingsRow } from "./SettingsSectionFrame";
+
+export type AccountRowStatus = {
+  label: string;
+  tone: "outline" | "secondary" | "danger";
+};
+
+export function AccountSettingsRow(props: {
+  id: string;
+  siteId: string;
+  title: string;
+  hint?: string;
+  status: AccountRowStatus;
+  metadata?: string | null;
+  level?: number | null;
+  last?: boolean;
+  control: JSX.Element;
+  children?: JSX.Element;
+}) {
+  return (
+    <SettingsRow
+      testID={`${props.id}-row`}
+      compact
+      last={props.last}
+      class="items-start py-3.5"
+      title={
+        <View class="min-w-0 gap-0.5">
+          <View class="min-h-7 min-w-0 flex-row items-center gap-2">
+            <View class="shrink-0 flex-row items-center gap-2">
+              <SiteLogo siteId={props.siteId} />
+              <SettingsLabel title={props.title} hint={props.hint} />
+            </View>
+            <View class="shrink-0" accessibilityLiveRegion="polite">
+              <Badge
+                pill
+                testID={`${props.id}-status`}
+                tone={props.status.tone}
+                label={props.status.label}
+              />
+            </View>
+            <If when={props.metadata}>
+              {(metadata) => (
+                <Text class="min-w-0 shrink truncate whitespace-nowrap text-sm leading-5 text-muted-foreground">
+                  {metadata()}
+                </Text>
+              )}
+            </If>
+            <If when={props.level != null}>
+              <Badge pill tone="secondary" class="shrink-0" label={`等级 ${props.level}`} />
+            </If>
+          </View>
+          {props.children}
+        </View>
+      }
+      control={<View class="shrink-0 flex-row items-center gap-2">{props.control}</View>}
+    />
+  );
+}
+
+export function AccountSettingsAction(props: {
+  label: string;
+  testID: string;
+  accessibilityLabel: string;
+  variant?: "primary" | "secondary" | "danger";
+  selected?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  onPress: () => void;
+}) {
+  const variant = () => props.variant ?? "secondary";
+  const tone = () => variant() === "primary"
+    ? "text-primary-foreground"
+    : variant() === "danger"
+      ? "text-destructive"
+      : "text-foreground";
+
+  return (
+    <Button
+      size="compact"
+      variant={variant()}
+      class={`rounded-[9.6px] ${variant() === "secondary" ? "bg-background" : ""}`}
+      testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel}
+      selected={props.selected}
+      disabled={props.disabled}
+      loading={props.loading}
+      onPress={props.onPress}
+    >
+      <Text class={`text-[12.8px] font-medium leading-[19.2px] ${tone()}`}>{props.label}</Text>
+    </Button>
+  );
+}

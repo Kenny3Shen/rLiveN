@@ -1,7 +1,8 @@
 import { computed, resource, signal, Text, View } from "nsh";
-import { Input, Select, Switch } from "nsh/base";
+import { Select, Switch } from "nsh/base";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { Button, Icon } from "../ui";
+import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
 import {
   SettingsLabel,
   SettingsRow,
@@ -81,7 +82,7 @@ function PreferenceSelect(props: PreferenceSelectProps) {
   );
 }
 
-export function LiveCaptionSettingsSection() {
+export function LiveCaptionSettingsSection(props: { onDialogOpenChange: (open: boolean) => void }) {
   const loaded = resource(() => Settings.getLiveCaptionPreferences());
   const draft = signal<LiveCaptionPreferences | null>(null);
   const saving = signal(false);
@@ -108,10 +109,6 @@ export function LiveCaptionSettingsSection() {
     const next = { ...value, ...patch };
     draft.set(samePreferences(base, next) ? null : next);
     feedback.set(null);
-  }
-
-  function changeHotwords(value: string) {
-    update({ hotwords: value.split(/\r?\n/) });
   }
 
   async function save() {
@@ -265,34 +262,13 @@ export function LiveCaptionSettingsSection() {
               }
             />
 
-            <View
-              testID="settings-live-captions-hotwords-row"
-              class="relative gap-2 border-b border-border-subtle px-4 py-3"
-            >
-              <SettingsLabel
-                title={preferences().model === "xasr" ? "热词（xASR 不支持）" : "热词"}
-                hint={preferences().model === "xasr"
-                  ? "已保存的热词会保留，切换回 Qwen3-ASR 后可继续编辑。"
-                  : "每行一个热词，帮助识别专有名词；保存时会去除空白项。"}
-              />
-              <Input
-                testID="settings-live-captions-hotwords"
-                value={preferences().hotwords.join("\n")}
-                onChange={({ value }) => changeHotwords(value)}
-                multiline
-                readonly={saving() || preferences().model === "xasr"}
-                autoCorrect={false}
-                autoCapitalize="none"
-                accessibilityLabel={
-                  preferences().model === "xasr"
-                    ? "语音字幕热词，xASR 不使用，当前内容会保留"
-                    : "语音字幕热词，每行一个"
-                }
-                placeholder="每行输入一个热词"
-                scrollbar
-                class="min-h-20 w-full rounded-(--radius) border border-input bg-background px-2.5 py-2 text-sm leading-[21px] text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </View>
+            <CaptionHotwordsSetting
+              entries={preferences().hotwords}
+              supported={preferences().model !== "xasr"}
+              saving={saving()}
+              onChange={(hotwords) => update({ hotwords })}
+              onDialogOpenChange={props.onDialogOpenChange}
+            />
 
             <SettingsRow
               testID="settings-live-captions-window-row"

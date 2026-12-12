@@ -111,7 +111,7 @@ export function SettingsPage(props: {
               <QualitySettingsSection />
               <RoomCardPreviewSettingsSection />
               <DanmakuAppearanceSettingsSection />
-              <LiveCaptionSettingsSection />
+              <LiveCaptionSettingsSection onDialogOpenChange={dialogOpen.set} />
               <DanmakuFilterSettingsSection onDialogOpenChange={dialogOpen.set} />
             </If>
 

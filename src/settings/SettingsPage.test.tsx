@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import type { LiveCaptionPreferences } from "rlive-native";
 
 function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = {}) {
   return {
@@ -356,6 +357,98 @@ test("直播间预取保存失败回滚并可从错误提示重试", async () =>
   await app.waitUntil(() => calls.length === 2);
   expect(calls).toEqual([false, false]);
   expect(app.accessibility("id:settings-live-room-prefetch")?.checked).toBe("false");
+}, 15_000);
+
+test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归还焦点", async () => {
+  const preferences: LiveCaptionPreferences = {
+    model: "qwen3",
+    provider: "auto",
+    vadEnabled: true,
+    punctuationEnabled: true,
+    speakerEnabled: false,
+    hotwords: ["主播名"],
+    windowSeconds: 0.2,
+    fontSize: 20,
+  };
+  const saved: string[][] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 720,
+    modules: nativeModules({
+      "Settings.getLiveCaptionPreferences": async () => preferences,
+      "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
+        saved.push(next.hotwords);
+        return next;
+      },
+    }),
+  });
+
+  const hotwords = "id:settings-live-captions-hotwords";
+  const manage = `${hotwords}-manage`;
+  const drawer = `${hotwords}-drawer`;
+  const input = `${hotwords}-input`;
+  const edit = `${hotwords}-edit-input`;
+  await app.press("id:settings-open-playback");
+  await app.waitFor(manage);
+  await app.scroll("id:settings-playback-scroll", 740);
+  expect(app.shows(hotwords)).toBe(false);
+  expect(app.shows(input)).toBe(false);
+  await app.press(manage);
+  await app.waitFor(drawer);
+
+  await app.type(input, " 游戏名 ");
+  await app.submit(input);
+  await app.press("role:button[编辑游戏名]");
+  await app.type(edit, "未提交的修改");
+  await app.keyboard.press("escape");
+  await app.waitFor(edit, { state: "gone" });
+  await app.waitFor("text:游戏名");
+  expect(app.shows(drawer)).toBe(true);
+
+  await app.keyboard.press("escape");
+  await app.waitFor(drawer, { state: "gone" });
+  await app.keyboard.press("return");
+  await app.waitFor(drawer);
+  await app.press("role:button[删除主播名]");
+  await app.waitFor("text:主播名", { state: "gone" });
+  await app.press(`${hotwords}-close`);
+  await app.waitFor(drawer, { state: "gone" });
+
+  expect(saved).toEqual([]);
+  await app.press("id:settings-live-captions-save");
+  await app.waitFor("id:settings-live-captions-save-success");
+  expect(saved).toEqual([["游戏名"]]);
+}, 15_000);
+
+test("TV 和 Web 账号用标准行、同排状态徽章及紧凑操作按钮", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "BilibiliTv.getProfile": async () => ({ status: "valid", hasToken: true, mid: "12345" }),
+      "Accounts.getProfile": async (site: string) => site === "bilibili"
+        ? { status: "valid", hasCookie: true, username: "示例昵称", level: 6 }
+        : { status: "none", hasCookie: false },
+    }),
+  });
+
+  await app.press("id:settings-open-account");
+  await app.waitFor("text:已授权");
+  await app.waitFor("text:已登录");
+  expect(app.shows("text:UID 12345")).toBe(true);
+  expect(app.shows("text:等级 6")).toBe(true);
+
+  for (const account of ["account-bilibili-tv", "account-bilibili"]) {
+    const row = app.layout(`id:${account}-row`);
+    const badge = app.layout(`id:${account}-status`);
+    const scan = app.layout(`id:${account}-scan`);
+    expect(row?.height).toBe(56);
+    expect(badge?.height).toBe(20);
+    expect(scan?.height).toBe(28);
+    expect(badge!.y + badge!.height / 2).toBe(scan!.y + scan!.height / 2);
+  }
 }, 15_000);
 
 test("飘屏不透明度读取、拖动和保存回读均显示整数百分比", async () => {

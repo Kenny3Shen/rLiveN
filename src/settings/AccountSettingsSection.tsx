@@ -1,27 +1,26 @@
-import { cleanup, effect, resource, signal, Text, View } from "nsh";
+import { cleanup, effect, resource, signal, Text } from "nsh";
 import { Accounts, DouyuCheckin, type WebAccountProfile } from "rlive-native";
 import { SITE_LABELS } from "../shared/siteId";
-import { Button } from "../ui";
-import { SiteLogo } from "../ui/SiteLogo";
 import { AccountDialog, type AccountEditor } from "./AccountDialog";
+import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
 import { BilibiliTvAccountRow } from "./BilibiliTvAccountRow";
-import { SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { SettingsSectionFrame } from "./SettingsSectionFrame";
 
 const accountSites = ["bilibili", "douyu", "huya", "douyin"] as const;
 const DOUYU_CHECKIN_POLL_INTERVAL_MS = 5_000;
 
 export type AccountSite = (typeof accountSites)[number];
 
-function profileStatus(profile?: WebAccountProfile): string {
+function profileStatus(profile?: WebAccountProfile): AccountRowStatus {
   switch (profile?.status) {
     case "valid":
-      return "已登录";
+      return { label: "已登录", tone: "secondary" };
     case "expired":
-      return "登录已失效";
+      return { label: "登录已失效", tone: "danger" };
     case "unknown":
-      return "已保存，暂无法验证";
+      return { label: "已保存，暂无法验证", tone: "outline" };
     default:
-      return "未登录";
+      return { label: "未登录", tone: "outline" };
   }
 }
 
@@ -138,11 +137,11 @@ function AccountSiteRow(props: {
       : false,
   );
   const name = () => SITE_LABELS[props.site]!;
-  const status = () =>
+  const status = (): AccountRowStatus =>
     profile.loading()
-      ? (lastChange() ?? "正在检查登录状态")
+      ? { label: lastChange() ?? "正在检查登录状态", tone: "outline" }
       : profile.state() === "errored"
-        ? "无法读取本机账号"
+        ? { label: "无法读取本机账号", tone: "outline" }
         : profileStatus(profile());
 
   function open(mode: AccountEditor["mode"]) {
@@ -158,75 +157,34 @@ function AccountSiteRow(props: {
   }
 
   return (
-    <SettingsRow
-      testID={`account-${props.site}-row`}
+    <AccountSettingsRow
+      id={`account-${props.site}`}
+      siteId={props.site}
+      title={name()}
+      status={status()}
+      metadata={profile()?.status !== "expired" ? profile()?.username : null}
+      level={profile()?.status === "valid" ? profile()?.level : null}
       last={props.last}
-      compact
-      title={
-        <View class="min-w-0 flex-row items-center gap-3">
-          <SiteLogo siteId={props.site} />
-          <View class="min-w-0 flex-1 gap-0.5">
-            <View class="min-w-0 flex-row items-center gap-2">
-              <Text class="shrink-0 text-sm font-medium leading-5 text-foreground">{name()}</Text>
-              <If when={profile()?.username && profile()?.status !== "expired"}>
-                <Text class="min-w-0 shrink truncate text-sm leading-5 text-muted-foreground">
-                  {profile()?.username}
-                </Text>
-              </If>
-              <If when={profile()?.level != null && profile()?.status === "valid"}>
-                <Text class="shrink-0 text-sm leading-5 text-muted-foreground">
-                  等级 {profile()?.level}
-                </Text>
-              </If>
-            </View>
-            <Text
-              testID={`account-${props.site}-status`}
-              accessibilityLiveRegion="polite"
-              class={`truncate text-sm leading-5 ${profile()?.status === "expired" ? "text-destructive" : "text-muted-foreground"}`}
-            >
-              {status()}
-            </Text>
-            <If when={props.site === "douyu" && profile()?.hasCookie}>
-              <If when={douyuCheckin.resultText()}>
-                {(text) => (
-                  <Text
-                    testID="account-douyu-checkin-status"
-                    accessibilityLiveRegion="polite"
-                    class="text-sm leading-5 text-muted-foreground"
-                  >
-                    {text()}
-                  </Text>
-                )}
-              </If>
-              <If when={douyuCheckin.errorText()}>
-                {(message) => (
-                  <Text
-                    testID="account-douyu-checkin-error"
-                    role="alert"
-                    accessibilityLiveRegion="polite"
-                    class="text-sm leading-5 text-destructive"
-                  >
-                    {message()}
-                  </Text>
-                )}
-              </If>
-            </If>
-          </View>
-        </View>
-      }
       control={
-        <View class="flex-row items-center gap-2">
-          <If
-            when={
-              !profile.loading() &&
-              (profile.state() === "errored" || profile()?.status === "unknown")
-            }
-          >
-            <Button
+        <>
+          <If when={props.site !== "douyin"}>
+            <AccountSettingsAction
+              label="扫码登录"
+              accessibilityLabel={`${name()}扫码登录`}
+              testID={`account-${props.site}-scan`}
+              onPress={() => open("qr")}
+            />
+          </If>
+          <AccountSettingsAction
+            label="手动输入"
+            accessibilityLabel={`${name()}手动输入 Cookie`}
+            testID={`account-${props.site}-manual`}
+            onPress={() => open("manual")}
+          />
+          <If when={!profile.loading() && (profile.state() === "errored" || profile()?.status === "unknown")}>
+            <AccountSettingsAction
               label="重试检查"
-              size="compact"
-              variant="ghost"
-              accessibilityLabel={`重新检查${name()}账号`}
+              accessibilityLabel={`重试检查${name()}账号`}
               testID={`account-${props.site}-retry`}
               onPress={() => {
                 lastChange.set(null);
@@ -234,36 +192,18 @@ function AccountSiteRow(props: {
               }}
             />
           </If>
-          <If when={props.site !== "douyin"}>
-            <Button
-              label="扫码登录"
-              size="compact"
-              accessibilityLabel={`${name()}扫码登录`}
-              testID={`account-${props.site}-scan`}
-              onPress={() => open("qr")}
-            />
-          </If>
-          <Button
-            label="填写 Cookie"
-            size="compact"
-            accessibilityLabel={`${name()}填写 Cookie`}
-            testID={`account-${props.site}-manual`}
-            onPress={() => open("manual")}
-          />
           <If when={profile()?.hasCookie}>
-            <Button
-              label="移除"
-              size="compact"
-              variant="ghost"
-              accessibilityLabel={`移除${name()}本机账号`}
+            <AccountSettingsAction
+              label="退出登录"
+              variant="danger"
+              accessibilityLabel={`${name()}退出登录`}
               testID={`account-${props.site}-clear`}
               onPress={() => open("clear")}
             />
           </If>
           <If when={props.site === "douyu" && profile()?.hasCookie}>
-            <Button
+            <AccountSettingsAction
               label="自动签到"
-              size="compact"
               variant={douyuCheckin.enabled() ? "primary" : "secondary"}
               selected={douyuCheckin.enabled()}
               loading={douyuCheckin.pending()}
@@ -277,9 +217,33 @@ function AccountSiteRow(props: {
               onPress={() => douyuCheckin.setEnabled(!douyuCheckin.enabled())}
             />
           </If>
-        </View>
+        </>
       }
-    />
+    >
+      <If when={douyuCheckin.resultText()}>
+        {(text) => (
+          <Text
+            testID="account-douyu-checkin-status"
+            accessibilityLiveRegion="polite"
+            class="text-sm leading-5 text-muted-foreground"
+          >
+            {text()}
+          </Text>
+        )}
+      </If>
+      <If when={douyuCheckin.errorText()}>
+        {(message) => (
+          <Text
+            testID="account-douyu-checkin-error"
+            role="alert"
+            accessibilityLiveRegion="polite"
+            class="text-sm leading-5 text-destructive"
+          >
+            {message()}
+          </Text>
+        )}
+      </If>
+    </AccountSettingsRow>
   );
 }
 
