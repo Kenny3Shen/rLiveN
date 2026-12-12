@@ -604,6 +604,17 @@ impl BilibiliClient {
                     .and_then(Value::as_f64)
                     .map(|millis| millis / 1000.0)
                     .unwrap_or(0.0);
+                let actual = json_i64_opt(html5.get("quality"));
+                let actual = if actual > 0 { actual } else { request.qn.unwrap_or(64) };
+                let actual_id = actual.to_string();
+                let mut qualities = accepted_qualities(&html5, |quality| quality <= actual);
+                if !qualities.iter().any(|quality| quality.id == actual_id) {
+                    qualities.push(VideoQuality {
+                        id: actual_id.clone(),
+                        label: quality_label(actual),
+                        available: true,
+                    });
+                }
                 return Ok(BiliPlaySelection {
                     video: MediaTrack {
                         role: "video".into(),
@@ -612,9 +623,9 @@ impl BilibiliClient {
                         ..MediaTrack::default()
                     },
                     audio: None,
-                    quality: request.qn.unwrap_or(64).to_string(),
-                    quality_label: quality_label(request.qn.unwrap_or(64)),
-                    qualities: Vec::new(),
+                    quality: actual_id,
+                    quality_label: quality_label(actual),
+                    qualities,
                     duration,
                     dimension: None,
                 });
@@ -1039,26 +1050,7 @@ fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<
                 .iter()
                 .max_by_key(|item| json_i64_opt(item.get("bandwidth")))
         });
-    let mut qualities = Vec::new();
-    if let Some(ids) = data.get("accept_quality").and_then(Value::as_array) {
-        let descriptions = data.get("accept_description").and_then(Value::as_array);
-        for (index, id) in ids.iter().enumerate() {
-            let qn = json_i64(id);
-            if qn <= 0 {
-                continue;
-            }
-            let label = descriptions
-                .and_then(|items| items.get(index))
-                .map(json_string)
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| quality_label(qn));
-            qualities.push(VideoQuality {
-                id: qn.to_string(),
-                label,
-                available: qn <= requested,
-            });
-        }
-    }
+    let qualities = accepted_qualities(data, |quality| quality <= requested);
     let selected_qn = json_i64_opt(video.get("id"));
     let dimension = visual_dimension(
         json_i64_opt(video.get("width")),
@@ -1079,6 +1071,28 @@ fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<
             .unwrap_or(0.0),
         dimension,
     })
+}
+
+fn accepted_qualities(data: &Value, available: impl Fn(i64) -> bool) -> Vec<VideoQuality> {
+    let Some(ids) = data.get("accept_quality").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let descriptions = data.get("accept_description").and_then(Value::as_array);
+    ids.iter()
+        .enumerate()
+        .filter_map(|(index, id)| {
+            let quality = json_i64(id);
+            (quality > 0).then(|| VideoQuality {
+                id: quality.to_string(),
+                label: descriptions
+                    .and_then(|items| items.get(index))
+                    .map(json_string)
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| quality_label(quality)),
+                available: available(quality),
+            })
+        })
+        .collect()
 }
 
 fn dash_track(rep: &Value, role: &str) -> MediaTrack {

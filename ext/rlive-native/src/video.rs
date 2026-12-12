@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use nsh_core::prelude::*;
 use reqwest::Url;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use rlive_danmaku::bilibili_send;
+use rlive_live::http_client::build_no_redirect_client;
 use rlive_live::models::live::SiteId;
 use rlive_settings::proxy::ProxyRoute;
 use rlive_stream_proxy::{DashTrack, MediaFormat};
@@ -235,12 +237,13 @@ impl Video {
             .map_err(error)
     }
 
-    /// 浏览推荐、热门、分区、搜索、作者投稿、PGC 或竖屏流。
+    /// 浏览推荐、热门、分区、搜索、作者投稿、PGC 或竖屏流。AcFun 文章发现使用上一批返回的游标。
     pub async fn browse(
         site_id: String,
         section: String,
         query: Option<String>,
         page: u32,
+        cursor: Option<String>,
     ) -> Result<VideoPage, String> {
         run_network(async move {
             let (route, cookie) = session(&site_id).await?;
@@ -249,6 +252,7 @@ impl Video {
                 &section,
                 query.as_deref(),
                 page,
+                cursor.as_deref(),
                 &route,
                 cookie.as_deref(),
             )
@@ -345,6 +349,30 @@ impl Video {
         .await
     }
 
+    /// 将用户手动提交的普通弹幕发送到 Bilibili 视频的当前媒体时间。
+    pub async fn send_danmaku(
+        aid: String,
+        cid: i64,
+        progress_ms: u32,
+        message: String,
+    ) -> Result<(), String> {
+        let (route, cookie) = session("bilibili").await?;
+        run_network(async move {
+            let client = build_no_redirect_client(&route).map_err(|error| error.to_string())?;
+            bilibili_send::send_video(
+                &client,
+                cookie.as_deref().unwrap_or_default(),
+                &aid,
+                cid,
+                progress_ms,
+                &message,
+            )
+            .await
+            .map_err(|error| error.to_string())
+        })
+        .await
+    }
+
     /// 读取字幕轨道列表。
     pub async fn subtitles(
         kind: String,
@@ -419,7 +447,7 @@ impl Video {
 
 async fn session(kind: &str) -> Result<(ProxyRoute, Option<String>), String> {
     let account_site = match kind {
-        "ugc" | "pgc" => Some(SiteId::Bilibili),
+        "bilibili" | "ugc" | "pgc" => Some(SiteId::Bilibili),
         "acfun" | "acfun-article" => Some(SiteId::Acfun),
         _ => None,
     };

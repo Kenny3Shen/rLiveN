@@ -84,7 +84,9 @@ function App(props: { recording: RecordingController }) {
           onWindowFillChange={onWindowFillChange}
         />
       )}
-      video={({ entry, hasBack, back }) => <VideoPage entry={entry()} onExit={hasBack() ? back : undefined} />}
+      video={({ entry, hasBack, back, onWindowFillChange }) => (
+        <VideoPage entry={entry()} onExit={hasBack() ? back : undefined} onWindowFillChange={onWindowFillChange} />
+      )}
       multiRoom={({ onWindowFillChange }) => <MultiRoomPage api={liveApi} follows={follows} onWindowFillChange={onWindowFillChange} />}
       follow={(actions) => (
         <FollowPage

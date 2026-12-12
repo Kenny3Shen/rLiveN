@@ -6,10 +6,11 @@ import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
 import { createPlayerFullscreen } from "./fullscreen";
 import { PlayerAudioControls } from "./PlayerAudioControls";
+import { PlayerAudioOnlyIndicator } from "./PlayerAudioOnly";
 import { PlayerFailureCard } from "./PlayerFailureCard";
-import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
+import { playerAudioMuted, playerAudioVolume, playerAudioVolumePercent, setPlayerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
 
-export type PlaybackClock = { position: number; duration: number; advanced: boolean; running: boolean };
+export type PlaybackClock = { position: number; duration: number; rate: number; advanced: boolean; running: boolean; seeking: boolean };
 
 const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
@@ -25,11 +26,20 @@ export function SeekablePlayer(props: {
   onClock?: (clock: PlaybackClock) => void;
   onEnded?: () => void;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
+  hudLeading?: JSX.Element;
   hudActions?: JSX.Element;
+  centerAction?: JSX.Element;
+  playbackOptions?: JSX.Element;
   overlayAction?: JSX.Element;
   panelAction?: JSX.Element;
   dialogOpen?: boolean;
+  onDialogOpenChange?: (open: boolean) => void;
   onSeekReady?: (seek: (position: number) => void) => void;
+  fullscreen?: ReturnType<typeof createPlayerFullscreen>;
+  windowFill?: boolean;
+  onWindowFillChange?: (filled: boolean) => void;
+  onNext?: () => void;
+  audioOnly?: boolean;
   repeat?: boolean;
 }) {
   const position = signal(0);
@@ -44,18 +54,27 @@ export function SeekablePlayer(props: {
   const rate = signal(1);
   const audioOpen = signal(false);
   const rateOpen = signal(false);
+  const seekPending = signal(false);
   const focused = signal(false);
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
   const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
   const clock = computed((): PlaybackClock => ({
-    position: position(), duration: duration(), advanced: advanced(),
-    running: advanced() && !paused() && !buffering() && available(),
+    position: position(), duration: duration(), rate: rate(), advanced: advanced(), seeking: seekPending(),
+    running: advanced() && !paused() && !buffering() && !seekPending() && available(),
   }));
-  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
     canEnter: available, popupOpen, onEscape: () => props.onBack(),
   });
+  function toggleNativeFullScreen() {
+    if (fullScreen() || available()) toggleFullScreen();
+  }
+  function back() {
+    if (fullScreen()) restoreWindowMode(true);
+    else if (props.windowFill) props.onWindowFillChange?.(false);
+    else props.onBack();
+  }
   const chrome = createPlayerChrome({
     windowMode,
     canAutoHide: () => clock().running && !popupOpen() && preview() === null,
@@ -76,6 +95,7 @@ export function SeekablePlayer(props: {
     seeking = target;
     seekUntil = Date.now() + 2000;
     lastClock = null;
+    seekPending.set(true);
     video.seek(target);
     ended.set(false);
   }
@@ -95,6 +115,7 @@ export function SeekablePlayer(props: {
     batch(() => {
       loaded.set(false);
       advanced.set(false);
+      seekPending.set(false);
       nativeFailure.set(null);
       ended.set(false);
       buffering.set(false);
@@ -111,13 +132,14 @@ export function SeekablePlayer(props: {
   function updateClock(seconds: number, total: number) {
     if (!loaded() || !Number.isFinite(seconds) || seconds < 0) return;
     updateLength(total);
-    if (seeking !== null) {
-      if (Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+    if (seeking !== null && Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+    batch(() => {
       seeking = null;
-    }
-    if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
-    lastClock = seconds;
-    position.set(seconds);
+      if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
+      lastClock = seconds;
+      position.set(seconds);
+      seekPending.set(false);
+    });
   }
 
   function clearTap() {
@@ -130,7 +152,7 @@ export function SeekablePlayer(props: {
     stage?.focus();
     chrome.reveal();
     clearTap();
-    if (clickCount === 2) toggleFullScreen();
+    if (clickCount === 2) toggleNativeFullScreen();
     else if (clickCount === 1) tapTimer = setTimeout(() => {
       tapTimer = undefined;
       if (focused() && !popupOpen()) togglePause();
@@ -148,10 +170,15 @@ export function SeekablePlayer(props: {
   });
   effect(() => { props.onClock?.(clock()); });
   effect(() => { props.onSeekReady?.(seek); });
+  effect(() => { props.onDialogOpenChange?.(popupOpen()); });
   effect(() => {
     if (!focused() || popupOpen()) return;
-    const buttons = keymap.bind({ space: togglePause, k: togglePause, m: togglePlayerAudioMute, f: toggleFullScreen }, { when: "notEditing" });
-    const arrows = keymap.bind({ left: () => seek(position() - 5), right: () => seek(position() + 5) }, { when: "notEditing", repeat: true });
+    const buttons = keymap.bind({ space: togglePause, k: togglePause, m: togglePlayerAudioMute, f: toggleNativeFullScreen }, { when: "notEditing" });
+    const arrows = keymap.bind({
+      left: () => seek((seeking ?? position()) - 5), right: () => seek((seeking ?? position()) + 5),
+      up: () => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5),
+      down: () => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5),
+    }, { when: "notEditing", repeat: true });
     return () => { buttons(); arrows(); };
   });
   cleanup(clearTap);
@@ -162,7 +189,7 @@ export function SeekablePlayer(props: {
       ref={(node) => { stage = node; }}
       focusable
       accessibilityLabel="视频播放画面"
-      accessibilityHint="空格暂停，方向键跳转，M 静音，F 全屏"
+      accessibilityHint="空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"
       class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onMouseMove={chrome.reveal}
       onMouseLeave={chrome.leaveStage}
@@ -180,7 +207,7 @@ export function SeekablePlayer(props: {
             <Video
               ref={(ref) => { if (ref || props.src === src) video = ref; }}
               testID="seekable-video"
-              class="absolute inset-0 size-full object-contain"
+              class={`absolute inset-0 size-full object-contain ${props.audioOnly ? "opacity-0" : ""}`}
               src={src}
               controls={false}
               focusable={false}
@@ -208,7 +235,10 @@ export function SeekablePlayer(props: {
           );
         }}
       </Each>
-      {props.renderOverlay?.(clock)}
+      <If when={!props.audioOnly}>{props.renderOverlay?.(clock)}</If>
+      <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
+        <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
+      </If>
       <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
       <If when={!failure() && (!props.src || buffering() || (!paused() && !advanced()))}>
         <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
@@ -216,10 +246,11 @@ export function SeekablePlayer(props: {
         </View>
       </If>
       <If when={failure()}>
-        {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} onRetry={() => props.onRetry(position())} />}
+        {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={back} onRetry={() => props.onRetry(position())} />}
       </If>
       <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="seekable-player-hud">
-        <IconButton icon="chevron-left" label={fullScreen() ? "退出全屏" : "返回"} placement="bottom" size="media" tone="media" onPress={() => fullScreen() ? restoreWindowMode(true) : props.onBack()} />
+        <IconButton icon="chevron-left" label={fullScreen() ? "退出全屏" : props.windowFill ? "退出窗口全屏" : "返回"} placement="bottom" size="media" tone="media" onPress={back} />
+        <If when={!fullScreen() && !props.windowFill}>{props.hudLeading}</If>
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-media-controls-foreground">{props.title}</Text>
         {props.hudActions}
       </PlayerChromeBand>
@@ -229,24 +260,39 @@ export function SeekablePlayer(props: {
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
             <View class="flex-row items-center gap-1">
               <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
+              <If when={props.onNext}><IconButton icon="chevron-right" label="下一集" size="media" tone="media" onPress={props.onNext} /></If>
               <IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} />
               <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
             </View>
+            <If when={props.centerAction}>
+              <View class="min-w-0 flex-1 items-center">
+                <View class="w-full max-w-80 min-w-0">{props.centerAction}</View>
+              </View>
+            </If>
             <View class="flex-row items-center gap-1">
               <MediaPopover
                 open={rateOpen()}
                 onOpenChange={({ open }) => rateOpen.set(open)}
                 placement="top"
                 radiusClass="rounded-xl"
-                popupClass="w-32 gap-1 p-2"
-                trigger={<Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" disabled={!available()} />}
+                popupClass={props.playbackOptions ? "w-64 gap-2 p-3" : "w-32 gap-1 p-2"}
+                trigger={props.playbackOptions ? (
+                  <IconButton icon="media-settings" label="播放设置" size="media" tone="media" disabled={!available()} />
+                ) : <Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" disabled={!available()} />}
               >
-                <Each of={RATES} key={(value) => value}>
-                  {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
-                </Each>
+                {props.playbackOptions}
+                <If when={props.playbackOptions}><Text class="text-sm font-medium text-media-controls-foreground">播放倍速</Text></If>
+                <View class={props.playbackOptions ? "flex-row flex-wrap gap-1" : "gap-1"}>
+                  <Each of={RATES} key={(value) => value}>
+                    {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
+                  </Each>
+                </View>
               </MediaPopover>
               {props.overlayAction}
-              <IconButton icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleFullScreen} />
+              <If when={props.onWindowFillChange && !fullScreen()}>
+                <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />
+              </If>
+              <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
               {props.panelAction}
             </View>
           </View>

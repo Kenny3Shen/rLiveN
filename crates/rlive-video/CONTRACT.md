@@ -233,6 +233,8 @@ export interface VideoModule {
     section: string,
     query: string | null,
     page: number,
+    /** AcFun 文章发现续载时使用上一批的 `nextCursor`。 */
+    cursor?: string | null,
   ): Promise<VideoPage>;
   /** 竖屏短视频流；seed 为当前 bvid，更多时传 true。 */
   shorts(siteId: string, seed: string | null, more: boolean): Promise<VideoPage>;

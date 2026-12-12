@@ -1,28 +1,31 @@
 import {
   batch,
   cleanup,
-  computed,
   effect,
   Image,
   keymap,
   List,
-  resource,
   Scroll,
   signal,
   Text,
   token,
+  untracked,
   View,
   windowSize,
   type InputRef,
+  type JSX,
   type ViewRef,
 } from "nsh";
 import { Input } from "nsh/base";
 import { Video as NativeVideo, type VideoCard } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, PageHeader, PageTab, PageTabs } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { SiteLogo } from "../ui/SiteLogo";
 import { liveContentTextStyle } from "../ui/tokens";
+import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, workRoute, type VideoRoute } from "./routes";
+
+export { videoErrorText } from "./videoFeed";
 
 type Site = "bilibili" | "acfun";
 type CatalogView = "browse" | "search";
@@ -33,6 +36,7 @@ const SECTIONS = {
   acfun: [{ id: "recommend", label: "视频" }, { id: "article", label: "文章" }],
 };
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
+const cardKey = (item: VideoCard) => item.id ? `${item.kind}:${item.id}` : "";
 
 function siteLabel(site: Site): string {
   return site === "bilibili" ? "Bilibili" : "AcFun";
@@ -41,11 +45,6 @@ function siteLabel(site: Site): string {
 function videoGridColumns(): number {
   const { width } = windowSize();
   return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
-}
-
-export function videoErrorText(error: unknown, fallback: string): string {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return text.trim() || fallback;
 }
 
 export function videoCover(source: string): string | undefined {
@@ -59,32 +58,37 @@ export function createVideoCatalog(active: () => boolean) {
   const section = signal("recommend");
   const input = signal("");
   const query = signal("");
-  const browsePage = signal(1);
-  const searchPage = signal(1);
-  const visited = signal(active());
   let browseOffset = 0;
   let searchOffset = 0;
 
-  effect(() => { if (active()) visited.set(true); });
-
-  const discoveryRequest = computed(() => {
-    if (!visited()) return false;
-    return { site: site(), section: section(), page: browsePage() };
-  });
-  const discovery = resource(discoveryRequest, (request) =>
-    NativeVideo.browse(request.site, request.section, null, request.page),
+  const discovery = createVideoFeed(
+    (page, cursor) => NativeVideo.browse(site(), section(), null, page, cursor),
+    "请检查网络后重试。",
+    cardKey,
+  );
+  const search = createVideoFeed(
+    (page) => {
+      const target = site() === "acfun" && section() === "article" ? "article-search" : "search";
+      return NativeVideo.browse(site(), target, query().trim(), page);
+    },
+    "请检查网络后重试。",
+    cardKey,
   );
 
-  const searchRequest = computed(() => {
-    if (!visited() || view() !== "search") return false;
+  effect(() => {
+    const currentView = view();
     const keyword = query().trim();
-    if (!keyword) return false;
-    const target = site() === "acfun" && section() === "article" ? "article-search" : "search";
-    return { site: site(), section: target, query: keyword, page: searchPage() };
+    if (!active()) return;
+    discovery.state().generation;
+    search.state().generation;
+    untracked(() => {
+      if (currentView === "browse") {
+        discovery.loadFirst();
+      } else if (keyword) {
+        search.loadFirst();
+      }
+    });
   });
-  const search = resource(searchRequest, (request) =>
-    NativeVideo.browse(request.site, request.section, request.query, request.page),
-  );
 
   function selectSite(next: Site) {
     if (next === site()) return;
@@ -93,17 +97,19 @@ export function createVideoCatalog(active: () => boolean) {
     batch(() => {
       site.set(next);
       section.set("recommend");
-      browsePage.set(1);
-      searchPage.set(1);
+      discovery.invalidate();
+      search.invalidate();
     });
   }
 
   function selectSection(next: string) {
     if (next === section()) return;
     browseOffset = 0;
+    searchOffset = 0;
     batch(() => {
       section.set(next);
-      browsePage.set(1);
+      discovery.invalidate();
+      search.invalidate();
     });
   }
 
@@ -118,9 +124,14 @@ export function createVideoCatalog(active: () => boolean) {
   function runSearch() {
     const next = input().trim();
     searchOffset = 0;
+    if (next === query().trim()) {
+      if (next) search.refresh();
+      else search.invalidate();
+      return;
+    }
     batch(() => {
       query.set(next);
-      searchPage.set(1);
+      search.invalidate();
     });
   }
 
@@ -129,23 +140,22 @@ export function createVideoCatalog(active: () => boolean) {
     batch(() => {
       input.set("");
       query.set("");
-      searchPage.set(1);
+      search.invalidate();
     });
   }
 
-  function results() {
+  function currentFeed() {
     return view() === "search" ? search : discovery;
   }
 
-  function move(next: number) {
-    if (results().loading() || next < 1) return;
-    if (view() === "search") {
-      searchOffset = 0;
-      searchPage.set(next);
-    } else {
-      browseOffset = 0;
-      browsePage.set(next);
-    }
+  function refresh() {
+    if (view() === "search") searchOffset = 0;
+    else browseOffset = 0;
+    currentFeed().refresh();
+  }
+
+  function retry() {
+    currentFeed().retry();
   }
 
   function scrollTop() {
@@ -163,18 +173,15 @@ export function createVideoCatalog(active: () => boolean) {
     section,
     input,
     query,
-    browsePage,
-    searchPage,
-    discovery,
-    search,
-    results,
+    feed: currentFeed,
     selectSite,
     selectSection,
     openSearch,
     closeSearch,
     runSearch,
     clearSearch,
-    move,
+    refresh,
+    retry,
     scrollTop,
     rememberScroll,
   };
@@ -187,29 +194,29 @@ export function VideoCatalog(props: {
 }) {
   const catalog = props.catalog;
   const view = () => catalog.view();
-  const results = () => catalog.results();
-  const items = () => results()()?.items ?? [];
-  const loading = () => results().loading();
-  const state = () => results().state();
-  const currentPage = () => view() === "search" ? catalog.searchPage() : catalog.browsePage();
+  const feed = () => catalog.feed();
+  const state = () => feed().state();
+  const items = () => state().items;
+  const loading = () => state().status === "loading" || state().status === "refreshing";
+  const refreshing = () => state().status === "refreshing" || state().status === "more-loading";
   const hasItems = () => items().length > 0;
   const searchHint = () => view() === "search" && catalog.query().trim().length === 0;
   const searchEmpty = () =>
     view() === "search" &&
     catalog.query().trim().length > 0 &&
-    state() === "ready" &&
+    state().status === "ready" &&
     !hasItems();
-  const browseEmpty = () => view() === "browse" && state() === "ready" && !hasItems();
-  const showSkeleton = () => !searchHint() && loading() && !hasItems();
-  const showError = () => !searchHint() && state() === "errored" && !hasItems();
+  const browseEmpty = () => view() === "browse" && state().status === "ready" && !hasItems();
+  const showSkeleton = () => !searchHint() && state().status === "loading" && !hasItems();
+  const showError = () => !searchHint() && state().status === "error" && !hasItems();
   const showList = () => !searchHint() && hasItems();
   const searchArticle = () => catalog.site() === "acfun" && catalog.section() === "article";
   const searchNoun = () => searchArticle() ? "文章" : "视频";
   const searchTarget = () => searchArticle() ? "AcFun 文章" : `${siteLabel(catalog.site())}视频`;
   const direct = () => parseVideoRoute(catalog.input());
-  const resultIdentity = () => view() === "search"
-    ? `search:${catalog.site()}:${catalog.section()}:${catalog.query()}:${catalog.searchPage()}`
-    : `browse:${catalog.site()}:${catalog.section()}:${catalog.browsePage()}`;
+  const resultIdentity = () =>
+    `${view()}:${catalog.site()}:${catalog.section()}:${catalog.query()}:${state().generation}`;
+  const feedLabel = () => view() === "search" ? "搜索结果" : "视频";
 
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | null = null;
@@ -410,14 +417,14 @@ export function VideoCatalog(props: {
             <EmptyState
               testID="video-results-error"
               title={view() === "search" ? "无法加载搜索结果" : "无法加载视频"}
-              description={videoErrorText(results().error(), "请检查网络后重试。")}
+              description={videoErrorText(state().error, "请检查网络后重试。")}
               icon="circle-alert"
               class="min-h-0"
               action={
                 <Button
                   label="重试"
                   size="sm"
-                  onPress={() => void results().refetch()}
+                  onPress={() => catalog.retry()}
                 />
               }
             />
@@ -445,21 +452,50 @@ export function VideoCatalog(props: {
                 <Button
                   label="刷新"
                   size="sm"
-                  onPress={() => void results().refetch()}
+                  onPress={() => catalog.refresh()}
                 />
               }
             />
           </If>
 
+          <If when={state().status === "refresh-error" && hasItems() ? state().error : false}>
+            {(message) => (
+              <View
+                testID="video-refresh-warning"
+                class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
+              >
+                <Icon name="circle-alert" size={16} tone="muted" />
+                <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm text-muted-foreground">
+                  刷新失败：{message()} 仍在显示上次结果。
+                </Text>
+                <Button
+                  label="重试"
+                  variant="ghost"
+                  size="sm"
+                  accessibilityLabel="重试刷新视频列表"
+                  onPress={() => catalog.refresh()}
+                />
+              </View>
+            )}
+          </If>
+
           <If when={showList()}>
             <Each of={[resultIdentity()]} key={(identity) => identity}>
-              {() => (
+              {(identity) => (
                 <VideoCardGrid
                   items={items()}
                   onOpen={props.onOpen}
                   label={view() === "search" ? "搜索结果" : "视频列表"}
                   scrollTop={catalog.scrollTop()}
-                  onScroll={catalog.rememberScroll}
+                  onScroll={(offset) => { if (identity() === resultIdentity()) catalog.rememberScroll(offset); }}
+                  onLoadMore={() => { if (identity() === resultIdentity()) feed().loadMore(); }}
+                  footer={
+                    <VideoFeedFooter
+                      state={state}
+                      label={feedLabel()}
+                      onRetry={catalog.retry}
+                    />
+                  }
                 />
               )}
             </Each>
@@ -468,21 +504,15 @@ export function VideoCatalog(props: {
 
         <View
           testID="video-catalog-footer"
-          class="shrink-0 flex-row items-center justify-between gap-3 border-t border-border-subtle pt-3"
+          class="shrink-0 flex-row items-center justify-end border-t border-border-subtle pt-3"
         >
           <Button
             label="刷新"
             size="compact"
             variant="ghost"
-            disabled={searchHint() || loading()}
+            disabled={searchHint() || loading() || refreshing()}
             accessibilityLabel={view() === "search" ? "刷新搜索结果" : "刷新视频列表"}
-            onPress={() => void results().refetch()}
-          />
-          <VideoPagination
-            page={currentPage()}
-            loading={loading()}
-            hasMore={Boolean(results()()?.hasMore)}
-            onPage={catalog.move}
+            onPress={() => catalog.refresh()}
           />
         </View>
       </View>
@@ -490,13 +520,42 @@ export function VideoCatalog(props: {
   );
 }
 
-export function VideoPagination(props: { page: number; loading: boolean; hasMore: boolean; onPage: (page: number) => void }) {
+export function VideoFeedFooter(props: {
+  state: () => VideoFeedState;
+  label: string;
+  onRetry: () => void;
+}) {
+  const status = () => props.state().status;
   return (
-    <View class="shrink-0 flex-row items-center justify-end gap-2">
-      <IconButton icon="chevron-left" label="上一页" size="iconSm" disabled={props.loading || props.page <= 1} onPress={() => props.onPage(props.page - 1)} />
-      <Text class="text-xs tabular-nums text-muted-foreground">第 {props.page} 页</Text>
-      <IconButton icon="chevron-right" label="下一页" size="iconSm" disabled={props.loading || !props.hasMore} onPress={() => props.onPage(props.page + 1)} />
-    </View>
+    <If when={
+      status() === "more-loading" ||
+      status() === "more-error" ||
+      (status() === "ready" && !props.state().hasMore)
+    }>
+      <View class="min-h-10 flex-row items-center justify-center gap-2">
+        <If when={status() === "more-loading"} else={
+          <Text
+            testID="video-feed-status"
+            accessibilityLiveRegion="polite"
+            class="text-sm text-muted-foreground"
+          >
+            {status() === "more-error" ? `加载更多${props.label}失败` : `没有更多${props.label}`}
+          </Text>
+        }>
+          <LoadingIndicator label={`正在加载更多${props.label}`} testID="video-feed-loading" />
+        </If>
+        <If when={status() === "more-error"}>
+          <Button
+            label="重试"
+            accessibilityLabel={`重试加载更多${props.label}`}
+            size="sm"
+            variant="ghost"
+            testID="video-feed-retry"
+            onPress={props.onRetry}
+          />
+        </If>
+      </View>
+    </If>
   );
 }
 
@@ -506,6 +565,8 @@ export function VideoCardGrid(props: {
   label?: string;
   scrollTop?: number;
   onScroll?: (offset: number) => void;
+  onLoadMore?: () => void;
+  footer?: JSX.Element;
 }) {
   return (
     <List
@@ -513,11 +574,14 @@ export function VideoCardGrid(props: {
       accessibilityLabel={props.label ?? "视频列表"}
       class="min-h-0 flex-1"
       each={props.items}
-      keyExtractor={(item) => `${item.kind}:${item.id}`}
+      keyExtractor={cardKey}
       numColumns={videoGridColumns()}
       estimatedItemSize={164}
       contentStyle={{ columnGap: 12, rowGap: 16, paddingHorizontal: 1, paddingTop: 1, paddingBottom: 16 }}
       contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
+      loadMoreThreshold={0.25}
+      onLoadMore={props.onLoadMore}
+      footer={props.footer}
       onScroll={(event) => props.onScroll?.(event.offset.y)}
     >
       {(item) => <CatalogCard item={item()} onOpen={props.onOpen} />}
@@ -591,20 +655,40 @@ function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => vo
   );
 }
 
-export function VideoAuthorPage(props: { mid: string; title: string; onBack: () => void; onOpen: (route: VideoRoute) => void }) {
-  const page = signal(1);
-  const results = resource(page, (value) => NativeVideo.browse("bilibili", "author", props.mid, value));
-  const items = () => results()?.items ?? [];
-  const loading = () => results.loading();
-  const showSkeleton = () => loading() && items().length === 0;
-  const showError = () => results.state() === "errored" && items().length === 0;
-  const showEmpty = () => results.state() === "ready" && items().length === 0;
+export function VideoAuthorRoute(props: { active: boolean; mid: string; title: string; onBack: () => void; onOpen: (route: VideoRoute) => void }) {
+  const feed = createVideoFeed(
+    (page) => NativeVideo.browse("bilibili", "author", props.mid, page),
+    "请稍后重试。",
+    cardKey,
+  );
+  let scrollTop = 0;
+  effect(() => { if (props.active) feed.loadFirst(); });
+  return (
+    <If when={props.active}>
+      <VideoAuthorPage feed={feed} title={props.title} scrollTop={scrollTop} onScroll={(offset) => { if (props.active) scrollTop = offset; }} onBack={props.onBack} onOpen={props.onOpen} />
+    </If>
+  );
+}
+
+function VideoAuthorPage(props: {
+  feed: ReturnType<typeof createVideoFeed<VideoCard>>;
+  title: string;
+  scrollTop: number;
+  onScroll: (offset: number) => void;
+  onBack: () => void;
+  onOpen: (route: VideoRoute) => void;
+}) {
+  const feed = props.feed;
+  const state = () => feed.state();
+  const items = () => state().items;
+  const showSkeleton = () => state().status === "loading" && items().length === 0;
+  const showError = () => state().status === "error" && items().length === 0;
+  const showEmpty = () => state().status === "ready" && items().length === 0;
   return (
     <View class="min-h-0 flex-1" testID="video-author">
       <View class="shrink-0 flex-row items-center gap-3 border-b border-border-subtle px-5 py-2">
         <IconButton icon="arrow-left" label="返回" onPress={props.onBack} />
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{props.title} 的投稿</Text>
-        <VideoPagination page={page()} hasMore={Boolean(results()?.hasMore)} loading={loading()} onPage={page.set} />
       </View>
       <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px] pt-4">
         <If when={showSkeleton()}>
@@ -613,19 +697,25 @@ export function VideoAuthorPage(props: { mid: string; title: string; onBack: () 
         <If when={showError()}>
           <EmptyState
             title="无法加载投稿"
-            description={videoErrorText(results.error(), "请稍后重试。")}
+            description={videoErrorText(state().error, "请稍后重试。")}
             icon="circle-alert"
             class="min-h-0"
-            action={<Button label="重试" size="sm" onPress={() => void results.refetch()} />}
+            action={<Button label="重试" size="sm" onPress={() => feed.retry()} />}
           />
         </If>
         <If when={showEmpty()}>
           <EmptyState title="暂无投稿" description="这位作者暂时没有可显示的投稿。" icon="video" class="min-h-0" />
         </If>
         <If when={items().length > 0}>
-          <Each of={[page()]} key={(value) => String(value)}>
-            {() => <VideoCardGrid items={items()} onOpen={props.onOpen} label="作者投稿" />}
-          </Each>
+          <VideoCardGrid
+            items={items()}
+            onOpen={props.onOpen}
+            label="作者投稿"
+            scrollTop={props.scrollTop}
+            onScroll={props.onScroll}
+            onLoadMore={() => feed.loadMore()}
+            footer={<VideoFeedFooter state={state} label="投稿" onRetry={() => feed.retry()} />}
+          />
         </If>
       </View>
     </View>

@@ -353,6 +353,7 @@ export function DanmakuFilterSettingsContent(props: {
   state: DanmakuFilterState;
   compact?: boolean;
   showSuperChat?: boolean;
+  video?: boolean;
   presentation?: "sheet" | "inline";
 }) {
   const {
@@ -381,6 +382,7 @@ export function DanmakuFilterSettingsContent(props: {
       <If when={loaded()}>
         {(filter) => (
           <>
+            <If when={!props.video}>
             <SettingsRow
               testID="settings-danmaku-merge-window-row"
               compact={props.compact}
@@ -429,11 +431,14 @@ export function DanmakuFilterSettingsContent(props: {
                   onChange={({ checked }) => void props.state.save({ superChatEnabled: checked })} />}
               />
             </If>
-            {listKeys.map((key) => {
+            </If>
+            <Each of={props.video ? ["shieldWords"] as const : listKeys} key={(entry) => entry}>
+              {(entry) => {
+              const key = entry();
               const count = () => filter()[key].length;
               return (
                 <SettingsRow
-                  testID={`${listId(key)}-row`} last={key === "blockedUsers"}
+                  testID={`${listId(key)}-row`} last={key === "blockedUsers" || props.video}
                   compact={props.compact}
                   title={<View class="flex-row items-center gap-1.5">
                     <SettingsLabel
@@ -452,7 +457,8 @@ export function DanmakuFilterSettingsContent(props: {
                   ><Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">管理</Text></BaseButton>}
                 />
               );
-            })}
+              }}
+            </Each>
             <If when={saveError() && active() === null}>
               <Text role="alert" class="px-4 pb-3 text-sm leading-5 text-destructive">消息过滤未保存，请重试。</Text>
             </If>
@@ -472,6 +478,7 @@ export function DanmakuFilterSettingsSection(props: {
   onSaved?: (filter: DanmakuFilter) => void;
   compact?: boolean;
   showSuperChat?: boolean;
+  video?: boolean;
 }) {
   const state = createDanmakuFilterState({
     onDialogOpenChange: props.onDialogOpenChange,
@@ -483,6 +490,7 @@ export function DanmakuFilterSettingsSection(props: {
       state={state}
       compact={props.compact}
       showSuperChat={props.showSuperChat}
+      video={props.video}
       presentation="sheet"
     />
   );

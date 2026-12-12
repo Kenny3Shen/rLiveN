@@ -1,7 +1,8 @@
-import { batch, Image, List, Text, View, resource, signal } from "nsh";
+import { batch, effect, Image, List, Text, View, signal } from "nsh";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { Button, EmptyState, LoadingIndicator } from "../ui";
-import { videoCover, videoErrorText, VideoPagination } from "./VideoCatalog";
+import { videoCover, VideoFeedFooter } from "./VideoCatalog";
+import { createVideoFeed } from "./videoFeed";
 
 type Sort = "hot" | "time";
 
@@ -15,23 +16,33 @@ function commentTime(content: string) {
 
 export function VideoComments(props: { kind: string; id: string; onSeek?: (seconds: number) => void }) {
   const order = signal<Sort>("hot");
-  const page = signal(1);
-  const replyPage = signal(1);
   const threads = signal<VideoComment | null>(null);
-  const root = resource(() => ({ sort: order(), page: page() }), (value) => NativeVideo.comments(props.kind, props.id, value.page, value.sort));
-  const replies = resource(() => {
+  let rootOffset = 0;
+  const root = createVideoFeed(async (page, cursor) => {
+    const result = await NativeVideo.comments(props.kind, props.id, cursor ? Number(cursor) : page, order());
+    return { ...result, nextCursor: result.nextPage?.toString() };
+  }, "请稍后重试。", (comment) => comment.id);
+  const replies = createVideoFeed(async (page, cursor) => {
     const comment = threads();
-    return comment ? { rootId: comment.id, page: replyPage() } : false;
-  }, (value) => NativeVideo.commentReplies(props.kind, props.id, value.rootId, value.page));
+    if (!comment) return { items: [], hasMore: false };
+    const result = await NativeVideo.commentReplies(props.kind, props.id, comment.id, cursor ? Number(cursor) : page);
+    return { ...result, nextCursor: result.nextPage?.toString() };
+  }, "请稍后重试。", (comment) => comment.id);
   const current = () => threads() ? replies : root;
-  const comments = () => current().state() === "ready" ? current()()?.items ?? [] : [];
+  const state = () => current().state();
+  const label = () => threads() ? "回复" : "评论";
+  const comments = () => state().items;
+
+  effect(() => { if (root.state().status === "idle") root.loadFirst(); });
 
   function selectSort(sort: Sort) {
-    batch(() => { page.set(1); order.set(sort); });
+    if (sort === order()) return;
+    rootOffset = 0;
+    batch(() => { order.set(sort); root.invalidate(); });
   }
 
   function openReplies(comment: VideoComment) {
-    batch(() => { replyPage.set(1); threads.set(comment); });
+    batch(() => { threads.set(comment); replies.invalidate(); replies.loadFirst(); });
   }
 
   return (
@@ -47,20 +58,23 @@ export function VideoComments(props: { kind: string; id: string; onSeek?: (secon
           <Text class="line-clamp-3 text-sm text-foreground">{comment().content}</Text>
         </>}</If>
       </View>
-      <If when={current().loading()}><View class="flex-1 items-center justify-center"><LoadingIndicator label="正在加载评论" /></View></If>
-      <If when={current().state() === "errored"}>
-        <EmptyState title="评论加载失败" description={videoErrorText(current().error(), "请稍后重试。")} action={<Button label="重试" size="sm" onPress={() => void current().refetch()} />} />
+      <If when={state().status === "loading"}><View class="flex-1 items-center justify-center"><LoadingIndicator label={`正在加载${label()}`} /></View></If>
+      <If when={state().status === "error"}>
+        <EmptyState title={`${label()}加载失败`} description={state().error} action={<Button label="重试" size="sm" onPress={() => current().retry()} />} />
       </If>
-      <If when={current().state() === "ready"}>
-        <List each={comments()} keyExtractor={(comment) => comment.id} estimatedItemSize={104} class="min-h-0 flex-1" contentClass="gap-2 p-3" empty={() => <EmptyState title="暂时没有评论" collection />}>
-          {(comment) => (
-            <CommentRow comment={comment()} showReplies={!threads()} onReplies={() => openReplies(comment())} onSeek={props.onSeek} />
-          )}
-        </List>
+      <If when={comments().length > 0 || state().status === "ready"}>
+        <Each of={[threads()?.id ?? "root"]} key={(id) => id}>
+          {(id) => <List each={comments()} keyExtractor={(comment) => comment.id} estimatedItemSize={104} class="min-h-0 flex-1" contentClass="gap-2 p-3"
+            contentOffset={{ y: id() === "root" ? rootOffset : 0 }}
+            onScroll={(event) => { if (id() === "root" && !threads()) rootOffset = event.offset.y; }}
+            empty={() => <EmptyState title={`暂时没有${label()}`} collection />}
+            onLoadMore={() => current().loadMore()} loadMoreThreshold={0.25}
+            footer={() => <If when={comments().length}><VideoFeedFooter state={state} label={label()} onRetry={() => current().retry()} /></If>}
+          >
+            {(comment) => <CommentRow comment={comment()} showReplies={!threads()} onReplies={() => openReplies(comment())} onSeek={props.onSeek} />}
+          </List>}
+        </Each>
       </If>
-      <View class="shrink-0 border-t border-border-subtle p-2">
-        <VideoPagination page={threads() ? replyPage() : page()} loading={current().loading()} hasMore={Boolean(current()()?.hasMore)} onPage={(next) => threads() ? replyPage.set(next) : page.set(next)} />
-      </View>
     </View>
   );
 }

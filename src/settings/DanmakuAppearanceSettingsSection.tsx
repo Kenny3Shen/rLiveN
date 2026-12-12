@@ -83,6 +83,7 @@ function sliderValue(field: Field, appearance: DanmakuAppearance) {
 
 export function DanmakuAppearanceSettingsSection(
   props: {
+    title?: string;
     compact?: boolean;
     onSaved?: (appearance: DanmakuAppearance) => void;
   } = {},
@@ -126,7 +127,7 @@ export function DanmakuAppearanceSettingsSection(
   }
 
   return (
-    <SettingsSectionFrame title="直播飘屏" testID="settings-danmaku-appearance">
+    <SettingsSectionFrame title={props.title ?? "直播飘屏"} testID="settings-danmaku-appearance">
       <If when={loaded() === undefined && loaded.state() !== "errored"}>
         <SettingsRow
           title="正在读取飘屏外观"

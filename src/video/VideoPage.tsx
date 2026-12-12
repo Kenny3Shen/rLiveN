@@ -2,13 +2,14 @@ import { cleanup, computed, effect, keymap, resource, signal, View } from "nsh";
 import { Video as NativeVideo, type VideoCard } from "rlive-native";
 import { Button, EmptyState, IconButton, LoadingIndicator } from "../ui";
 import { VideoArticlePage } from "./VideoArticlePage";
-import { createVideoCatalog, VideoAuthorPage, VideoCatalog, videoErrorText } from "./VideoCatalog";
+import { createVideoCatalog, VideoAuthorRoute, VideoCatalog, videoErrorText } from "./VideoCatalog";
 import type { VideoRoute } from "./routes";
 import { VideoPlayback } from "./VideoPlayback";
 
 export function VideoPage(props: {
   entry: VideoRoute | null;
   onExit?: () => void;
+  onWindowFillChange: (filled: boolean) => void;
 }) {
   const stack = signal<VideoRoute[]>(props.entry ? [props.entry] : []);
   const active = computed(() => stack().at(-1));
@@ -20,8 +21,13 @@ export function VideoPage(props: {
 
   function back() {
     const routes = stack();
-    if (routes.length === (props.entry ? 1 : 0) && props.onExit) props.onExit();
+    if ((routes.length === 0 || (routes.length === 1 && routes[0] === props.entry)) && props.onExit) props.onExit();
     else stack.set(routes.slice(0, -1));
+  }
+
+  function home() {
+    catalog.closeSearch();
+    stack.set([]);
   }
 
   effect(() => {
@@ -33,22 +39,31 @@ export function VideoPage(props: {
   return (
     <View class="min-h-0 flex-1 bg-background">
       <If when={!active()}><VideoCatalog catalog={catalog} onOpen={open} onBack={props.onExit ? back : undefined} /></If>
-      <Each of={active() ? [active()!] : []}>
+      <Each of={stack()}>
         {(route) => {
           const current = route();
-          switch (current.kind) {
-            case "author": return <VideoAuthorPage mid={current.id} title={current.title} onBack={back} onOpen={open} />;
-            case "acfun-article": return <VideoArticlePage id={current.id} onBack={back} />;
-            case "shorts": return <VideoShorts seed={current.id} onBack={back} onOpen={open} />;
-            default: return <VideoPlayback route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onOpen={open} />;
-          }
+          if (current.kind === "author") return <VideoAuthorRoute active={active() === current} mid={current.id} title={current.title} onBack={back} onOpen={open} />;
+          const render = () => {
+            switch (current.kind) {
+              case "acfun-article": return <VideoArticlePage id={current.id} onBack={back} />;
+              case "shorts": return <VideoShorts seed={current.id} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
+              default: return <VideoPlayback route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
+            }
+          };
+          return <If when={active() === current}>{render()}</If>;
         }}
       </Each>
     </View>
   );
 }
 
-function VideoShorts(props: { seed: string; onBack: () => void; onOpen: (route: VideoRoute) => void }) {
+function VideoShorts(props: {
+  seed: string;
+  onBack: () => void;
+  onHome: () => void;
+  onOpen: (route: VideoRoute) => void;
+  onWindowFillChange: (filled: boolean) => void;
+}) {
   const selected = signal(0);
   const more = signal<VideoCard[]>([]);
   const pending = signal(false);
@@ -97,7 +112,7 @@ function VideoShorts(props: { seed: string; onBack: () => void; onOpen: (route: 
         } /></View>
       </If>
       <Each of={card() ? [card()!] : []} key={(entry) => entry.id}>
-        {(entry) => <VideoPlayback compact route={{ kind: "ugc", id: entry().id }} onBack={props.onBack} onOpen={props.onOpen} onPrevShort={selected() ? () => { error.set(""); selected.update((index) => index - 1); } : undefined} onNextShort={() => void next()} />}
+        {(entry) => <VideoPlayback compact route={{ kind: "ugc", id: entry().id }} onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={props.onWindowFillChange} onPrevShort={selected() ? () => { error.set(""); selected.update((index) => index - 1); } : undefined} onNextShort={() => void next()} />}
       </Each>
       <If when={pending() || error()}>
         <View class="absolute bottom-16 right-3 rounded-md bg-card p-2">

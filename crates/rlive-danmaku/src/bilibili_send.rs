@@ -1,4 +1,4 @@
-//! Bilibili 直播普通文本弹幕写入与两种弹幕接口共用的响应分类。
+//! Bilibili 直播与点播普通文本弹幕发送及响应分类。
 
 use reqwest::{
     Client, Response,
@@ -12,6 +12,7 @@ use serde_json::Value;
 pub use crate::bilibili::{cookie_header_value, cookie_value};
 
 const SEND_CHAT_URL: &str = "https://api.live.bilibili.com/msg/send";
+const SEND_VIDEO_URL: &str = "https://api.bilibili.com/x/v2/dm/post";
 /// 当前普通 Web 输入框的默认上限，按 UTF-16 码元计。
 pub const MAX_OUTGOING_CHAT_UTF16_UNITS: usize = 20;
 
@@ -202,6 +203,85 @@ pub async fn send_chat(
     message: &str,
 ) -> AppResult<()> {
     send_chat_to_url(client, cookie, room_id, message, SEND_CHAT_URL).await
+}
+
+pub async fn send_video(
+    client: &Client,
+    cookie: &str,
+    aid: &str,
+    cid: i64,
+    progress_ms: u32,
+    message: &str,
+) -> AppResult<()> {
+    send_video_to_url(client, cookie, aid, cid, progress_ms, message, SEND_VIDEO_URL).await
+}
+
+async fn send_video_to_url(
+    client: &Client,
+    cookie: &str,
+    aid: &str,
+    cid: i64,
+    progress_ms: u32,
+    message: &str,
+    url: &str,
+) -> AppResult<()> {
+    use std::sync::LazyLock;
+
+    static LIMITER: LazyLock<crate::send_limiter::DanmakuSendLimiter> = LazyLock::new(|| {
+        crate::send_limiter::DanmakuSendLimiter::new("bilibili", "B站", normalize_outgoing_message)
+    });
+
+    if cid <= 0
+        || aid.is_empty()
+        || aid.len() > 32
+        || !aid.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(
+            AppError::new("bilibili_send_invalid_video", "B站视频标识无效").with_site("bilibili"),
+        );
+    }
+    let cookie = cookie_header_value(cookie);
+    if !has_send_credentials(cookie) {
+        return Err(AppError::new(
+            "bilibili_send_cookie_missing",
+            "请先在设置中配置 B 站 Web 登录",
+        )
+        .with_site("bilibili"));
+    }
+    let message = normalize_outgoing_message(message)?;
+    let csrf = cookie_value(cookie, "bili_jct").unwrap_or_default();
+    let mut cookie = HeaderValue::from_str(cookie).map_err(|_| {
+        AppError::new("bilibili_send_cookie_invalid", "B站 Cookie 格式无效").with_site("bilibili")
+    })?;
+    cookie.set_sensitive(true);
+    let cid = cid.to_string();
+    let form = [
+        ("type", "1".to_owned()),
+        ("oid", cid.clone()),
+        ("aid", aid.to_owned()),
+        ("msg", message),
+        ("progress", progress_ms.to_string()),
+        ("color", "16777215".to_owned()),
+        ("fontsize", "25".to_owned()),
+        ("pool", "0".to_owned()),
+        ("mode", "1".to_owned()),
+        ("plat", "1".to_owned()),
+        ("rnd", chrono::Utc::now().timestamp_micros().to_string()),
+        ("csrf", csrf.clone()),
+        ("csrf_token", csrf),
+    ];
+    LIMITER.reserve(&cid)?;
+    let response = client
+        .post(url)
+        .header("user-agent", DEFAULT_USER_AGENT)
+        .header("referer", "https://www.bilibili.com/")
+        .header("origin", "https://www.bilibili.com")
+        .header(COOKIE, cookie)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|_| unknown_send_result(BilibiliSendTarget::Video))?;
+    finish_send_response(response, BilibiliSendTarget::Video).await
 }
 
 pub async fn finish_send_response(response: Response, target: BilibiliSendTarget) -> AppResult<()> {
@@ -470,6 +550,22 @@ mod tests {
         assert!(normalize_outgoing_message(&"中".repeat(20)).is_ok());
         assert!(normalize_outgoing_message(&"e\u{301}".repeat(10)).is_ok());
         assert!(normalize_outgoing_message(&"e\u{301}".repeat(11)).is_err());
+    }
+
+    #[tokio::test]
+    async fn video_send_posts_the_current_part_and_media_time() {
+        let (url, server) = response_server("200 OK", r#"{"code":0}"#);
+        let client = Client::new();
+        send_video_to_url(&client, "SESSDATA=test; bili_jct=csrf", "42", 733, 15_320, "test", &url)
+            .await
+            .unwrap();
+        let request = server.join().unwrap();
+        let (header, body) = request.split_once("\r\n\r\n").unwrap();
+        assert!(header.contains("cookie: SESSDATA=test; bili_jct=csrf"));
+        assert!(header.contains("origin: https://www.bilibili.com"));
+        for value in ["aid=42", "oid=733", "progress=15320", "msg=test", "csrf=csrf"] {
+            assert!(body.split('&').any(|item| item == value));
+        }
     }
 
     #[tokio::test]

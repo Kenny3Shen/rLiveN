@@ -68,6 +68,7 @@ impl AcfunClient {
         section: &str,
         query: Option<&str>,
         page: u32,
+        cursor: Option<&str>,
     ) -> VideoResult<VideoPage> {
         let (section, inline) = section
             .split_once(':')
@@ -98,7 +99,7 @@ impl AcfunClient {
             }
             "article" => self
                 .content
-                .article_feed(query, None)
+                .article_feed(query, cursor)
                 .await
                 .map(page_from_articles),
             "article-search" => {

@@ -195,9 +195,15 @@ impl Settings {
         .await
     }
 
-    /// 读取直播飘屏的透明度、字号、速度、显示区域与文字描边。
+    /// 读取飘屏外观；没有数据库时返回默认值。
     pub async fn get_danmaku_appearance() -> Result<DanmakuAppearance, String> {
-        run(|| store::read(None, settings::get_danmaku_appearance)).await
+        run(|| match store::read(None, settings::get_danmaku_appearance) {
+            Err(error) if error.code() == "history_database_missing" => {
+                Ok(settings::default_danmaku_appearance())
+            }
+            result => result,
+        })
+        .await
     }
 
     /// 更新直播飘屏外观；五项都在旧版支持范围内时才写入。

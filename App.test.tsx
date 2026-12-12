@@ -228,15 +228,55 @@ test("最小窗口的点播时间线、侧栏和下载入口彼此独立", async
   expect(app.layout("id:video-playback-sidebar")?.width).toBe(320);
   expect(app.layout("id:video-playback-actions")).toMatchObject({ height: 41, width: 892 });
 
+  await app.press("id:video-sidebar-danmaku");
+  await app.waitFor("id:video-danmaku-list");
+  await app.press("id:video-sidebar-settings");
+  await app.waitFor("id:settings-danmaku-filter");
+
   await app.press("id:seekable-time-display");
   expect(app.accessibility("id:seekable-time-display")?.name).toContain("总时长 1:35");
   await app.press("id:video-sidebar-toggle");
   await app.waitUntil(() => !app.shows("id:video-playback-sidebar"));
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:settings-danmaku-filter");
   await app.press("id:video-download-current");
   await app.waitFor("id:download-dialog");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:download-dialog"));
   expect(app.shows("id:seekable-player")).toBe(true);
+});
+
+test("视频列表滚动追加，尾部失败后重试保留旧结果", async () => {
+  const pages: number[] = [];
+  const card = (index: number) => ({ id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `测试视频 ${index}`, cover: "", author: "测试作者", duration: 30 });
+  const first = Array.from({ length: 40 }, (_, index) => card(index + 1));
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 960, height: 600,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async (_site: string, _section: string, _query: string, page: number) => {
+          pages.push(page);
+          if (page === 1) return { items: first, hasMore: true };
+          if (pages.length === 2) throw new Error("续载失败");
+          return { items: [first[39], card(41)], hasMore: false };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-video");
+  await app.waitFor("label:打开 测试视频 1");
+  expect(pages).toEqual([1]);
+  await app.scroll("id:video-cards", 3000);
+  await app.waitFor("id:video-feed-retry");
+  expect(pages).toEqual([1, 2]);
+  await app.press("id:video-feed-retry");
+  await app.scroll("id:video-cards", 3000);
+  await app.waitFor("label:打开 测试视频 41");
+  expect(pages).toEqual([1, 2, 2]);
+  await app.scroll("id:video-cards", -3000);
+  await app.waitFor("label:打开 测试视频 1");
 });
 
 test("设置页可重试读取，保存时同时提交模式与地址且不泄露凭证", async () => {

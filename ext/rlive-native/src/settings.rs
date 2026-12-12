@@ -948,6 +948,10 @@ fn validate_danmaku_appearance(appearance: DanmakuAppearance) -> Result<DanmakuA
     })
 }
 
+pub(crate) fn default_danmaku_appearance() -> DanmakuAppearance {
+    normalize_danmaku_appearance(&AppSettings::default())
+}
+
 fn normalize_danmaku_appearance(settings: &AppSettings) -> DanmakuAppearance {
     let defaults = AppSettings::default();
     DanmakuAppearance {

@@ -61,6 +61,7 @@ pub async fn browse(
     section: &str,
     query: Option<&str>,
     page: u32,
+    cursor: Option<&str>,
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<VideoPage> {
@@ -76,7 +77,7 @@ pub async fn browse(
         }
         SITE_ACFUN => {
             AcfunClient::new(route_client(route, cookie)?)
-                .browse(section, query, page)
+                .browse(section, query, page, cursor)
                 .await
         }
         _ => Err(VideoError::new("video_site_invalid", "不支持的视频站点")),
