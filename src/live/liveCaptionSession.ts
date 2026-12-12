@@ -9,6 +9,10 @@ const SNAPSHOT_INTERVAL_MS = 250;
 const DEFAULT_FONT_SIZE = 20;
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 48;
+const TRANSLATION_BATCH_DELAY_MS = 300;
+const TRANSLATION_BATCH_SIZE = 8;
+const TRANSLATION_BATCH_CHAR_LIMIT = 20_000;
+const TRANSLATION_CACHE_LIMIT = 160;
 
 let consentGranted = false;
 
@@ -29,6 +33,13 @@ export type LiveCaptionDisplayLine = {
   speakerId: number | null;
   translation?: string | null;
   partial?: boolean;
+};
+
+type TranslationTask = {
+  line: LiveCaptionDisplayLine;
+  generation: number;
+  from: string;
+  to: string;
 };
 
 export type LiveCaptionSession = {
@@ -117,7 +128,12 @@ export function createLiveCaptionSession(options: {
   let translationGeneration = 0;
   let displaySessionId = 0;
   const transcriptIds = new Map<string, number>();
+  const translationCache = new Map<string, string>();
   let translationRequests = new Set<string>();
+  let translationQueue: TranslationTask[] = [];
+  let translationTimer: ReturnType<typeof setTimeout> | undefined;
+  let translationWorker = false;
+  let translationRateLimited = false;
 
   function syncLegacyTranslation() {
     const latest = finalizedLines().at(-1);
@@ -127,7 +143,11 @@ export function createLiveCaptionSession(options: {
 
   function resetTranslation() {
     translationGeneration++;
+    if (translationTimer !== undefined) clearTimeout(translationTimer);
+    translationTimer = undefined;
+    translationQueue = [];
     translationRequests = new Set();
+    translationRateLimited = false;
     batch(() => {
       finalizedLines.update((lines) => lines.map((line) => ({ ...line, translation: null })));
       translation.set(null);
@@ -135,30 +155,130 @@ export function createLiveCaptionSession(options: {
     });
   }
 
-  async function translateLine(line: LiveCaptionDisplayLine) {
-    const settings = preferences();
-    if (disposed || !enabled() || !settings?.translationEnabled || translationRequests.has(line.id)) return;
-    translationRequests.add(line.id);
-    const generation = translationGeneration;
+  function translationCacheKey(text: string, from: string, to: string) {
+    return `${from}\u0000${to}\u0000${text}`;
+  }
+
+  function cachedTranslation(key: string): string | undefined {
+    const result = translationCache.get(key);
+    if (result === undefined) return undefined;
+    translationCache.delete(key);
+    translationCache.set(key, result);
+    return result;
+  }
+
+  function rememberTranslation(key: string, result: string) {
+    translationCache.delete(key);
+    translationCache.set(key, result);
+    if (translationCache.size > TRANSLATION_CACHE_LIMIT) {
+      const oldest = translationCache.keys().next().value;
+      if (oldest !== undefined) translationCache.delete(oldest);
+    }
+  }
+
+  function applyTranslationResults(tasks: TranslationTask[], results: string[]) {
+    const translatedById = new Map(tasks.map(({ line }, index) => [line.id, results[index]]));
+    batch(() => {
+      for (const { line } of tasks) {
+        const transcriptId = transcriptIds.get(line.id);
+        const result = translatedById.get(line.id);
+        if (transcriptId !== undefined && result !== undefined) patchCaptionTranslation(transcriptId, result);
+      }
+      finalizedLines.update((lines) => lines.map((line) => {
+        const result = translatedById.get(line.id);
+        return result === undefined ? line : { ...line, translation: result || null };
+      }));
+      syncLegacyTranslation();
+      translationMessage.set(null);
+    });
+  }
+
+  function scheduleTranslationWorker(delay = TRANSLATION_BATCH_DELAY_MS) {
+    if (translationTimer !== undefined || translationWorker || !translationQueue.length || translationRateLimited) return;
+    translationTimer = setTimeout(() => {
+      translationTimer = undefined;
+      void runTranslationBatch();
+    }, delay);
+  }
+
+  async function runTranslationBatch() {
+    if (disposed || translationWorker || translationRateLimited || !translationQueue.length) return;
+    const first = translationQueue[0];
+    const tasks: typeof translationQueue = [];
+    let totalChars = 0;
+    while (translationQueue.length && tasks.length < TRANSLATION_BATCH_SIZE) {
+      const next = translationQueue[0];
+      const nextChars = next.line.text.length;
+      if (next.generation !== first.generation || (tasks.length > 0 && totalChars + nextChars > TRANSLATION_BATCH_CHAR_LIMIT)) break;
+      tasks.push(translationQueue.shift()!);
+      totalChars += nextChars;
+    }
+    translationWorker = true;
     try {
-      const result = await LiveCaptions.translate(line.text, settings.translationFrom, settings.translationTo);
-      if (disposed || !enabled() || generation !== translationGeneration) return;
-      const transcriptId = transcriptIds.get(line.id);
-      batch(() => {
-        if (transcriptId !== undefined) patchCaptionTranslation(transcriptId, result);
-        finalizedLines.update((lines) => lines.map((current) => current.id === line.id ? { ...current, translation: result || null } : current));
-        syncLegacyTranslation();
-        translationMessage.set(null);
+      const uniqueTasks: TranslationTask[] = [];
+      const uniqueIndexes = new Map<string, number>();
+      for (const task of tasks) {
+        const key = translationCacheKey(task.line.text, task.from, task.to);
+        if (uniqueIndexes.has(key)) continue;
+        uniqueIndexes.set(key, uniqueTasks.length);
+        uniqueTasks.push(task);
+      }
+      const uniqueResults = await LiveCaptions.translateBatch(
+        uniqueTasks.map(({ line }) => line.text),
+        first.from,
+        first.to,
+      );
+      if (uniqueResults.length !== uniqueTasks.length) throw new Error("Google 翻译返回的字幕数量不匹配");
+      if (disposed || !enabled() || first.generation !== translationGeneration) return;
+      const resultByKey = new Map<string, string>();
+      uniqueTasks.forEach((task, index) => {
+        const key = translationCacheKey(task.line.text, task.from, task.to);
+        const result = uniqueResults[index];
+        resultByKey.set(key, result);
+        rememberTranslation(key, result);
       });
+      applyTranslationResults(
+        tasks,
+        tasks.map((task) => resultByKey.get(translationCacheKey(task.line.text, task.from, task.to)) ?? ""),
+      );
     } catch (error) {
-      if (disposed || !enabled() || generation !== translationGeneration) return;
-      translationMessage.set(`字幕翻译失败：${failureMessage(error)}`);
+      if (disposed || !enabled() || first.generation !== translationGeneration) return;
+      const message = failureMessage(error);
+      translationMessage.set(`字幕翻译失败：${message}`);
+      if (message.includes("请求过于频繁") || message.includes("HTTP 429")) {
+        translationRateLimited = true;
+        translationQueue = [];
+      }
+    } finally {
+      translationWorker = false;
+      scheduleTranslationWorker(0);
     }
   }
 
   function enqueueTranslations(lines: LiveCaptionDisplayLine[]) {
-    // 各句独立请求；旧语言或旧会话中未完成的请求不能阻塞当前显示句子。
-    for (const line of lines) if (!line.partial) void translateLine(line);
+    const settings = preferences();
+    if (disposed || !enabled() || !settings?.translationEnabled || translationRateLimited) return;
+    const cachedTasks: TranslationTask[] = [];
+    const cachedResults: string[] = [];
+    for (const line of lines) {
+      if (line.partial || translationRequests.has(line.id)) continue;
+      translationRequests.add(line.id);
+      const task = {
+        line,
+        generation: translationGeneration,
+        from: settings.translationFrom,
+        to: settings.translationTo,
+      };
+      const cached = cachedTranslation(translationCacheKey(line.text, task.from, task.to));
+      if (cached !== undefined) {
+        cachedTasks.push(task);
+        cachedResults.push(cached);
+      } else {
+        translationQueue.push(task);
+      }
+    }
+    if (cachedTasks.length) applyTranslationResults(cachedTasks, cachedResults);
+    scheduleTranslationWorker();
   }
 
   function applyPreferences(value: LiveCaptionPreferences) {

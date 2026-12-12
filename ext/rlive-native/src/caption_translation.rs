@@ -1,13 +1,19 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use serde_json::Value;
 
 const ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&dj=1";
+const BATCH_ENDPOINT: &str =
+    "https://translate.google.com/_/TranslateWebserverUi/data/batchexecute";
 const TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_TEXT_CHARS: usize = 5_000;
+const MAX_BATCH_ITEMS: usize = 32;
+const MAX_BATCH_CHARS: usize = 20_000;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const INVALID_RESPONSE: &str = "Google 翻译返回的数据无效，请稍后重试";
+static NEXT_BATCH_REQUEST_ID: AtomicU64 = AtomicU64::new(1_000);
 
 pub(crate) fn is_supported_language(language: &str) -> bool {
     matches!(
@@ -70,6 +76,192 @@ pub(crate) async fn translate(text: String, from: String, to: String) -> Result<
         request_translation(&client, ENDPOINT, &text, &from, &to).await
     })
     .await
+}
+
+pub(crate) async fn translate_batch(
+    texts: Vec<String>,
+    from: String,
+    to: String,
+) -> Result<Vec<String>, String> {
+    if texts.len() > MAX_BATCH_ITEMS {
+        return Err(format!("单次字幕翻译不能超过 {MAX_BATCH_ITEMS} 条"));
+    }
+    let texts = texts
+        .into_iter()
+        .map(|text| text.trim().to_owned())
+        .collect::<Vec<_>>();
+    let mut total_chars = 0_usize;
+    for text in &texts {
+        validate(text, &from, &to)?;
+        total_chars = total_chars.saturating_add(text.chars().count());
+    }
+    if total_chars > MAX_BATCH_CHARS {
+        return Err(format!("单次字幕翻译不能超过 {MAX_BATCH_CHARS} 个字符"));
+    }
+    let target = translation_target_language(&to);
+    if texts.iter().all(String::is_empty) || from == target {
+        return Ok(texts);
+    }
+
+    crate::run_network(async move {
+        let route = tokio::task::spawn_blocking(crate::settings::configured_proxy_route)
+            .await
+            .map_err(|_| "无法读取字幕翻译代理设置".to_owned())?
+            .map_err(|error| format!("无法读取字幕翻译代理设置：{}", error.message()))?;
+        let client = crate::client_for_route(&route).map_err(|error| error.message)?;
+        let endpoint = batch_endpoint();
+        request_translation_batch(&client, &endpoint, &texts, &from, &to).await
+    })
+    .await
+}
+
+fn batch_endpoint() -> String {
+    let request_id = NEXT_BATCH_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{BATCH_ENDPOINT}?rpcids=MkEWBc&source-path=%2F&f.sid=&bl=&hl=en-US&soc-app=1&soc-platform=1&soc-device=1&_reqid={request_id}&rt=c"
+    )
+}
+
+fn base36(mut value: usize) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    if value == 0 {
+        return "0".into();
+    }
+    let mut encoded = Vec::new();
+    while value > 0 {
+        encoded.push(DIGITS[value % 36] as char);
+        value /= 36;
+    }
+    encoded.iter().rev().copied().collect()
+}
+
+fn batch_request_body(texts: &[String], from: &str, to: &str) -> Result<String, String> {
+    let requests = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(index, text)| {
+            let payload = serde_json::json!([[text, from, to, false], [null]]).to_string();
+            serde_json::json!(["MkEWBc", payload, null, base36(index)])
+        })
+        .collect::<Vec<_>>();
+    let request = serde_json::to_string(&serde_json::json!([requests]))
+        .map_err(|_| INVALID_RESPONSE.to_owned())?;
+    Ok(format!(
+        "{}&",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("f.req", &request)
+            .finish()
+    ))
+}
+
+async fn request_translation_batch(
+    client: &reqwest::Client,
+    endpoint: &str,
+    texts: &[String],
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, String> {
+    let body = batch_request_body(texts, from, translation_target_language(to))?;
+    tokio::time::timeout(TIMEOUT, async {
+        let mut response = client
+            .post(endpoint)
+            .timeout(TIMEOUT)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded;charset=UTF-8",
+            )
+            .body(body)
+            .send()
+            .await
+            .map_err(request_error)?;
+        if !response.status().is_success() {
+            return Err(status_error(response.status()));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+            if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+                return Err(INVALID_RESPONSE.into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let parsed = parse_batch_response(&body, texts.len())?;
+        texts
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                if text.is_empty() {
+                    Ok(String::new())
+                } else {
+                    parsed
+                        .get(index)
+                        .and_then(|result| result.clone())
+                        .ok_or_else(|| INVALID_RESPONSE.to_owned())
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|_| "字幕翻译超时，请稍后重试".to_owned())?
+}
+
+fn parse_batch_response(body: &[u8], expected_count: usize) -> Result<Vec<Option<String>>, String> {
+    let response = std::str::from_utf8(body).map_err(|_| INVALID_RESPONSE.to_owned())?;
+    let response = response
+        .strip_prefix(")]}'\n\n")
+        .ok_or_else(|| INVALID_RESPONSE.to_owned())?;
+    let mut translated = vec![None; expected_count];
+    for line in response.lines().filter(|line| line.starts_with('[')) {
+        let records: Value = serde_json::from_str(line).map_err(|_| INVALID_RESPONSE.to_owned())?;
+        let Some(records) = records.as_array() else {
+            return Err(INVALID_RESPONSE.into());
+        };
+        for record in records {
+            let Some(record) = record.as_array() else {
+                continue;
+            };
+            if record.first().and_then(Value::as_str) != Some("wrb.fr")
+                || record.get(1).and_then(Value::as_str) != Some("MkEWBc")
+            {
+                continue;
+            }
+            let index = record
+                .last()
+                .and_then(Value::as_str)
+                .and_then(|value| usize::from_str_radix(value, 36).ok())
+                .filter(|index| *index < expected_count)
+                .ok_or_else(|| INVALID_RESPONSE.to_owned())?;
+            let payload = record
+                .get(2)
+                .and_then(Value::as_str)
+                .ok_or_else(|| INVALID_RESPONSE.to_owned())?;
+            let payload: Value =
+                serde_json::from_str(payload).map_err(|_| INVALID_RESPONSE.to_owned())?;
+            translated[index] = Some(parse_batch_translation(&payload)?);
+        }
+    }
+    Ok(translated)
+}
+
+fn parse_batch_translation(payload: &Value) -> Result<String, String> {
+    if let Some(parts) = payload.pointer("/1/0/0/5").and_then(Value::as_array) {
+        let translated = parts
+            .iter()
+            .filter_map(|part| part.get(0).and_then(Value::as_str))
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !translated.trim().is_empty() {
+            return Ok(translated.trim().to_owned());
+        }
+    }
+    payload
+        .pointer("/1/0/0/0")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| INVALID_RESPONSE.to_owned())
 }
 
 async fn request_translation(
@@ -191,6 +383,62 @@ mod tests {
                     .contains("空字幕")
             );
         }
+    }
+
+    fn batch_record(index: usize, original: &str, translated: &str) -> Value {
+        let sentence = serde_json::json!([
+            null,
+            null,
+            null,
+            null,
+            null,
+            [[translated, null, null, null, null, null, original, 1]],
+            null
+        ]);
+        let payload = serde_json::json!([[], [[sentence]], "zh-CN", 1, "en", []]).to_string();
+        serde_json::json!(["wrb.fr", "MkEWBc", payload, null, null, null, base36(index)])
+    }
+
+    fn batch_response(records: Vec<Value>) -> Vec<u8> {
+        let mut body = b")]}\'\n\n".to_vec();
+        body.extend_from_slice(serde_json::json!(records).to_string().as_bytes());
+        body.extend_from_slice(b"\n");
+        body
+    }
+
+    #[test]
+    fn batch_translation_parses_response_by_base36_index() {
+        let body = batch_response(vec![
+            batch_record(1, "world", "世界"),
+            batch_record(0, "hello", "你好"),
+        ]);
+        assert_eq!(
+            parse_batch_response(&body, 2).unwrap(),
+            [Some("你好".into()), Some("世界".into())]
+        );
+        assert_eq!(base36(0), "0");
+        assert_eq!(base36(35), "z");
+        assert_eq!(base36(36), "10");
+    }
+
+    #[test]
+    fn batch_translation_encodes_texts_and_keeps_empty_slots() {
+        let texts = vec![" Hello & + ".to_owned(), String::new(), "世界".to_owned()];
+        let body = batch_request_body(&texts, "auto", translation_target_language("auto")).unwrap();
+        let fields: Vec<_> = url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(fields.len(), 1);
+        let request: Value = serde_json::from_str(&fields[0].1).unwrap();
+        let jobs = request[0].as_array().unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0][0], "MkEWBc");
+        assert_eq!(jobs[0][3], "0");
+        assert_eq!(jobs[1][3], "2");
+        let first: Value = serde_json::from_str(jobs[0][1].as_str().unwrap()).unwrap();
+        assert_eq!(first[0][0], " Hello & + ");
+        assert_eq!(first[0][1], "auto");
+        assert_eq!(first[0][2], "zh-CN");
     }
 
     #[test]
@@ -315,6 +563,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_translation_posts_encoded_form_through_the_selected_proxy() {
+        let response = batch_response(vec![
+            batch_record(0, "Hello", "你好"),
+            batch_record(1, "world", "世界"),
+        ]);
+        let (client, server) = response_proxy(http_response("200 OK", &response)).await;
+        let endpoint = batch_endpoint().replacen("https://", "http://", 1);
+        let texts = vec!["Hello".to_owned(), "world".to_owned()];
+        let translated = request_translation_batch(&client, &endpoint, &texts, "auto", "auto")
+            .await
+            .unwrap();
+        assert_eq!(translated, ["你好", "世界"]);
+        let request = server.await.unwrap();
+        assert!(request.starts_with(&format!("POST {endpoint} HTTP/1.1\r\n")));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-type: application/x-www-form-urlencoded;charset=utf-8")
+        );
+        let form = request.split_once("\r\n\r\n").unwrap().1;
+        let fields: Vec<_> = url::form_urlencoded::parse(form.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(fields.len(), 1);
+        let payload: Value = serde_json::from_str(&fields[0].1).unwrap();
+        assert_eq!(payload[0].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn translation_bounds_response_with_or_without_content_length() {
         let mut boundary = br#"{"sentences":[{"trans":"ok"}]}"#.to_vec();
         boundary.resize(MAX_RESPONSE_BYTES, b' ');
@@ -403,6 +680,24 @@ mod tests {
         .await;
         server.abort();
         assert_eq!(result.unwrap().unwrap_err(), "字幕翻译超时，请稍后重试");
+    }
+
+    #[tokio::test]
+    #[ignore = "需要外网，使用公开样本和系统代理，不读取用户数据库"]
+    async fn translation_live_google_batch_public_samples() {
+        let route =
+            rlive_settings::proxy::ProxyRoute::System(rlive_settings::proxy::system_proxy());
+        let client = crate::client_for_route(&route).unwrap();
+        let texts = vec!["Hello, world!".into(), "こんにちは、世界！".into()];
+        let translated =
+            request_translation_batch(&client, &batch_endpoint(), &texts, "auto", "auto")
+                .await
+                .unwrap();
+        assert_eq!(translated.len(), texts.len());
+        for text in translated {
+            println!("{text}");
+            assert!(text.contains("世界"), "{text}");
+        }
     }
 
     #[tokio::test]

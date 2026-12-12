@@ -81,6 +81,15 @@ impl LiveCaptions {
         crate::caption_translation::translate(text, from, to).await
     }
 
+    /// 批量翻译已经定稿的字幕，减少短时间内的重复网络请求。
+    pub async fn translate_batch(
+        texts: Vec<String>,
+        from: String,
+        to: String,
+    ) -> Result<Vec<String>, String> {
+        crate::caption_translation::translate_batch(texts, from, to).await
+    }
+
     /// 为当前播放器签发的本机 HLS 会话登记字幕并返回会话标识。
     ///
     /// Windows build 20348+ 从本进程实际播放的音频识别，静音时暂停生成字幕；

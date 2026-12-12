@@ -301,8 +301,38 @@ test("独立字幕窗口重复打开复用，关闭窗口后字幕会话继续�
   await app.waitUntil(() => stops.length === 1);
 }, 15_000);
 
+test("多个字幕定稿合并为一个有序批次并同步回填转录", async () => {
+  const requests: string[][] = [];
+  const preferences: LiveCaptionPreferences = {
+    model: "qwen3", provider: "auto", vadEnabled: true, punctuationEnabled: true,
+    speakerEnabled: false, hotwords: [], windowSeconds: 0.2, fontSize: 20,
+    translationEnabled: true, translationFrom: "en", translationTo: "zh-CN",
+  };
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { captionTest: true } }, platform: "windows", width: 960, height: 600,
+    clock: {}, reducedMotion: true,
+    modules: captionModules({
+      "Settings.getLiveCaptionPreferences": async () => preferences,
+      "LiveCaptions.snapshot": async (): Promise<LiveCaptionSnapshot> => ({
+        state: "listening", text: "World", partial: null, fontSize: 20,
+        segments: [{ seq: 1, text: "Hello" }, { seq: 2, text: "World" }, { seq: 3, text: "Hello" }],
+      }),
+      "LiveCaptions.translateBatch": async (texts: string[]) => {
+        requests.push(texts);
+        return texts.map((text) => `译文 ${text}`);
+      },
+    }),
+  });
+
+  await app.waitUntil(() => requests.length === 1);
+  expect(requests[0]).toEqual(["Hello", "World"]);
+  await app.waitUntil(() => captionTestState(app).entries.length === 3 && captionTestState(app).entries.every((entry) => !!entry.translation));
+  expect(captionTestState(app).entries.map((entry) => entry.translation)).toEqual(["译文 Hello", "译文 World", "译文 Hello"]);
+  await app.press("label:关闭字幕");
+}, 15_000);
+
 test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭翻译后保留原文", async () => {
-  const requests: { text: string; from: string; to: string }[] = [];
+  const requests: { texts: string[]; from: string; to: string }[] = [];
   let snapshot: LiveCaptionSnapshot = {
     state: "listening", text: "Hello", partial: "下一句假设", fontSize: 20,
     segments: [{ seq: 1, text: "Hello" }],
@@ -312,9 +342,9 @@ test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭�
     clock: {}, reducedMotion: true,
     modules: captionModules({
       "LiveCaptions.snapshot": async () => snapshot,
-      "LiveCaptions.translate": async (text: string, from: string, to: string) => {
-        requests.push({ text, from, to });
-        return to === "ja" ? "こんにちは" : "第一段中文译文";
+      "LiveCaptions.translateBatch": async (texts: string[], from: string, to: string) => {
+        requests.push({ texts, from, to });
+        return texts.map(() => to === "ja" ? "こんにちは" : "第一段中文译文");
       },
     }),
   });
@@ -327,7 +357,7 @@ test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭�
   await app.waitUntil(() => app.enabled("label:开启翻译"));
   await app.press("label:开启翻译");
   await app.waitUntil(() => requests.length === 1);
-  expect(requests[0]).toMatchObject({ text: "Hello", from: "en", to: "zh-CN" });
+  expect(requests[0]).toMatchObject({ texts: ["Hello"], from: "en", to: "zh-CN" });
   await app.waitUntil(() => captionTestState(app).displayLines.some((line) => !!line.translation));
   await app.press("id:live-caption-translation-to");
   await app.waitFor("role:option[日本语]");
@@ -335,7 +365,7 @@ test("顶栏源语言和目标语言用于定稿翻译，同步转录且关闭�
   await app.waitUntil(() => app.enabled("label:开启翻译"));
   await app.waitFor("text:日本语");
   await app.waitUntil(() => requests.length === 2);
-  expect(requests[1]).toMatchObject({ text: "Hello", from: "en", to: "ja" });
+  expect(requests[1]).toMatchObject({ texts: ["Hello"], from: "en", to: "ja" });
   await app.waitUntil(() => captionTestState(app).displayLines.some((line) => !!line.translation));
   await app.waitUntil(() => captionTestState(app).entries[0]?.translation === "こんにちは");
   expect(app.texts()).not.toContain("Hello 第一段中文译文");
