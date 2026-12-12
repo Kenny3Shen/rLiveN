@@ -889,10 +889,9 @@ function DateHeading(props: { label: () => string }) {
   );
 }
 
-function itemOf<T>(row: () => TimelineRow<T>): T {
+function itemOf<T>(row: () => TimelineRow<T>): T | null {
   const current = row();
-  if (current.kind !== "item") throw new Error("expected a history item row");
-  return current.item;
+  return current.kind === "item" ? current.item : null;
 }
 
 function headingOf<T>(row: () => TimelineRow<T>): string {
@@ -980,10 +979,12 @@ function WatchTimelineRow(props: {
 }) {
   return (
     <If
-      when={props.row().kind === "heading"}
-      else={
+      when={itemOf(props.row)}
+      else={<DateHeading label={() => headingOf(props.row)} />}
+    >
+      {(item) => (
         <WatchCard
-          item={() => itemOf(props.row)}
+          item={item}
           index={props.index}
           removingKey={props.removingKey}
           prefetch={props.prefetch}
@@ -991,9 +992,7 @@ function WatchTimelineRow(props: {
           canOpen={props.canOpen}
           onRemove={props.onRemove}
         />
-      }
-    >
-      <DateHeading label={() => headingOf(props.row)} />
+      )}
     </If>
   );
 }
@@ -1113,18 +1112,18 @@ function VideoTimelineRow(props: {
 }) {
   return (
     <If
-      when={props.row().kind === "heading"}
-      else={
+      when={itemOf(props.row)}
+      else={<DateHeading label={() => headingOf(props.row)} />}
+    >
+      {(item) => (
         <VideoCard
-          item={() => itemOf(props.row)}
+          item={item}
           index={props.index}
           removingKey={props.removingKey}
           onOpen={props.onOpen}
           onRemove={props.onRemove}
         />
-      }
-    >
-      <DateHeading label={() => headingOf(props.row)} />
+      )}
     </If>
   );
 }
@@ -1223,18 +1222,18 @@ function DanmakuTimelineRow(props: {
 }) {
   return (
     <If
-      when={props.row().kind === "heading"}
-      else={
+      when={itemOf(props.row)}
+      else={<DateHeading label={() => headingOf(props.row)} />}
+    >
+      {(item) => (
         <DanmakuCard
-          item={() => itemOf(props.row)}
+          item={item}
           index={props.index}
           prefetch={props.prefetch}
           onOpenRoom={props.onOpenRoom}
           canOpenRoom={props.canOpenRoom}
         />
-      }
-    >
-      <DateHeading label={() => headingOf(props.row)} />
+      )}
     </If>
   );
 }

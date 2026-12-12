@@ -129,6 +129,111 @@ async function waitForGone(app: App, selector: string) {
   await app.waitUntil(() => !app.shows(selector));
 }
 
+async function scrollHistoryTo(app: App, list: string, selector: string, direction: 1 | -1) {
+  for (let step = 0; step < 80; step++) {
+    const layout = app.layout(selector);
+    if (layout && !layout.hidden && !layout.clipped) return;
+    await app.scroll(list, direction * 480);
+  }
+  await app.waitFor(selector);
+  expect(app.layout(selector)?.clipped).toBe(false);
+}
+
+for (const view of ["watch", "video", "danmaku"] as const) {
+  const label = { watch: "直播", video: "视频", danmaku: "弹幕" }[view];
+  test(`${label}历史跨日期往返滚动回收后，尾项导航与筛选仍正常`, async () => {
+    const now = new Date(2026, 11, 12, 12).getTime();
+    const indices = Array.from({ length: 65 }, (_, index) => index);
+    const timestamp = (index: number) => {
+      const daysAgo = Math.floor(index / 4) * 3 + Math.min(index % 4, 2);
+      return new Date(2026, 11, 12 - daysAgo, 10).getTime();
+    };
+    const title = (index: number) =>
+      `${index % 2 === 0 ? "筛选保留" : "筛选排除"}${label} ${index}`;
+    const { calls, modules } = standIns({
+      live: indices.map((index) => ({
+        ...liveItem(`recycle-${index}`, title(index)),
+        watchedAt: timestamp(index),
+      })),
+      video: indices.map((index) => ({
+        ...videoItem("ugc", `BVrecycle${index}`, title(index)),
+        watchedAt: timestamp(index),
+      })),
+      danmaku: indices.map((index) => ({
+        ...danmakuItem(`recycle-${index}`, title(index)),
+        roomTitle: `回收房间 ${index}`,
+        sentAt: timestamp(index),
+      })),
+    });
+    const app = await open("./HistoryPage.callback-test-entry.tsx", {
+      modules,
+      platform: "windows",
+      width: 960,
+      height: 600,
+      clock: { time: now },
+      reducedMotion: true,
+    });
+    const list = `id:history-list-${view}`;
+    const openSelector = (index: number) => {
+      if (view === "watch") return `id:open-watch:bilibili:recycle-${index}`;
+      if (view === "video") return `id:open-video:video:ugc:BVrecycle${index}`;
+      return `label:打开 回收房间 ${index}`;
+    };
+    const openItem = async (index: number) => {
+      await app.press(openSelector(index));
+      await app.waitFor(view === "video"
+        ? `text:video:ugc:BVrecycle${index}`
+        : `text:room:bilibili:recycle-${index}`);
+    };
+    const scrollTo = (index: number, direction: 1 | -1) =>
+      scrollHistoryTo(app, list, openSelector(index), direction);
+
+    await app.press(`id:history-tab-${view}`);
+    await app.waitFor(`text:${title(0)}`);
+    expect(app.shows(openSelector(64))).toBe(false);
+    for (let round = 0; round < 2; round++) {
+      if (view !== "video") await app.hover(openSelector(0));
+      await scrollTo(64, 1);
+      await openItem(64);
+      await scrollTo(0, -1);
+      await app.waitFor("text:今天");
+      await openItem(0);
+    }
+
+    await scrollTo(64, 1);
+    if (view !== "danmaku") {
+      const deleteSelector = view === "watch"
+        ? "id:delete-watch:bilibili:recycle-64"
+        : "id:delete-video:video:ugc:BVrecycle64";
+      await app.press(deleteSelector);
+      await waitForGone(app, openSelector(64));
+      expect(view === "watch" ? calls.historyRemove : calls.videoHistoryRemove).toEqual(
+        view === "watch" ? [["bilibili", "recycle-64"]] : [["ugc", "BVrecycle64"]],
+      );
+      await scrollTo(63, -1);
+      await openItem(63);
+    }
+
+    await app.type("id:history-search", "筛选保留");
+    const filteredTail = view === "danmaku" ? 64 : 62;
+    await scrollTo(0, -1);
+    expect(app.shows(`text:${title(1)}`)).toBe(false);
+    await openItem(0);
+    await scrollTo(filteredTail, 1);
+    await openItem(filteredTail);
+
+    await app.press("label:清除搜索");
+    await scrollTo(63, 1);
+    await openItem(63);
+    await scrollTo(0, -1);
+    await app.waitFor("text:今天");
+    await openItem(0);
+    expect(calls.historyRemove).toHaveLength(view === "watch" ? 1 : 0);
+    expect(calls.videoHistoryRemove).toHaveLength(view === "video" ? 1 : 0);
+    expect(calls.danmakuSendHistoryClearAll).toBe(0);
+  }, 45_000);
+}
+
 test("历史读取成功时不查询建库位置", async () => {
   const { calls, modules } = standIns();
   const app = await open("./HistoryPage.test-entry.tsx", {

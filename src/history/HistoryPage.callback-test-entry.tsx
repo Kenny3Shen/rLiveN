@@ -39,7 +39,7 @@ function CallbackEntry() {
       <Text testID="callback-result" class="px-5 py-2 text-sm text-foreground">
         {opened()}
       </Text>
-      <Text testID="prefetch-calls" class="px-5 py-2 text-sm text-foreground">
+      <Text testID="prefetch-calls" style={{ numberOfLines: 1 }} class="px-5 py-2 text-sm text-foreground">
         {prefetchCalls().join(" || ")}
       </Text>
     </View>
