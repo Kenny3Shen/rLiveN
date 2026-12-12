@@ -4,24 +4,12 @@ import type { PlaybackClock } from "../player/SeekablePlayer";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { Button, EmptyState, LoadingIndicator } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
+import { danmakuIndexAt, danmakuKey } from "./videoDanmakuTimeline";
 import { videoErrorText } from "./videoFeed";
 
+export { danmakuIndexAt, danmakuKey } from "./videoDanmakuTimeline";
+
 const SEGMENT_SECONDS = 360;
-
-export function danmakuKey(item: VideoDanmakuItem): string {
-  return `${item.id}:${item.progressMs}:${item.content}`;
-}
-
-export function danmakuIndexAt(entries: readonly VideoDanmakuItem[], milliseconds: number): number {
-  let low = 0;
-  let high = entries.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (entries[middle].progressMs < milliseconds) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
 
 export function createVideoDanmaku(props: {
   kind: string;

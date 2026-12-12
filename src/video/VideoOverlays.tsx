@@ -1,7 +1,9 @@
-import { Canvas, computed, effect, reduceMotion, signal, Text, token, View, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceMotion, signal, Text, token, View, type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
 import type { DanmakuAppearance, VideoDanmakuItem } from "rlive-native";
 import { danmakuCanvasFont, fitCanvasText, paintCanvasText } from "../live/danmakuCanvasText";
 import type { PlaybackClock } from "../player/SeekablePlayer";
+import { createVideoDanmakuClock, planVideoDanmakuRamp } from "./videoDanmakuClock";
+import { createVideoDanmakuTimeline, type VideoDanmakuPlacement } from "./videoDanmakuTimeline";
 
 type CaptionCue = { start: number; end: number; text: string };
 
@@ -33,52 +35,10 @@ export function readCaptionCues(source: string): CaptionCue[] {
   return cues;
 }
 
-const MAX_LIFETIME_MS = 16_000;
-const TOP_INSET = 36;
-const BOTTOM_INSET = 72;
+const STEP_END = Easing.steps(1, "end");
 
-type Placement = { item: VideoDanmakuItem; text: string; width: number; y: number; lifetime: number; direction: number };
-
-function layoutDanmaku(
-  context: CanvasRenderingContext2D,
-  entries: readonly VideoDanmakuItem[],
-  width: number,
-  height: number,
-  appearance: DanmakuAppearance,
-  reduced: boolean,
-) {
-  const lineHeight = Math.ceil(appearance.fontSize * 1.35);
-  const usable = height - TOP_INSET - BOTTOM_INSET;
-  const totalLanes = Math.floor(usable / lineHeight);
-  const count = Math.min(totalLanes, Math.floor(height * appearance.area / lineHeight));
-  if (count < 1 || width <= 0) return [];
-  const lanes = Array.from({ length: totalLanes }, () => ({ freeAt: 0, endAt: 0, direction: 0 }));
-  const speed = Math.max(50, appearance.speed, width * 1.9 / (MAX_LIFETIME_MS / 1000));
-  const placements: Placement[] = [];
-
-  for (const item of entries) {
-    const fixed = reduced || item.mode === 4 || item.mode === 5;
-    const lower = item.mode === 4;
-    const direction = fixed ? 0 : item.mode === 6 ? 1 : -1;
-    const at = item.progressMs;
-    const text = fitCanvasText(context, item.content, width * 0.9);
-    if (!text) continue;
-    const textWidth = context.measureText(text).width;
-    const lifetime = fixed ? (reduced ? 2_000 : 4_000) : (width + textWidth) / speed * 1000;
-    for (let index = 0; index < count; index += 1) {
-      const lane = lower ? totalLanes - 1 - index : index;
-      const previous = lanes[lane];
-      const freeAt = !fixed && previous.direction === direction ? previous.freeAt : previous.endAt;
-      if (freeAt > at) continue;
-      const endAt = Math.max(previous.endAt, at + lifetime);
-      lanes[lane] = { direction, endAt, freeAt: fixed ? endAt : at + (textWidth + 16) / speed * 1000 };
-      const y = TOP_INSET + (lane + 0.5) * lineHeight;
-      placements.push({ item, text, width: textWidth, y, lifetime, direction });
-      break;
-    }
-  }
-  return placements;
-}
+type DanmakuWindow = { positionMs: number; throughMs: number };
+type DanmakuPaint = { opacity: number; alpha: AnimatedNode; offsetX: CanvasNumber };
 
 export function VideoOverlays(props: {
   clock: () => PlaybackClock;
@@ -90,55 +50,114 @@ export function VideoOverlays(props: {
     const clock = props.clock();
     return clock.advanced && !clock.seeking ? props.captions.find(({ start, end }) => start <= clock.position && clock.position < end)?.text : undefined;
   });
-  const frame = signal(0);
-  let anchorTime = performance.now();
-  let cache: { entries: readonly VideoDanmakuItem[]; width: number; height: number; appearance: DanmakuAppearance; reduced: boolean; placements: Placement[] } | undefined;
+  const playhead = createAnimatedValue(0);
+  const updateClock = createVideoDanmakuClock();
+  const window = signal<DanmakuWindow | null>(null);
+  const paints = new WeakMap<VideoDanmakuPlacement, DanmakuPaint>();
+  let generation = 0;
+  let startMs = 0;
+  let targetMs = 0;
+  let layout: { width: number; height: number; font: string; area: number; speed: number; reduced: boolean; collect: ReturnType<typeof createVideoDanmakuTimeline> } | undefined;
+
+  function reset(positionMs: number) {
+    playhead.set(positionMs);
+    startMs = targetMs = positionMs;
+    layout = undefined;
+  }
+
+  cleanup(() => {
+    generation += 1;
+    playhead.set(0);
+  });
 
   effect(() => {
-    const clock = props.clock();
-    anchorTime = performance.now();
-    if (!clock.running || reduceMotion() || !props.danmaku.length || props.appearance.opacity <= 0) return;
-    let handle = requestAnimationFrame(function tick() {
-      frame.update((value) => value + 1);
-      handle = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(handle);
+    const enabled = props.danmaku.length > 0 && props.appearance.opacity > 0;
+    const update = updateClock(enabled ? props.clock() : undefined, reduceMotion(), performance.now());
+    if (!update) return;
+    const currentGeneration = ++generation;
+    if (update.kind === "clear") {
+      reset(0);
+      window.set(null);
+      return;
+    }
+    if (update.kind === "snap") {
+      if (update.reset) reset(update.positionMs);
+      else playhead.set(update.positionMs);
+      window.set({ positionMs: update.positionMs, throughMs: update.positionMs });
+      return;
+    }
+    if (update.kind === "freeze") {
+      void playhead.stop().then(({ value }) => {
+        if (currentGeneration !== generation) return;
+        targetMs = value;
+        window.set({ positionMs: value, throughMs: value });
+      });
+      return;
+    }
+
+    const follow = (positionMs: number) => {
+      if (currentGeneration !== generation) return;
+      const ramp = planVideoDanmakuRamp(update, positionMs, performance.now());
+      if (ramp) {
+        targetMs = ramp.targetMs;
+        void playhead.timing(targetMs, { duration: ramp.durationMs, easing: "linear" });
+      }
+      window.set({ positionMs, throughMs: targetMs });
+    };
+    if (update.anchorMs !== undefined) {
+      reset(update.anchorMs);
+      follow(update.anchorMs);
+    } else if (update.retime || Math.min(update.durationLimitMs, update.projectionMs) < targetMs) {
+      void playhead.stop().then(({ value }) => {
+        if (currentGeneration !== generation) return;
+        targetMs = value;
+        follow(value);
+      });
+    } else {
+      void playhead.getValue().then(follow);
+    }
   });
 
   function draw(context: CanvasRenderingContext2D, width: number, height: number) {
-    frame();
-    const clock = props.clock();
+    const range = window();
     const entries = props.danmaku;
     const appearance = props.appearance;
-    if (!clock.advanced || clock.seeking || (clock.duration > 0 && clock.position >= clock.duration) || !entries.length || appearance.opacity <= 0) return;
+    if (!range || !entries.length || appearance.opacity <= 0) return;
     const reduced = reduceMotion();
-    const now = clock.position * 1000 + (clock.running && !reduced ? Math.min(250, performance.now() - anchorTime) * clock.rate : 0);
-    context.font = danmakuCanvasFont(appearance.fontSize);
+    const font = danmakuCanvasFont(appearance.fontSize);
+    const { fontSize, area, speed, opacity } = appearance;
+    context.font = font;
     context.textBaseline = "middle";
     context.lineJoin = "round";
-    context.globalAlpha = appearance.opacity;
-    if (cache?.entries !== entries || cache.width !== width || cache.height !== height || cache.appearance !== appearance || cache.reduced !== reduced) {
-      cache = { entries, width, height, appearance, reduced, placements: layoutDanmaku(context, entries, width, height, appearance, reduced) };
+    if (layout?.width !== width || layout.height !== height || layout.font !== font || layout.area !== area || layout.speed !== speed || layout.reduced !== reduced) {
+      layout = { width, height, font, area, speed, reduced, collect: createVideoDanmakuTimeline({ width, height, fontSize, area, speed }, reduced, startMs) };
     }
-    const firstTime = now - MAX_LIFETIME_MS;
-    const placements = cache.placements;
-    let low = 0;
-    let high = placements.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (placements[middle].item.progressMs < firstTime) low = middle + 1;
-      else high = middle;
-    }
+    const placements = layout.collect(entries, range.positionMs, range.throughMs, (item) => {
+      const maxWidth = width * 0.9;
+      const textWidth = context.measureText(item.content).width;
+      if (textWidth <= maxWidth) return { text: item.content, width: textWidth };
+      const text = fitCanvasText(context, item.content, maxWidth);
+      return text ? { text, width: context.measureText(text).width } : null;
+    });
     const foreground = token("media-controls-foreground");
-    for (let index = low; index < placements.length; index += 1) {
-      const { item, text, width: textWidth, y, lifetime, direction } = placements[index];
-      const age = now - item.progressMs;
-      if (age < 0) break;
-      if (age >= lifetime) continue;
-      const travel = age / lifetime * (width + textWidth);
-      const x = direction === -1 ? width - travel : direction === 1 ? travel - textWidth : (width - textWidth) / 2;
+    for (const placement of placements) {
+      const { item, text, width: textWidth, centerY, endMs, direction } = placement;
+      let paint = paints.get(placement);
+      if (paint?.opacity !== opacity) {
+        const start = item.progressMs;
+        const alpha = playhead.interpolate({ inputRange: [start - 1000, start, endMs], outputRange: [0, opacity, 0], easing: STEP_END });
+        const offsetX = direction === 0 ? (width - textWidth) / 2 : playhead.interpolate({
+          inputRange: [start, endMs], outputRange: direction === -1 ? [width, -textWidth] : [-textWidth, width],
+        });
+        paint = { opacity, alpha, offsetX };
+        paints.set(placement, paint);
+      }
       const color = Number.isInteger(item.color) && item.color >= 0 && item.color < 0xffffff ? `#${item.color.toString(16).padStart(6, "0")}` : foreground;
-      paintCanvasText(context, text, x, y, appearance.fontStroke * 2, color);
+      context.save();
+      context.globalAlpha = paint.alpha;
+      context.translate(paint.offsetX, 0);
+      paintCanvasText(context, text, 0, centerY, appearance.fontStroke * 2, color);
+      context.restore();
     }
   }
 
