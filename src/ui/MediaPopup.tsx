@@ -1,4 +1,4 @@
-import { cleanup, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { cleanup, effect, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
 import { Menu, MenuItem, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Icon } from "./Icon";
@@ -85,10 +85,18 @@ export function MediaMenu(props: MenuProps & MediaPopupProps) {
   );
 }
 
-export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupProps & {
-  trigger: (events: { onMouseEnter: () => void; onMouseLeave: () => void }) => JSX.Element;
+type HoverDisabled = boolean | (() => boolean);
+type HoverEvents = { onMouseEnter: () => void; onMouseLeave: () => void };
+
+function hoverDisabled(disabled: HoverDisabled | undefined): boolean {
+  return typeof disabled === "function" ? disabled() : disabled === true;
+}
+
+export function MediaHoverMenu(props: Omit<MenuProps, "trigger" | "open"> & MediaPopupProps & {
+  trigger: (events: HoverEvents) => JSX.Element;
+  disabled?: HoverDisabled;
 }) {
-  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass"]);
+  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled"]);
   const open = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   function cancelTimer() {
@@ -97,13 +105,20 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupPro
   }
   function change(next: boolean) {
     cancelTimer();
+    if (next && hoverDisabled(own.disabled)) return;
     open.set(next);
     own.onOpenChange?.({ open: next, reason: "hover" });
   }
   function schedule(next: boolean) {
     cancelTimer();
+    if (next && hoverDisabled(own.disabled)) return;
     timer = setTimeout(() => change(next), next ? 150 : 250);
   }
+  effect(() => {
+    if (!hoverDisabled(own.disabled)) return;
+    cancelTimer();
+    if (open()) change(false);
+  });
   cleanup(() => {
     cancelTimer();
     if (open()) own.onOpenChange?.({ open: false, reason: "cancel" });
@@ -117,6 +132,10 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupPro
       popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
       onOpenChange={(event) => {
         cancelTimer();
+        if (event.open && hoverDisabled(own.disabled)) {
+          change(false);
+          return;
+        }
         open.set(event.open);
         own.onOpenChange?.(event);
       }}
@@ -126,6 +145,63 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupPro
         {own.children}
       </View>
     </MediaMenu>
+  );
+}
+
+export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPopupProps & {
+  trigger: (events: HoverEvents) => JSX.Element;
+  disabled?: HoverDisabled;
+}) {
+  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open"]);
+  const open = signal(own.open ?? false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function cancelTimer() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+  function change(next: boolean) {
+    cancelTimer();
+    if (next && hoverDisabled(own.disabled)) return;
+    open.set(next);
+    own.onOpenChange?.({ open: next, reason: "hover" });
+  }
+  function schedule(next: boolean) {
+    cancelTimer();
+    if (next && hoverDisabled(own.disabled)) return;
+    timer = setTimeout(() => change(next), next ? 150 : 250);
+  }
+  effect(() => {
+    if (own.open != null && open() !== own.open) open.set(own.open);
+    if (!hoverDisabled(own.disabled)) return;
+    cancelTimer();
+    if (open()) change(false);
+  });
+  cleanup(() => {
+    cancelTimer();
+    if (open()) own.onOpenChange?.({ open: false, reason: "cancel" });
+  });
+  return (
+    <MediaPopover
+      {...native}
+      open={open()}
+      popupClass={`${own.popupClass ?? ""} ${popupMotion}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      onOpenChange={(event) => {
+        cancelTimer();
+        if (event.open && hoverDisabled(own.disabled)) {
+          change(false);
+          return;
+        }
+        open.set(event.open);
+        own.onOpenChange?.(event);
+      }}
+      trigger={own.trigger({ onMouseEnter: () => schedule(true), onMouseLeave: () => schedule(false) })}
+    >
+      <View onMouseEnter={cancelTimer} onMouseLeave={() => schedule(false)}>
+        {own.children}
+      </View>
+    </MediaPopover>
   );
 }
 

@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import { Button, IconButton, LoadingIndicator } from "../ui";
-import { MediaPopover } from "../ui/MediaPopup";
+import { MediaHoverPopover, MediaPopover } from "../ui/MediaPopup";
 import { MediaTimeline } from "../ui/MediaTimeline";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
@@ -84,6 +84,7 @@ export function SeekablePlayer(props: {
 
   let video: VideoRef | undefined;
   let stage: ViewRef | undefined;
+  let playbackSettingsTrigger: ViewRef | null = null;
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
   let seeking: number | null = null;
@@ -269,24 +270,46 @@ export function SeekablePlayer(props: {
               </View>
             </If>
             <View class="flex-row items-center gap-1">
-              <MediaPopover
+              <MediaHoverPopover
                 open={rateOpen()}
+                disabled={() => !available()}
+                onCancel={() => playbackSettingsTrigger?.focus()}
                 onOpenChange={({ open }) => rateOpen.set(open)}
                 placement="top"
                 radiusClass="rounded-xl"
                 popupClass={props.playbackOptions ? "w-64 gap-2 p-3" : "w-32 gap-1 p-2"}
-                trigger={props.playbackOptions ? (
-                  <IconButton icon="media-settings" label="播放设置" size="media" tone="media" disabled={!available()} />
-                ) : <Button variant="media" size="compact" label={`${rate()} 倍`} accessibilityLabel="播放倍速" disabled={!available()} />}
+                trigger={(events) => props.playbackOptions ? (
+                  <IconButton
+                    {...events}
+                    icon="media-settings"
+                    label="播放设置"
+                    size="media"
+                    tone="media"
+                    disabled={!available()}
+                    testID="seekable-player-playback-settings"
+                    viewRef={(node) => { playbackSettingsTrigger = node; }}
+                  />
+                ) : (
+                  <Button
+                    {...events}
+                    variant="media"
+                    size="compact"
+                    label={`${rate()} 倍`}
+                    accessibilityLabel="播放倍速"
+                    disabled={!available()}
+                  />
+                )}
               >
-                {props.playbackOptions}
-                <If when={props.playbackOptions}><Text class="text-sm font-medium text-media-controls-foreground">播放倍速</Text></If>
-                <View class={props.playbackOptions ? "flex-row flex-wrap gap-1" : "gap-1"}>
-                  <Each of={RATES} key={(value) => value}>
-                    {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
-                  </Each>
+                <View>
+                  {props.playbackOptions}
+                  <If when={props.playbackOptions}><Text class="text-sm font-medium text-media-controls-foreground">播放倍速</Text></If>
+                  <View class={props.playbackOptions ? "flex-row flex-wrap gap-1" : "gap-1"}>
+                    <Each of={RATES} key={(value) => value}>
+                      {(value) => <Button variant="media" size="compact" label={`${value()} 倍`} selected={rate() === value()} onPress={() => { rate.set(value()); rateOpen.set(false); }} />}
+                    </Each>
+                  </View>
                 </View>
-              </MediaPopover>
+              </MediaHoverPopover>
               {props.overlayAction}
               <If when={props.onWindowFillChange && !fullScreen()}>
                 <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />

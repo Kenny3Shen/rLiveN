@@ -1,8 +1,8 @@
-import { cleanup, reduceMotion, signal, Text } from "nsh";
+import { signal, Text, type ViewRef } from "nsh";
 import { MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon } from "../ui";
-import { MediaMenu } from "../ui/MediaPopup";
-import { colorMotion, popupMotion } from "../ui/motion";
+import { MediaHoverMenu } from "../ui/MediaPopup";
+import { colorMotion } from "../ui/motion";
 import type { LiveRoomSession } from "./types";
 
 function PlaybackOption(props: { label: string; selected: boolean; onSelect: () => void }) {
@@ -30,16 +30,15 @@ export function LivePlaybackSettings(props: {
   onOpenChange?: (open: boolean) => void;
 }) {
   const open = signal(false);
-  cleanup(() => {
-    if (open()) props.onOpenChange?.(false);
-  });
+  let trigger: ViewRef | null = null;
 
   const qualities = () => props.session.qualities;
   const sources = () => props.session.sources;
   const heading = "px-2.5 py-1 text-xs text-media-controls-foreground/70";
 
   return (
-    <MediaMenu
+    <MediaHoverMenu
+      disabled={() => props.disabled}
       presentation="popover"
       placement="top"
       align="end"
@@ -47,18 +46,26 @@ export function LivePlaybackSettings(props: {
       margin={8}
       accessibilityLabel="播放设置"
       radiusClass="rounded-xl"
-      popupClass={`w-44 gap-0.5 p-1 ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="w-44 gap-0.5 p-1"
+      onCancel={() => trigger?.focus()}
       onOpenChange={({ open: next }) => {
         open.set(next);
         props.onOpenChange?.(next);
       }}
-      trigger={
-        <Button variant="media" size="media" accessibilityLabel="播放设置" disabled={props.disabled} class={open() ? "bg-media-control-hover" : undefined} testID="live-playback-settings">
+      trigger={(events) => (
+        <Button
+          {...events}
+          variant="media"
+          size="media"
+          accessibilityLabel="播放设置"
+          disabled={props.disabled}
+          class={open() ? "bg-media-control-hover" : undefined}
+          testID="live-playback-settings"
+          viewRef={(node) => { trigger = node; }}
+        >
           <Icon name="media-settings" size={24} tone="media" />
         </Button>
-      }
+      )}
     >
       <If when={qualities().length > 0}>
         <Text testID="live-quality-options" role="header" class={heading}>清晰度</Text>
@@ -75,6 +82,6 @@ export function LivePlaybackSettings(props: {
           {(source) => <PlaybackOption label={source().label} selected={source().id === props.session.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
         </Each>
       </If>
-    </MediaMenu>
+    </MediaHoverMenu>
   );
 }

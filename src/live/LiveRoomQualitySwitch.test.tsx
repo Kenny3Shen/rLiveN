@@ -13,8 +13,10 @@ test("画质切换返回空会话时保留原流，重试成功后才释放旧�
   await app.waitFor("id:live-native-video");
   expect(callLog()).toContain("open:initial:1");
 
-  await app.press("id:live-playback-settings");
+  await app.hover("id:live-playback-settings");
   await app.waitFor("id:live-quality-options");
+  await app.hover("role:menuitemradio[720p]");
+  expect(app.shows("id:live-quality-options")).toBe(true);
   expect(app.accessibility("role:menuitemradio[720p]")?.checked).toBe("true");
   await app.press("role:menuitemradio[1080p]");
   await app.waitFor("id:live-quality-options", { state: "gone" });

@@ -22,6 +22,8 @@ export function IconButton(props: {
   iconClass?: string;
   viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }) {
   const media = () => props.size === "media" || props.size === "mediaCompact";
   const tone = () => {
@@ -48,6 +50,8 @@ export function IconButton(props: {
       class={props.class}
       viewRef={props.viewRef}
       onPress={props.onPress}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
     >
       <Icon
         name={props.icon}
