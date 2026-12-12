@@ -16,6 +16,57 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
   };
 }
 
+test("录制偏好在切换或提交字段后自动保存", async () => {
+  let preferences = {
+    includeDanmaku: true,
+    maxConcurrent: 2,
+    splitMinutes: 0,
+    timeoutSeconds: 10,
+    reconnectSeconds: 5,
+    hlsRetries: 3,
+  };
+  const saved: typeof preferences[] = [];
+  let failWrites = true;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    host: { params: { recordingEnabled: true } },
+    modules: nativeModules({
+      "Recording.preferences": async () => ({ ...preferences }),
+      "Recording.storage": async () => ({ path: "C:\\Videos", isDefault: true, availableBytes: 1_000_000 }),
+      "Recording.savePreferences": async (next: typeof preferences) => {
+        saved.push({ ...next });
+        if (failWrites) throw new Error("settings read only");
+        preferences = { ...next };
+        return preferences;
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-recording");
+  await app.waitFor("text:录制任务");
+  expect(app.value("label:最大同时录制路数")).toBe("2");
+  await app.press("label:默认包含弹幕");
+  expect(app.accessibility("label:默认包含弹幕")?.checked).toBe("false");
+  await app.waitUntil(() => saved.length === 1);
+  expect(saved[0].includeDanmaku).toBe(false);
+  await app.waitFor("role:button[重试]");
+  failWrites = false;
+  await app.press("role:button[重试]");
+  await app.waitUntil(() => saved.length === 2);
+  expect(saved[1].includeDanmaku).toBe(false);
+  await app.waitUntil(() => app.enabled("label:最大同时录制路数"));
+
+  await app.clear("label:最大同时录制路数");
+  await app.type("label:最大同时录制路数", "4");
+  expect(app.value("label:最大同时录制路数")).toBe("4");
+  await app.submit("label:最大同时录制路数");
+  await app.waitUntil(() => saved.length === 3);
+  expect(saved[2].maxConcurrent).toBe(4);
+  expect(app.shows("label:保存录制设置")).toBe(false);
+}, 15_000);
+
 test("平台开关读取共享平台列表，成功后用返回值刷新", async () => {
   let disabled = ["huya", "youtube"];
   const calls: { siteId: string; enabled: boolean }[] = [];
@@ -402,6 +453,8 @@ test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归�
 
   await app.type(input, " 游戏名 ");
   await app.submit(input);
+  await app.waitUntil(() => saved.length === 1);
+  expect(saved[0]).toEqual(["主播名", "游戏名"]);
   await app.press("role:button[编辑游戏名]");
   await app.type(edit, "未提交的修改");
   await app.keyboard.press("escape");
@@ -415,17 +468,16 @@ test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归�
   await app.waitFor(drawer);
   await app.press("role:button[删除主播名]");
   await app.waitFor("text:主播名", { state: "gone" });
+  await app.waitUntil(() => saved.length === 2);
   await app.press(`${hotwords}-close`);
   await app.waitFor(drawer, { state: "gone" });
 
-  expect(saved).toEqual([]);
-  await app.press("id:settings-live-captions-save");
-  await app.waitFor("id:settings-live-captions-save-success");
-  expect(saved).toEqual([["游戏名"]]);
+  expect(saved).toEqual([["主播名", "游戏名"], ["游戏名"]]);
+  expect(app.shows("id:settings-live-captions-save")).toBe(false);
 }, 15_000);
 
-test("语音字幕使用更新间隔文案，保存失败保留全部草稿并用返回值刷新", async () => {
-  const preferences: LiveCaptionPreferences = {
+test("字幕设置自动保存，失败后可重试并应用原生返回值", async () => {
+  let preferences: LiveCaptionPreferences = {
     model: "qwen3",
     provider: "auto",
     vadEnabled: true,
@@ -445,11 +497,12 @@ test("语音字幕使用更新间隔文案，保存失败保留全部草稿并�
     width: 1280,
     height: 720,
     modules: nativeModules({
-      "Settings.getLiveCaptionPreferences": async () => preferences,
+      "Settings.getLiveCaptionPreferences": async () => ({ ...preferences }),
       "Settings.setLiveCaptionPreferences": async (next: LiveCaptionPreferences) => {
         saved.push(next);
         if (failWrites) throw new Error("settings read only");
-        return { ...next, fontSize: 24 };
+        preferences = { ...next, fontSize: 24 };
+        return preferences;
       },
     }),
   });
@@ -459,39 +512,28 @@ test("语音字幕使用更新间隔文案，保存失败保留全部草稿并�
   expect(app.texts().join("\n")).toContain("推理后端");
   expect(app.texts().join("\n")).toContain("更新间隔");
   expect(app.texts().join("\n")).not.toContain("识别窗口");
-  expect(app.enabled("id:settings-live-captions-save")).toBe(false);
+  expect(app.shows("id:settings-live-captions-save")).toBe(false);
+
   await app.press("id:settings-live-captions-provider");
   await app.press("text:CPU");
-  await app.press("id:settings-live-captions-vad");
-  await app.press("id:settings-live-captions-punctuation");
-  await app.press("id:settings-live-captions-speaker");
-  await app.drag("label:更新间隔", { x: 24, y: 0 });
-  await app.drag("label:字幕字号", { x: 24, y: 0 });
-  expect(saved).toEqual([]);
-
-  await app.press("id:settings-live-captions-save");
   await app.waitFor("id:settings-live-captions-save-error");
-  expect(app.enabled("id:settings-live-captions-save")).toBe(true);
-  expect(app.accessibility("id:settings-live-captions-vad")?.checked).toBe("false");
-  expect(app.accessibility("id:settings-live-captions-punctuation")?.checked).toBe("false");
-  expect(app.accessibility("id:settings-live-captions-speaker")?.checked).toBe("true");
-  expect(saved[0]).toMatchObject({
-    provider: "cpu", vadEnabled: false, punctuationEnabled: false, speakerEnabled: true,
-    hotwords: ["主播名"],
-  });
-  expect(saved[0].windowSeconds).toBeGreaterThan(0.2);
-  expect(saved[0].fontSize).toBeGreaterThan(20);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ provider: "cpu", hotwords: ["主播名"] });
 
   failWrites = false;
-  await app.press("id:settings-live-captions-save");
-  await app.waitFor("id:settings-live-captions-save-success");
-  expect(saved).toHaveLength(2);
+  await app.press("id:settings-live-captions-save-retry");
+  await app.waitUntil(() => saved.length === 2);
+  await app.waitFor("id:settings-live-captions-save-error", { state: "gone" });
   expect(saved[1]).toEqual(saved[0]);
   expect(app.texts().join("\n")).toContain("24px");
-  expect(app.enabled("id:settings-live-captions-save")).toBe(false);
+
+  await app.press("id:settings-live-captions-vad");
+  await app.waitUntil(() => saved.length === 3);
+  expect(saved[2].vadEnabled).toBe(false);
+  expect(app.accessibility("id:settings-live-captions-vad")?.checked).toBe("false");
 }, 15_000);
 
-test("320 宽直播侧栏可访问全部字幕设置，热词保留草稿且两种主题下控件不溢出", async () => {
+test("320 宽直播侧栏可访问全部字幕设置，热词样式与设置页一致且控件不溢出", async () => {
   const preferences: LiveCaptionPreferences = {
     model: "qwen3",
     provider: "auto",
@@ -528,7 +570,7 @@ test("320 宽直播侧栏可访问全部字幕设置，热词保留草稿且两�
     expect(app.layout("id:live-room-settings-panel")?.width).toBe(319);
     const section = app.layout("id:settings-live-captions");
     expect(section).not.toBeNull();
-    for (const field of ["model", "provider", "vad", "punctuation", "speaker", "hotwords-manage", "window", "font-size", "save"]) {
+    for (const field of ["model", "provider", "vad", "punctuation", "speaker", "hotwords-manage", "window", "font-size"]) {
       const control = app.layout(`id:settings-live-captions-${field}`);
       expect(control).not.toBeNull();
       expect(control!.width).toBeGreaterThan(0);
@@ -538,15 +580,19 @@ test("320 宽直播侧栏可访问全部字幕设置，热词保留草稿且两�
 
     await app.press("id:settings-live-captions-model");
     await app.press("text:xASR");
+    await app.waitUntil(() => saved.length === 1 && app.enabled("id:settings-live-captions-model"));
     expect(app.enabled("id:settings-live-captions-hotwords-manage")).toBe(false);
-    expect(app.texts().join("\n")).toContain("xASR 不支持，词表会保留");
+    expect(app.texts().join("\n")).toContain("1 / 100");
+    expect(app.texts().join("\n")).not.toContain("已添加 1 / 100 条");
     await app.press("id:settings-live-captions-model");
     await app.press("text:Qwen3-ASR");
+    await app.waitUntil(() => saved.length === 2 && app.enabled("id:settings-live-captions-hotwords-manage"));
     expect(app.enabled("id:settings-live-captions-hotwords-manage")).toBe(true);
     await app.press("id:settings-live-captions-hotwords-manage");
     await app.waitFor("id:settings-live-captions-hotwords-drawer");
     await app.type("id:settings-live-captions-hotwords-input", "游戏名");
     await app.submit("id:settings-live-captions-hotwords-input");
+    await app.waitUntil(() => saved.length === 3);
     await app.press("role:button[编辑游戏名]");
     await app.type("id:settings-live-captions-hotwords-edit-input", "未提交的修改");
     await app.keyboard.press("escape");
@@ -557,11 +603,9 @@ test("320 宽直播侧栏可访问全部字幕设置，热词保留草稿且两�
     await app.waitFor("id:settings-live-captions-hotwords-drawer");
     expect(app.shows("text:游戏名")).toBe(true);
     await app.press("id:settings-live-captions-hotwords-close");
-    expect(saved).toEqual([]);
-    await app.press("id:settings-live-captions-save");
-    await app.waitFor("id:settings-live-captions-save-success");
-    expect(saved).toHaveLength(1);
-    expect(saved[0].hotwords).toEqual(["主播名", "游戏名"]);
+    expect(saved).toHaveLength(3);
+    expect(saved[2].hotwords).toEqual(["主播名", "游戏名"]);
+    expect(app.shows("id:settings-live-captions-save")).toBe(false);
   }
 }, 15_000);
 

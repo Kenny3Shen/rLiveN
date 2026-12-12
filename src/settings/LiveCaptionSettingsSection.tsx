@@ -1,10 +1,9 @@
-import { cleanup, computed, resource, signal, Text, View, type ViewRef } from "nsh";
+import { computed, resource, signal, Text, View } from "nsh";
 import { Select, Switch } from "nsh/base";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
 import { Button, Icon } from "../ui";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
-import { SettingsEntryListEditor, SettingsEntryListManageButton } from "./SettingsEntryListEditor";
 import {
   SettingsLabel,
   SettingsRow,
@@ -14,7 +13,6 @@ import {
 import { SettingsSlider } from "./SettingsSlider";
 
 type Feedback = {
-  kind: "success" | "error";
   text: string;
 };
 
@@ -84,84 +82,6 @@ function PreferenceSelect(props: PreferenceSelectProps) {
   );
 }
 
-function CompactCaptionHotwordsSetting(props: {
-  entries: readonly string[];
-  supported: boolean;
-  saving: boolean;
-  onChange: (entries: string[]) => void;
-  onDialogOpenChange: (open: boolean) => void;
-}) {
-  const id = "settings-live-captions-hotwords";
-  const open = signal(false);
-  const disabled = () => props.saving || !props.supported;
-  let manageButton: ViewRef | null = null;
-  let focusTimer: ReturnType<typeof setTimeout> | undefined;
-
-  function close() {
-    if (!open()) return;
-    open.set(false);
-    props.onDialogOpenChange(false);
-    focusTimer = setTimeout(() => {
-      focusTimer = undefined;
-      if (!open()) manageButton?.focus();
-    }, 0);
-  }
-
-  cleanup(() => {
-    clearTimeout(focusTimer);
-    if (open()) props.onDialogOpenChange(false);
-  });
-
-  return (
-    <>
-      <SettingsRow
-        compact
-        testID={`${id}-row`}
-        title="热词"
-        hint="帮助识别专有名词；编辑后需保存字幕设置。xASR 不支持热词，切回 Qwen3-ASR 后可继续编辑。"
-        status={props.supported ? `已添加 ${props.entries.length} / 100 条` : "xASR 不支持，词表会保留"}
-        class="py-3"
-        control={
-          <SettingsEntryListManageButton
-            id={id}
-            title="热词"
-            disabled={disabled()}
-            viewRef={(view) => { manageButton = view; }}
-            onPress={() => {
-              if (disabled() || open()) return;
-              clearTimeout(focusTimer);
-              open.set(true);
-              props.onDialogOpenChange(true);
-            }}
-          />
-        }
-      />
-      <If when={open()}>
-        <SettingsEntryListEditor
-          id={id}
-          config={{
-            title: "热词",
-            noun: "热词",
-            insensitive: true,
-            placeholder: "输入热词，回车添加",
-            empty: "还没有热词。",
-            entryMaxLength: 80,
-            maxEntries: 100,
-          }}
-          entries={props.entries}
-          saving={disabled()}
-          onCommit={(entries) => {
-            if (disabled()) return false;
-            props.onChange(entries);
-            return true;
-          }}
-          onClose={close}
-        />
-      </If>
-    </>
-  );
-}
-
 export function LiveCaptionSettingsSection(props: {
   compact?: boolean;
   onDialogOpenChange: (open: boolean) => void;
@@ -179,25 +99,26 @@ export function LiveCaptionSettingsSection(props: {
   const loadError = computed(() => loaded() === undefined && loaded.state() === "errored");
   const baseline = () => loaded() ?? null;
   const current = () => draft() ?? baseline();
-  const dirty = () => {
-    const base = baseline();
-    const next = current();
-    return base !== null && next !== null && !samePreferences(base, next);
-  };
 
-  function update(patch: Partial<LiveCaptionPreferences>) {
+  function update(patch: Partial<LiveCaptionPreferences>, persist = true) {
     if (saving()) return;
     const value = current();
     const base = baseline();
     if (!value || !base) return;
     const next = { ...value, ...patch };
-    draft.set(samePreferences(base, next) ? null : next);
+    if (samePreferences(base, next)) {
+      draft.set(null);
+      feedback.set(null);
+      return;
+    }
+    draft.set(next);
     feedback.set(null);
+    if (persist) void save(next);
   }
 
-  async function save() {
-    const value = current();
-    if (!value || saving() || loading() || loadError() || !dirty()) return;
+  async function save(value = current()) {
+    const base = baseline();
+    if (!value || !base || saving() || loading() || loadError() || samePreferences(base, value)) return;
 
     saving.set(true);
     feedback.set(null);
@@ -215,13 +136,9 @@ export function LiveCaptionSettingsSection(props: {
       loaded.mutate(saved);
       draft.set(null);
       props.onSaved?.(saved);
-      feedback.set({
-        kind: "success",
-        text: "语音字幕设置已保存。识别选项于下次开启字幕时生效。",
-      });
+      feedback.set(null);
     } catch {
       feedback.set({
-        kind: "error",
         text: "语音字幕设置保存失败，草稿已保留，请重试。",
       });
     } finally {
@@ -362,23 +279,14 @@ export function LiveCaptionSettingsSection(props: {
               }
             />
 
-            <If when={props.compact} else={
-              <CaptionHotwordsSetting
-                entries={preferences().hotwords}
-                supported={preferences().model !== "xasr"}
-                saving={saving()}
-                onChange={(hotwords) => update({ hotwords })}
-                onDialogOpenChange={props.onDialogOpenChange}
-              />
-            }>
-              <CompactCaptionHotwordsSetting
-                entries={preferences().hotwords}
-                supported={preferences().model !== "xasr"}
-                saving={saving()}
-                onChange={(hotwords) => update({ hotwords })}
-                onDialogOpenChange={props.onDialogOpenChange}
-              />
-            </If>
+            <CaptionHotwordsSetting
+              compact={props.compact}
+              entries={preferences().hotwords}
+              supported={preferences().model !== "xasr"}
+              saving={saving()}
+              onChange={(hotwords) => update({ hotwords })}
+              onDialogOpenChange={props.onDialogOpenChange}
+            />
 
             <SettingsRow
               compact={props.compact}
@@ -397,7 +305,7 @@ export function LiveCaptionSettingsSection(props: {
                   max={10}
                   step={1}
                   disabled={saving()}
-                  onPreview={(tenths) => update({ windowSeconds: tenths / 10 })}
+                  onPreview={(tenths) => update({ windowSeconds: tenths / 10 }, false)}
                   onCommit={(tenths) => update({ windowSeconds: tenths / 10 })}
                 />
               }
@@ -406,6 +314,7 @@ export function LiveCaptionSettingsSection(props: {
             <SettingsRow
               compact={props.compact}
               testID="settings-live-captions-font-size-row"
+              last={feedback() === null}
               title={<SettingsLabel compact={props.compact} title="字幕字号" hint="播放器字幕文字的大小。" />}
               control={
                 <SettingsSlider
@@ -418,51 +327,31 @@ export function LiveCaptionSettingsSection(props: {
                   max={48}
                   step={1}
                   disabled={saving()}
-                  onPreview={(fontSize) => update({ fontSize })}
+                  onPreview={(fontSize) => update({ fontSize }, false)}
                   onCommit={(fontSize) => update({ fontSize })}
-                />
-              }
-            />
-
-            <SettingsRow
-              compact={props.compact}
-              testID="settings-live-captions-save-row"
-              title="保存字幕设置"
-              hint="识别选项下次开启字幕时生效；保存不会下载模型或启动识别。"
-              last={feedback() === null}
-              control={
-                <Button
-                  label={saving() ? "保存中" : "保存"}
-                  variant="primary"
-                  size="sm"
-                  loading={saving()}
-                  disabled={!dirty()}
-                  accessibilityLabel={saving() ? "正在保存语音字幕设置" : "保存语音字幕设置"}
-                  testID="settings-live-captions-save"
-                  onPress={() => void save()}
                 />
               }
             />
 
             <If when={feedback()}>
               {(currentFeedback) => (
-                <View class="px-4 pb-3">
+                <View class="flex-row items-center gap-3 px-4 pb-3">
                   <Text
-                    testID={
-                      currentFeedback().kind === "success"
-                        ? "settings-live-captions-save-success"
-                        : "settings-live-captions-save-error"
-                    }
-                    role={currentFeedback().kind === "error" ? "alert" : undefined}
+                    testID="settings-live-captions-save-error"
+                    role="alert"
                     accessibilityLiveRegion="polite"
-                    class={
-                      currentFeedback().kind === "error"
-                        ? "text-sm leading-[21px] text-destructive"
-                        : "text-sm leading-[21px] text-primary"
-                    }
+                    class="min-w-0 flex-1 text-sm leading-[21px] text-destructive"
                   >
                     {currentFeedback().text}
                   </Text>
+                  <Button
+                    label="重试"
+                    size="sm"
+                    disabled={saving()}
+                    accessibilityLabel="重试保存语音字幕设置"
+                    testID="settings-live-captions-save-retry"
+                    onPress={() => void save()}
+                  />
                 </View>
               )}
             </If>

@@ -23,7 +23,7 @@ export function RecordingSettingsSection() {
   const draft = signal<Partial<Record<(typeof fields)[number]["key"], string>>>({});
   const includeDanmaku = signal(true);
   const busy = signal(false);
-  const feedback = signal<{ error: boolean; text: string } | null>(null);
+  const feedback = signal<{ error: boolean; text: string; retry?: () => void } | null>(null);
 
   effect(() => {
     const loaded = preferences();
@@ -37,22 +37,26 @@ export function RecordingSettingsSection() {
     if (loaded) path.set(loaded.path);
   });
 
-  async function operation(task: () => Promise<unknown>, message: string) {
+  async function operation(task: () => Promise<unknown>, message: string, retryTask = task) {
     if (busy()) return;
     busy.set(true);
     feedback.set(null);
     try {
       await task();
-      feedback.set({ text: message, error: false });
+      if (message) feedback.set({ text: message, error: false });
     } catch (error) {
-      feedback.set({ text: recordingMessage(error), error: true });
+      feedback.set({
+        text: recordingMessage(error),
+        error: true,
+        retry: () => void operation(retryTask, message, retryTask),
+      });
     } finally {
       busy.set(false);
     }
   }
 
-  function savePreferences() {
-    const next = { includeDanmaku: includeDanmaku() } as NativeRecordingPreferences;
+  function savePreferences(includeDanmakuValue = includeDanmaku()) {
+    const next = { includeDanmaku: includeDanmakuValue } as NativeRecordingPreferences;
     for (const field of fields) {
       const value = draft()[field.key]?.trim() ?? "";
       const parsed = Number(value);
@@ -62,36 +66,53 @@ export function RecordingSettingsSection() {
       }
       next[field.key] = parsed;
     }
-    void operation(async () => {
+    const task = async () => {
       await Recording.savePreferences(next);
       await preferences.refetch();
-    }, "录制设置已保存，下次录制生效");
+    };
+    void operation(task, "");
   }
 
   function changeStorage(next: string | null) {
-    void operation(async () => {
+    const task = async () => {
       await Recording.setStorage(next);
       await storage.refetch();
-    }, "录制保存位置已更新");
+    };
+    void operation(task, "录制保存位置已更新");
   }
 
   return (
     <>
-      <SettingsSectionFrame title="录制任务" testID="recording-settings-task">
+      <SettingsSectionFrame
+        title="录制任务"
+        hint="开关即时保存；数值输入按 Enter 或离开字段后自动保存。"
+        testID="recording-settings-task"
+      >
         <If when={preferences()}>
           <SettingsRow title="默认包含弹幕" control={
-            <Switch {...settingsSwitchStyle} accessibilityLabel="默认包含弹幕" checked={includeDanmaku()} disabled={busy()} onChange={({ checked }) => includeDanmaku.set(checked)} />
+            <Switch {...settingsSwitchStyle} accessibilityLabel="默认包含弹幕" checked={includeDanmaku()} disabled={busy()} onChange={({ checked }) => {
+              includeDanmaku.set(checked);
+              savePreferences(checked);
+            }} />
           } />
           <Each of={fields} key={(field) => field.key}>
             {(field) => (
-              <SettingsRow title={field().title} control={
-                <Input class={`${inputClass} w-24`} value={draft()[field().key] ?? ""} disabled={busy()} accessibilityLabel={field().title} onChange={({ value }) => draft.update((current) => ({ ...current, [field().key]: value }))} />
+              <SettingsRow title={field().title} last={field().key === "hlsRetries"} control={
+                <Input
+                  class={`${inputClass} w-24`}
+                  value={draft()[field().key] ?? ""}
+                  disabled={busy()}
+                  accessibilityLabel={field().title}
+                  onChange={({ value }) => {
+                    draft.update((current) => ({ ...current, [field().key]: value }));
+                    feedback.set(null);
+                  }}
+                  onBlur={() => savePreferences()}
+                  onSubmit={() => savePreferences()}
+                />
               } />
             )}
           </Each>
-          <View class="items-end px-4 py-3">
-            <Button label="保存录制设置" size="sm" variant="primary" disabled={busy()} onPress={savePreferences} />
-          </View>
         </If>
         <If when={preferences.state() === "errored"}>
           <SettingsRow title={recordingMessage(preferences.error())} last control={<Button label="重试" size="sm" onPress={() => void preferences.refetch()} />} />
@@ -117,7 +138,20 @@ export function RecordingSettingsSection() {
         </If>
       </SettingsSectionFrame>
       <If when={feedback()}>
-        {(result) => <Text role={result().error ? "alert" : undefined} accessibilityLiveRegion="polite" class={result().error ? "text-sm text-destructive" : "text-sm text-foreground"}>{result().text}</Text>}
+        {(result) => (
+          <View class="flex-row items-center gap-3 px-4 py-2">
+            <Text
+              role={result().error ? "alert" : undefined}
+              accessibilityLiveRegion="polite"
+              class={result().error ? "min-w-0 flex-1 text-sm text-destructive" : "min-w-0 flex-1 text-sm text-foreground"}
+            >
+              {result().text}
+            </Text>
+            <If when={result().retry}>
+              <Button label="重试" size="sm" disabled={busy()} onPress={() => result().retry?.()} />
+            </If>
+          </View>
+        )}
       </If>
     </>
   );

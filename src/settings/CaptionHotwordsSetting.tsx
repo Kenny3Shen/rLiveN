@@ -17,6 +17,7 @@ const hotwords = {
 
 export function CaptionHotwordsSetting(props: {
   entries: readonly string[];
+  compact?: boolean;
   supported: boolean;
   saving: boolean;
   onChange: (entries: string[]) => void;
@@ -53,12 +54,14 @@ export function CaptionHotwordsSetting(props: {
     <>
       <SettingsRow
         testID={`${id}-row`}
+        compact={props.compact}
         title={
-          <View class="flex-row items-center gap-1.5">
+          <View class="min-w-0 flex-row items-center gap-1.5">
             <SettingsLabel
+              compact={props.compact}
               title={props.supported ? "热词" : "热词（xASR 不支持）"}
               hint={props.supported
-                ? "帮助识别专有名词；编辑后需保存字幕设置。"
+                ? "帮助识别专有名词；编辑后自动保存。"
                 : "已保存的热词会保留，切换回 Qwen3-ASR 后可继续编辑。"}
             />
             <If when={props.entries.length > 0}>

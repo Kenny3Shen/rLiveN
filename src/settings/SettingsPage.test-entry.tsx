@@ -1,4 +1,4 @@
-import { mount, signal } from "nsh";
+import { host, mount, signal } from "nsh";
 import type { NotificationPermission } from "nsh";
 import { SettingsPage, type LiveStartNotificationControls } from "./SettingsPage";
 import type { ProxySettingsInput } from "./proxySettings";
@@ -30,8 +30,10 @@ const liveStartNotifications: LiveStartNotificationControls = {
 };
 
 function TestEntry() {
+  const params = host.params as { recordingEnabled?: boolean };
   return (
     <SettingsPage
+      recordingEnabled={params.recordingEnabled === true}
       liveStartNotifications={liveStartNotifications}
       loadProxySettings={async () => ({ ...proxy })}
       saveProxySettings={async (mode, address) => {
