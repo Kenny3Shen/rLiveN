@@ -1129,6 +1129,7 @@ export function LiveRoomView(props: {
     if (status() !== "ready" || offline()) return null;
     return playbackUrl();
   };
+  const nativeVideoGeneration = signal(0);
   holdDisplayAwake(
     () =>
       !exiting() &&
@@ -1138,6 +1139,11 @@ export function LiveRoomView(props: {
       !audioOnly() &&
       playerError() === null &&
       playableUrl() !== null,
+    () => {
+      if (!exiting() && !audioOnly() && playerError() === null && playableUrl() !== null) {
+        nativeVideoGeneration.update((value) => value + 1);
+      }
+    },
   );
   const liveVideoAccessibilityLabel = () => livePlayerAccessibilityLabel(mediaPosition());
   const roomTitle = () => {
@@ -1419,33 +1425,40 @@ export function LiveRoomView(props: {
 
         <If when={playableUrl()}>
           {(url) => (
-            <Each of={[playbackEpoch()]} key={(epoch) => epoch}>
-              {(epoch) => (
-                <Video
-                  testID="live-native-video"
-                  accessibilityLabel={liveVideoAccessibilityLabel()}
-                  accessibilityElementsHidden={audioOnly()}
-                  src={url()}
-                  poster={coverSource() ?? undefined}
-                  controls={false}
-                  paused={paused()}
-                  muted={playerAudioMuted()}
-                  volume={playerAudioVolume()}
-                  onLoadStart={() => handleLoadStart(epoch())}
-                  onLoad={() => handleLoad(epoch())}
-                  onProgress={(event) => handleProgress(event, epoch())}
-                  onEnd={() => handlePlaybackStop("直播播放已结束。", epoch())}
-                  onError={(event) =>
-                    handlePlaybackStop(
-                      event.message.trim() || "播放器无法播放此直播流。",
-                      epoch(),
-                      "decode",
-                    )
-                  }
-                  onBuffer={(event) => handleBuffer(event, epoch())}
-                  class={`size-full object-contain ${audioOnly() ? "opacity-0" : ""}`}
-                />
-              )}
+            <Each
+              of={[{ epoch: playbackEpoch(), generation: nativeVideoGeneration() }]}
+              key={(entry) => `${entry.epoch}:${entry.generation}`}
+            >
+              {(entry) => {
+                const { epoch, generation } = entry();
+                const current = () => nativeVideoGeneration() === generation;
+                return (
+                  <Video
+                    testID="live-native-video"
+                    accessibilityLabel={liveVideoAccessibilityLabel()}
+                    accessibilityElementsHidden={audioOnly()}
+                    src={url()}
+                    poster={coverSource() ?? undefined}
+                    controls={false}
+                    paused={paused()}
+                    muted={playerAudioMuted()}
+                    volume={playerAudioVolume()}
+                    onLoadStart={() => { if (current()) handleLoadStart(epoch); }}
+                    onLoad={() => { if (current()) handleLoad(epoch); }}
+                    onProgress={(event) => { if (current()) handleProgress(event, epoch); }}
+                    onEnd={() => { if (current()) handlePlaybackStop("直播播放已结束。", epoch); }}
+                    onError={(event) => {
+                      if (current()) handlePlaybackStop(
+                        event.message.trim() || "播放器无法播放此直播流。",
+                        epoch,
+                        "decode",
+                      );
+                    }}
+                    onBuffer={(event) => { if (current()) handleBuffer(event, epoch); }}
+                    class={`size-full object-contain ${audioOnly() ? "opacity-0" : ""}`}
+                  />
+                );
+              }}
             </Each>
           )}
         </If>

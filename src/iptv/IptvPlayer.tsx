@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, token, Video, View, type ViewRef } from "nsh";
+import { cleanup, effect, keymap, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
 import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
@@ -95,6 +95,10 @@ export function IptvPlayer(props: {
   let captionConsentMediaId: number | null = null;
   let currentCaptionChannel: string | null = null;
   const audioOnly = signal(false);
+  const videoGeneration = signal(0);
+  let recreateMediaId: number | null = null;
+  let resumePosition: number | null = null;
+  let resumeMediaId: number | null = null;
   holdDisplayAwake(
     () =>
       status() === "playing" &&
@@ -102,6 +106,18 @@ export function IptvPlayer(props: {
       !audioOnly() &&
       mediaIssue() === null &&
       media() !== null,
+    () => {
+      const current = media();
+      recreateMediaId = null;
+      if (current === null || mediaIssue() !== null || audioOnly()) return;
+      if (paused()) {
+        resumePosition = position();
+        resumeMediaId = current.id;
+        videoGeneration.update((value) => value + 1);
+      } else {
+        recreateMediaId = current.id;
+      }
+    },
   );
   const audioPopoverOpen = signal(false);
   const windowFill = signal(false);
@@ -113,7 +129,12 @@ export function IptvPlayer(props: {
     Boolean(props.recording?.leaveRequest());
   const mediaNodes = () => {
     const current = media();
-    return current ? [current] : [];
+    return current ? [{
+      session: current,
+      generation: videoGeneration(),
+      resumePosition: current.id === resumeMediaId ? resumePosition : null,
+      renderKey: `${current.id}:${videoGeneration()}`,
+    }] : [];
   };
   const connectionErrorText = () => {
     if (status() !== "error") return null;
@@ -350,9 +371,13 @@ export function IptvPlayer(props: {
           onMouseUp={() => chrome.setFocused(false)}
           class={stageClass()}
         >
-          <Each of={mediaNodes()} key={(entry) => entry.id}>
+          <Each of={mediaNodes()} key={(entry) => entry.renderKey}>
             {(entry) => {
-              const current = entry();
+              const node = entry();
+              const current = node.session;
+              let videoRef: VideoRef | undefined;
+              let didSeek = false;
+              const isCurrent = () => media()?.id === current.id && videoGeneration() === node.generation;
               const mediaLabel = () => {
                 const seconds = position();
                 const player = direct() ? "直链播放器" : "频道播放器";
@@ -362,6 +387,7 @@ export function IptvPlayer(props: {
               };
               return (
                 <Video
+                  ref={(ref) => { videoRef = ref; }}
                   testID={nativeVideoTestID()}
                   accessibilityLabel={mediaLabel()}
                   accessibilityElementsHidden={audioOnly()}
@@ -370,11 +396,26 @@ export function IptvPlayer(props: {
                   paused={paused()}
                   muted={playerAudioMuted()}
                   volume={playerAudioVolume()}
-                  onLoad={current.onLoad}
-                  onProgress={current.onProgress}
-                  onBuffer={current.onBuffer}
-                  onEnd={current.onEnd}
-                  onError={current.onError}
+                  onLoad={({ duration }) => {
+                    if (!isCurrent()) return;
+                    current.onLoad();
+                    if (!didSeek && duration > 0 && Number.isFinite(duration) && node.resumePosition !== null && node.resumePosition > 0) {
+                      videoRef?.seek(Math.min(node.resumePosition, duration));
+                      didSeek = true;
+                    }
+                  }}
+                  onProgress={(event) => {
+                    if (!isCurrent()) return;
+                    current.onProgress(event);
+                    if (recreateMediaId !== current.id) return;
+                    recreateMediaId = null;
+                    resumePosition = Number.isFinite(event.duration) && event.duration > 0 ? event.currentTime : null;
+                    resumeMediaId = current.id;
+                    videoGeneration.update((value) => value + 1);
+                  }}
+                  onBuffer={(event) => { if (isCurrent()) current.onBuffer(event); }}
+                  onEnd={() => { if (isCurrent()) current.onEnd(); }}
+                  onError={() => { if (isCurrent()) current.onError(); }}
                   class={`absolute inset-0 size-full bg-media-stage object-contain ${audioOnly() ? "opacity-0" : ""}`}
                 />
               );

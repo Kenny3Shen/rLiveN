@@ -95,11 +95,11 @@ export function playerAudioMuted(): boolean {
 }
 
 export function playerAudioVolume(): number {
-  return (muted() ? MIN_VOLUME : volume()) / MAX_VOLUME;
+  return playerAudioVolumePercent() / MAX_VOLUME;
 }
 
 export function playerAudioVolumePercent(): number {
-  return volume();
+  return muted() ? MIN_VOLUME : volume();
 }
 
 export function playerAudioRestoreVolumePercent(): number {

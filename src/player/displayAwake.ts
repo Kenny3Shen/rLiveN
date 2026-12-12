@@ -1,53 +1,47 @@
-import { cleanup, effect } from "nsh";
+import { cleanup, effect, untracked } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { DisplayPower } from "rlive-native";
 
-const holders = new Set<symbol>();
-let requested: boolean | null = null;
-
-function applyDisplayAwake(awake: boolean) {
-  if (requested === awake) return;
-  try {
-    requested = DisplayPower.setAwake(awake) ? awake : null;
-  } catch {
-    requested = null;
-  }
+function createPowerRequest(apply: (active: boolean) => boolean) {
+  const holders = new Set<symbol>();
+  let requested: boolean | null = null;
+  return (token: symbol, held: boolean) => {
+    if (held) holders.add(token);
+    else holders.delete(token);
+    const active = holders.size > 0;
+    if (requested === active) return;
+    try {
+      requested = apply(active) ? active : null;
+    } catch {
+      requested = null;
+    }
+  };
 }
 
-function acquireDisplayAwake(token: symbol) {
-  holders.add(token);
-  applyDisplayAwake(true);
-}
-
-function releaseDisplayAwake(token: symbol) {
-  if (!holders.delete(token)) return;
-  if (holders.size === 0) applyDisplayAwake(false);
-}
+const setAwake = createPowerRequest((active) => DisplayPower.setAwake(active));
+const setPlaybackPerformance = createPowerRequest((active) => DisplayPower.setPlaybackPerformance(active));
 
 /**
- * 在当前组件作用域内持有亮屏。
- *
- * 播放器只负责给出播放条件；窗口隐藏或最小化时这里会自动释放，重新可见
- * 后再申请。多个播放器共用同一份申请状态，首个持有者申请，最后一个释放，
- * 因此任一侧销毁都不会提前关闭仍在使用中的亮屏。
+ * 视频播放期间保留解码调度与计时精度，可见时同时保持亮屏。
  */
-export function holdDisplayAwake(active: () => boolean) {
+export function holdDisplayAwake(active: () => boolean, onResume?: () => void) {
   const win = currentWindow();
-  const token = Symbol("display-awake");
-  let held = false;
+  const token = Symbol("video-playback");
+  let wasVisible: boolean | null = null;
 
   effect(() => {
+    const playing = active();
     const state = win.state();
-    const shouldHold = active() && state !== null && state.visible && !state.minimized;
-    if (shouldHold === held) return;
-    held = shouldHold;
-    if (shouldHold) acquireDisplayAwake(token);
-    else releaseDisplayAwake(token);
+    const visible = state !== null && state.visible && !state.minimized;
+    const resumed = wasVisible === false && visible;
+    wasVisible = visible;
+    if (resumed && onResume) untracked(onResume);
+    setPlaybackPerformance(token, playing);
+    setAwake(token, playing && visible);
   });
 
   cleanup(() => {
-    if (!held) return;
-    held = false;
-    releaseDisplayAwake(token);
+    setAwake(token, false);
+    setPlaybackPerformance(token, false);
   });
 }

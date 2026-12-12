@@ -48,6 +48,30 @@ test("原生直播 Video 直接暴露等待播放位置标签，且不新增视�
   expect(app.shows("id:live-playback-status")).toBe(false);
 }, 15_000);
 
+test("点击静音时音量滑条归零，再次点击恢复原音量", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+  const toggle = "id:live-volume-toggle";
+  const thumb = "role:adjustable[直播音量]";
+
+  await app.waitFor(toggle);
+  await app.hover(toggle);
+  await app.waitFor(thumb);
+  expect(app.accessibility(thumb)?.value).toBe("80");
+
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.name).toBe("音量，已静音");
+  expect(app.accessibility(thumb)?.value).toBe("0");
+  expect(JSON.parse(app.storage()["rlive-player-volume"])).toEqual({ volume: 80, muted: true });
+
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.name).toBe("音量 80%");
+  expect(app.accessibility(thumb)?.value).toBe("80");
+}, 15_000);
+
 test("快捷弹幕贴底居中，选取表情、收藏或历史不直接发送", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     host: { params: { composer: true } },
