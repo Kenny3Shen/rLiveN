@@ -98,6 +98,27 @@ export interface VideoDetail {
   related: VideoCard[];
   /** AcFun 文章使用；视频为空数组。 */
   articleBlocks: VideoArticleBlock[];
+  /** B 站结构化简介片段；只有平台提供的有效链接才标记为 link。 */
+  descriptionSpans: VideoDescriptionSpan[];
+}
+
+export interface VideoDescriptionSpan {
+  kind: "text" | "link";
+  text: string;
+  url: string;
+}
+
+export interface VideoChapter {
+  /** 相对当前分集开头的秒数。 */
+  startTime: number;
+  /** 相对当前分集开头的秒数。 */
+  endTime: number;
+  title: string;
+}
+
+export interface VideoPlayerMeta {
+  subtitles: VideoSubtitle[];
+  chapters: VideoChapter[];
 }
 
 export interface VideoQuality {
@@ -301,6 +322,12 @@ export interface VideoModule {
     id: string,
     partId: string | null,
   ): Promise<VideoSubtitle[]>;
+  /** 读取当前分集的字幕和章节；章节按起点排序，不可用时为空。 */
+  playerMeta(
+    kind: string,
+    id: string,
+    partId: string | null,
+  ): Promise<VideoPlayerMeta>;
   subtitle(url: string): Promise<string>;
   open(
     kind: string,

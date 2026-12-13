@@ -10,10 +10,10 @@ mod model;
 
 pub use model::{
     DownloadRequest, DownloadSource, MediaProtocol, MediaTrack, VideoArticleBlock,
-    VideoArticleInline, VideoCard, VideoComment, VideoCommentPage, VideoDanmakuItem,
-    VideoDanmakuPage, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
-    VideoPlaybackTrack, VideoQuality, VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle,
-    VideoTimelinePreview,
+    VideoArticleInline, VideoCard, VideoChapter, VideoComment, VideoCommentPage, VideoDanmakuItem,
+    VideoDanmakuPage, VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart,
+    VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSection,
+    VideoSidebarStats, VideoSite, VideoSubtitle, VideoTimelinePreview,
 };
 
 pub use rlive_live::error::AppError as VideoError;
@@ -259,6 +259,18 @@ pub async fn subtitles(
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<Vec<VideoSubtitle>> {
+    player_meta(kind, id, part_id, route, cookie)
+        .await
+        .map(|meta| meta.subtitles)
+}
+
+pub async fn player_meta(
+    kind: &str,
+    id: &str,
+    part_id: Option<&str>,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPlayerMeta> {
     match kind {
         "ugc" | "pgc" => {
             BilibiliClient::new(
@@ -266,10 +278,10 @@ pub async fn subtitles(
                 cookie.unwrap_or_default(),
                 route,
             )
-            .subtitles(kind, id, part_id)
+            .player_meta(kind, id, part_id)
             .await
         }
-        _ => Ok(Vec::new()),
+        _ => Ok(VideoPlayerMeta::default()),
     }
 }
 

@@ -107,6 +107,7 @@ pub struct VideoDetail {
     pub title: String,
     pub cover: String,
     pub description: String,
+    pub description_spans: Vec<VideoDescriptionSpan>,
     pub author: String,
     pub author_id: Option<String>,
     pub author_avatar: Option<String>,
@@ -120,6 +121,27 @@ pub struct VideoDetail {
     pub collection: Option<VideoCollection>,
     pub related: Vec<VideoCard>,
     pub article_blocks: Vec<VideoArticleBlock>,
+}
+
+#[derive(JsObject)]
+pub struct VideoDescriptionSpan {
+    pub kind: String,
+    pub text: String,
+    pub url: String,
+}
+
+/// 视频时间轴上的一个章节。
+#[derive(JsObject)]
+pub struct VideoChapter {
+    pub start_time: f64,
+    pub end_time: f64,
+    pub title: String,
+}
+
+#[derive(JsObject)]
+pub struct VideoPlayerMeta {
+    pub subtitles: Vec<VideoSubtitle>,
+    pub chapters: Vec<VideoChapter>,
 }
 
 #[derive(JsObject)]
@@ -434,6 +456,22 @@ impl Video {
         .await
     }
 
+    /// 读取当前分集的播放器辅助元数据：字幕轨道与章节。
+    pub async fn player_meta(
+        kind: String,
+        id: String,
+        part_id: Option<String>,
+    ) -> Result<VideoPlayerMeta, String> {
+        run_network(async move {
+            let (route, cookie) = session(&kind).await?;
+            source::player_meta(&kind, &id, part_id.as_deref(), &route, cookie.as_deref())
+                .await
+                .map(player_meta_view)
+                .map_err(error)
+        })
+        .await
+    }
+
     /// 读取字幕轨道列表。
     pub async fn subtitles(
         kind: String,
@@ -710,6 +748,7 @@ fn detail(value: source::VideoDetail) -> VideoDetail {
         title: value.title,
         cover: value.cover,
         description: value.description,
+        description_spans: value.description_spans.into_iter().map(description_span).collect(),
         author: value.author,
         author_id: value.author_id,
         author_avatar: value.author_avatar,
@@ -726,6 +765,29 @@ fn detail(value: source::VideoDetail) -> VideoDetail {
         }),
         related: value.related.into_iter().map(card).collect(),
         article_blocks: value.article_blocks.into_iter().map(article_block).collect(),
+    }
+}
+
+fn description_span(value: source::VideoDescriptionSpan) -> VideoDescriptionSpan {
+    VideoDescriptionSpan {
+        kind: value.kind,
+        text: value.text,
+        url: value.url,
+    }
+}
+
+fn chapter(value: source::VideoChapter) -> VideoChapter {
+    VideoChapter {
+        start_time: value.start_time,
+        end_time: value.end_time,
+        title: value.title,
+    }
+}
+
+fn player_meta_view(value: source::VideoPlayerMeta) -> VideoPlayerMeta {
+    VideoPlayerMeta {
+        subtitles: value.subtitles.into_iter().map(subtitle).collect(),
+        chapters: value.chapters.into_iter().map(chapter).collect(),
     }
 }
 

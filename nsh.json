@@ -12,7 +12,7 @@
   },
   "capabilities": {
     "application": true,
-    "openUrl": { "schemes": ["https"] },
+    "openUrl": { "schemes": ["http", "https"] },
     "clipboard": true,
     "notifications": true,
     "windows": { "kinds": ["normal"], "max": 2 },

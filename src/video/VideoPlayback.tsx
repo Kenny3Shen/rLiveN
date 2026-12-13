@@ -293,8 +293,13 @@ function VideoPartPlayback(props: {
     }
     return response;
   });
-  const captions = resource(() => work.siteId === "bilibili", () => NativeVideo.subtitles(kind, work.id, part.id));
-  const captionSource = () => captions()?.find((track) => track.lan === selectedCaption())?.url;
+  const playerMeta = resource(
+    () => work.siteId === "bilibili" ? `${work.id}:${part.id}` : undefined,
+    () => NativeVideo.playerMeta(kind, work.id, part.id),
+  );
+  const captions = () => playerMeta()?.subtitles ?? [];
+  const chapters = () => (playerMeta()?.chapters ?? []).filter((chapter) => part.duration <= 0 || chapter.startTime < part.duration);
+  const captionSource = () => captions().find((track) => track.lan === selectedCaption())?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
   const timelinePreview = resource(
     () => work.siteId === "bilibili" && Boolean(part.cid) && Boolean(part.bvid || work.id) ? `${part.bvid ?? work.id}:${part.aid ?? work.id}:${part.cid}` : undefined,
@@ -373,6 +378,12 @@ function VideoPartPlayback(props: {
     void openUrl(webUrl).catch(() => notice.set("无法打开浏览器。"));
   }
 
+  function openDescriptionLink(url: string) {
+    void openUrl(url).then((result) => {
+      if (!result.opened) notice.set("没有可用的浏览器打开此链接。");
+    }).catch(() => notice.set("无法打开浏览器。"));
+  }
+
   function moreAction(action: () => void) {
     actionsOpen.set(false);
     action();
@@ -447,7 +458,7 @@ function VideoPartPlayback(props: {
             <If when={work.parts.length > 1 || work.collection?.parts.length}><MediaMenuOption size="compact" label="自动切集" checked={props.autoNext} toggle onSelect={props.onAutoNext} /></If>
           </>}
           overlayAction={<>
-            <If when={captions()?.length || captions.state() === "errored"}>
+            <If when={captions().length > 0 || playerMeta.state() === "errored"}>
               <MediaHoverMenu
                 presentation="popover" placement="top" align="end" offset={6} margin={8}
                 radiusClass="rounded-xl" popupClass="w-44 p-1"
@@ -464,11 +475,11 @@ function VideoPartPlayback(props: {
                 )}
               >
                 <MediaMenuOption label="关闭字幕" checked={!selectedCaption()} testID="video-captions-off" onSelect={() => selectedCaption.set(null)} />
-                <Each of={captions() ?? []} key={(track) => track.lan}>
+                <Each of={captions()} key={(track) => track.lan}>
                   {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan} testID={`video-captions-${track().lan}`} onSelect={() => selectedCaption.set(track().lan)} />}
                 </Each>
-                <If when={captions.state() === "errored"}>
-                  <MediaMenuOption label="重试读取字幕列表" onSelect={() => void captions.refetch()} />
+                <If when={playerMeta.state() === "errored"}>
+                  <MediaMenuOption label="重试读取字幕列表" onSelect={() => void playerMeta.refetch()} />
                 </If>
                 <If when={captionSource() && captionCues.state() === "errored"}>
                   <MediaMenuOption label="重试加载字幕" onSelect={() => void captionCues.refetch()} />
@@ -504,9 +515,10 @@ function VideoPartPlayback(props: {
               </Scroll>
             </If>
             <If when={props.panel === "related"}>
-              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
+              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} chapters={chapters()} followed={followed()}
                 followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
                 onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
+                onSeek={(seconds) => seek?.(seconds)} onOpenUrl={openDescriptionLink}
                 partsOpen={props.partsOpen} collectionOpen={props.collectionOpen}
                 onPartsOpenChange={props.onPartsOpenChange} onCollectionOpenChange={props.onCollectionOpenChange} />
             </If>

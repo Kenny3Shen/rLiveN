@@ -102,6 +102,41 @@ fn video_timeline_preview_exposes_the_sprite_index_contract() {
 }
 
 #[test]
+fn video_detail_exposes_description_spans() {
+    let typescript = declarations();
+    for line in [
+        "descriptionSpans: (VideoDescriptionSpan)[];",
+        "export interface VideoDescriptionSpan {",
+        "url: string;",
+    ] {
+        assert!(
+            typescript.contains(line),
+            "missing {line:?} in\n{typescript}"
+        );
+    }
+}
+
+#[test]
+fn video_player_meta_exposes_subtitles_and_chapters() {
+    let typescript = declarations();
+    for line in [
+        "playerMeta(kind: string, id: string, partId?: string | null): Promise<VideoPlayerMeta>;",
+        "export interface VideoPlayerMeta {",
+        "subtitles: (VideoSubtitle)[];",
+        "chapters: (VideoChapter)[];",
+        "export interface VideoChapter {",
+        "startTime: number;",
+        "endTime: number;",
+        "title: string;",
+    ] {
+        assert!(
+            typescript.contains(line),
+            "missing {line:?} in\n{typescript}"
+        );
+    }
+}
+
+#[test]
 fn settings_exposes_typed_proxy_and_custom_playlist_addresses() {
     let typescript = declarations();
     for line in [
@@ -183,6 +218,7 @@ fn chat_exposes_optional_color_rich_spans_and_super_chat() {
         "color?: string | null;",
         "spans?: (LiveChatSpan)[] | null;",
         "superChat?: LiveSuperChatInfo | null;",
+        "isSelf: boolean;",
         "ts: number;",
         "export interface LiveSuperChatInfo {",
         "id?: string | null;",

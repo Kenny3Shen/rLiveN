@@ -3,24 +3,42 @@ import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
+import { InlineLink } from "../ui/InlineLink";
 import { colorMotion, controlMotion } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { createVideoFeed } from "./videoFeed";
+import { videoTextLinks } from "./videoTextLinks";
+import { parseVideoTime } from "./videoCommentTime";
 
 type Sort = "hot" | "time";
 type ImageViewerState = { urls: string[]; index: number };
 
 const datePart = (value: number) => String(value).padStart(2, "0");
 
-export function parseCommentTime(content: string) {
-  const matched = /(?:^|[\s(（\[])(\d{1,2}[:：]\d{1,2}(?:[:：]\d{1,2})?)(?![:：\d])/.exec(content);
-  if (!matched) return null;
-  const label = matched[1];
-  const parts = label.split(/[:：]/).map(Number);
-  if (parts.some((part) => !Number.isInteger(part) || part < 0) || parts[parts.length - 1] >= 60 || (parts.length === 3 && parts[1] >= 60)) return null;
-  const seconds = parts.reduce((total, part) => total * 60 + part, 0);
-  return { label, seconds };
+function CommentLinkedText(props: {
+  content: string;
+  author?: string;
+  size: "comment" | "preview" | "parent";
+  testID?: string;
+}) {
+  const textClass = () => props.size === "comment"
+    ? "text-[13px] leading-[19.5px] text-foreground"
+    : props.size === "parent"
+      ? "line-clamp-4 text-xs leading-5 text-foreground"
+      : "line-clamp-2 text-xs leading-[18px] text-muted-foreground";
+  return (
+    <View selectable testID={props.testID} class="min-w-0">
+      <Text class={textClass()}>
+        {props.author ? <Text class="font-medium text-foreground">{props.author}：</Text> : null}
+        {videoTextLinks(props.content).map((run) => run.url
+          ? <InlineLink url={run.url} label={run.text} />
+          : run.text)}
+      </Text>
+    </View>
+  );
 }
+
+export { parseVideoTime as parseCommentTime } from "./videoCommentTime";
 
 function formatCommentDate(timestamp: number): string | undefined {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return undefined;
@@ -122,7 +140,7 @@ export function VideoComments(props: {
                   {(date) => <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{date()}</Text>}
                 </If>
               </View>
-              <View selectable><Text class="line-clamp-4 text-xs leading-5 text-foreground">{comment().content}</Text></View>
+              <CommentLinkedText content={comment().content} size="parent" testID="video-comment-parent-content" />
               <CommentPictures urls={commentPictureUrls(comment())} onOpen={openImage} />
             </View>
           </View>
@@ -203,7 +221,7 @@ function CommentRow(props: {
   onSeek?: (seconds: number) => void;
   onOpenImage: (urls: string[], index: number) => void;
 }) {
-  const timestamp = () => props.onSeek ? parseCommentTime(props.comment.content) : null;
+  const timestamp = () => props.onSeek ? parseVideoTime(props.comment.content) : null;
   const date = () => formatCommentDate(props.comment.createdAt);
   const pictures = () => commentPictureUrls(props.comment);
   const replyTotal = () => Math.max(props.comment.replyCount, props.comment.replies.length);
@@ -223,7 +241,11 @@ function CommentRow(props: {
           </If>
         </View>
         <If when={props.comment.content}>
-          <View selectable><Text class="text-[13px] leading-[19.5px] text-foreground">{props.comment.content}</Text></View>
+          <CommentLinkedText
+            content={props.comment.content}
+            size="comment"
+            testID={`video-comment-content-${props.comment.id}`}
+          />
         </If>
         <CommentPictures urls={pictures()} onOpen={props.onOpenImage} />
         <If when={hasFooter()}>
@@ -252,10 +274,12 @@ function CommentRow(props: {
           <View class="mt-0.5 gap-1.5 rounded-xl border border-border-subtle/80 bg-muted/45 px-2.5 py-2">
             <Each of={props.comment.replies.slice(0, 2)} key={(reply) => reply.id}>
               {(reply) => (
-                <Text class="line-clamp-2 text-xs leading-[18px] text-muted-foreground">
-                  <Text class="font-medium text-foreground">{reply().author || "评论用户"}：</Text>
-                  {reply().content}
-                </Text>
+                <CommentLinkedText
+                  content={reply().content}
+                  author={reply().author || "评论用户"}
+                  size="preview"
+                  testID={`video-comment-reply-preview-${reply().id}`}
+                />
               )}
             </Each>
             <BaseButton

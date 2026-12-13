@@ -15,10 +15,10 @@ use crate::http::{
 use crate::model::{
     BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
     BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
-    VideoCard, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage, VideoDetail,
-    VideoDimension, VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoQuality,
-    VideoSection, VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
-    visual_dimension,
+    VideoCard, VideoChapter, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage,
+    VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
+    VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSection, VideoSidebarStats,
+    VideoSubtitle, VideoTimelinePreview, media_error, orientation, visual_dimension,
 };
 
 const TIMELINE_PREVIEW_URL: &str = "https://api.bilibili.com/x/player/videoshot";
@@ -372,12 +372,14 @@ impl BilibiliClient {
                 season_id: None,
             });
         }
+        let description_spans = description_spans(&archive);
         Ok(VideoDetail {
             kind: "ugc".into(),
             site_id: "bilibili".into(),
             id: archive.bvid.clone(),
             title: archive.title,
             cover: archive.cover,
+            description_spans,
             description: archive.desc,
             author: archive.author,
             author_id: archive.author_mid,
@@ -446,6 +448,7 @@ impl BilibiliClient {
             title: season.title,
             cover: season.cover,
             description: season.evaluate,
+            description_spans: Vec::new(),
             author: String::new(),
             author_id: None,
             author_avatar: None,
@@ -508,6 +511,40 @@ impl BilibiliClient {
             archive.tags = parse_archive_tags(&tags);
         }
         Ok(archive)
+    }
+
+    pub async fn player_meta(
+        &self,
+        kind: &str,
+        id: &str,
+        part_id: Option<&str>,
+    ) -> VideoResult<VideoPlayerMeta> {
+        let cid = self.resolve_cid(kind, id, part_id).await?;
+        if cid <= 0 {
+            return Err(media_error(
+                "bilibili_cid_missing",
+                "播放器元数据请求缺少有效的 cid",
+            ));
+        }
+        let mut params = BTreeMap::new();
+        params.insert("cid".into(), cid.to_string());
+        match kind {
+            "ugc" => {
+                params.insert("bvid".into(), id.into());
+            }
+            "pgc" => {
+                let ep = part_id.unwrap_or(id).trim_start_matches("ep");
+                params.insert("ep_id".into(), ep.into());
+            }
+            _ => {
+                return Err(media_error("bilibili_kind_invalid", "不支持的视频类型"));
+            }
+        }
+        let root = self
+            .http
+            .signed_json("https://api.bilibili.com/x/player/wbi/v2", params)
+            .await?;
+        Ok(parse_player_meta(&root))
     }
 
     async fn season(
@@ -962,24 +999,7 @@ impl BilibiliClient {
         id: &str,
         part_id: Option<&str>,
     ) -> VideoResult<Vec<VideoSubtitle>> {
-        let cid = self.resolve_cid(kind, id, part_id).await?;
-        let mut params = BTreeMap::new();
-        params.insert("cid".into(), cid.to_string());
-        match kind {
-            "ugc" => {
-                params.insert("bvid".into(), id.into());
-            }
-            "pgc" => {
-                let ep = part_id.unwrap_or(id).trim_start_matches("ep");
-                params.insert("ep_id".into(), ep.into());
-            }
-            _ => {}
-        }
-        let root = self
-            .http
-            .signed_json("https://api.bilibili.com/x/player/wbi/v2", params)
-            .await?;
-        Ok(parse_subtitles(root.pointer("/data/subtitle/subtitles")))
+        Ok(self.player_meta(kind, id, part_id).await?.subtitles)
     }
 
     pub async fn fetch_subtitle(&self, url: &str) -> VideoResult<String> {
@@ -1795,6 +1815,11 @@ fn parse_archive(root: &Value) -> VideoResult<BiliArchive> {
         title: data.get("title").map(json_string).unwrap_or_default(),
         cover: video_cover(&data.get("pic").map(json_string).unwrap_or_default()),
         desc: data.get("desc").map(json_string).unwrap_or_default(),
+        desc_v2: data
+            .get("desc_v2")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
         tags: Vec::new(),
         author: owner
             .and_then(|owner| owner.get("name"))
@@ -1977,6 +2002,93 @@ fn parse_archive_tags(root: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn description_spans(archive: &BiliArchive) -> Vec<VideoDescriptionSpan> {
+    let mut spans = Vec::new();
+    let mut plain = String::new();
+    for item in archive.desc_v2.iter() {
+        let raw = item.get("raw_text").map(json_string).unwrap_or_default();
+        let url = item.get("url").map(json_string).unwrap_or_default();
+        match item.get("type").map(json_i64).unwrap_or_default() {
+            2 if !raw.trim().is_empty() => {
+                if !plain.trim().is_empty() {
+                    spans.push(VideoDescriptionSpan {
+                        kind: "text".into(),
+                        text: std::mem::take(&mut plain),
+                        ..Default::default()
+                    });
+                }
+                spans.push(VideoDescriptionSpan {
+                    kind: if url.is_empty() { "text" } else { "link" }.into(),
+                    text: raw,
+                    url,
+                    ..Default::default()
+                });
+            }
+            _ => plain.push_str(&raw),
+        }
+    }
+    if !plain.trim().is_empty() {
+        spans.push(VideoDescriptionSpan {
+            kind: "text".into(),
+            text: plain,
+            ..Default::default()
+        });
+    }
+    if spans.is_empty() {
+        spans.push(VideoDescriptionSpan {
+            kind: "text".into(),
+            text: archive.desc.clone(),
+            ..Default::default()
+        });
+    }
+    spans
+}
+
+#[cfg(test)]
+fn description_spans_from_raw(raw: &str, desc_v2: Value) -> Vec<VideoDescriptionSpan> {
+    let mut archive = BiliArchive::default();
+    archive.desc = raw.to_string();
+    archive.desc_v2 = desc_v2.as_array().cloned().unwrap_or_default();
+    description_spans(&archive)
+}
+
+fn parse_chapters(value: Option<&Value>) -> Vec<VideoChapter> {
+    let mut chapters = value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let start_time = item.get("from")?.as_f64()?;
+            let end_time = item.get("to")?.as_f64()?;
+            if !start_time.is_finite()
+                || start_time < 0.0
+                || !end_time.is_finite()
+                || end_time <= start_time
+            {
+                return None;
+            }
+            let title = item.get("content")?.as_str()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            Some(VideoChapter {
+                start_time,
+                end_time,
+                title: title.to_string(),
+            })
+        })
+        .collect::<Vec<_>>();
+    chapters.sort_by(|left, right| left.start_time.total_cmp(&right.start_time));
+    chapters
+}
+
+fn parse_player_meta(root: &Value) -> VideoPlayerMeta {
+    VideoPlayerMeta {
+        subtitles: parse_subtitles(root.pointer("/data/subtitle/subtitles")),
+        chapters: parse_chapters(root.pointer("/data/view_points")),
+    }
 }
 
 fn parse_dimension(value: Option<&Value>) -> Option<VideoDimension> {
@@ -2296,6 +2408,87 @@ mod tests {
             parse_sidebar_stats(None, Some(&hidden)),
             VideoSidebarStats::default()
         );
+    }
+
+    #[test]
+    fn description_spans_keep_only_typed_links() {
+        let spans = description_spans_from_raw(
+            "plain fallback",
+            serde_json::json!([
+                { "type": 1, "raw_text": "简介 " },
+                { "type": 2, "raw_text": "时间轴", "url": "https://example.com" },
+                { "type": 2, "raw_text": "普通高亮" }
+            ]),
+        );
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0], VideoDescriptionSpan { kind: "text".into(), text: "简介 ".into(), url: String::new() });
+        assert_eq!(spans[1].kind, "link");
+        assert_eq!(spans[1].text, "时间轴");
+        assert_eq!(spans[1].url, "https://example.com");
+        assert_eq!(spans[2].kind, "text");
+    }
+
+    #[test]
+    fn player_meta_accepts_missing_empty_or_non_array_view_points() {
+        for root in [
+            serde_json::json!(null),
+            serde_json::json!({}),
+            serde_json::json!({ "data": null }),
+            serde_json::json!({ "data": {} }),
+            serde_json::json!({ "data": { "view_points": null } }),
+            serde_json::json!({ "data": { "view_points": [] } }),
+            serde_json::json!({ "data": { "view_points": {} } }),
+            serde_json::json!({ "data": { "view_points": "章节" } }),
+            serde_json::json!({ "data": { "view_points": 1 } }),
+            serde_json::json!({ "data": { "view_points": true } }),
+        ] {
+            let meta = parse_player_meta(&root);
+            assert!(meta.chapters.is_empty(), "不应补造章节：{root}");
+            assert!(meta.subtitles.is_empty());
+        }
+    }
+
+    #[test]
+    fn player_meta_skips_invalid_ranges_and_sorts_chapters() {
+        let root = serde_json::json!({ "data": { "view_points": [
+            { "from": 120.5, "to": 180, "content": " 第二段 " },
+            null,
+            { "to": 30, "content": "缺少起点" },
+            { "from": 0, "content": "缺少终点" },
+            { "from": -1, "to": 10, "content": "负数起点" },
+            { "from": 0, "to": 0, "content": "零长" },
+            { "from": 20, "to": 10, "content": "倒序" },
+            { "from": 0, "to": 10, "content": "   " },
+            { "from": 0, "to": 10, "content": "开场" }
+        ] } });
+        let chapters = parse_player_meta(&root).chapters;
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].title, "开场");
+        assert_eq!(chapters[0].start_time, 0.0);
+        assert_eq!(chapters[0].end_time, 10.0);
+        assert_eq!(chapters[1].title, "第二段");
+        assert_eq!(chapters[1].start_time, 120.5);
+        assert_eq!(chapters[1].end_time, 180.0);
+    }
+
+    #[test]
+    fn player_meta_parses_subtitles_and_chapters_from_one_response() {
+        let root = serde_json::json!({
+            "data": {
+                "subtitle": { "subtitles": [{
+                    "lan": "zh-CN",
+                    "lan_doc": "中文",
+                    "subtitle_url": "//example.com/subtitle.json"
+                }] },
+                "view_points": [{ "from": 0, "to": 120, "content": "开场" }]
+            }
+        });
+        let meta = parse_player_meta(&root);
+        assert_eq!(meta.subtitles.len(), 1);
+        assert_eq!(meta.subtitles[0].label, "中文");
+        assert_eq!(meta.subtitles[0].url, "https://example.com/subtitle.json");
+        assert_eq!(meta.chapters.len(), 1);
+        assert_eq!(meta.chapters[0].title, "开场");
     }
 
     #[test]

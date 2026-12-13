@@ -1,5 +1,5 @@
 import { computed, Image, List, Scroll, signal, Text, View } from "nsh";
-import type { VideoCard, VideoDetail, VideoPart, VideoSidebarStats } from "rlive-native";
+import type { VideoCard, VideoChapter, VideoDetail, VideoDescriptionSpan, VideoPart, VideoSidebarStats } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { formatOnline } from "../live/liveModel";
 import { Button, Icon, PageTab, PageTabs } from "../ui";
@@ -18,6 +18,7 @@ import {
 } from "../ui/MediaSidebar";
 import { workRoute, type VideoRoute, type VideoWorkKind } from "./routes";
 import { videoCover } from "./VideoCatalog";
+import { VideoDescriptionBody } from "./VideoDescription";
 
 const SIDEBAR_TABS = [
   { id: "related", label: "相关视频" },
@@ -33,6 +34,9 @@ type VideoInfoCardProps = {
   part: VideoPart;
   kind: VideoWorkKind;
   stats?: VideoSidebarStats;
+  chapters?: readonly VideoChapter[];
+  onSeek?: (seconds: number) => void;
+  onOpenUrl?: (url: string) => void;
   followed: boolean;
   followDisabled: boolean;
   following: boolean;
@@ -48,6 +52,8 @@ type VideoRelatedPanelProps = VideoInfoCardProps & {
   onPartsOpenChange: (open: boolean) => void;
   onCollectionOpenChange: (open: boolean) => void;
 };
+
+type VideoDescriptionParts = { description: string; spans: readonly VideoDescriptionSpan[] };
 
 const SKELETON_CARDS = [1, 2, 3];
 const datePart = (value: number) => String(value).padStart(2, "0");
@@ -124,11 +130,13 @@ function VideoInfoStats(props: { work: VideoDetail; episodeTitle?: string; onlin
   );
 }
 
-function VideoInfoCard(props: VideoInfoCardProps) {
+function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
   const expandedWork = signal<string | null>(null);
+  const chaptersOpen = signal(true);
   const expanded = () => expandedWork() === props.work.id;
   const authorId = () => props.kind === "ugc" ? props.work.authorId?.trim() : undefined;
-  const description = () => props.work.description?.trim();
+  const descriptionBody = () => props.description.trim();
+  const descriptionSpans = () => props.spans;
   const tags = () => props.work.tags?.length ? props.work.tags.join("  ") : undefined;
   const episodeTitle = () => props.kind === "pgc" && props.part.title !== props.work.title ? props.part.title : undefined;
   const stats = () => <VideoInfoStats work={props.work} episodeTitle={episodeTitle()} online={props.stats?.onlineTotal} />;
@@ -161,7 +169,7 @@ function VideoInfoCard(props: VideoInfoCardProps) {
           </If>
         </View>
       </If>
-      <If when={description() || tags()} else={<>
+      <If when={descriptionBody() || tags()} else={<>
         <Text role="header" class="min-h-6 truncate text-sm font-medium leading-6 text-foreground">{props.work.title}</Text>
         {stats()}
       </>}>
@@ -175,14 +183,48 @@ function VideoInfoCard(props: VideoInfoCardProps) {
           summary={stats()}
         >
           <View selectable class="gap-2 pt-2">
-            <If when={description()}>
-              <Text class="text-xs leading-relaxed text-muted-foreground">{description()}</Text>
+            <If when={descriptionBody()}>
+              <VideoDescriptionBody
+                description={descriptionBody()}
+                spans={descriptionSpans()}
+                onSeek={(seconds) => props.onSeek?.(seconds)}
+                onOpenUrl={(url) => props.onOpenUrl?.(url)}
+              />
             </If>
             <If when={tags()}>
               <Text class="text-xs leading-5 text-muted-foreground">{tags()}</Text>
             </If>
           </View>
         </SidebarDisclosure>
+      </If>
+      <If when={props.chapters && props.chapters.length > 0 ? props.chapters : null}>
+        {(chapters) => <SidebarDisclosure
+          variant="section"
+          label="视频章节"
+          count={`共 ${chapters().length} 章`}
+          accessibilityDescription={`共 ${chapters().length} 个视频章节`}
+          open={chaptersOpen()}
+          onOpenChange={chaptersOpen.set}
+          testID="video-chapters-toggle"
+        >
+          <View testID="video-chapters-list" class="gap-0.5 pt-1">
+            <Each of={chapters()} key={(chapter, index) => `${chapter.startTime}:${index}`}>
+              {(chapter) => <Button
+                variant="row"
+                size="sm"
+                accessibilityLabel={`跳到 ${chapter().title}`}
+                accessibilityDescription={`${formatMediaTime(chapter().startTime)} 开始`}
+                testID={`video-chapter-${chapter().startTime}`}
+                class="h-8 w-full min-w-0 gap-2 px-2"
+                onPress={() => props.onSeek?.(chapter().startTime)}
+              >
+                <Icon name="circle-play" size={12} tone="muted" />
+                <Text class="min-w-0 flex-1 truncate text-xs font-medium leading-5 text-foreground">{chapter().title}</Text>
+                <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{formatMediaTime(chapter().startTime)}</Text>
+              </Button>}
+            </Each>
+          </View>
+        </SidebarDisclosure>}
       </If>
     </SidebarInfoCard>
   );
@@ -302,7 +344,13 @@ export function VideoRelatedPanel(props: VideoRelatedPanelProps) {
 
   return (
     <Scroll testID="video-related-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
-      <VideoInfoCard work={props.work} part={props.part} kind={props.kind} stats={props.stats} followed={props.followed} followDisabled={props.followDisabled} following={props.following} onFollow={props.onFollow} onOpen={props.onOpen} />
+      <VideoInfoCard
+        work={props.work} part={props.part} kind={props.kind} stats={props.stats}
+        description={props.work.description} spans={props.work.descriptionSpans ?? []}
+        chapters={props.chapters ?? []} onSeek={props.onSeek} onOpenUrl={props.onOpenUrl}
+        followed={props.followed} followDisabled={props.followDisabled} following={props.following}
+        onFollow={props.onFollow} onOpen={props.onOpen}
+      />
       <If when={props.work.parts.length > 1}>
         <VideoSelectionSection
           id="parts" label={props.kind === "pgc" ? "分集" : "选集"} parts={props.work.parts}

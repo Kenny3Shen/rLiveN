@@ -91,6 +91,7 @@ pub struct VideoDetail {
     pub title: String,
     pub cover: String,
     pub description: String,
+    pub description_spans: Vec<VideoDescriptionSpan>,
     pub author: String,
     pub author_id: Option<String>,
     pub author_avatar: Option<String>,
@@ -104,6 +105,28 @@ pub struct VideoDetail {
     pub collection: Option<VideoCollection>,
     pub related: Vec<VideoCard>,
     pub article_blocks: Vec<VideoArticleBlock>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDescriptionSpan {
+    pub kind: String,
+    pub text: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoChapter {
+    pub start_time: f64,
+    pub end_time: f64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VideoPlayerMeta {
+    pub subtitles: Vec<VideoSubtitle>,
+    pub chapters: Vec<VideoChapter>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -298,6 +321,7 @@ pub(crate) struct BiliArchive {
     pub title: String,
     pub cover: String,
     pub desc: String,
+    pub desc_v2: Vec<serde_json::Value>,
     pub tags: Vec<String>,
     pub author: String,
     pub author_face: Option<String>,
