@@ -16,6 +16,7 @@ import {
   type ViewRef,
 } from "nsh";
 import { Input } from "nsh/base";
+import type { ScrollbarTheme } from "nsh/base";
 import { Video as NativeVideo, type VideoCard } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
@@ -36,6 +37,16 @@ const SECTIONS = {
 };
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
 const cardKey = (item: VideoCard) => item.id ? `${item.kind}:${item.id}` : "";
+
+const catalogScrollbar: ScrollbarTheme = {
+  mode: "hover",
+  minThumbLength: 48,
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+    accessibilityLabel: "视频列表滚动条",
+  },
+};
 
 function siteLabel(site: Site): string {
   return site === "bilibili" ? "Bilibili" : "AcFun";
@@ -381,7 +392,7 @@ export function VideoCatalog(props: {
           </View>
         </If>
 
-        <View class="min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+        <View class="-mr-[30px] min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"
@@ -449,7 +460,7 @@ export function VideoCatalog(props: {
             {(message) => (
               <View
                 testID="video-refresh-warning"
-                class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
+                class="mr-[30px] flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
               >
                 <Icon name="circle-alert" size={16} tone="muted" />
                 <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm text-muted-foreground">
@@ -563,12 +574,13 @@ export function VideoCardGrid(props: {
       keyExtractor={cardKey}
       numColumns={videoGridColumns()}
       estimatedItemSize={164}
-      contentStyle={{ columnGap: 12, rowGap: 16, paddingHorizontal: 1, paddingTop: 1, paddingBottom: 16 }}
+      contentStyle={{ columnGap: 12, rowGap: 16, paddingLeft: 1, paddingRight: 30, paddingTop: 1, paddingBottom: 16 }}
       contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
       loadMoreThreshold={0.25}
       onLoadMore={props.onLoadMore}
       footer={props.footer}
       onScroll={(event) => props.onScroll?.(event.offset.y)}
+      scrollbar={catalogScrollbar}
     >
       {(item) => <CatalogCard item={item()} onOpen={props.onOpen} />}
     </List>
@@ -581,7 +593,7 @@ function VideoCardSkeletonGrid() {
       testID="video-cards-loading"
       accessibilityLabel="正在加载视频"
       accessibilityLiveRegion="polite"
-      class="grid gap-x-3 gap-y-4 px-px"
+      class="grid gap-x-3 gap-y-4 pl-px pr-[30px]"
       style={{ gridTemplateColumns: `repeat(${videoGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
@@ -676,7 +688,7 @@ function VideoAuthorPage(props: {
         <IconButton icon="arrow-left" label="返回" onPress={props.onBack} />
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{props.title} 的投稿</Text>
       </View>
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px] pt-4">
+      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pt-4">
         <If when={showSkeleton()}>
           <VideoCardSkeletonGrid />
         </If>

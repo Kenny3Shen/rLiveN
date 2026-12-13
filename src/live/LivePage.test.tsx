@@ -281,6 +281,13 @@ test("推荐滚到末尾自动追加，切分类后续载失败可重试，刷�
   const calls = () => app.texts().join("\n");
 
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  const page = app.layout("id:live-browse")!;
+  const list = app.layout("id:live-room-list")!;
+  const scrollbar = app.layout("label:直播列表滚动条")!;
+  const rightmost = app.layout("id:live-room-card-bilibili-bilibili-5")!;
+  expect(Math.abs(list.x + list.width - (page.x + page.width))).toBeLessThanOrEqual(1);
+  expect(Math.abs(scrollbar.x + scrollbar.width - (list.x + list.width))).toBeLessThanOrEqual(1);
+  expect(rightmost.x + rightmost.width).toBeLessThanOrEqual(scrollbar.x);
   expect(app.shows("id:live-search-page-next")).toBe(false);
   expect(calls()).not.toContain("browse:bilibili::2");
   await app.scroll("id:live-room-list", 2500);

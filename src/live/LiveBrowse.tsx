@@ -1,5 +1,6 @@
 import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
 import type { ContextMenuEvent, InputRef, JSX, ViewRef } from "nsh";
+import type { ScrollbarTheme } from "nsh/base";
 import type { SearchScope } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
 import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveRoomTarget, LiveSiteId, LiveSubCategory } from "./types";
@@ -31,6 +32,16 @@ import {
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 
 const SKELETON_ITEMS = Array.from({ length: 12 }, (_, index) => index);
+
+const liveBrowseScrollbar: ScrollbarTheme = {
+  mode: "hover",
+  minThumbLength: 48,
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+    accessibilityLabel: "直播列表滚动条",
+  },
+};
 
 function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: string }) {
   return (
@@ -210,7 +221,7 @@ function LiveRoomResults(props: {
   return (
     <View
       ref={(node) => { viewportRef = node; }}
-      class="relative min-h-0 flex-1 overflow-hidden"
+      class="relative -mr-[30px] min-h-0 flex-1 overflow-hidden"
       onLayout={() => { if (previewHandle) stopPreview(); }}
     >
       <List
@@ -221,11 +232,12 @@ function LiveRoomResults(props: {
         numColumns={roomGridColumns()}
         estimatedItemSize={164}
         class="min-h-0 flex-1"
-        contentStyle={{ columnGap: 12, rowGap: 16, paddingHorizontal: 1, paddingTop: 1, paddingBottom: 16 }}
+        contentStyle={{ columnGap: 12, rowGap: 16, paddingLeft: 1, paddingRight: 30, paddingTop: 1, paddingBottom: 16 }}
         contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
         loadMoreThreshold={0.25}
         onLoadMore={props.onLoadMore}
         footer={props.footer}
+        scrollbar={liveBrowseScrollbar}
         onScroll={(event) => {
           const offset = event.offset.y;
           if (Math.abs(offset - lastScrollOffset) > 0.5) {
@@ -299,7 +311,7 @@ function LiveRoomResults(props: {
       <If when={cardActions.notice()}>
         {(notice) => (
           <View
-            class={`absolute bottom-4 right-4 z-20 max-w-[28rem] rounded-(--radius) border bg-popover px-3 py-2 shadow-md ${notice().failed ? "border-destructive/45" : "border-border"}`}
+            class={`absolute bottom-4 right-[46px] z-20 max-w-[28rem] rounded-(--radius) border bg-popover px-3 py-2 shadow-md ${notice().failed ? "border-destructive/45" : "border-border"}`}
             style={{ pointerEvents: "none" }}
           >
             <Text

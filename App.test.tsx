@@ -898,10 +898,17 @@ test("视频发现浮动刷新失败保留位置，成功回到首屏", async ()
   await app.press("id:nav-video");
   const first = "label:打开 发现视频 0";
   await app.waitFor(first);
+  const catalog = app.layout("id:video-catalog")!;
+  const list = app.layout("id:video-cards")!;
+  const scrollbar = app.layout("label:视频列表滚动条")!;
+  const rightmost = app.layout("label:打开 发现视频 3")!;
   const categoryBar = app.layout("id:video-category-bar")!;
   const tabs = ["recommend", "popular", "bangumi", "movie"].map((id) => app.layout(`id:video-section-bilibili-${id}`)!);
   expect(tabs.map(({ width }) => width)).toEqual([88, 88, 88, 88]);
   expect(Math.abs((tabs[0].x + tabs[3].x + tabs[3].width) / 2 - (categoryBar.x + categoryBar.width / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(list.x + list.width - (catalog.x + catalog.width))).toBeLessThanOrEqual(1);
+  expect(Math.abs(scrollbar.x + scrollbar.width - (list.x + list.width))).toBeLessThanOrEqual(1);
+  expect(rightmost.x + rightmost.width).toBeLessThanOrEqual(scrollbar.x);
   expect(app.layout("id:video-refresh")).toMatchObject({ width: 44, height: 44 });
   expect(app.shows("id:video-catalog-footer")).toBe(false);
   await app.scroll("id:video-cards", 2000);
