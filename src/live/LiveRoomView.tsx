@@ -300,6 +300,8 @@ export function LiveRoomView(props: {
   const moreActionsOpen = signal(false);
   const superChatMenuOpen = signal(false);
   const liveCaptionConsentOpen = signal(false);
+  const liveCaptionConsentChecking = signal(false);
+  let liveCaptionConsentRevision = 0;
   const recordingDialogOpen = signal(false);
   const recordingTarget = (): RecordingTarget | null => {
     const current = session();
@@ -319,7 +321,7 @@ export function LiveRoomView(props: {
   const window = currentWindow();
   const popupOpen = () =>
     volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
-    || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || recordingDialogOpen() || followDialog() !== null
+    || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || liveCaptionConsentChecking() || recordingDialogOpen() || followDialog() !== null
     || Boolean(props.recording?.leaveRequest());
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => !!playableUrl(),
@@ -1228,9 +1230,12 @@ export function LiveRoomView(props: {
   const liveCaptionToggleDisabled = () =>
     exiting() ||
     liveCaptionConsentOpen() ||
+    liveCaptionConsentChecking() ||
     (!liveCaptions.enabled() && (playableUrl() === null || offline() || playerError() !== null));
 
   function dismissLiveCaptionConsent(revealChrome = false) {
+    liveCaptionConsentRevision++;
+    liveCaptionConsentChecking.set(false);
     liveCaptionConsentRoomKey = null;
     liveCaptionConsentOpen.set(false);
     if (revealChrome && !disposed) chrome.reveal();
@@ -1254,7 +1259,7 @@ export function LiveRoomView(props: {
     liveCaptions.enable();
   }
 
-  function toggleLiveCaptions() {
+  async function toggleLiveCaptions() {
     if (disposed || exiting()) return;
     if (liveCaptions.enabled()) {
       liveCaptions.disable();
@@ -1263,14 +1268,19 @@ export function LiveRoomView(props: {
     }
     if (liveCaptionToggleDisabled()) return;
 
-    if (hasLiveCaptionConsent()) {
+    const key = targetKey(props.target());
+    const revision = ++liveCaptionConsentRevision;
+    liveCaptionConsentChecking.set(true);
+    const consent = await hasLiveCaptionConsent();
+    if (revision !== liveCaptionConsentRevision) return;
+    liveCaptionConsentChecking.set(false);
+    if (disposed || exiting() || targetKey(props.target()) !== key || liveCaptionToggleDisabled()) return;
+    if (consent) {
       liveCaptions.enable();
-      chrome.reveal();
-      return;
+    } else {
+      liveCaptionConsentRoomKey = key;
+      liveCaptionConsentOpen.set(true);
     }
-
-    liveCaptionConsentRoomKey = targetKey(props.target());
-    liveCaptionConsentOpen.set(true);
     chrome.reveal();
   }
 

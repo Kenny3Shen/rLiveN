@@ -55,6 +55,7 @@ function captionModules(overrides: NonNullable<OpenOptions["modules"]>[string] =
         preferences = next;
         return next;
       },
+      "LiveCaptions.resourcesReady": async () => false,
       "LiveCaptions.start": async () => "caption-test-session",
       "LiveCaptions.snapshot": async (): Promise<LiveCaptionSnapshot> => ({
         state: "listening", text: "字幕样例", fontSize: 20, segments: [], partial: null,
@@ -137,6 +138,77 @@ test("字幕菜单支持悬停移出、点击和 Escape，首次本地开启须�
   await app.press(off);
   await app.waitFor(off, { state: "gone" });
   expect(app.accessibility(trigger)?.selected).toBe(false);
+
+  // 已确认后再次开启无需再次检查资源，也不再出现首次确认。
+  await app.press(trigger);
+  await app.press(local);
+  await app.waitUntil(() => app.accessibility(trigger)?.selected === true);
+  expect(app.shows(consent)).toBe(false);
+}, 15_000);
+
+test("字幕资源已准备时直接开启，关闭后再次开启不显示首次确认", async () => {
+  let checks = 0;
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    platform: "windows", width: 1200, height: 800, clock: {}, reducedMotion: true,
+    modules: captionModules({ "LiveCaptions.resourcesReady": async () => { checks++; return true; } }),
+  });
+  const trigger = "id:live-captions-toggle";
+  await app.waitFor("id:live-native-video");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await app.press(trigger);
+    await app.press(`${trigger}-local`);
+    await app.waitUntil(() => app.accessibility(trigger)?.selected === true);
+    expect(app.shows("id:live-captions-consent")).toBe(false);
+    await app.press(trigger);
+    await app.press(`${trigger}-off`);
+    await app.waitUntil(() => app.accessibility(trigger)?.selected === false);
+  }
+  expect(checks).toBe(2);
+}, 15_000);
+
+test("字幕资源检查失败时仍需确认，不静默开启字幕", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    platform: "windows", width: 1200, height: 800, clock: {}, reducedMotion: true,
+    modules: captionModules({ "LiveCaptions.resourcesReady": async () => { throw new Error("资源检查失败"); } }),
+  });
+  await app.waitFor("id:live-native-video");
+  await app.press("id:live-captions-toggle");
+  await app.press("id:live-captions-toggle-local");
+  await app.waitFor("id:live-captions-consent");
+  expect(app.accessibility("id:live-captions-toggle")?.selected).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-captions-consent", { state: "gone" });
+  expect(app.accessibility("id:live-captions-toggle")?.selected).toBe(false);
+}, 15_000);
+
+test("资源检查期间禁用重复开启，离房后丢弃检查结果", async () => {
+  let finishCheck: ((ready: boolean) => void) | undefined;
+  let checks = 0;
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    platform: "windows", width: 1200, height: 800, clock: {}, reducedMotion: true,
+    modules: captionModules({
+      "LiveCaptions.resourcesReady": () => {
+        checks++;
+        return new Promise<boolean>((resolve) => { finishCheck = resolve; });
+      },
+    }),
+  });
+  const trigger = "id:live-captions-toggle";
+  await app.waitFor("id:live-native-video");
+  await app.press(trigger);
+  const enablePress = app.press(`${trigger}-local`);
+  await app.waitUntil(() => checks === 1);
+  await app.press(trigger);
+  await app.waitFor(`${trigger}-local`);
+  expect(app.enabled(`${trigger}-local`)).toBe(false);
+  expect(checks).toBe(1);
+  await app.keyboard.press("escape");
+  await app.press("id:live-back");
+  finishCheck?.(false);
+  await enablePress;
+  await app.wait(50);
+  expect(app.shows("id:live-captions-consent")).toBe(false);
+  expect(app.shows("id:live-caption-overlay")).toBe(false);
 }, 15_000);
 
 test("字幕浮层字号保存失败回滚，重试成功后更新文字并可关闭会话", async () => {
@@ -162,6 +234,11 @@ test("字幕浮层字号保存失败回滚，重试成功后更新文字并可�
 
   await app.waitFor("id:live-caption-text");
   const toolbar = app.layout("id:live-caption-toolbar")!;
+  // 两个 28 DIP 点击热区和 32 DIP 数值槽，不再显示标签与单位。
+  expect(app.layout("id:live-caption-font-size")!.width).toBe(88);
+  expect(app.shows("id:live-caption-font-size >> text:字号")).toBe(false);
+  expect(app.layout("label:减小字幕字号")!.width).toBe(28);
+  expect(app.layout("label:增大字幕字号")!.width).toBe(28);
   const close = app.layout("label:关闭字幕")!;
   const source = app.layout("id:live-caption-translation-from")!;
   expect(close.y).toBe(source.y);
@@ -183,13 +260,13 @@ test("字幕浮层字号保存失败回滚，重试成功后更新文字并可�
   expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(20);
   await app.press("label:增大字幕字号");
   await app.waitFor("text:字幕字号保存失败，请重试。");
-  expect(app.shows("text:20px")).toBe(true);
+  expect(app.shows("id:live-caption-font-size >> text:20")).toBe(true);
   expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(20);
   expect(app.enabled("label:增大字幕字号")).toBe(true);
 
   failWrites = false;
   await app.press("label:增大字幕字号");
-  await app.waitFor("text:22px");
+  await app.waitFor("id:live-caption-font-size >> text:22");
   await app.waitUntil(() => app.enabled("label:增大字幕字号"));
   expect(app.shows("text:字幕字号保存失败，请重试。")).toBe(false);
   expect(app.spanStyle("id:live-caption-text >> text:字幕样例").fontSize).toBe(22);

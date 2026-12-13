@@ -95,6 +95,9 @@ export function IptvPlayer(props: {
     canRun: captionsRunnable,
   });
   const captionConsentOpen = signal(false);
+  const captionConsentChecking = signal(false);
+  let captionConsentRevision = 0;
+  let disposed = false;
   let captionConsentMediaId: number | null = null;
   let currentCaptionChannel: string | null = null;
   const audioOnly = signal(false);
@@ -130,7 +133,7 @@ export function IptvPlayer(props: {
   const failureDismissed = signal(false);
   let stageRef: ViewRef | undefined;
   const recordingDialogOpen = signal(false);
-  const popupOpen = () => audioPopoverOpen() || captionMenuOpen() || captionToolbarActive() || captionConsentOpen() || recordingDialogOpen() ||
+  const popupOpen = () => audioPopoverOpen() || captionMenuOpen() || captionToolbarActive() || captionConsentOpen() || captionConsentChecking() || recordingDialogOpen() ||
     Boolean(props.recording?.leaveRequest());
   const mediaNodes = () => {
     const current = media();
@@ -214,6 +217,8 @@ export function IptvPlayer(props: {
   }
 
   function dismissCaptionConsent() {
+    captionConsentRevision++;
+    captionConsentChecking.set(false);
     captionConsentMediaId = null;
     captionConsentOpen.set(false);
   }
@@ -230,26 +235,33 @@ export function IptvPlayer(props: {
   function captionToggleDisabled() {
     return (
       captionConsentOpen() ||
+      captionConsentChecking() ||
       (!liveCaptions.enabled() && !captionsRunnable())
     );
   }
 
-  function toggleCaptions() {
+  async function toggleCaptions() {
+    if (disposed) return;
     if (liveCaptions.enabled()) {
       liveCaptions.disable();
       chrome.reveal();
       return;
     }
     if (captionToggleDisabled()) return;
-    if (hasLiveCaptionConsent()) {
-      liveCaptions.enable();
-      chrome.reveal();
-      return;
-    }
     const current = captionMedia();
     if (current === null) return;
-    captionConsentMediaId = current.id;
-    captionConsentOpen.set(true);
+    const revision = ++captionConsentRevision;
+    captionConsentChecking.set(true);
+    const consent = await hasLiveCaptionConsent();
+    if (revision !== captionConsentRevision) return;
+    captionConsentChecking.set(false);
+    if (disposed || captionMedia()?.id !== current.id || !captionsRunnable()) return;
+    if (consent) {
+      liveCaptions.enable();
+    } else {
+      captionConsentMediaId = current.id;
+      captionConsentOpen.set(true);
+    }
     chrome.reveal();
   }
 
@@ -337,6 +349,8 @@ export function IptvPlayer(props: {
   });
 
   cleanup(() => {
+    disposed = true;
+    dismissCaptionConsent();
     if (windowFill()) props.onWindowFillChange?.(false);
   });
 

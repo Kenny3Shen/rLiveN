@@ -15,7 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::settings::configured_live_caption_preferences;
+use crate::settings::{LiveCaptionPreferences, configured_live_caption_preferences};
 
 const SAMPLE_RATE: usize = 16_000;
 const SAMPLE_BYTES: usize = std::mem::size_of::<f32>();
@@ -74,6 +74,23 @@ pub struct LiveCaptions;
 
 #[module]
 impl LiveCaptions {
+    /// 只读检查当前字幕配置必需的运行库和模型是否齐备。
+    ///
+    /// 不探测 GPU、不下载或加载运行库与模型、不采集音频，也不创建数据库或目录。
+    pub async fn resources_ready() -> Result<bool, String> {
+        blocking(|| {
+            let (_, preferences) =
+                configured_live_caption_preferences().map_err(|error| error.to_string())?;
+            let directory = crate::native_data_directory("asr", "nsh-asr")?;
+            Ok(AsrManager::resources_ready(
+                &directory,
+                &runtime_options(preferences),
+            ))
+        })
+        .await
+        .map_err(|_| "字幕资源检查任务未完成，请重试".to_owned())?
+    }
+
     /// 通过应用代理调用 Google 翻译；源语言与目标语言支持 `auto` 或设置中的语言代码。
     /// `auto` 直接交由 Google 翻译服务决定。
     /// 单次最多 5000 个字符，网络请求最多等待 8 秒，失败时返回中文原因。
@@ -140,14 +157,7 @@ async fn start_session(playback_url: String) -> Result<String, String> {
     let window_samples =
         (f64::from(preferences.window_seconds) * SAMPLE_RATE as f64).round() as usize;
     let font_size = preferences.font_size;
-    let options = AsrRuntimeOptions {
-        model: preferences.model,
-        provider: preferences.provider,
-        vad_enabled: preferences.vad_enabled,
-        punctuation_enabled: preferences.punctuation_enabled,
-        speaker_enabled: preferences.speaker_enabled,
-        hotwords: preferences.hotwords,
-    };
+    let options = runtime_options(preferences);
     let manager = asr_manager()?.clone();
 
     let _control = CONTROL.lock().await;
@@ -177,6 +187,17 @@ async fn start_session(playback_url: String) -> Result<String, String> {
     };
     *lock_current() = Some(session);
     Ok(session_id)
+}
+
+fn runtime_options(preferences: LiveCaptionPreferences) -> AsrRuntimeOptions {
+    AsrRuntimeOptions {
+        model: preferences.model,
+        provider: preferences.provider,
+        vad_enabled: preferences.vad_enabled,
+        punctuation_enabled: preferences.punctuation_enabled,
+        speaker_enabled: preferences.speaker_enabled,
+        hotwords: preferences.hotwords,
+    }
 }
 
 async fn stop_session(session_id: String) -> Result<(), String> {
@@ -814,6 +835,37 @@ mod tests {
             end_ms: 1_000,
             speaker_id,
         }
+    }
+
+    #[test]
+    fn resources_ready_is_an_async_documented_boolean_bridge() {
+        let typescript = nsh_core::element::declarations(&crate::registry(), &[]);
+        assert!(typescript.contains("resourcesReady(): Promise<boolean>;"));
+        assert!(typescript.contains("只读检查当前字幕配置必需的运行库和模型是否齐备"));
+    }
+
+    #[test]
+    fn runtime_options_preserve_configured_recognition_preferences() {
+        let options = runtime_options(LiveCaptionPreferences {
+            model: "xasr".into(),
+            provider: "cpu".into(),
+            vad_enabled: false,
+            punctuation_enabled: false,
+            speaker_enabled: true,
+            hotwords: vec!["主播昵称".into()],
+            ..LiveCaptionPreferences::default()
+        });
+        assert_eq!(
+            options,
+            AsrRuntimeOptions {
+                model: "xasr".into(),
+                provider: "cpu".into(),
+                vad_enabled: false,
+                punctuation_enabled: false,
+                speaker_enabled: true,
+                hotwords: vec!["主播昵称".into()],
+            }
+        );
     }
 
     #[test]

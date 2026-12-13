@@ -597,6 +597,15 @@ struct AsrInner {
 }
 
 impl AsrManager {
+    /// 只读检查运行库和当前配置必需的模型是否齐备。
+    ///
+    /// 复用状态预览的资产完整性检查，不探测 GPU、不下载或加载运行库与模型，
+    /// 也不创建目录。此方法包含阻塞文件 IO，调用方应放到阻塞线程池执行。
+    pub fn resources_ready(app_directory: &Path, options: &AsrRuntimeOptions) -> bool {
+        let assets = ModelAssets::new(&app_directory.join("models").join("asr"));
+        asset_snapshot(&assets, &app_directory.join(RUNTIME_DIR_NAME), options).complete
+    }
+
     pub fn new(app_directory: &Path, runtime: Handle) -> Self {
         let model_dir = app_directory.join("models").join("asr");
         let assets = ModelAssets::new(&model_dir);
@@ -1961,6 +1970,88 @@ mod tests {
             qwen3.total_bytes.unwrap() - xasr.total_bytes.unwrap(),
             QWEN3_MODEL.size - XASR_MODEL.size
         );
+    }
+
+    #[test]
+    fn resources_ready_does_not_create_missing_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "rlive-asr-readiness-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        assert!(!super::AsrManager::resources_ready(
+            &root,
+            &AsrRuntimeOptions::default()
+        ));
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn resources_ready_requires_the_runtime_and_only_configured_models() {
+        use std::fs::{self, File};
+
+        let root = std::env::temp_dir().join(format!(
+            "rlive-asr-readiness-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let runtime_dir = root.join(super::RUNTIME_DIR_NAME);
+        let Some(package) = super::runtime::known_package(&runtime_dir, false) else {
+            return;
+        };
+        let model_dir = root.join("models/asr");
+        fs::create_dir_all(&model_dir).unwrap();
+        // 仅检查长度，不分配或加载真实模型内容。
+        let write_model = |model: &super::ModelFile| {
+            File::create(model_dir.join(model.file_name))
+                .unwrap()
+                .set_len(model.size)
+                .unwrap();
+        };
+        let mut options = AsrRuntimeOptions {
+            model: " XASR ".into(),
+            provider: "cpu".into(),
+            vad_enabled: false,
+            ..AsrRuntimeOptions::default()
+        };
+        let ready =
+            |options: &AsrRuntimeOptions| super::AsrManager::resources_ready(&root, options);
+        write_model(&XASR_MODEL);
+        assert!(!ready(&options), "有模型但缺运行库时不能就绪");
+
+        let package_dir = package.directory(&runtime_dir);
+        fs::create_dir_all(&package_dir).unwrap();
+        fs::write(package_dir.join(".rlive-runtime-version"), package.id).unwrap();
+        for (_, name) in package.files {
+            fs::write(package_dir.join(name), b"runtime").unwrap();
+        }
+        assert!(ready(&options));
+
+        options.vad_enabled = true;
+        assert!(!ready(&options), "开启 VAD 后必须具备对应模型");
+        write_model(&VAD_MODEL);
+        assert!(ready(&options));
+        options.speaker_enabled = true;
+        assert!(!ready(&options), "开启说话人区分后必须具备声纹模型");
+        write_model(&SPEAKER_MODEL);
+        assert!(ready(&options));
+        options.model = ASR_MODEL_QWEN3.into();
+        assert!(!ready(&options), "切换识别模型后重新检查所选模型");
+        write_model(&QWEN3_MODEL);
+        assert!(ready(&options));
+        File::options()
+            .write(true)
+            .open(model_dir.join(QWEN3_MODEL.file_name))
+            .unwrap()
+            .set_len(QWEN3_MODEL.size - 1)
+            .unwrap();
+        assert!(!ready(&options), "不完整的模型文件不能就绪");
+
+        options.model = ASR_MODEL_XASR.into();
+        fs::write(package_dir.join(package.library), b"").unwrap();
+        assert!(!ready(&options), "运行库清单中的空文件不能就绪");
+        fs::write(package_dir.join(package.library), b"runtime").unwrap();
+        fs::write(package_dir.join(".rlive-runtime-version"), "old-version").unwrap();
+        assert!(!ready(&options), "运行库版本标记必须匹配");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

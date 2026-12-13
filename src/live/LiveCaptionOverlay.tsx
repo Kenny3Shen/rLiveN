@@ -98,10 +98,9 @@ export function LiveCaptionOverlay(props: {
             <Button label="仅翻译" accessibilityLabel="仅翻译" variant="media" size="compact" selected={translationEnabled() && translationOnly()}
               disabled={!translationEnabled()} class="selected:bg-media-control-hover selected:ring-1 selected:ring-media-controls-foreground/30"
               testID="live-caption-translation-only" onPress={() => translationOnly.update((value) => !value)} />
-            <View accessibilityLabel="字幕字号" class="shrink-0 flex-row items-center gap-1">
-              <Text class="px-1 text-sm text-media-controls-foreground/70">字号</Text>
+            <View testID="live-caption-font-size" accessibilityLabel="字幕字号" class="shrink-0 flex-row items-center">
               <IconButton icon="minus" label="减小字幕字号" size="mediaCompact" disabled={saving() || props.session.preferencesSaving() || props.fontSize() <= 12} onPress={() => void adjustFontSize(-2)} />
-              <Text class="w-10 text-center text-sm tabular-nums text-media-controls-foreground">{props.fontSize()}px</Text>
+              <Text class="w-8 text-center text-sm tabular-nums text-media-controls-foreground">{props.fontSize()}</Text>
               <IconButton icon="plus" label="增大字幕字号" size="mediaCompact" disabled={saving() || props.session.preferencesSaving() || props.fontSize() >= 48} onPress={() => void adjustFontSize(2)} />
             </View>
             <Button label="区分说话人" accessibilityLabel="区分说话人" variant="media" size="compact" selected={preferences()?.speakerEnabled ?? false}

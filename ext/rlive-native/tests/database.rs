@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rlive_history::test_support::TempDir;
-use rlive_native::{Database, History, LiveCaptionPreferences, Settings};
+use rlive_native::{Database, History, LiveCaptionPreferences, LiveCaptions, Settings};
 use rlive_settings::model::{AppSettings, ProxyMode};
 
 fn in_child() -> bool {
@@ -119,6 +119,22 @@ fn creation_uses_the_configured_data_dir_and_pins_the_full_database() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn live_caption_resources_ready_leaves_missing_database_and_assets_absent() {
+    let directory = TempDir::new();
+    let data_dir = directory.path().join("profile");
+    if run_isolated(|command| {
+        command.env("RLIVE_DATA_DIR", &data_dir);
+    }) {
+        assert!(!data_dir.exists());
+        return;
+    }
+
+    let data_dir = PathBuf::from(std::env::var_os("RLIVE_DATA_DIR").unwrap());
+    assert!(!runtime().block_on(LiveCaptions::resources_ready()).unwrap());
+    assert!(!data_dir.exists());
 }
 
 #[test]

@@ -16,8 +16,14 @@ const TRANSLATION_CACHE_LIMIT = 160;
 
 let consentGranted = false;
 
-export function hasLiveCaptionConsent(): boolean {
-  return consentGranted;
+export async function hasLiveCaptionConsent(): Promise<boolean> {
+  if (consentGranted) return true;
+  try {
+    return await LiveCaptions.resourcesReady();
+  } catch {
+    // 无法确认资源完整时仍需用户同意，不能静默触发下载。
+    return false;
+  }
 }
 
 export function grantLiveCaptionConsent(): void {
