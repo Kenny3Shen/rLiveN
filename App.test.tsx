@@ -271,6 +271,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   });
   expect(app.enabled("id:video-more-actions")).toBe(true);
   expect(app.enabled("id:video-captions-toggle")).toBe(false);
+  expect(app.shows("id:video-chapters-toggle")).toBe(false);
   const timeline = app.layout("id:seekable-timeline-row");
   const controls = app.layout("id:seekable-player-controls");
   expect(timeline?.height).toBe(28);
@@ -351,7 +352,10 @@ for (const colorScheme of ["dark", "light"] as const) {
           "Video.close": () => {},
           "Video.danmaku": async () => ({ items: [] }),
           "Video.sidebarStats": async () => ({ followerCount: 0, archiveCount: 0, onlineTotal: "" }),
-          "Video.playerMeta": async () => ({ chapters: [], subtitles: [{ lan: "zh-CN", label: "简体中文", url: "https://example.com/zh.json" }, { lan: "en", label: "English", url: "https://example.com/en.json" }] }),
+          "Video.playerMeta": async () => ({
+            chapters: [{ title: "片头", startTime: 0, endTime: 19 }, { title: "正片", startTime: 19, endTime: 95 }],
+            subtitles: [{ lan: "zh-CN", label: "简体中文", url: "https://example.com/zh.json" }, { lan: "en", label: "English", url: "https://example.com/en.json" }],
+          }),
           "Video.subtitle": async (url: string) => { subtitleRequests.push(url); return JSON.stringify({ body: [] }); },
         },
       },
@@ -359,6 +363,28 @@ for (const colorScheme of ["dark", "light"] as const) {
     await app.press("id:nav-video");
     await app.press("label:打开 播放浮层回归");
     await app.waitUntil(() => app.enabled("id:seekable-player-playback-settings"));
+
+    const chapters = "id:video-chapters-toggle";
+    await app.waitFor(chapters);
+    const row = app.layout("id:seekable-timeline-row")!;
+    const track = app.layout("id:media-timeline")!;
+    expect(app.layout(chapters)!.x).toBe(row.x);
+    expect(app.layout(chapters)!.y).toBeLessThan(row.y);
+    const boundary = app.layout("id:timeline-boundary-19")!;
+    expect(Math.abs(boundary.x + boundary.width / 2 - track.x - track.width / 5)).toBeLessThanOrEqual(2);
+    await app.hover("id:media-timeline");
+    await app.waitFor("text:正片");
+    await app.hover(chapters);
+    await app.waitFor("id:video-chapter-19");
+    expect(app.accessibility("id:video-chapter-0")?.checked).toBe("true");
+    await app.hover("id:video-chapter-19");
+    await app.wait(300);
+    await app.press("id:video-chapter-19");
+    await app.waitFor("id:video-chapters-list", { state: "gone" });
+    await app.press(chapters);
+    await app.waitFor("id:video-chapter-0");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:video-chapters-list", { state: "gone" });
 
     const caption = "id:video-captions-toggle";
     const off = "id:video-captions-off";

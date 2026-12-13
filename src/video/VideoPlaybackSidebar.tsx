@@ -1,5 +1,5 @@
 import { computed, Image, List, Scroll, signal, Text, View } from "nsh";
-import type { VideoCard, VideoChapter, VideoDetail, VideoDescriptionSpan, VideoPart, VideoSidebarStats } from "rlive-native";
+import type { VideoCard, VideoDetail, VideoDescriptionSpan, VideoPart, VideoSidebarStats } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { formatOnline } from "../live/liveModel";
 import { Button, Icon, PageTab, PageTabs } from "../ui";
@@ -34,7 +34,6 @@ type VideoInfoCardProps = {
   part: VideoPart;
   kind: VideoWorkKind;
   stats?: VideoSidebarStats;
-  chapters?: readonly VideoChapter[];
   onSeek?: (seconds: number) => void;
   onOpenUrl?: (url: string) => void;
   followed: boolean;
@@ -132,7 +131,6 @@ function VideoInfoStats(props: { work: VideoDetail; episodeTitle?: string; onlin
 
 function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
   const expandedWork = signal<string | null>(null);
-  const chaptersOpen = signal(true);
   const expanded = () => expandedWork() === props.work.id;
   const authorId = () => props.kind === "ugc" ? props.work.authorId?.trim() : undefined;
   const descriptionBody = () => props.description.trim();
@@ -196,35 +194,6 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
             </If>
           </View>
         </SidebarDisclosure>
-      </If>
-      <If when={props.chapters && props.chapters.length > 0 ? props.chapters : null}>
-        {(chapters) => <SidebarDisclosure
-          variant="section"
-          label="视频章节"
-          count={`共 ${chapters().length} 章`}
-          accessibilityDescription={`共 ${chapters().length} 个视频章节`}
-          open={chaptersOpen()}
-          onOpenChange={chaptersOpen.set}
-          testID="video-chapters-toggle"
-        >
-          <View testID="video-chapters-list" class="gap-0.5 pt-1">
-            <Each of={chapters()} key={(chapter, index) => `${chapter.startTime}:${index}`}>
-              {(chapter) => <Button
-                variant="row"
-                size="sm"
-                accessibilityLabel={`跳到 ${chapter().title}`}
-                accessibilityDescription={`${formatMediaTime(chapter().startTime)} 开始`}
-                testID={`video-chapter-${chapter().startTime}`}
-                class="h-8 w-full min-w-0 gap-2 px-2"
-                onPress={() => props.onSeek?.(chapter().startTime)}
-              >
-                <Icon name="circle-play" size={12} tone="muted" />
-                <Text class="min-w-0 flex-1 truncate text-xs font-medium leading-5 text-foreground">{chapter().title}</Text>
-                <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{formatMediaTime(chapter().startTime)}</Text>
-              </Button>}
-            </Each>
-          </View>
-        </SidebarDisclosure>}
       </If>
     </SidebarInfoCard>
   );
@@ -347,7 +316,7 @@ export function VideoRelatedPanel(props: VideoRelatedPanelProps) {
       <VideoInfoCard
         work={props.work} part={props.part} kind={props.kind} stats={props.stats}
         description={props.work.description} spans={props.work.descriptionSpans ?? []}
-        chapters={props.chapters ?? []} onSeek={props.onSeek} onOpenUrl={props.onOpenUrl}
+        onSeek={props.onSeek} onOpenUrl={props.onOpenUrl}
         followed={props.followed} followDisabled={props.followDisabled} following={props.following}
         onFollow={props.onFollow} onOpen={props.onOpen}
       />

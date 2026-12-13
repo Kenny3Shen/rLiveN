@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { MediaTimeline } from "../ui/MediaTimeline";
@@ -38,7 +39,8 @@ export function SeekablePlayer(props: {
   dialogOpen?: boolean;
   onDialogOpenChange?: (open: boolean) => void;
   onSeekReady?: (seek: (position: number) => void) => void;
-  timelinePreview?: { images: string[]; times: number[]; columns: number; rows: number; width: number; height: number } | null;
+  chapters?: readonly VideoChapter[];
+  timelinePreview?: VideoTimelinePreview | null;
   fullscreen?: ReturnType<typeof createPlayerFullscreen>;
   windowFill?: boolean;
   onWindowFillChange?: (filled: boolean) => void;
@@ -59,6 +61,7 @@ export function SeekablePlayer(props: {
   const rate = signal(1);
   const audioOpen = signal(false);
   const rateOpen = signal(false);
+  const chaptersOpen = signal(false);
   const seekPending = signal(false);
   const focused = signal(false);
   const isActive = () => props.active !== false;
@@ -66,7 +69,7 @@ export function SeekablePlayer(props: {
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
-  const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
+  const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
   const clock = computed((): PlaybackClock => ({
@@ -130,7 +133,6 @@ export function SeekablePlayer(props: {
   function startSource() {
     lastClock = null;
     seeking = null;
-    pendingSeek = null;
     batch(() => {
       loaded.set(false);
       advanced.set(false);
@@ -306,6 +308,9 @@ export function SeekablePlayer(props: {
             disabled={!loaded() || !available()}
             onPreview={preview.set}
             onSeek={(seconds) => { preview.set(null); seek(seconds); }}
+            chapters={props.chapters}
+            chaptersOpen={chaptersOpen()}
+            onChaptersOpenChange={chaptersOpen.set}
             timelinePreview={props.timelinePreview}
           />
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">

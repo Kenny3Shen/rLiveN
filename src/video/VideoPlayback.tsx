@@ -340,7 +340,6 @@ function VideoPartPlayback(props: {
   );
   const captions = () => playerMeta()?.subtitles ?? [];
   const captionsDisabled = () => !captions().length && playerMeta.state() !== "errored";
-  const chapters = () => (playerMeta()?.chapters ?? []).filter((chapter) => part.duration <= 0 || chapter.startTime < part.duration);
   const captionSource = () => captions().find((track) => track.lan === selectedCaption())?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
   const timelinePreview = resource(
@@ -452,6 +451,7 @@ function VideoPartPlayback(props: {
           src={lease.state() === "ready" ? lease()?.url : undefined}
           error={lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}
           resume={resume()} duration={part.duration}
+          chapters={playerMeta()?.chapters}
           timelinePreview={timelinePreview() && timelinePreview.state() === "ready" ? timelinePreview() : null}
           onBack={props.onBack} onRetry={retry} onClock={onClock} onEnded={onEnded}
           onSeekReady={(jump) => { seek = jump; }} repeat={props.repeat}
@@ -552,7 +552,7 @@ function VideoPartPlayback(props: {
               </Scroll>
             </If>
             <If when={props.panel === "related"}>
-              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} chapters={chapters()} followed={followed()}
+              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
                 followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
                 onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
                 onSeek={(seconds) => seek?.(seconds)} onOpenUrl={openDescriptionLink}
