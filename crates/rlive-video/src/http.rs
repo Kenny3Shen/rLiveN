@@ -134,6 +134,15 @@ impl BiliHttp {
         parse_json(&text, "Bilibili")
     }
 
+    pub async fn json_unchecked(
+        &self,
+        url: &str,
+        query: &[(String, String)],
+    ) -> crate::VideoResult<Value> {
+        let text = self.send(url, query, false, true, &[]).await?;
+        parse_json(&text, "Bilibili")
+    }
+
     pub async fn public_json(
         &self,
         url: &str,

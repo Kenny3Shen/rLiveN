@@ -296,6 +296,10 @@ function VideoPartPlayback(props: {
   const captions = resource(() => work.siteId === "bilibili", () => NativeVideo.subtitles(kind, work.id, part.id));
   const captionSource = () => captions()?.find((track) => track.lan === selectedCaption())?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
+  const timelinePreview = resource(
+    () => work.siteId === "bilibili" && Boolean(part.cid) && Boolean(part.bvid || work.id) ? `${part.bvid ?? work.id}:${part.aid ?? work.id}:${part.cid}` : undefined,
+    async () => NativeVideo.timelinePreview(part.bvid ?? (work.id.startsWith("BV") ? work.id : ""), part.aid ?? (work.id.startsWith("BV") ? "" : work.id.replace(/^av/, "")), part.cid ?? 0),
+  );
   const danmaku = createVideoDanmaku({ kind, id: work.id, partId: part.id, clock,
     initialPosition: props.resume, active: () => props.active && ((props.showDanmaku && !props.audioOnly) || (props.sidebar && props.panel === "danmaku")),
   });
@@ -394,6 +398,7 @@ function VideoPartPlayback(props: {
           src={lease.state() === "ready" ? lease()?.url : undefined}
           error={lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}
           resume={resume()} duration={part.duration}
+          timelinePreview={timelinePreview() && timelinePreview.state() === "ready" ? timelinePreview() : null}
           onBack={props.onBack} onRetry={retry} onClock={onClock} onEnded={onEnded}
           onSeekReady={(jump) => { seek = jump; }} repeat={props.repeat}
           fullscreen={props.fullscreen} windowFill={props.windowFill} onWindowFillChange={props.onWindowFillChange}

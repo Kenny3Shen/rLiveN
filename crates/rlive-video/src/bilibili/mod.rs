@@ -9,15 +9,24 @@ use serde_json::Value;
 
 use crate::VideoResult;
 use crate::http::{
-    BiliHttp, VIDEO_REFERER, avatar, json_i64, json_i64_opt, json_string, strip_tags, video_cover,
+    BiliHttp, VIDEO_REFERER, avatar, json_i64, json_i64_opt, json_string, remote_image_url,
+    strip_tags, video_cover,
 };
 use crate::model::{
     BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
     BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
     VideoCard, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage, VideoDetail,
     VideoDimension, VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoQuality,
-    VideoSection, VideoSidebarStats, VideoSubtitle, media_error, orientation, visual_dimension,
+    VideoSection, VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
+    visual_dimension,
 };
+
+const TIMELINE_PREVIEW_URL: &str = "https://api.bilibili.com/x/player/videoshot";
+const TIMELINE_NO_THUMBNAILS: i64 = 10008;
+const TIMELINE_MAX_SPRITE_IMAGES: usize = 256;
+const TIMELINE_MAX_GRID_SIDE: i64 = 100;
+const TIMELINE_MAX_GRID_CELLS: i64 = 10_000;
+const TIMELINE_MAX_FRAME_EDGE: i64 = 16_384;
 
 const ZONES: &[(&str, i64)] = &[
     ("全站", 0),
@@ -304,6 +313,20 @@ impl BilibiliClient {
         };
         let (author, online) = tokio::join!(author, online);
         parse_sidebar_stats(author.as_ref(), online.as_ref())
+    }
+
+    pub async fn timeline_preview(
+        &self,
+        bvid: &str,
+        aid: &str,
+        cid: i64,
+    ) -> VideoResult<VideoTimelinePreview> {
+        let query = timeline_preview_query(bvid, aid, cid)?;
+        let root = self
+            .http
+            .json_unchecked(TIMELINE_PREVIEW_URL, &query)
+            .await?;
+        parse_timeline_preview(&root)
     }
 
     async fn detail_ugc(&self, bvid: &str) -> VideoResult<VideoDetail> {
@@ -977,6 +1000,188 @@ fn media_headers() -> BTreeMap<String, String> {
         ),
         ("Referer".to_string(), VIDEO_REFERER.to_string()),
     ])
+}
+
+fn timeline_preview_query(bvid: &str, aid: &str, cid: i64) -> VideoResult<Vec<(String, String)>> {
+    if cid <= 0 {
+        return Err(media_error(
+            "bilibili_timeline_id",
+            "视频进度缩略图缺少有效的 cid",
+        ));
+    }
+    let bvid = bvid.trim();
+    let aid = aid.trim();
+    let mut query = vec![
+        ("index".into(), "1".into()),
+        ("cid".into(), cid.to_string()),
+    ];
+    if valid_bvid(bvid) {
+        query.push(("bvid".into(), bvid.into()));
+    } else if valid_aid(aid) {
+        query.push(("aid".into(), aid.into()));
+    } else {
+        return Err(media_error(
+            "bilibili_timeline_id",
+            "视频进度缩略图需要有效的 bvid 或 aid",
+        ));
+    }
+    Ok(query)
+}
+
+fn valid_bvid(value: &str) -> bool {
+    value.len() == 12
+        && value.starts_with("BV")
+        && value
+            .bytes()
+            .skip(2)
+            .all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn valid_aid(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u64>().is_ok_and(|aid| aid > 0)
+}
+
+fn parse_timeline_preview(root: &Value) -> VideoResult<VideoTimelinePreview> {
+    let code = root
+        .get("code")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot 缺少 code"))?;
+    if code == TIMELINE_NO_THUMBNAILS {
+        return Ok(VideoTimelinePreview::default());
+    }
+    if code != 0 {
+        let message = root
+            .get("message")
+            .or_else(|| root.get("msg"))
+            .map(json_string)
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| format!("code={code}"));
+        return Err(media_error("bilibili_timeline_api", message));
+    }
+    let data = root
+        .get("data")
+        .and_then(Value::as_object)
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot 缺少 data"))?;
+    let Some(images) = data.get("image") else {
+        return Ok(VideoTimelinePreview::default());
+    };
+    let Some(index) = data.get("index") else {
+        return Ok(VideoTimelinePreview::default());
+    };
+    let images = images
+        .as_array()
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot image 不是数组"))?;
+    let index = index
+        .as_array()
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot index 不是数组"))?;
+    if images.is_empty() || index.len() <= 1 {
+        return Ok(VideoTimelinePreview::default());
+    }
+    if index[0].as_i64() != Some(0) {
+        return Err(media_error(
+            "bilibili_timeline_index",
+            "videoshot index 首项不是 0 哨兵",
+        ));
+    }
+    let columns = timeline_dimension(data.get("img_x_len"), "img_x_len", TIMELINE_MAX_GRID_SIDE)?;
+    let rows = timeline_dimension(data.get("img_y_len"), "img_y_len", TIMELINE_MAX_GRID_SIDE)?;
+    let width = timeline_dimension(
+        data.get("img_x_size"),
+        "img_x_size",
+        TIMELINE_MAX_FRAME_EDGE,
+    )?;
+    let height = timeline_dimension(
+        data.get("img_y_size"),
+        "img_y_size",
+        TIMELINE_MAX_FRAME_EDGE,
+    )?;
+    let cells = columns
+        .checked_mul(rows)
+        .filter(|cells| *cells <= TIMELINE_MAX_GRID_CELLS)
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot 图集网格超出范围"))?;
+    if images.len() > TIMELINE_MAX_SPRITE_IMAGES {
+        return Err(media_error(
+            "bilibili_timeline_shape",
+            "videoshot 图集数量超出范围",
+        ));
+    }
+    let capacity = cells
+        .checked_mul(images.len() as i64)
+        .ok_or_else(|| media_error("bilibili_timeline_shape", "videoshot 图集容量溢出"))?;
+    if index.len() as i64 - 1 > capacity {
+        return Err(media_error(
+            "bilibili_timeline_index",
+            "videoshot 时间索引超出图集容量",
+        ));
+    }
+    let mut urls = Vec::with_capacity(images.len());
+    for (position, value) in images.iter().enumerate() {
+        let raw = value.as_str().ok_or_else(|| {
+            media_error(
+                "bilibili_timeline_url",
+                format!("videoshot 第 {} 张图片地址不是字符串", position + 1),
+            )
+        })?;
+        let url = timeline_image_url(raw).ok_or_else(|| {
+            media_error(
+                "bilibili_timeline_url",
+                format!("videoshot 第 {} 张图片地址无效", position + 1),
+            )
+        })?;
+        urls.push(url);
+    }
+    let mut times = Vec::with_capacity(index.len() - 1);
+    let mut previous = 0;
+    for value in index.iter().skip(1) {
+        let second = value
+            .as_i64()
+            .filter(|second| *second >= 0)
+            .ok_or_else(|| media_error("bilibili_timeline_index", "videoshot index 含无效秒数"))?;
+        if second < previous {
+            return Err(media_error(
+                "bilibili_timeline_index",
+                "videoshot index 秒数未按顺序排列",
+            ));
+        }
+        previous = second;
+        times.push(second);
+    }
+    Ok(VideoTimelinePreview {
+        images: urls,
+        times,
+        columns,
+        rows,
+        width,
+        height,
+    })
+}
+
+fn timeline_dimension(value: Option<&Value>, field: &str, max: i64) -> VideoResult<i64> {
+    value
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0 && *value <= max)
+        .ok_or_else(|| media_error("bilibili_timeline_shape", format!("videoshot {field} 无效")))
+}
+
+fn timeline_image_url(raw: &str) -> Option<String> {
+    let url = remote_image_url(raw);
+    let parsed = Url::parse(&url).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some_and(|port| port != 443)
+        || parsed.path().is_empty()
+        || parsed.path() == "/"
+    {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "hdslb.com" && !host.ends_with(".hdslb.com") {
+        return None;
+    }
+    Some(url)
 }
 
 fn quality_label(qn: i64) -> String {
@@ -2250,5 +2455,138 @@ mod tests {
         );
         assert_eq!(selection.audio.unwrap().index_range, "800-900");
         assert_eq!(selection.quality, "80");
+    }
+
+    #[test]
+    fn timeline_preview_uses_cid_with_bvid_or_aid() {
+        let query = timeline_preview_query("BV1xx411c7mD", "170001", 42).unwrap();
+        assert_eq!(query[0], ("index".into(), "1".into()));
+        assert_eq!(query[1], ("cid".into(), "42".into()));
+        assert_eq!(query[2], ("bvid".into(), "BV1xx411c7mD".into()));
+
+        let query = timeline_preview_query("", "170001", 42).unwrap();
+        assert_eq!(query[2], ("aid".into(), "170001".into()));
+
+        assert_eq!(
+            timeline_preview_query("", "", 42).unwrap_err().code,
+            "bilibili_timeline_id"
+        );
+        assert_eq!(
+            timeline_preview_query("BV1xx411c7mD", "170001", 0)
+                .unwrap_err()
+                .code,
+            "bilibili_timeline_id"
+        );
+    }
+
+    #[test]
+    fn timeline_preview_drops_index_sentinel_and_normalizes_images() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "img_x_len": 10,
+                "img_y_len": 10,
+                "img_x_size": 480,
+                "img_y_size": 270,
+                "image": [
+                    "//bimp.hdslb.com/videoshot/one-0001.jpg",
+                    "http://i0.hdslb.com/videoshot/one-0002.jpg"
+                ],
+                "index": [0, 0, 5, 11, 17]
+            }
+        });
+        let preview = parse_timeline_preview(&root).unwrap();
+        assert_eq!(
+            preview.images,
+            [
+                "https://bimp.hdslb.com/videoshot/one-0001.jpg",
+                "https://i0.hdslb.com/videoshot/one-0002.jpg"
+            ]
+        );
+        assert_eq!(preview.times, [0, 5, 11, 17]);
+        assert_eq!(preview.columns, 10);
+        assert_eq!(preview.rows, 10);
+        assert_eq!(preview.width, 480);
+        assert_eq!(preview.height, 270);
+    }
+
+    #[test]
+    fn timeline_preview_degrades_when_platform_has_no_thumbnails() {
+        let root = serde_json::json!({
+            "code": 10008,
+            "message": "稿件的缩略图不存在",
+            "data": { "index": [], "video_shots": {}, "indexs": {} }
+        });
+        assert_eq!(
+            parse_timeline_preview(&root).unwrap(),
+            VideoTimelinePreview::default()
+        );
+
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "img_x_len": 10,
+                "img_y_len": 10,
+                "img_x_size": 480,
+                "img_y_size": 270,
+                "image": [],
+                "index": []
+            }
+        });
+        assert_eq!(
+            parse_timeline_preview(&root).unwrap(),
+            VideoTimelinePreview::default()
+        );
+    }
+
+    #[test]
+    fn timeline_preview_rejects_invalid_urls_and_indices() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "img_x_len": 10,
+                "img_y_len": 10,
+                "img_x_size": 480,
+                "img_y_size": 270,
+                "image": ["https://example.com/thumb.jpg"],
+                "index": [0, 0, 5]
+            }
+        });
+        assert_eq!(
+            parse_timeline_preview(&root).unwrap_err().code,
+            "bilibili_timeline_url"
+        );
+
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "img_x_len": 10,
+                "img_y_len": 10,
+                "img_x_size": 480,
+                "img_y_size": 270,
+                "image": ["https://bimp.hdslb.com/videoshot/one-0001.jpg"],
+                "index": [0, 0, 5, 4]
+            }
+        });
+        assert_eq!(
+            parse_timeline_preview(&root).unwrap_err().code,
+            "bilibili_timeline_index"
+        );
+
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "img_x_len": 1,
+                "img_y_len": 1,
+                "img_x_size": 480,
+                "img_y_size": 270,
+                "image": ["https://bimp.hdslb.com/videoshot/one-0001.jpg"],
+                "index": [0, 0, 5]
+            }
+        });
+        assert_eq!(
+            parse_timeline_preview(&root).unwrap_err().code,
+            "bilibili_timeline_index"
+        );
     }
 }

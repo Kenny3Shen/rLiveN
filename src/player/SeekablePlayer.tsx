@@ -37,6 +37,7 @@ export function SeekablePlayer(props: {
   dialogOpen?: boolean;
   onDialogOpenChange?: (open: boolean) => void;
   onSeekReady?: (seek: (position: number) => void) => void;
+  timelinePreview?: { images: string[]; times: number[]; columns: number; rows: number; width: number; height: number } | null;
   fullscreen?: ReturnType<typeof createPlayerFullscreen>;
   windowFill?: boolean;
   onWindowFillChange?: (filled: boolean) => void;
@@ -289,7 +290,14 @@ export function SeekablePlayer(props: {
       </PlayerChromeBand>
       <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
         <View class="min-w-0 flex-1 gap-1">
-          <MediaTimeline position={preview() ?? position()} duration={duration()} disabled={!loaded() || !available()} onPreview={preview.set} onSeek={(seconds) => { preview.set(null); seek(seconds); }} />
+          <MediaTimeline
+            position={preview() ?? position()}
+            duration={duration()}
+            disabled={!loaded() || !available()}
+            onPreview={preview.set}
+            onSeek={(seconds) => { preview.set(null); seek(seconds); }}
+            timelinePreview={props.timelinePreview}
+          />
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
             <View class="flex-row items-center gap-1">
               <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />

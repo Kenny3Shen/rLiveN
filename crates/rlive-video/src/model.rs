@@ -196,6 +196,16 @@ pub struct VideoSubtitle {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoTimelinePreview {
+    pub images: Vec<String>,
+    pub times: Vec<i64>,
+    pub columns: i64,
+    pub rows: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VideoArticleInline {
     pub kind: String,
     pub text: String,

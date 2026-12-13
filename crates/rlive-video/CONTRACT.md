@@ -200,6 +200,26 @@ export interface VideoSubtitle {
   url: string;
 }
 
+export interface VideoTimelinePreview {
+  /**
+   * 进度缩略图图集。每张图按 columns × rows 行优先铺格；
+   * 第 n 帧位于 images[floor(n / (columns * rows))]。
+   */
+  images: string[];
+  /**
+   * 每帧开始秒数，与图集格子顺序一一对应。
+   * 平台 index[0] 是恒为 0 的哨兵，这里已丢弃；末项是最后一个采样秒，
+   * 不一定等于视频总时长。
+   */
+  times: number[];
+  columns: number;
+  rows: number;
+  /** 单帧宽度。 */
+  width: number;
+  /** 单帧高度。 */
+  height: number;
+}
+
 export interface VideoArticleInline {
   kind: "text" | "link";
   text: string;
@@ -248,6 +268,16 @@ export interface VideoModule {
     archiveCount: number | null;
     onlineTotal: string | null;
   }>;
+  /**
+   * 读取 Bilibili UGC/PGC 的进度缩略图图集索引。
+   * cid 必填；bvid 或 aid 至少一个有效。无缩略图时返回空数组和 0 尺寸，
+   * 网络错误、无效标识或异常图集数据仍会拒绝。
+   */
+  timelinePreview(
+    bvid: string,
+    aid: string,
+    cid: number,
+  ): Promise<VideoTimelinePreview>;
   comments(
     kind: string,
     id: string,
@@ -283,6 +313,13 @@ export interface VideoModule {
 ```
 
 `kind` 取值：`ugc`、`pgc`、`acfun`、`acfun-article`。
+
+`timelinePreview` 直接请求平台
+`https://api.bilibili.com/x/player/videoshot?index=1`，复用视频模块的代理、
+Cookie、UA 与 Referer。UGC 与 PGC 都只传 `cid` 加一个有效 `bvid` 或 `aid`。
+返回的图集地址只接受 HTTPS 的 `hdslb.com` 主机，且不追加封面缩放后缀；
+前端按 `images`、`times`、`columns`、`rows` 自行裁切。平台返回
+`code=10008`（稿件没有缩略图）或空图集时降级为空预览。
 
 `browse` 的 `section`：
 
@@ -338,6 +375,23 @@ pub struct DownloadSource {
     pub tracks: Vec<MediaTrack>,
     pub audio_only: bool,
 }
+
+pub struct VideoTimelinePreview {
+    pub images: Vec<String>,
+    pub times: Vec<i64>, // 每帧开始秒数；已丢弃平台 index[0] 哨兵
+    pub columns: i64,
+    pub rows: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+pub async fn timeline_preview(
+    bvid: &str,
+    aid: &str,
+    cid: i64,
+    route: &rlive_settings::proxy::ProxyRoute,
+    cookie: Option<&str>,
+) -> Result<VideoTimelinePreview, VideoError>;
 
 pub async fn resolve_download_source(
     request: DownloadRequest,

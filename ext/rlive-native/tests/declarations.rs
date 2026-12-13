@@ -82,6 +82,26 @@ fn database_creation_is_exposed_with_a_recomputed_target() {
 }
 
 #[test]
+fn video_timeline_preview_exposes_the_sprite_index_contract() {
+    let typescript = declarations();
+    for line in [
+        "timelinePreview(bvid: string, aid: string, cid: number): Promise<VideoTimelinePreview>;",
+        "export interface VideoTimelinePreview {",
+        "images: (string)[];",
+        "times: (number)[];",
+        "columns: number;",
+        "rows: number;",
+        "width: number;",
+        "height: number;",
+    ] {
+        assert!(
+            typescript.contains(line),
+            "missing {line:?} in\n{typescript}"
+        );
+    }
+}
+
+#[test]
 fn settings_exposes_typed_proxy_and_custom_playlist_addresses() {
     let typescript = declarations();
     for line in [

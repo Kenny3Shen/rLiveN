@@ -212,6 +212,16 @@ pub struct VideoSubtitle {
 }
 
 #[derive(JsObject)]
+pub struct VideoTimelinePreview {
+    pub images: Vec<String>,
+    pub times: Vec<i64>,
+    pub columns: i64,
+    pub rows: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+#[derive(JsObject)]
 pub struct VideoArticleInline {
     pub kind: String,
     pub text: String,
@@ -322,6 +332,22 @@ impl Video {
                 archive_count: stats.archive_count,
                 online_total: stats.online_total,
             })
+        })
+        .await
+    }
+
+    /// 读取 Bilibili 视频进度缩略图图集索引；无缩略图时返回空数组。
+    pub async fn timeline_preview(
+        bvid: String,
+        aid: String,
+        cid: i64,
+    ) -> Result<VideoTimelinePreview, String> {
+        run_network(async move {
+            let (route, cookie) = session("bilibili").await?;
+            source::timeline_preview(&bvid, &aid, cid, &route, cookie.as_deref())
+                .await
+                .map(timeline_preview_view)
+                .map_err(error)
         })
         .await
     }
@@ -763,6 +789,17 @@ fn subtitle(value: source::VideoSubtitle) -> VideoSubtitle {
         lan: value.lan,
         label: value.label,
         url: value.url,
+    }
+}
+
+fn timeline_preview_view(value: source::VideoTimelinePreview) -> VideoTimelinePreview {
+    VideoTimelinePreview {
+        images: value.images,
+        times: value.times,
+        columns: value.columns,
+        rows: value.rows,
+        width: value.width,
+        height: value.height,
     }
 }
 

@@ -13,6 +13,7 @@ const baseNativeModules = {
   "Live.browse": async () => ({ items: [], hasMore: false }),
   "Live.categories": async () => [],
   "Video.browse": async () => ({ items: [], hasMore: false }),
+  "Video.timelinePreview": async () => ({ images: [], times: [], columns: 0, rows: 0, width: 0, height: 0 }),
   "History.historyList": async () => [],
   "History.historyRemove": async () => undefined,
   "History.historyClear": async () => undefined,

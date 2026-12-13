@@ -13,6 +13,7 @@ pub use model::{
     VideoArticleInline, VideoCard, VideoComment, VideoCommentPage, VideoDanmakuItem,
     VideoDanmakuPage, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
     VideoPlaybackTrack, VideoQuality, VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle,
+    VideoTimelinePreview,
 };
 
 pub use rlive_live::error::AppError as VideoError;
@@ -142,6 +143,23 @@ pub async fn sidebar_stats(
     Ok(BilibiliClient::new(route_client(route, None)?, "", route)
         .sidebar_stats(bvid, cid, author_id)
         .await)
+}
+
+/// 读取 Bilibili 视频进度缩略图图集索引；无缩略图时返回空预览。
+pub async fn timeline_preview(
+    bvid: &str,
+    aid: &str,
+    cid: i64,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoTimelinePreview> {
+    BilibiliClient::new(
+        route_client(route, cookie)?,
+        cookie.unwrap_or_default(),
+        route,
+    )
+    .timeline_preview(bvid, aid, cid)
+    .await
 }
 
 pub async fn comments(
