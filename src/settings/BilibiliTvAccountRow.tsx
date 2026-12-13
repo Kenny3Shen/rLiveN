@@ -1,7 +1,6 @@
 import { cleanup, resource, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
 import { BilibiliTv, type BilibiliTvProfile } from "rlive-native";
-import { Button } from "../ui";
+import { Button, Dialog } from "../ui";
 import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
 import { QrLoginDialog } from "./QrLoginDialog";
 

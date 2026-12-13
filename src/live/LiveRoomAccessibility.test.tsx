@@ -627,6 +627,30 @@ test("进入直播间默认开启飘屏弹幕，允许手动关闭和重新开�
   expect(app.accessibility(toggle)?.selected).toBe(true);
 }, 15_000);
 
+test("弹幕操作菜单使用原生菜单语义，选择复制后关闭并反馈结果", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { chatTest: true, chatCount: 1 } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor(chatRowID(1));
+  await app.press(chatRowID(1));
+  await app.waitFor("id:live-chat-actions");
+  expect(app.enabled("role:menuitem[复制]")).toBe(true);
+  await app.press("role:menuitem[复制]");
+  await app.waitFor("id:live-chat-actions", { state: "gone" });
+  await app.waitUntil(() => {
+    const texts = app.texts();
+    return [
+      "弹幕已复制",
+      "复制请求已发送，请确认剪贴板内容",
+      "复制弹幕失败，请重试。",
+    ].some((text) => texts.includes(text));
+  });
+}, 15_000);
+
 test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下方", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     host: { params: { chatTest: true, chatCount: 5 } },

@@ -1,5 +1,5 @@
 export { Badge, type BadgeTone } from "./Badge";
-export { Button, type ButtonSize, type ButtonVariant } from "./Button";
+export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
 export { ChipTab, ChipTabs } from "./ChipTabs";
 export { CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
@@ -14,3 +14,44 @@ export { Surface } from "./Surface";
 export { TooltipHint, type TooltipPlacement } from "./Tooltip";
 export { iconToneColor, layout, type IconTone } from "./tokens";
 export { WindowTitleBar } from "./WindowTitleBar";
+
+export { Input, type InputProps } from "./Input";
+export {
+  Select,
+  type AppSelectProps,
+  type SelectEntry,
+  type SelectGroup,
+  type SelectItem,
+  type SelectProps,
+} from "./Select";
+export { Switch, type SwitchProps } from "./Switch";
+export {
+  Slider,
+  type SliderProps,
+  type SliderScale,
+  type SliderThumbContext,
+  type SliderValue,
+} from "./Slider";
+export { Dialog, type DialogChangeReason, type DialogProps } from "./Dialog";
+export { Sheet, type SheetDetent, type SheetProps } from "./Sheet";
+export { Tab, Tabs, type TabProps, type TabsProps } from "./Tabs";
+export { Radio, RadioGroup, type AppRadioProps, type RadioGroupProps, type RadioProps } from "./Radio";
+export {
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  type MenuItemProps,
+  type MenuProps,
+  type MenuSeparatorProps,
+} from "./Menu";
+/** 系统确认框是原生模块（AlertDialog.show），不是 TSX 组件。 */
+export {
+  AlertDialog,
+  type AlertDialogAction,
+  type AlertDialogInput,
+  type AlertDialogModule,
+  type AlertDialogOptions,
+  type AlertDialogPresentation,
+  type AlertDialogResult,
+  type AlertDialogRole,
+} from "nsh/base";

@@ -8,7 +8,6 @@ import {
   View,
 } from "nsh";
 import type { ClipboardWrite, JSX } from "nsh";
-import { Input } from "nsh/base";
 import {
   Profile,
   type ImportedProfileSummary,
@@ -19,7 +18,7 @@ import {
   normalizeLanSyncCode,
   validateLanSyncReceiver,
 } from "../features/settings/lanSync";
-import { Icon, IconButton } from "../ui";
+import { Icon, IconButton, Input } from "../ui";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsLabel, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -177,7 +176,7 @@ function CopyableValue(props: {
         autoComplete="off"
         autoCorrect={false}
         accessibilityLabel={props.label}
-        class={`h-[30px] min-w-0 flex-1 rounded-(--radius) bg-transparent pl-2.5 pr-1.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
           props.code ? "font-mono tabular-nums" : ""
         }`}
       />
@@ -574,7 +573,7 @@ export function LanSyncSettingsSection(props: {
                   readonly={receivePending()}
                   maxLength={512}
                   accessibilityLabel="同步地址"
-                  class="h-[30px] min-w-0 flex-1 rounded-(--radius) bg-transparent px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </InputShell>
             </SyncField>
@@ -596,7 +595,7 @@ export function LanSyncSettingsSection(props: {
                   readonly={receivePending()}
                   maxLength={6}
                   accessibilityLabel="6 位配对码"
-                  class="h-[30px] min-w-0 flex-1 rounded-(--radius) bg-transparent px-2.5 font-mono text-sm text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-sm text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </InputShell>
             </SyncField>

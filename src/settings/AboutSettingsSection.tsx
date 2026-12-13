@@ -1,11 +1,10 @@
-import { appInfo, openUrl, reduceMotion, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { appInfo, openUrl, signal, Text, View } from "nsh";
 import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
   PROJECT_HOMEPAGE_URL,
 } from "../shared/about";
-import { Badge, Button, Icon } from "../ui";
+import { Badge, Button, Dialog, Icon } from "../ui";
 import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -105,7 +104,6 @@ export function AboutSettingsSection(props: {
         open={dialog() === "disclaimer"}
         accessibilityLabel="免责声明"
         accessibilityDescription={DISCLAIMER_SUMMARY}
-        animation={reduceMotion() ? "none" : "fade"}
         backdropClass="bg-overlay backdrop-blur-xs"
         class="absolute left-1/2 top-1/2 w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
         closeOnBackdropPress={false}

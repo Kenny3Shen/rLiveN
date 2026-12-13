@@ -1,12 +1,11 @@
 import { computed, resource, signal, Text, View } from "nsh";
-import { Switch } from "nsh/base";
 import {
   enabledSiteIds,
   LIVE_SITE_IDS,
   SITE_LABELS,
 } from "../shared/siteId";
 import type { SiteId } from "../shared/types/live";
-import { Button } from "../ui";
+import { Button, Switch } from "../ui";
 import { SiteLogo } from "../ui/SiteLogo";
 import {
   SettingsRow,

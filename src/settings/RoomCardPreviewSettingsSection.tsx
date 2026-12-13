@@ -1,6 +1,5 @@
 import { computed, effect, resource, signal, Text, View } from "nsh";
-import { Switch } from "nsh/base";
-import { Button, Separator } from "../ui";
+import { Button, Separator, Switch } from "../ui";
 import {
   initializeLiveRoomPrefetchPreference,
   liveRoomPrefetchEnabled,

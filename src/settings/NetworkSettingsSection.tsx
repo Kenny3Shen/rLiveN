@@ -1,9 +1,8 @@
 import { resource, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import { Settings } from "rlive-native";
 import { isHttpUrl } from "../features/iptv/playlistSource";
 import { directMediaProtocol } from "../iptv/playback";
-import { Button, Icon } from "../ui";
+import { Button, Icon, Input } from "../ui";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import {
   normalizeProxyMode,
@@ -77,7 +76,7 @@ function SettingsUrlField(props: {
           readonly={props.saving}
           maxLength={2048}
           accessibilityLabel={props.label}
-          class="h-[30px] min-w-0 flex-1 rounded-(--radius) bg-transparent pl-2.5 pr-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
         <Button
           variant="secondary"

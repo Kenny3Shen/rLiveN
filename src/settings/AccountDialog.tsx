@@ -1,8 +1,7 @@
 import { cleanup, signal, Text, View } from "nsh";
-import { Dialog, Input } from "nsh/base";
 import { Accounts } from "rlive-native";
 import { SITE_LABELS } from "../shared/siteId";
-import { Button } from "../ui";
+import { Button, Dialog, Input } from "../ui";
 import { QrLoginDialog } from "./QrLoginDialog";
 import type { AccountSite } from "./AccountSettingsSection";
 

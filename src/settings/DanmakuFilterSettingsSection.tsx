@@ -1,6 +1,5 @@
 import { cleanup, computed, effect, resource, signal, Text, View } from "nsh";
 import type { Accessor, Resource, ViewRef } from "nsh";
-import { Switch } from "nsh/base";
 import { Settings, type DanmakuFilter } from "rlive-native";
 import { DANMAKU_MERGE_WINDOW_SECONDS_MAX, DANMAKU_MERGE_WINDOW_SECONDS_MIN } from "../shared/danmakuAggregation";
 import {
@@ -8,7 +7,7 @@ import {
   DANMAKU_SHIELD_ENTRY_MAX_LENGTH,
   normalizeDanmakuFilterEntries,
 } from "../shared/danmakuFilter";
-import { Badge, Button } from "../ui";
+import { Badge, Button, Switch } from "../ui";
 import { SettingsEntryListEditor, SettingsEntryListManageButton } from "./SettingsEntryListEditor";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 import { SettingsSlider } from "./SettingsSlider";

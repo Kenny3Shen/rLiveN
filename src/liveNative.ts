@@ -7,8 +7,7 @@ import type { AnchorFollowApi, AnchorFollowStatusRefresh } from "./follow/types"
 import type {
   LiveApi,
   LiveCategory,
-  LiveChatApi,
-  LiveDanmakuSendApi,
+  LiveChatState,
   LiveRoomItem,
   LiveRoomSession,
   LiveSiteId,
@@ -16,11 +15,16 @@ import type {
 import { normalizePublicRoomUrl } from "./live/liveModel";
 import { readLivePlaybackLine, rememberLivePlaybackLine } from "./live/playbackLinePreference";
 
-const { AnchorFollows, DanmakuFavorites, History, Live, LiveCast, Settings } = rliveNative;
-const nativeLiveChat = (rliveNative as unknown as { LiveChat?: LiveChatApi }).LiveChat;
-const nativeLiveDanmakuSend = (
-  rliveNative as unknown as { LiveDanmakuSend?: LiveDanmakuSendApi }
-).LiveDanmakuSend;
+const {
+  AnchorFollows,
+  DanmakuFavorites,
+  History,
+  Live,
+  LiveCast,
+  LiveChat,
+  LiveDanmakuSend,
+  Settings,
+} = rliveNative;
 
 const CATEGORY_ALL_ID = "0";
 const FOLLOW_REFRESH_INTERVAL_MS = 120_000;
@@ -49,6 +53,18 @@ function normalizeChatRoomId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeLiveChatState(value: string): LiveChatState {
+  switch (value) {
+    case "connecting":
+    case "connected":
+    case "reconnecting":
+    case "closed":
+      return value;
+    default:
+      return "closed";
+  }
 }
 
 function toRoomSession(result: Awaited<ReturnType<typeof Live.openRoom>>): LiveRoomSession {
@@ -158,20 +174,23 @@ export const liveApi: LiveApi = {
     list: (siteId) => History.danmakuSendHistoryList(siteId),
     clear: (siteId) => History.danmakuSendHistoryClear(siteId),
   },
-  danmakuSend: nativeLiveDanmakuSend
-    ? {
-        status: (siteId) => nativeLiveDanmakuSend.status(siteId),
-        send: (siteId, roomId, message, roomTitle, roomUserName) =>
-          nativeLiveDanmakuSend.send(siteId, roomId, message, roomTitle, roomUserName),
-      }
-    : undefined,
-  chat: nativeLiveChat
-    ? {
-        start: (siteId, roomId, publicRoomId) => nativeLiveChat.start(siteId, roomId, publicRoomId),
-        poll: (sessionId, after) => nativeLiveChat.poll(sessionId, after),
-        stop: (sessionId) => nativeLiveChat.stop(sessionId),
-      }
-    : undefined,
+  danmakuSend: {
+    status: (siteId) => LiveDanmakuSend.status(siteId),
+    send: (siteId, roomId, message, roomTitle, roomUserName) =>
+      LiveDanmakuSend.send(siteId, roomId, message, roomTitle, roomUserName),
+  },
+  chat: {
+    start: (siteId, roomId, publicRoomId) => LiveChat.start(siteId, roomId, publicRoomId),
+    poll: (sessionId, after) => {
+      const batch = LiveChat.poll(sessionId, after);
+      return {
+        state: normalizeLiveChatState(batch.state),
+        error: batch.error ?? null,
+        messages: batch.messages,
+      };
+    },
+    stop: (sessionId) => LiveChat.stop(sessionId),
+  },
 };
 
 export function createAnchorFollowsApi(notifications: {

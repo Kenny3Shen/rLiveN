@@ -1,6 +1,5 @@
 import { computed, Text, View } from "nsh";
-import { Button as BaseButton, Input as BaseInput } from "nsh/base";
-import { Button, EmptyState, Icon, type IconName } from "../ui";
+import { Button, EmptyState, Icon, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
 import { SettingsScroll } from "./SettingsSectionFrame";
 
@@ -143,7 +142,8 @@ function SettingsOverviewRow(props: {
 }) {
   return (
     <View class="relative">
-      <BaseButton
+      <Button
+        variant="row"
         testID={`settings-open-${props.entry.key}`}
         disabled={!props.available}
         onPress={props.available ? props.onOpen : undefined}
@@ -172,7 +172,7 @@ function SettingsOverviewRow(props: {
         >
           <Icon name="chevron-right" size={16} tone="muted" />
         </If>
-      </BaseButton>
+      </Button>
       <If when={!props.last}>
         <View
           accessible={false}
@@ -214,14 +214,14 @@ export function SettingsOverview(props: {
           </Text>
           <View class="h-11 w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
             <Icon name="search" size={16} tone="muted" />
-            <BaseInput
+            <Input
               testID="settings-search"
               value={props.query}
               onChange={({ value }) => props.onQueryChange(value)}
               placeholder="搜索设置项"
               accessibilityLabel="搜索设置项"
               autoCorrect={false}
-              class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+              class="min-h-0 min-w-0 flex-1 border-0 bg-transparent px-0 py-0 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
             />
             <If when={props.query.length > 0}>
               <Button

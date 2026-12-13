@@ -1,8 +1,7 @@
 import { computed, resource, signal, Text, View } from "nsh";
-import { Select, Switch } from "nsh/base";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
-import { Button, Icon } from "../ui";
+import { Button, Icon, Select, Switch } from "../ui";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
 import {
   SettingsLabel,

@@ -1,5 +1,4 @@
 import { cleanup, computed, resource, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import {
   ImageCache,
   Profile,
@@ -7,6 +6,7 @@ import {
   type ImportedProfileSummary,
 } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
+import { Input } from "../ui";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
 import { reloadLiveRoomPrefetchPreference } from "./liveRoomPrefetchPreference";

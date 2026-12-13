@@ -1,9 +1,8 @@
-import { cleanup, Clipboard, computed, List, reduceMotion, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { AppDiagnostics, type LogSnapshot } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Button, Icon } from "../ui";
+import { Button, Dialog, Icon } from "../ui";
 import { SettingsActionButton } from "./SettingsActionButton";
 
 const tabLabels = { current: "当前日志", previous: "上一份日志" } as const;
@@ -80,7 +79,6 @@ export function AppLogDrawer(props: { onClose: () => void }) {
     <Dialog
       testID="app-log-drawer"
       accessibilityLabel="运行日志"
-      animation={reduceMotion() ? "none" : "fade"}
       backdropClass="bg-transparent"
       class="absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}

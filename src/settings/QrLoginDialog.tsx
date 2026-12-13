@@ -1,7 +1,6 @@
 import { cleanup, Image, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
 import type { WebAccountQr } from "rlive-native";
-import { Button } from "../ui";
+import { Button, Dialog } from "../ui";
 
 type QrPhase =
   | "loading"

@@ -1,5 +1,5 @@
 import { signal, Text, View } from "nsh";
-import { Slider } from "nsh/base";
+import { Slider } from "../ui";
 
 const RAIL_WIDTH = 140;
 const THUMB_RADIUS = 6;

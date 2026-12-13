@@ -1,7 +1,6 @@
 import type { NotificationPermission } from "nsh";
 import { Text, View } from "nsh";
-import { Switch } from "nsh/base";
-import { Badge, Button, type BadgeTone } from "../ui";
+import { Badge, Button, Switch, type BadgeTone } from "../ui";
 import {
   SettingsLabel,
   SettingsRow,

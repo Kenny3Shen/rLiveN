@@ -1,8 +1,7 @@
 import { effect, keymap, List, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { Input, Sheet } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
-import { Button, Icon, type IconName } from "../ui";
+import { Button, Icon, Input, Sheet, type IconName } from "../ui";
 
 export function SettingsEntryListManageButton(props: {
   id: string;
@@ -64,7 +63,7 @@ function EntryInput(props: {
         testID={props.id} accessibilityLabel={props.label} value={props.value} placeholder={props.placeholder}
         readonly={props.pending} autoFocus={props.editing || props.autoFocus} selectTextOnFocus={props.editing}
         autoComplete="off" autoCorrect={false} submitBehavior="submit"
-        class="h-[30px] min-w-0 flex-1 rounded-(--radius) bg-transparent pl-2.5 text-sm leading-5 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 text-sm leading-5 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onChange={({ value }) => props.onChange(value)} onSubmit={props.onSubmit}
       />
       {props.children}

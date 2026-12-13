@@ -1,7 +1,6 @@
 import { colorScheme, Text, token, View } from "nsh";
-import { Button, Menu, MenuItem } from "nsh/base";
 import { resolveDanmakuListUserColor } from "../shared/danmakuColor";
-import { Icon, type IconName } from "../ui";
+import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { liveContentTextStyle } from "../ui/tokens";
 import { DanmakuRichText } from "./danmakuContent";
 import type { LiveChatMessage } from "./types";
@@ -66,6 +65,7 @@ export function LiveChatRow(props: {
       popupClass="w-40 rounded-xl border border-border bg-popover p-1"
       trigger={
         <Button
+          variant="card"
           testID={`live-chat-row:${props.message.id}`}
           accessibilityLabel={`选择 ${user()} 的弹幕`}
           accessibilityHint={props.message.text}

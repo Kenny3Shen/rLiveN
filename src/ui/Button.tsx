@@ -1,6 +1,5 @@
-import type { ContextMenuEvent, JSX, ViewRef } from "nsh";
-import { Text } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { split, Text, type ViewRef } from "nsh";
+import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
 import { colorMotion, controlMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
@@ -64,45 +63,35 @@ function labelClass(variant: ButtonVariant) {
   }
 }
 
-export function Button(props: {
-  children?: JSX.Element;
+/** 完整原生 Button props，加上应用已有的外观、文字及加载 API。 */
+export type ButtonProps = BaseButtonProps & {
+  /** 简单文字内容，非空时优先于 children。 */
   label?: string;
+  /** 应用语义外观，默认 secondary。 */
   variant?: ButtonVariant;
+  /** 应用尺寸，默认 md。 */
   size?: ButtonSize;
-  selected?: boolean;
-  disabled?: boolean;
+  /** 加载时合并 busy 与 disabled，不丢弃原生 busy。 */
   loading?: boolean;
-  accessibilityLabel?: string;
-  accessibilityHint?: string;
-  tooltip?: JSX.Element;
-  class?: string;
-  testID?: string;
+  /** 兼容现有调用；同时传入原生 ref 时，以原生 ref 为准。 */
   viewRef?: (view: ViewRef | null) => void;
-  onPress?: () => void;
-  onContextMenu?: (event: ContextMenuEvent) => void;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
-}) {
-  const variant = () => props.variant ?? "secondary";
-  const size = () => props.size ?? "md";
+};
+
+/** 应用按钮外观；未接管的原生 props/events 保持响应式透传。 */
+export function Button(props: ButtonProps) {
+  const [own, native] = split(props, ["label", "variant", "size", "loading", "viewRef", "class", "children"]);
+  const variant = () => own.variant ?? "secondary";
+  const size = () => own.size ?? "md";
   const motion = () => variant() === "card" ? colorMotion : controlMotion;
   return (
     <BaseButton
-      ref={(node) => props.viewRef?.(node)}
-      class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${motion()} ${props.class ?? ""}`}
-      selected={props.selected}
-      disabled={!!props.disabled || !!props.loading}
-      busy={props.loading}
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityHint={props.accessibilityHint}
-      tooltip={props.tooltip}
-      testID={props.testID}
-      onPress={props.onPress}
-      onContextMenu={props.onContextMenu}
-      onMouseEnter={props.onMouseEnter}
-      onMouseLeave={props.onMouseLeave}
+      {...native}
+      ref={native.ref ?? own.viewRef}
+      class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${motion()} ${own.class ?? ""}`}
+      disabled={own.loading ? true : native.disabled}
+      busy={own.loading ? true : native.busy}
     >
-      {props.label ? <Text class={labelClass(variant())}>{props.label}</Text> : props.children}
+      {own.label ? <Text class={labelClass(variant())}>{own.label}</Text> : own.children}
     </BaseButton>
   );
 }

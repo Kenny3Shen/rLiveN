@@ -1,8 +1,7 @@
 import { effect, resource, signal, Text, View } from "nsh";
-import { Input, Switch } from "nsh/base";
 import { Recording, type NativeRecordingPreferences } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Button } from "../ui";
+import { Button, Input, Switch } from "../ui";
 import { recordingMessage } from "../recording/recordingController";
 import { SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 

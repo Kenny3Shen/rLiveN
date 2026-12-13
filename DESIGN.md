@@ -8,6 +8,25 @@
 - SVG 的黑色描边是 tint 遮罩数据，由 `Icon` 的语义 tone 注入。界面使用 Geist 拉丁可变字体，中文按设备从 Segoe UI、PingFang SC、Microsoft YaHei 和 Noto Sans SC 中回退；时间码与日志等专用等宽样式不变。启动时通过原生 token 应用完整字体栈，兼容 NSH 0.9 的主题读取行为。
 - 直播卡片标题与侧栏弹幕共用 `font-live-content`。拉丁字符优先使用随应用分发的 Geist 可变字体，中文由设备从字体栈中选取，依次尝试 Segoe UI、PingFang SC、Microsoft YaHei 和 Noto Sans SC。
 
+## NSH 组件与模块边界
+
+- `App.tsx` 只装配窗口、全局会话和功能入口；`src/shell/` 拥有桌面导航与路由状态；功能页负责本页状态与领域操作；跨页面共享数据留在 store、会话模块或 Rust 扩展。
+- `src/ui/` 是应用样式层，统一封装 `nsh/base` 的 Button、Input、Select、Switch、Slider、Tabs、Menu、Dialog、Sheet、Radio 等语义组件；这些封装只加 rLiveN 的主题 token、状态样式和合理默认值，NSH 继续负责焦点、键盘、弹层、无障碍和交互行为。
+- 功能模块新增或迁移时优先从 `src/ui/` 导入可视控件；若现有封装无法表达新需求，先在 `src/ui/` 增加语义变体或部件样式，再由页面组合。已有领域页按模块逐步迁移，保留明确的部件样式或复杂交互，不做全仓机械替换；直接使用 `nsh/base` 不得在页面重新实现原生行为。
+- 当前首批已接入设置页的 Button、Input、Select、Switch、Slider、Dialog、Sheet 以及直播弹幕行的 Menu；`Tabs` 与 `Radio` 已在 `src/ui/` 预备，录制、视频、追随等自有样式较多的领域后续逐片迁移并补充交互与视觉验证。
+- 所有响应式值在 JSX 绑定处读取；每个信号由一个最窄的页面、组件或共享会话拥有。`src/liveNative.ts` 对 `rlive-native` 使用生成声明作类型边界，平台状态只在适配处归一化，不通过 `unknown` 断言绕开声明。
+
+## 设置页动效清单
+
+| 状态变化 | 原生反馈与减少动态效果 |
+| --- | --- |
+| 搜索框获得焦点、失去焦点 | 边框与焦点环由 token 即时反映，保留 `colorMotion`；减少动态效果时立即变化，不移动布局 |
+| 设置关键词与过滤结果变化 | 每次输入即时过滤，不对行做错位动画，避免高频输入时焦点和目标位置漂移；减少动态效果时一致 |
+| 清除搜索按钮按下或卸载 | 沿用 `controlMotion` 的短按压反馈；结果列表即时恢复，减少动态效果时不缩放 |
+| 设置页签与详情切换 | 通过已选导航项和标题即时呈现当前区域；保留滚动与搜索状态，不为工作区内容播放整页位移动画 |
+| 字幕、录制、平台等开关切换 | `ui.Switch` 保留原生 `checked` 行为，轨道与拇指使用 `colorMotion` / 状态类；减少动态效果时位置和颜色立即更新 |
+| Select、Dialog、Sheet、Menu 打开或关闭 | 使用 `nsh/base` 原生定位、焦点、Escape 与返回生命周期；弹层由 `popupMotion` 或原生过渡呈现，减少动态效果时即刻显示 |
+
 ## 旧版桌面对齐
 
 用 Playwright CLI 读取旧版 rLive 桌面预览的边界、字号和主题样式，在相同逻辑尺寸下用 Windows 原生截图复核。以 1280×720 和最小窗口 960×600 为基准；保留 NSH 原生窗口按钮、菜单、焦点与媒体渲染，不把两套渲染器的字体抗锯齿或后台数据差异当作布局差异。

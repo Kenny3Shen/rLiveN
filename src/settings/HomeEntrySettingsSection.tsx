@@ -1,6 +1,5 @@
 import { Text, View } from "nsh";
-import { Switch } from "nsh/base";
-import { Button, Icon } from "../ui";
+import { Button, Icon, Switch } from "../ui";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import {
   SettingsRow,
