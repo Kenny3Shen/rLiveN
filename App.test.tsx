@@ -196,6 +196,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   const other = { id: "21", bvid: otherId, cid: 21, index: 1, title: "合集下一首", duration: 75 };
   const opened: string[] = [];
   const closed: string[] = [];
+  let commentLoads = 0;
   const loading = { started: false, release: null as (() => void) | null };
   const app = await open("./App.tsx", {
     platform: "windows",
@@ -225,6 +226,10 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
           return { sessionId, url: "", qualities: [{ id: "32", label: "480P", available: true }], quality: "32" };
         },
         "Video.close": (sessionId: string) => { closed.push(sessionId); },
+        "Video.comments": async () => {
+          commentLoads += 1;
+          return { items: [{ id: "comment-1", author: "保留的评论", content: "本段内容", createdAt: 0, likeCount: 0, isUploader: false, pictures: [], replies: [], replyCount: 0 }], hasMore: false, total: 1, nextPage: null };
+        },
         "Video.subtitles": async () => [],
         "Video.danmaku": async () => ({ items: Array.from({ length: 78 }, (_, index) => ({
           id: String(index), progressMs: index * 1000, mode: 1, fontSize: 25, color: 0xffffff,
@@ -262,6 +267,15 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.waitFor("text:31.7万");
   expect(app.texts()).toContain("150");
   expect(app.texts()).toContain("51");
+
+  await app.press("id:video-sidebar-comments");
+  await app.waitFor("text:保留的评论");
+  expect(commentLoads).toBe(1);
+  await app.press("id:video-sidebar-danmaku");
+  await app.waitFor("id:video-danmaku-list");
+  await app.press("id:video-sidebar-comments");
+  await app.waitFor("text:保留的评论");
+  expect(commentLoads).toBe(1);
 
   await app.press("id:video-sidebar-danmaku");
   await app.waitFor("id:video-danmaku-list");

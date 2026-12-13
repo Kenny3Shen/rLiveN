@@ -491,9 +491,9 @@ function VideoPartPlayback(props: {
         <If when={props.sidebar}>
           <VideoSidebarFrame>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
-            <If when={props.panel === "comments"}>
+            <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
               <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
-            </If>
+            </View>
             <If when={props.panel === "danmaku"}>
               <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
             </If>
