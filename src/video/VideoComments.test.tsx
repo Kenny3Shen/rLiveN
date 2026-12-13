@@ -27,19 +27,22 @@ const PAGE = {
   nextPage: null,
 };
 
-test("评论正文与回复预览中的 HTTP(S) 链接可点击打开", async () => {
-  const app = await open("./VideoComments.test-entry.tsx", {
+function openComments(page = PAGE) {
+  return open("./VideoComments.test-entry.tsx", {
     platform: "windows",
-    width: 1000,
+    width: 340,
     height: 700,
     modules: {
       "rlive-native": {
-        "Video.comments": async () => PAGE,
-        "Video.commentReplies": async () => ({ ...PAGE, items: PAGE.items[0].replies }),
+        "Video.comments": async () => page,
+        "Video.commentReplies": async () => ({ ...page, items: page.items[0].replies }),
       },
     },
   });
+}
 
+test("评论正文与回复预览中的 HTTP(S) 链接可点击打开", async () => {
+  const app = await openComments();
   await app.waitFor("id:video-comment-content-comment-1");
   await app.press("text:http://main.example/page");
   await app.press("text:https://reply.example/thread");
@@ -53,4 +56,29 @@ test("评论正文与回复预览中的 HTTP(S) 链接可点击打开", async ()
     "https://reply.example/thread",
     "http://main.example/page",
   ]);
+});
+
+test("置顶评论中每个中文方括号时间点都能独立跳转", async () => {
+  const times = ["00:05", "01:06", "01:39", "02:53", "03:51", "04:24", "04:55", "07:12", "08:37", "09:03", "09:22"];
+  const content = times.map((time, index) => `【${time}】 ${index + 1}. 视频章节`).join("\n");
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], content }] });
+  await app.waitFor("id:video-comment-content-comment-1");
+  for (const time of times) await app.press(`role:button[跳到 ${time}]`);
+  expect(app.accessibility("id:comment-targets")?.name).toBe("5,66,99,173,231,264,295,432,517,543,562");
+});
+
+test("回复预览、楼主原文与完整回复的时间点可跳转，网址中的时间不拆分", async () => {
+  const comment = PAGE.items[0];
+  const reply = { ...comment.replies[0], content: "开头0:00再看1：23" };
+  const content = "【01:06】 https://example.com/?t=02:53";
+  const app = await openComments({ ...PAGE, items: [{ ...comment, content, replies: [reply] }] });
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.press("text:https://example.com/?t=02:53");
+  await app.press("label:跳到 0:00");
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-content-reply-1");
+  await app.press("label:跳到 01:06");
+  await app.press("label:跳到 1：23");
+  expect(app.accessibility("id:comment-targets")?.name).toBe("0,66,83");
+  expect(app.openedUrls()).toEqual(["https://example.com/?t=02:53"]);
 });

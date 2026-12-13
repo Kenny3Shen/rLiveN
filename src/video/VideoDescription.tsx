@@ -3,32 +3,11 @@ import type { VideoDescriptionSpan } from "rlive-native";
 import { Button, Icon } from "../ui";
 import { InlineLink } from "../ui/InlineLink";
 import { colorMotion } from "../ui/motion";
-import { findVideoTimes } from "./videoCommentTime";
-import { videoHttpUrl, videoTextLinks } from "./videoTextLinks";
+import { videoHttpUrl, videoTextLinks, type VideoTextRun } from "./videoTextLinks";
 
-type DescriptionPiece =
-  | { kind: "text"; text: string }
-  | { kind: "link"; text: string; url: string }
-  | { kind: "time"; label: string; seconds: number };
-
-function descriptionPieces(span: VideoDescriptionSpan): DescriptionPiece[] {
+function descriptionPieces(span: VideoDescriptionSpan): VideoTextRun[] {
   const url = span.kind === "link" ? videoHttpUrl(span.url) : undefined;
-  if (url) return [{ kind: "link", text: span.text || url, url }];
-  const pieces: DescriptionPiece[] = [];
-  for (const run of videoTextLinks(span.text)) {
-    if (run.url) {
-      pieces.push({ kind: "link", text: run.text, url: run.url });
-      continue;
-    }
-    let cursor = 0;
-    for (const time of findVideoTimes(run.text)) {
-      if (time.start > cursor) pieces.push({ kind: "text", text: run.text.slice(cursor, time.start) });
-      pieces.push({ kind: "time", label: time.label, seconds: time.seconds });
-      cursor = time.end;
-    }
-    if (cursor < run.text.length) pieces.push({ kind: "text", text: run.text.slice(cursor) });
-  }
-  return pieces;
+  return url ? [{ text: span.text || url, url }] : videoTextLinks(span.text, true);
 }
 
 function TimeSpan(props: { label: string; seconds: number; onSeek: (seconds: number) => void }) {
@@ -57,7 +36,7 @@ function DescriptionSpan(props: {
   return (
     <Text class="text-xs leading-relaxed text-muted-foreground" testID={`video-description-line-${props.index}`}>
       {pieces.map((piece, index) => {
-        if (piece.kind === "link") {
+        if (piece.url) {
           return (
             <InlineLink
               url={piece.url}
@@ -67,7 +46,7 @@ function DescriptionSpan(props: {
             />
           );
         }
-        if (piece.kind === "time") return <TimeSpan label={piece.label} seconds={piece.seconds} onSeek={props.onSeek} />;
+        if (piece.seconds !== undefined) return <TimeSpan label={piece.text} seconds={piece.seconds} onSeek={props.onSeek} />;
         return piece.text;
       })}
     </Text>

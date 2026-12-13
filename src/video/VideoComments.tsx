@@ -3,12 +3,11 @@ import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
-import { InlineLink } from "../ui/InlineLink";
+import { InlineAction, InlineLink } from "../ui/InlineLink";
 import { colorMotion, controlMotion } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { createVideoFeed } from "./videoFeed";
 import { videoTextLinks } from "./videoTextLinks";
-import { parseVideoTime } from "./videoCommentTime";
 
 type Sort = "hot" | "time";
 type ImageViewerState = { urls: string[]; index: number };
@@ -18,6 +17,7 @@ const datePart = (value: number) => String(value).padStart(2, "0");
 function CommentLinkedText(props: {
   content: string;
   author?: string;
+  onSeek?: (seconds: number) => void;
   size: "comment" | "preview" | "parent";
   testID?: string;
 }) {
@@ -30,9 +30,12 @@ function CommentLinkedText(props: {
     <View selectable testID={props.testID} class="min-w-0">
       <Text class={textClass()}>
         {props.author ? <Text class="font-medium text-foreground">{props.author}：</Text> : null}
-        {videoTextLinks(props.content).map((run) => run.url
-          ? <InlineLink url={run.url} label={run.text} />
-          : run.text)}
+        {videoTextLinks(props.content, Boolean(props.onSeek)).map((run) => {
+          if (run.url) return <InlineLink url={run.url} label={run.text} />;
+          const seconds = run.seconds;
+          if (seconds === undefined) return run.text;
+          return <InlineAction label={run.text} accessibilityLabel={`跳到 ${run.text}`} onPress={() => props.onSeek?.(seconds)} />;
+        })}
       </Text>
     </View>
   );
@@ -140,7 +143,7 @@ export function VideoComments(props: {
                   {(date) => <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{date()}</Text>}
                 </If>
               </View>
-              <CommentLinkedText content={comment().content} size="parent" testID="video-comment-parent-content" />
+              <CommentLinkedText content={comment().content} size="parent" onSeek={props.onSeek} testID="video-comment-parent-content" />
               <CommentPictures urls={commentPictureUrls(comment())} onOpen={openImage} />
             </View>
           </View>
@@ -221,11 +224,9 @@ function CommentRow(props: {
   onSeek?: (seconds: number) => void;
   onOpenImage: (urls: string[], index: number) => void;
 }) {
-  const timestamp = () => props.onSeek ? parseVideoTime(props.comment.content) : null;
   const date = () => formatCommentDate(props.comment.createdAt);
   const pictures = () => commentPictureUrls(props.comment);
   const replyTotal = () => Math.max(props.comment.replyCount, props.comment.replies.length);
-  const hasFooter = () => props.comment.likeCount > 0 || Boolean(timestamp());
 
   return (
     <View class="flex-row items-start gap-2.5 border-b border-border-subtle/70 py-3">
@@ -243,31 +244,16 @@ function CommentRow(props: {
         <If when={props.comment.content}>
           <CommentLinkedText
             content={props.comment.content}
+            onSeek={props.onSeek}
             size="comment"
             testID={`video-comment-content-${props.comment.id}`}
           />
         </If>
         <CommentPictures urls={pictures()} onOpen={props.onOpenImage} />
-        <If when={hasFooter()}>
-          <View class="flex-row items-center gap-2.5 pt-0.5">
-            <If when={props.comment.likeCount > 0}>
-              <View accessible role="text" accessibilityLabel={`${props.comment.likeCount} 次点赞`} class="flex-row items-center gap-1">
-                <Icon name="heart-filled" size={12} tone="muted" />
-                <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground">{formatOnline(props.comment.likeCount)}</Text>
-              </View>
-            </If>
-            <If when={timestamp()}>
-              {(target) => (
-                <BaseButton
-                  accessibilityLabel={`跳到 ${target().label}`}
-                  class={`flex-row items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 outline-none hover:bg-primary/15 active:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
-                  onPress={() => props.onSeek?.(target().seconds)}
-                >
-                  <Icon name="play" size={12} tone="primary" />
-                  <Text class="text-[11px] font-medium leading-4 tabular-nums text-primary">{target().label}</Text>
-                </BaseButton>
-              )}
-            </If>
+        <If when={props.comment.likeCount > 0}>
+          <View accessible role="text" accessibilityLabel={`${props.comment.likeCount} 次点赞`} class="flex-row items-center gap-1 pt-0.5">
+            <Icon name="heart-filled" size={12} tone="muted" />
+            <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground">{formatOnline(props.comment.likeCount)}</Text>
           </View>
         </If>
         <If when={props.showReplies && replyTotal() > 0}>
@@ -276,6 +262,7 @@ function CommentRow(props: {
               {(reply) => (
                 <CommentLinkedText
                   content={reply().content}
+                  onSeek={props.onSeek}
                   author={reply().author || "评论用户"}
                   size="preview"
                   testID={`video-comment-reply-preview-${reply().id}`}
