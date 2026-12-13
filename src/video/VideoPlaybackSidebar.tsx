@@ -153,7 +153,7 @@ function VideoInfoCard(props: VideoInfoCardProps) {
         <View class="mb-1.5 min-h-10 min-w-0 flex-row items-center gap-2.5">
           <If when={authorId()} else={<View class="min-w-0 flex-1 flex-row items-start gap-2.5">{byline()}</View>}>
             {(id) => <>
-              <Button variant="card" size="compact" class="h-10 min-w-0 flex-1 shrink items-start justify-start gap-2.5 rounded-md px-0 hover:bg-muted/45 active:bg-muted/65" accessibilityLabel={`查看 ${props.work.author || "作者"} 的投稿`} onPress={() => props.onOpen({ kind: "author", id: id(), title: props.work.author || id() })}>
+              <Button variant="card" size="compact" class="h-10 min-w-0 flex-1 shrink items-start justify-start gap-2.5 rounded-md px-0" accessibilityLabel={`查看 ${props.work.author || "作者"} 的投稿`} onPress={() => props.onOpen({ kind: "author", id: id(), title: props.work.author || id() })}>
                 {byline()}
               </Button>
               <SidebarFollowButton followed={props.followed} disabled={props.followDisabled} busy={props.following} onPress={props.onFollow} />

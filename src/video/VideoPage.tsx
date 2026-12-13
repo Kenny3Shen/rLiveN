@@ -43,11 +43,13 @@ export function VideoPage(props: {
         {(route) => {
           const current = route();
           if (current.kind === "author") return <VideoAuthorRoute active={active() === current} mid={current.id} title={current.title} onBack={back} onOpen={open} />;
+          if (current.kind !== "acfun-article" && current.kind !== "shorts") {
+            return <VideoPlayback active={active() === current} route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
+          }
           const render = () => {
             switch (current.kind) {
               case "acfun-article": return <VideoArticlePage id={current.id} onBack={back} />;
               case "shorts": return <VideoShorts seed={current.id} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
-              default: return <VideoPlayback route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
             }
           };
           return <If when={active() === current}>{render()}</If>;

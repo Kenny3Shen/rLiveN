@@ -43,6 +43,7 @@ export function SeekablePlayer(props: {
   onNext?: () => void;
   audioOnly?: boolean;
   repeat?: boolean;
+  active?: boolean;
 }) {
   const position = signal(0);
   const length = signal(0);
@@ -58,18 +59,23 @@ export function SeekablePlayer(props: {
   const rateOpen = signal(false);
   const seekPending = signal(false);
   const focused = signal(false);
+  const isActive = () => props.active !== false;
+  const effectivePaused = () => paused() || !isActive();
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
   const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
-  const running = computed(() => advanced() && !paused() && !buffering() && !seekPending() && available());
+  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
   const clock = computed((): PlaybackClock => ({
     position: position(), duration: duration(), rate: rate(), advanced: advanced(), seeking: seekPending(),
     running: running(),
   }));
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
-    canEnter: available, popupOpen, onEscape: () => props.onBack(),
+    canEnter: () => isActive() && available(),
+    popupOpen: () => !isActive() || popupOpen(),
+    onEscape: () => props.onBack(),
+    canEscapeWindowed: isActive,
   });
   function toggleNativeFullScreen() {
     if (fullScreen() || available()) toggleFullScreen();
@@ -171,7 +177,7 @@ export function SeekablePlayer(props: {
     startSource();
   });
   effect(() => {
-    if (!available() || advanced() || paused()) return;
+    if (!isActive() || !available() || advanced() || paused()) return;
     const timer = setTimeout(() => nativeFailure.set("媒体时钟未推进，请重试。"), START_TIMEOUT);
     return () => clearTimeout(timer);
   });
@@ -179,7 +185,7 @@ export function SeekablePlayer(props: {
   effect(() => { props.onSeekReady?.(seek); });
   effect(() => { props.onDialogOpenChange?.(popupOpen()); });
   effect(() => {
-    if (!focused() || popupOpen()) return;
+    if (!isActive() || !focused() || popupOpen()) return;
     const wake = (action: () => void) => () => { chrome.reveal(); action(); };
     const buttons = keymap.bind({
       space: wake(togglePause), k: wake(togglePause), m: wake(togglePlayerAudioMute), f: wake(toggleNativeFullScreen),
@@ -227,7 +233,7 @@ export function SeekablePlayer(props: {
               src={src}
               controls={false}
               focusable={false}
-              paused={paused()}
+              paused={effectivePaused()}
               muted={playerAudioMuted()}
               volume={playerAudioVolume()}
               rate={rate()}
@@ -256,7 +262,7 @@ export function SeekablePlayer(props: {
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
       </If>
       <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
-      <If when={!failure() && (!props.src || buffering() || (!paused() && !advanced()))}>
+      <If when={!failure() && (!props.src || buffering() || (!effectivePaused() && !advanced()))}>
         <LoadingIndicator label={buffering() ? "正在缓冲" : props.loadingLabel ?? "正在加载视频"} class="absolute inset-0" tone="media" size={24} />
       </If>
       <If when={failure()}>

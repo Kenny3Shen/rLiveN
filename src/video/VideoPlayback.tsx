@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, openUrl, resource, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, openUrl, resource, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -55,6 +55,7 @@ function savePlaybackProgress(item: VideoHistoryItem) {
 
 export function VideoPlayback(props: {
   route: WorkRoute;
+  active?: boolean;
   compact?: boolean;
   onBack: () => void;
   onHome: () => void;
@@ -63,6 +64,7 @@ export function VideoPlayback(props: {
   onNextShort?: () => void;
   onPrevShort?: () => void;
 }) {
+  const isActive = () => props.active !== false;
   const selectedWork = signal<WorkRoute | null>(null);
   const activeWork = computed(() => selectedWork() ?? props.route);
   const detail = resource(activeWork, async (route) => {
@@ -85,9 +87,10 @@ export function VideoPlayback(props: {
   const windowFill = signal(false);
   const popupOpen = signal(false);
   const fullscreen = createPlayerFullscreen({
-    canEnter: () => true,
-    popupOpen,
+    canEnter: isActive,
+    popupOpen: () => !isActive() || popupOpen(),
     onEscape: () => windowFill() ? setWindowFill(false) : props.onBack(),
+    canEscapeWindowed: isActive,
   });
   const immersive = () => fullscreen.fullScreen() || windowFill();
 
@@ -123,12 +126,18 @@ export function VideoPlayback(props: {
   }
 
   return (
-    <View class="min-h-0 flex-1" testID="video-playback">
+    <View
+      class="min-h-0 flex-1"
+      style={{ display: isActive() ? "flex" : "none" }}
+      accessibilityElementsHidden={!isActive()}
+      testID="video-playback"
+    >
       <If when={!currentPart().length}>
         <View class="min-h-0 flex-1 bg-background">
           <View class="min-h-0 flex-1 flex-row">
             <SeekablePlayer
               title=""
+              active={isActive()}
               loadingLabel="正在加载视频资料"
               error={detail.state() === "errored" ? videoErrorText(detail.error(), "无法获取视频资料。") : null}
               onBack={props.onBack} onRetry={() => void detail.refetch()}
@@ -148,7 +157,7 @@ export function VideoPlayback(props: {
       <Each of={currentPart()} key={(entry) => `${entry.work.kind}:${entry.work.id}:${entry.part.id}`}>
         {(data) => <VideoPartPlayback
           detail={data().work} part={data().part} kind={props.route.kind} resume={data().resume}
-          compact={props.compact === true} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
+          active={isActive()} compact={props.compact === true} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
           onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
           onPopupChange={popupOpen.set}
           onNextShort={props.onNextShort} onPrevShort={props.onPrevShort}
@@ -194,7 +203,7 @@ function VideoPlaybackActions(props: {
       <If when={props.notice}><Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.notice}</Text></If>
     }>
       <If when={props.kind !== "acfun"}>
-        <PlayerActionButton icon="download" label="下载当前集…" testID="video-download-current" disabled={!props.onDownload} onPress={() => props.onDownload?.()} />
+        <PlayerActionButton icon="download" label="下载当前集" testID="video-download-current" disabled={!props.onDownload} onPress={() => props.onDownload?.()} />
       </If>
       <PlayerActionButton icon="link-2" label="复制链接" disabled={!props.onCopy} onPress={() => props.onCopy?.()} />
       <PlayerActionButton icon="external-link" label="在浏览器中打开" disabled={!props.onOpenLink} onPress={() => props.onOpenLink?.()} />
@@ -207,6 +216,7 @@ function VideoPartPlayback(props: {
   part: VideoPart;
   kind: VideoWorkKind;
   resume: number;
+  active: boolean;
   compact: boolean;
   fullscreen: ReturnType<typeof createPlayerFullscreen>;
   immersive: boolean;
@@ -261,7 +271,13 @@ function VideoPartPlayback(props: {
   let captionTrigger: ViewRef | null = null;
   const actionsOpen = signal(false);
   const filterOpen = signal(false);
+  const commentDialogOpen = signal(false);
   const selectedCaption = signal<string | null>(null);
+  effect(() => {
+    if (props.active) return;
+    actionsOpen.set(false);
+    captionOpen.set(false);
+  });
   const lease = resource(() => ({ quality: props.selectedQuality, request: request() }), async ({ quality }, { signal: abort }) => {
     if (sessionId) NativeVideo.close(sessionId);
     sessionId = undefined;
@@ -281,7 +297,7 @@ function VideoPartPlayback(props: {
   const captionSource = () => captions()?.find((track) => track.lan === selectedCaption())?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
   const danmaku = createVideoDanmaku({ kind, id: work.id, partId: part.id, clock,
-    initialPosition: props.resume, active: () => (props.showDanmaku && !props.audioOnly) || (props.sidebar && props.panel === "danmaku"),
+    initialPosition: props.resume, active: () => props.active && ((props.showDanmaku && !props.audioOnly) || (props.sidebar && props.panel === "danmaku")),
   });
   const sidebarStats = resource(() => kind === "ugc" && (!props.compact || props.sidebar) && (part.cid ?? 0) > 0, () =>
     NativeVideo.sidebarStats(work.id, part.cid ?? 0, work.authorId).catch(() => undefined));
@@ -372,6 +388,7 @@ function VideoPartPlayback(props: {
       <View class="relative min-h-0 flex-1 flex-row">
         <SeekablePlayer
           title={work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title}
+          active={props.active}
           src={lease.state() === "ready" ? lease()?.url : undefined}
           error={lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}
           resume={resume()} duration={part.duration}
@@ -379,7 +396,7 @@ function VideoPartPlayback(props: {
           onSeekReady={(jump) => { seek = jump; }} repeat={props.repeat}
           fullscreen={props.fullscreen} windowFill={props.windowFill} onWindowFillChange={props.onWindowFillChange}
           onNext={props.onNextPart} audioOnly={props.audioOnly}
-          dialogOpen={download() !== null || actionsOpen() || captionOpen() || filterOpen()}
+          dialogOpen={download() !== null || actionsOpen() || captionOpen() || filterOpen() || commentDialogOpen()}
           onDialogOpenChange={props.onPopupChange}
           renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={captionSource() && captionCues.state() === "ready" ? captionCues() ?? [] : []} />}
           hudLeading={<VideoHomeButton onPress={props.onHome} />}
@@ -396,7 +413,7 @@ function VideoPartPlayback(props: {
                 <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text>
                 <View role="group" accessibilityLabel="播放操作" class="mt-2 grid w-full grid-cols-4 gap-1.5">
                   <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
-                  <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集…" accessibleName="下载当前集…" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
+                  <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
                   <MediaActionTile icon="link-2" label="复制链接" accessibleName="复制链接" testID="video-more-copy-link" onPress={() => moreAction(copyLink)} />
                   <MediaActionTile icon="external-link" label="在浏览器中打开" accessibleName="在浏览器中打开" testID="video-more-open-link" onPress={() => moreAction(openLink)} />
                 </View>
@@ -468,7 +485,7 @@ function VideoPartPlayback(props: {
           <VideoSidebarFrame>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
             <If when={props.panel === "comments"}>
-              <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} />
+              <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
             </If>
             <If when={props.panel === "danmaku"}>
               <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />

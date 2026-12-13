@@ -1,6 +1,5 @@
 import { effect, Image, signal, Text, View } from "nsh";
-import { Dialog, Select } from "nsh/base";
-import { Button, Icon } from "../ui";
+import { Button, Dialog, Icon, Select } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
 import type { DownloadItem, DownloadTarget } from "./types";
 
@@ -28,11 +27,6 @@ export function DownloadDialog(props: {
       title: quality.label,
       disabled: quality.available === false,
     }));
-  const selectedTitle = () => {
-    const value = selected();
-    return qualities().find((quality) => String(quality.quality) === value)
-      ?.label;
-  };
   const hasAvailableQuality = () => availableQualities().length > 0;
   const canSubmit = () => {
     const value = selected();
@@ -99,21 +93,16 @@ export function DownloadDialog(props: {
       testID="download-dialog"
       open={props.open}
       accessibilityLabel="下载当前集"
-      animation="none"
-      backdropClass="bg-overlay"
-      class="absolute left-1/2 top-1/2 w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover"
+      class="absolute left-1/2 top-1/2 w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl"
       closeOnBackdropPress={!busy()}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {
         if (!open && !busy()) props.onOpenChange(false);
       }}
     >
-      <View class="gap-1 border-b border-border p-4">
-        <Text class="text-base font-semibold text-foreground">
+      <View class="border-b border-border px-4 py-3.5">
+        <Text role="header" class="text-base font-semibold text-foreground">
           下载当前集
-        </Text>
-        <Text class="text-sm text-muted-foreground">
-          选择画质后加入下载队列，可在下载页暂停、续传、重试或离线播放。
         </Text>
       </View>
 
@@ -160,29 +149,20 @@ export function DownloadDialog(props: {
           <Text class="shrink-0 text-sm font-medium text-foreground">
             画质
           </Text>
-          <Select
-            class="min-w-0 flex-1"
-            testID="download-dialog-quality"
-            items={qualityItems()}
-            value={selected()}
-            disabled={busy() || !hasAvailableQuality()}
-            accessibilityLabel="下载画质"
-            popupClass="min-w-44 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-            itemClass="rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
-            onChange={({ value }) => {
-              if (value !== null) selected.set(value);
-            }}
-            trigger={
-              <View class="h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-                <Icon name="download" size={16} tone="foreground" />
-                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                  {selectedTitle() ??
-                    (hasAvailableQuality() ? "选择画质" : "没有可用画质")}
-                </Text>
-                <Icon name="chevron-down" size={14} />
-              </View>
-            }
-          />
+          <View class="min-w-0 flex-1">
+            <Select
+              testID="download-dialog-quality"
+              items={qualityItems()}
+              value={selected()}
+              placeholder={hasAvailableQuality() ? "选择画质" : "没有可用画质"}
+              disabled={busy() || !hasAvailableQuality()}
+              accessibilityLabel="下载画质"
+              offset={4}
+              onChange={({ value }) => {
+                if (value !== null) selected.set(value);
+              }}
+            />
+          </View>
         </View>
 
         <If when={error()}>
