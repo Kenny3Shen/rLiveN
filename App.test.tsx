@@ -296,6 +296,143 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.waitFor("text:2/2");
 });
 
+for (const colorScheme of ["dark", "light"] as const) {
+  test(`视频播放浮层对齐直播，平台字幕支持悬停和键盘（${colorScheme}）`, async () => {
+    const id = "BV1GJ411x7h7";
+    const card = { id, kind: "ugc", siteId: "bilibili", title: "播放浮层回归", cover: "", author: "测试作者", duration: 95 };
+    const qualities = [{ id: "32", label: "480P", available: true }, { id: "64", label: "720P", available: true }, { id: "80", label: "1080P", available: false }];
+    const opened: string[] = [];
+    const subtitleRequests: string[] = [];
+    const app = await open("./App.tsx", {
+      platform: "windows", width: 960, height: 600, colorScheme, reducedMotion: colorScheme === "light", clock: {},
+      modules: {
+        "rlive-native": {
+          ...baseNativeModules,
+          "Video.browse": async () => ({ items: [card], hasMore: false }),
+          "Video.detail": async () => ({ ...card, description: "", parts: [{ id: "11", cid: 11, title: "第一集", duration: 95 }, { id: "12", cid: 12, title: "第二集", duration: 90 }], related: [] }),
+          "VideoLibrary.videoHistoryGet": async () => null,
+          "Video.open": async (_kind: string, _id: string, _part: string, quality: string | null) => {
+            opened.push(quality ?? "32");
+            return { sessionId: `popup-${opened.length}`, url: "https://example.com/video.mp4", qualities, quality: quality ?? "32" };
+          },
+          "Video.close": () => {},
+          "Video.danmaku": async () => ({ items: [] }),
+          "Video.sidebarStats": async () => ({ followerCount: 0, archiveCount: 0, onlineTotal: "" }),
+          "Video.subtitles": async () => [{ lan: "zh-CN", label: "简体中文", url: "https://example.com/zh.json" }, { lan: "en", label: "English", url: "https://example.com/en.json" }],
+          "Video.subtitle": async (url: string) => { subtitleRequests.push(url); return JSON.stringify({ body: [] }); },
+        },
+      },
+    });
+    await app.press("id:nav-video");
+    await app.press("label:打开 播放浮层回归");
+    await app.waitUntil(() => app.enabled("id:seekable-player-playback-settings"));
+
+    const caption = "id:video-captions-toggle";
+    const off = "id:video-captions-off";
+    const chinese = "id:video-captions-zh-CN";
+    await app.hover(caption);
+    await app.waitFor(off);
+    expect(app.accessibility(off)?.checked).toBe("true");
+    await app.hover(chinese);
+    await app.wait(300);
+    expect(app.shows(off)).toBe(true);
+    await app.press(chinese);
+    await app.waitFor(off, { state: "gone" });
+    await app.waitUntil(() => subtitleRequests.length === 1);
+    expect(subtitleRequests).toEqual(["https://example.com/zh.json"]);
+    expect(app.accessibility(caption)?.selected).toBe(true);
+    await app.hover(caption);
+    await app.waitFor(chinese);
+    expect(app.accessibility(chinese)?.checked).toBe("true");
+    await app.hover("id:video-sidebar-related");
+    await app.waitFor(chinese, { state: "gone" });
+    await app.press(caption);
+    await app.waitFor(off);
+    await app.keyboard.press("escape");
+    await app.waitFor(off, { state: "gone" });
+    await app.keyboard.press("return");
+    await app.waitFor(off);
+    await app.press(off);
+    await app.waitFor(off, { state: "gone" });
+    expect(app.accessibility(caption)?.selected).toBe(false);
+
+    const settings = "id:seekable-player-playback-settings";
+    await app.hover(settings);
+    await app.waitFor("role:menuitemradio[480P]");
+    await app.hover("role:menuitemradio[720P]");
+    await app.wait(300);
+    expect(app.accessibility("role:menuitemradio[480P]")?.checked).toBe("true");
+    expect(app.enabled("role:menuitemradio[1080P]")).toBe(false);
+    const qualityRow = app.layout("role:menuitemradio[480P]")!;
+    expect(qualityRow.height).toBe(28);
+    expect(app.layout("role:menuitemradio[720P]")!.x).toBe(qualityRow.x);
+    expect(app.layout("role:menuitemradio[720P]")!.y).toBeGreaterThan(qualityRow.y);
+    const rateTiles = [0.5, 1, 1.25, 1.5, 2, 3].map((rate) => app.layout(`role:menuitemradio[${rate} 倍]`)!);
+    expect(rateTiles.every((tile) => tile.height === 28 && Math.abs(tile.width - rateTiles[0].width) <= 1)).toBe(true);
+    expect(rateTiles.slice(0, 3).every((tile) => tile.y === rateTiles[0].y)).toBe(true);
+    expect(rateTiles.slice(3).every((tile) => tile.y === rateTiles[3].y)).toBe(true);
+    expect(rateTiles[1].x).toBeGreaterThan(rateTiles[0].x);
+    expect(rateTiles[2].x).toBeGreaterThan(rateTiles[1].x);
+    expect(rateTiles[3].y).toBeGreaterThan(rateTiles[0].y);
+    expect(rateTiles.slice(3).every((tile, index) => tile.x === rateTiles[index].x)).toBe(true);
+    expect(rateTiles[0].y).toBeGreaterThan(app.layout("role:menuitemradio[1080P]")!.y);
+    expect(app.layout("role:menuitemcheckbox[循环播放]")!.y).toBeGreaterThan(rateTiles[5].y + rateTiles[5].height);
+    await app.press("role:menuitemradio[720P]");
+    await app.waitFor("role:menuitemradio[720P]", { state: "gone" });
+    await app.waitUntil(() => opened.length === 2);
+    expect(opened).toEqual(["32", "64"]);
+    await app.waitUntil(() => app.enabled(settings));
+    await app.hover("id:video-sidebar-related");
+    await app.wait(300);
+    await app.hover(settings);
+    await app.waitFor("role:menuitemradio[1.5 倍]");
+    expect(app.accessibility("role:menuitemradio[720P]")?.checked).toBe("true");
+    await app.press("role:menuitemradio[1.5 倍]");
+    await app.waitFor("role:menuitemradio[1.5 倍]", { state: "gone" });
+    await app.press(settings);
+    await app.waitFor("role:menuitemradio[1.5 倍]");
+    expect(app.accessibility("role:menuitemradio[1.5 倍]")?.checked).toBe("true");
+    await app.press("role:menuitemcheckbox[循环播放]");
+    await app.press(settings);
+    await app.waitFor("role:menuitemcheckbox[循环播放]");
+    expect(app.accessibility("role:menuitemcheckbox[循环播放]")?.checked).toBe("true");
+    expect(app.accessibility("role:menuitemcheckbox[自动切集]")?.checked).toBe("true");
+    await app.press("role:menuitemcheckbox[自动切集]");
+    await app.press(settings);
+    await app.waitFor("role:menuitemcheckbox[自动切集]");
+    expect(app.accessibility("role:menuitemcheckbox[自动切集]")?.checked).toBe("false");
+    await app.keyboard.press("escape");
+    await app.waitFor("role:menuitemcheckbox[自动切集]", { state: "gone" });
+
+    const more = "id:video-more-actions";
+    const popup = "id:video-more-actions-menu";
+    await app.press(more);
+    await app.waitFor(popup);
+    const tiles = ["danmaku-settings", "download", "copy-link", "open-link"].map((name) => app.layout(`id:video-more-${name}`)!);
+    expect(tiles.every((tile) => tile.height === 64)).toBe(true);
+    expect(tiles.every((tile) => tile.y === tiles[0].y)).toBe(true);
+    expect(tiles[3].x + tiles[3].width - tiles[0].x).toBeLessThanOrEqual(500);
+    await app.press("id:video-more-copy-link");
+    await app.waitFor(popup, { state: "gone" });
+    await app.press(more);
+    await app.press("id:video-more-download");
+    await app.waitFor("id:download-dialog");
+    expect(app.shows(popup)).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:download-dialog", { state: "gone" });
+    await app.press(more);
+    await app.press("id:video-more-danmaku-settings");
+    await app.waitFor("id:settings-danmaku-filter");
+    expect(app.shows(popup)).toBe(false);
+    await app.setViewport(1280, 720);
+    await app.press(more);
+    await app.waitFor(popup);
+    expect(app.layout("id:video-more-download")!.height).toBe(64);
+    await app.keyboard.press("escape");
+    await app.waitFor(popup, { state: "gone" });
+  }, 25_000);
+}
+
 test("视频列表滚动追加，尾部失败后重试保留旧结果", async () => {
   const pages: number[] = [];
   const card = (index: number) => ({ id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `测试视频 ${index}`, cover: "", author: "测试作者", duration: 30 });

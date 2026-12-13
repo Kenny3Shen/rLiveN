@@ -1,5 +1,5 @@
 import { cleanup, effect, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
-import { Menu, MenuItem, Popover, type MenuProps, type PopoverProps } from "nsh/base";
+import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { colorMotion, popupMotion } from "./motion";
@@ -205,8 +205,22 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
   );
 }
 
+/** 媒体菜单的分组标题，与紧凑播放设置共用内容边界。 */
+export function MediaMenuHeading(props: { label: string; testID?: string }) {
+  return <Text testID={props.testID} role="header" class="px-2.5 py-1 text-xs text-media-controls-foreground/70">{props.label}</Text>;
+}
+
+/** 媒体菜单组间的分隔线。 */
+export function MediaMenuSeparator() {
+  return <MenuSeparator class="my-1 h-px bg-media-controls-foreground/15" />;
+}
+
 export function MediaMenuOption(props: {
   label: string;
+  /** compact 沿用直播播放设置的 28px 行与标签字重；默认保留字幕菜单尺寸。 */
+  size?: "default" | "compact";
+  /** tile 用于等宽多列选项，收紧内距以保留标签和选中标记。 */
+  layout?: "row" | "tile";
   checked?: boolean;
   toggle?: boolean;
   disabled?: boolean;
@@ -221,9 +235,9 @@ export function MediaMenuOption(props: {
       testID={props.testID}
       accessibilityLabel={props.label}
       onSelect={props.onSelect}
-      class={`min-h-8 flex-row items-center gap-2 rounded-lg px-2.5 checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
+      class={`${props.size === "compact" ? "h-7" : "min-h-8"} flex-row items-center ${props.layout === "tile" ? "min-w-0 gap-1 px-1.5" : "gap-2 px-2.5"} rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
     >
-      <Text class="min-w-0 flex-1 text-sm text-media-controls-foreground">{props.label}</Text>
+      <Text class={`min-w-0 flex-1 text-sm text-media-controls-foreground ${props.size === "compact" ? "truncate font-medium" : ""}`}>{props.label}</Text>
       <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
     </MenuItem>
   );

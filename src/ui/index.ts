@@ -7,6 +7,7 @@ export { FloatingAction } from "./FloatingAction";
 export { Icon, type IconName, type IconSize } from "./Icon";
 export { IconButton } from "./IconButton";
 export { LoadingIndicator } from "./LoadingIndicator";
+export { MediaActionTile } from "./MediaActionTile";
 export { PageHeader, PageTab, PageTabs } from "./PageHeader";
 export { Separator } from "./Separator";
 export { Surface } from "./Surface";

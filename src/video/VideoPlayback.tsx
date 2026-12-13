@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, openUrl, resource, Scroll, signal, Text, View, type JSX } from "nsh";
+import { batch, cleanup, Clipboard, computed, openUrl, resource, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -7,8 +7,8 @@ import { createPlayerFullscreen } from "../player/fullscreen";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
-import { Button, IconButton } from "../ui";
-import { MediaPopover } from "../ui/MediaPopup";
+import { Button, Icon, IconButton, MediaActionTile } from "../ui";
+import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPopover } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
 import { videoErrorText } from "./videoFeed";
@@ -258,6 +258,7 @@ function VideoPartPlayback(props: {
   const download = signal<DownloadTarget | null>(null);
   const clock = signal<PlaybackClock>({ position: 0, duration: part.duration, rate: 1, advanced: false, running: false, seeking: false });
   const captionOpen = signal(false);
+  let captionTrigger: ViewRef | null = null;
   const actionsOpen = signal(false);
   const filterOpen = signal(false);
   const selectedCaption = signal<string | null>(null);
@@ -389,48 +390,66 @@ function VideoPartPlayback(props: {
             </If>
             <If when={props.onPrevShort}><IconButton icon="chevron-left" label="上一条短视频" size="media" tone="media" onPress={props.onPrevShort} /></If>
             <If when={props.onNextShort}><IconButton icon="chevron-right" label="下一条短视频" size="media" tone="media" onPress={props.onNextShort} /></If>
-            <MediaPopover open={actionsOpen()} onOpenChange={({ open }) => actionsOpen.set(open)} placement="bottom" align="end" radiusClass="rounded-xl" popupClass="w-44 gap-1 p-2"
-              trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" />}>
-              <Button variant="media" size="compact" label="弹幕设置" disabled={props.immersive} onPress={() => moreAction(props.onDanmakuSettings)} />
-              <If when={kind !== "acfun"}><Button variant="media" size="compact" label="下载当前集…" disabled={!canDownload()} onPress={() => moreAction(chooseDownload)} /></If>
-              <Button variant="media" size="compact" label="复制链接" onPress={() => moreAction(copyLink)} />
-              <Button variant="media" size="compact" label="在浏览器中打开" onPress={() => moreAction(openLink)} />
+            <MediaPopover open={actionsOpen()} onOpenChange={({ open }) => actionsOpen.set(open)} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass="w-[512px] p-1.5"
+              trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" />}>
+              <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
+                <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text>
+                <View role="group" accessibilityLabel="播放操作" class="mt-2 grid w-full grid-cols-4 gap-1.5">
+                  <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
+                  <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集…" accessibleName="下载当前集…" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
+                  <MediaActionTile icon="link-2" label="复制链接" accessibleName="复制链接" testID="video-more-copy-link" onPress={() => moreAction(copyLink)} />
+                  <MediaActionTile icon="external-link" label="在浏览器中打开" accessibleName="在浏览器中打开" testID="video-more-open-link" onPress={() => moreAction(openLink)} />
+                </View>
+              </View>
             </MediaPopover>
           </>}
           centerAction={work.siteId === "bilibili" && part.aid && part.cid ? (
             <VideoDanmakuComposer aid={part.aid} cid={part.cid} clock={clock} onSent={danmaku.refreshAt} />
           ) : undefined}
-          playbackOptions={<>
+          playbackQualities={
             <If when={confirmedQualities().length}>
-              <Text role="header" class="text-sm font-medium text-media-controls-foreground">清晰度</Text>
-              <View class="flex-row flex-wrap gap-1">
-                <Each of={confirmedQualities()} key={(quality) => quality.id}>
-                  {(quality) => <Button variant="media" size="compact" label={quality().label} selected={lease()?.quality === quality().id} disabled={!quality().available || lease.loading()} onPress={() => {
-                    if (lease()?.quality !== quality().id) batch(() => { resume.set(clock().position); props.onQuality(quality().id); });
-                  }} />}
-                </Each>
-              </View>
+              <MediaMenuHeading label="清晰度" />
+              <Each of={confirmedQualities()} key={(quality) => quality.id}>
+                {(quality) => <MediaMenuOption size="compact" label={quality().label} checked={lease()?.quality === quality().id} disabled={!quality().available || lease.loading()} onSelect={() => {
+                  if (lease()?.quality !== quality().id) batch(() => { resume.set(clock().position); props.onQuality(quality().id); });
+                }} />}
+              </Each>
+              <MediaMenuSeparator />
             </If>
-            <View class="flex-row flex-wrap gap-1">
-              <Button variant="media" size="compact" label="循环播放" selected={props.repeat} onPress={props.onRepeat} />
-              <If when={work.parts.length > 1 || work.collection?.parts.length}><Button variant="media" size="compact" label="自动切集" selected={props.autoNext} onPress={props.onAutoNext} /></If>
-            </View>
+          }
+          playbackOptions={<>
+            <MediaMenuHeading label="播放选项" />
+            <MediaMenuOption size="compact" label="循环播放" checked={props.repeat} toggle onSelect={props.onRepeat} />
+            <If when={work.parts.length > 1 || work.collection?.parts.length}><MediaMenuOption size="compact" label="自动切集" checked={props.autoNext} toggle onSelect={props.onAutoNext} /></If>
           </>}
           overlayAction={<>
             <If when={captions()?.length || captions.state() === "errored"}>
-              <MediaPopover open={captionOpen()} onOpenChange={({ open }) => captionOpen.set(open)} placement="top" radiusClass="rounded-xl" popupClass="w-36 gap-1 p-2"
-                trigger={<IconButton icon={selectedCaption() ? "captions" : "captions-off"} label="平台字幕" size="media" tone="media" selected={selectedCaption() !== null} />}>
-                <Button variant="media" size="compact" label="关闭字幕" selected={!selectedCaption()} onPress={() => { selectedCaption.set(null); captionOpen.set(false); }} />
+              <MediaHoverMenu
+                presentation="popover" placement="top" align="end" offset={6} margin={8}
+                radiusClass="rounded-xl" popupClass="w-44 p-1"
+                accessibilityLabel="平台字幕菜单"
+                onCancel={() => captionTrigger?.focus()}
+                onOpenChange={({ open }) => captionOpen.set(open)}
+                trigger={(events) => (
+                  <Button {...events} variant="media" size="media" accessibilityLabel="平台字幕"
+                    viewRef={(node) => { captionTrigger = node; }}
+                    selected={selectedCaption() !== null} testID="video-captions-toggle"
+                    class={captionOpen() ? "bg-media-control-hover" : undefined}>
+                    <Icon name={selectedCaption() ? "captions" : "captions-off"} size={24} tone="media" />
+                  </Button>
+                )}
+              >
+                <MediaMenuOption label="关闭字幕" checked={!selectedCaption()} testID="video-captions-off" onSelect={() => selectedCaption.set(null)} />
                 <Each of={captions() ?? []} key={(track) => track.lan}>
-                  {(track) => <Button variant="media" size="compact" label={track().label} selected={selectedCaption() === track().lan} onPress={() => { selectedCaption.set(track().lan); captionOpen.set(false); }} />}
+                  {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan} testID={`video-captions-${track().lan}`} onSelect={() => selectedCaption.set(track().lan)} />}
                 </Each>
                 <If when={captions.state() === "errored"}>
-                  <Button variant="media" label="重试读取字幕列表" size="compact" onPress={() => void captions.refetch()} />
+                  <MediaMenuOption label="重试读取字幕列表" onSelect={() => void captions.refetch()} />
                 </If>
                 <If when={captionSource() && captionCues.state() === "errored"}>
-                  <Button variant="media" label="重试加载字幕" size="compact" onPress={() => void captionCues.refetch()} />
+                  <MediaMenuOption label="重试加载字幕" onSelect={() => void captionCues.refetch()} />
                 </If>
-              </MediaPopover>
+              </MediaHoverMenu>
             </If>
             <IconButton icon={props.showDanmaku ? "message-square-text" : "message-square-off"} label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"} size="media" tone="media" selected={props.showDanmaku} onPress={props.onDanmaku} />
           </>}

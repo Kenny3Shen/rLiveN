@@ -1,5 +1,5 @@
 import { cleanup, signal, Text, View } from "nsh";
-import { Button, Icon, IconButton } from "../ui";
+import { Button, Icon, IconButton, MediaActionTile } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
 import { LiveAutoDanmakuSendPanel, type LiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveRoomCastPanel } from "./LiveRoomCastPanel";
@@ -23,8 +23,6 @@ type LiveRoomMoreActionsProps = CopyActionsProps & {
 };
 
 const COPY_BUTTON_CLASS = "h-7 w-[87.2px] gap-1 rounded-[9.6px] pl-1.5 pr-2.5";
-const TOOL_BUTTON_CLASS =
-  "h-16 w-full min-w-0 max-w-[120px] flex-col gap-1.5 rounded-[12px] border border-transparent px-1 py-2.5 selected:bg-media-controls-foreground/18 selected:text-media-controls-foreground";
 
 function CopyButton(props: {
   label: string;
@@ -46,34 +44,6 @@ function CopyButton(props: {
     >
       <Icon name={props.icon} size={14} />
       <Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">
-        {props.label}
-      </Text>
-    </Button>
-  );
-}
-
-function MoreAction(props: {
-  label: string;
-  accessibleName: string;
-  icon: "link-2" | "share-2" | "timer" | "iptv" | "message-square-text" | "follow" | "heart-filled";
-  disabled?: boolean;
-  selected?: boolean;
-  testID: string;
-  onPress: () => void;
-}) {
-  return (
-    <Button
-      variant="media"
-      size="compact"
-      disabled={props.disabled}
-      selected={props.selected}
-      accessibilityLabel={props.accessibleName}
-      testID={props.testID}
-      class={TOOL_BUTTON_CLASS}
-      onPress={props.onPress}
-    >
-      <Icon name={props.icon} size={20} tone="media" />
-      <Text class="max-w-full truncate text-xs leading-4 font-normal text-media-controls-foreground">
         {props.label}
       </Text>
     </Button>
@@ -165,7 +135,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           accessibilityLabel="房间操作"
           class="mt-2 grid w-full grid-cols-4 gap-1.5"
         >
-          <MoreAction
+          <MediaActionTile
             label="复制链接"
             accessibleName="复制房间链接"
             icon="link-2"
@@ -173,7 +143,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
             testID="live-room-more-copy-room-url"
             onPress={() => runAndClose(props.onCopyRoom)}
           />
-          <MoreAction
+          <MediaActionTile
             label="复制直链"
             accessibleName="复制播放直链"
             icon="share-2"
@@ -183,7 +153,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           />
           <If when={props.follow}>
             {(follow) => (
-              <MoreAction
+              <MediaActionTile
                 label={follow().selected ? "取消关注" : "关注"}
                 accessibleName={follow().label}
                 icon={follow().selected ? "heart-filled" : "follow"}
@@ -198,7 +168,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
 
         <View class="my-2 h-px w-full bg-media-controls-foreground/15" />
         <View class="grid w-full grid-cols-4 gap-1.5">
-          <MoreAction
+          <MediaActionTile
             label={timerLabel()}
             accessibleName={timerAccessibleName()}
             icon="timer"
@@ -207,7 +177,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
             onPress={() => expanded.update((current) => current === "timer" ? null : "timer")}
           />
           <If when={props.cast}>
-            <MoreAction
+            <MediaActionTile
               label="投屏到电视"
               accessibleName="投屏到电视"
               icon="iptv"
@@ -218,7 +188,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           </If>
           <If when={props.autoDanmakuSend}>
             {(autoSend) => (
-              <MoreAction
+              <MediaActionTile
                 label="自动发送弹幕"
                 accessibleName={autoSend().enabled() ? "自动发送弹幕，已开启" : "自动发送弹幕"}
                 icon="message-square-text"
