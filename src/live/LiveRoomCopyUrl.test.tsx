@@ -30,13 +30,27 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
     height: 600,
     reducedMotion: true,
     clock: {},
-    host: { params: { openDelayMs: 3000 } },
+    host: { params: { openDelayMs: 3000, chat: true } },
   });
   const bar = "id:live-room-link-bar";
   const roomLink = "id:live-copy-room-url";
   const directLink = "id:live-copy-playback-url";
   const controls = "id:live-player-controls";
   const loading = "id:live-room-loading";
+  const actionIDs = [
+    "id:live-back",
+    "id:live-pause-toggle",
+    "id:live-refresh-playback",
+    "id:live-volume-toggle",
+    "id:live-audio-only-toggle",
+    "id:live-room-more-actions",
+    "id:live-playback-settings",
+    "id:live-danmaku-toggle",
+    "id:live-captions-toggle",
+    "id:live-window-fill",
+    "id:live-fullscreen-toggle",
+    "id:live-chat-toggle",
+  ];
 
   await app.waitFor(loading);
   expect(app.accessibility(loading)).toMatchObject({
@@ -54,12 +68,23 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   expect(app.enabled(directLink)).toBe(false);
   expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   expect(app.shows("id:live-playback-status")).toBe(false);
+  const actionBounds = actionIDs.map((id) => app.layout(id));
+  for (const bounds of actionBounds) expect(bounds).not.toBeNull();
+  expect(app.enabled("id:live-audio-only-toggle")).toBe(false);
+  expect(app.enabled("id:live-room-more-actions")).toBe(false);
+  expect(app.enabled("id:live-playback-settings")).toBe(false);
+  expect(app.enabled("id:live-danmaku-toggle")).toBe(false);
 
   await app.wait(2500);
   expect(app.layout(bar)).toEqual(bounds);
   expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   await app.waitUntil(() => app.enabled(roomLink));
+  await app.waitUntil(() => app.enabled("id:live-audio-only-toggle"));
+  await app.waitUntil(() => app.enabled("id:live-room-more-actions"));
+  await app.waitUntil(() => app.enabled("id:live-danmaku-toggle"));
   expect(app.layout(bar)).toEqual(bounds);
+  actionIDs.forEach((id, index) => expect(app.layout(id)).toEqual(actionBounds[index]));
+  expect(app.enabled("id:live-playback-settings")).toBe(false);
   expect(app.shows(loading)).toBe(true);
 
   await app.press("id:live-pause-toggle");

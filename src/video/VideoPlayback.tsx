@@ -136,6 +136,7 @@ export function VideoPlayback(props: {
         <View class="min-h-0 flex-1 bg-background">
           <View class="min-h-0 flex-1 flex-row">
             <SeekablePlayer
+              controls="video"
               title=""
               active={isActive()}
               loadingLabel="正在加载视频资料"
@@ -143,6 +144,10 @@ export function VideoPlayback(props: {
               onBack={props.onBack} onRetry={() => void detail.refetch()}
               fullscreen={fullscreen} windowFill={windowFill()} onWindowFillChange={setWindowFill}
               hudLeading={<VideoHomeButton onPress={props.onHome} />}
+              hudActions={<VideoHudActions kind={activeWork().kind} compact={props.compact} audioOnly={audioOnly()}
+                onPrevShort={props.onPrevShort} onNextShort={props.onNextShort} />}
+              centerAction={activeWork().kind !== "acfun" ? <VideoDanmakuComposer /> : undefined}
+              overlayAction={<VideoOverlayActions bilibili={activeWork().kind !== "acfun"} showDanmaku={showDanmaku()} />}
               panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => sidebar.update((value) => !value)} /></If>}
             />
             <If when={sidebar() && !immersive()}>
@@ -181,6 +186,42 @@ export function VideoPlayback(props: {
 
 function VideoHomeButton(props: { onPress: () => void }) {
   return <IconButton icon="home" label="返回视频首页" placement="bottom" size="media" tone="media" onPress={props.onPress} />;
+}
+
+function VideoHudActions(props: {
+  kind: VideoWorkKind;
+  compact?: boolean;
+  audioOnly: boolean;
+  onAudioOnly?: () => void;
+  onOpenShorts?: () => void;
+  onPrevShort?: () => void;
+  onNextShort?: () => void;
+  children?: JSX.Element;
+}) {
+  return <>
+    <PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />
+    <If when={props.kind === "ugc" && !props.compact}>
+      <IconButton icon="video" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
+    </If>
+    <If when={props.onPrevShort}><IconButton icon="chevron-left" label="上一条短视频" size="media" onPress={props.onPrevShort} /></If>
+    <If when={props.onNextShort}><IconButton icon="chevron-right" label="下一条短视频" size="media" onPress={props.onNextShort} /></If>
+    {props.children ?? <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" disabled testID="video-more-actions" />}
+  </>;
+}
+
+function VideoOverlayActions(props: {
+  bilibili: boolean;
+  showDanmaku: boolean;
+  onDanmaku?: () => void;
+  children?: JSX.Element;
+}) {
+  return <>
+    <If when={props.bilibili}>
+      {props.children ?? <IconButton icon="captions-off" label="平台字幕" size="media" disabled testID="video-captions-toggle" />}
+    </If>
+    <IconButton icon={props.showDanmaku ? "message-square-text" : "message-square-off"} label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
+      size="media" selected={props.showDanmaku} disabled={!props.onDanmaku} onPress={props.onDanmaku} />
+  </>;
 }
 
 function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
@@ -298,6 +339,7 @@ function VideoPartPlayback(props: {
     () => NativeVideo.playerMeta(kind, work.id, part.id),
   );
   const captions = () => playerMeta()?.subtitles ?? [];
+  const captionsDisabled = () => !captions().length && playerMeta.state() !== "errored";
   const chapters = () => (playerMeta()?.chapters ?? []).filter((chapter) => part.duration <= 0 || chapter.startTime < part.duration);
   const captionSource = () => captions().find((track) => track.lan === selectedCaption())?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
@@ -404,6 +446,7 @@ function VideoPartPlayback(props: {
     <View class="min-h-0 flex-1 bg-background">
       <View class="relative min-h-0 flex-1 flex-row">
         <SeekablePlayer
+          controls="video"
           title={work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title}
           active={props.active}
           src={lease.state() === "ready" ? lease()?.url : undefined}
@@ -418,13 +461,9 @@ function VideoPartPlayback(props: {
           onDialogOpenChange={props.onPopupChange}
           renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={captionSource() && captionCues.state() === "ready" ? captionCues() ?? [] : []} />}
           hudLeading={<VideoHomeButton onPress={props.onHome} />}
-          hudActions={<>
-            <PlayerAudioOnlyButton active={props.audioOnly} disabled={!clock().advanced} testID="video-audio-only" onPress={props.onAudioOnly} />
-            <If when={kind === "ugc" && !props.compact}>
-              <IconButton icon="video" label="看短视频" placement="bottom" size="media" tone="media" onPress={() => props.onOpen({ kind: "shorts", id: work.id })} />
-            </If>
-            <If when={props.onPrevShort}><IconButton icon="chevron-left" label="上一条短视频" size="media" tone="media" onPress={props.onPrevShort} /></If>
-            <If when={props.onNextShort}><IconButton icon="chevron-right" label="下一条短视频" size="media" tone="media" onPress={props.onNextShort} /></If>
+          hudActions={<VideoHudActions kind={kind} compact={props.compact} audioOnly={props.audioOnly}
+            onAudioOnly={clock().advanced ? props.onAudioOnly : undefined} onOpenShorts={() => props.onOpen({ kind: "shorts", id: work.id })}
+            onPrevShort={props.onPrevShort} onNextShort={props.onNextShort}>
             <MediaPopover open={actionsOpen()} onOpenChange={({ open }) => actionsOpen.set(open)} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass="w-[512px] p-1.5"
               trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" />}>
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
@@ -437,9 +476,9 @@ function VideoPartPlayback(props: {
                 </View>
               </View>
             </MediaPopover>
-          </>}
-          centerAction={work.siteId === "bilibili" && part.aid && part.cid ? (
-            <VideoDanmakuComposer aid={part.aid} cid={part.cid} clock={clock} onSent={danmaku.refreshAt} />
+          </VideoHudActions>}
+          centerAction={work.siteId === "bilibili" ? (
+            <VideoDanmakuComposer playback={part.aid && part.cid ? { aid: part.aid, cid: part.cid, clock, onSent: danmaku.refreshAt } : null} />
           ) : undefined}
           playbackQualities={
             <If when={confirmedQualities().length}>
@@ -457,16 +496,16 @@ function VideoPartPlayback(props: {
             <MediaMenuOption size="compact" label="循环播放" checked={props.repeat} toggle onSelect={props.onRepeat} />
             <If when={work.parts.length > 1 || work.collection?.parts.length}><MediaMenuOption size="compact" label="自动切集" checked={props.autoNext} toggle onSelect={props.onAutoNext} /></If>
           </>}
-          overlayAction={<>
-            <If when={captions().length > 0 || playerMeta.state() === "errored"}>
+          overlayAction={<VideoOverlayActions bilibili={work.siteId === "bilibili"} showDanmaku={props.showDanmaku} onDanmaku={props.onDanmaku}>
               <MediaHoverMenu
+                disabled={captionsDisabled}
                 presentation="popover" placement="top" align="end" offset={6} margin={8}
                 radiusClass="rounded-xl" popupClass="w-44 p-1"
                 accessibilityLabel="平台字幕菜单"
                 onCancel={() => captionTrigger?.focus()}
                 onOpenChange={({ open }) => captionOpen.set(open)}
                 trigger={(events) => (
-                  <Button {...events} variant="media" size="media" accessibilityLabel="平台字幕"
+                  <Button {...events} variant="media" size="media" accessibilityLabel="平台字幕" disabled={captionsDisabled()}
                     viewRef={(node) => { captionTrigger = node; }}
                     selected={selectedCaption() !== null} testID="video-captions-toggle"
                     class={captionOpen() ? "bg-media-control-hover" : undefined}>
@@ -485,9 +524,7 @@ function VideoPartPlayback(props: {
                   <MediaMenuOption label="重试加载字幕" onSelect={() => void captionCues.refetch()} />
                 </If>
               </MediaHoverMenu>
-            </If>
-            <IconButton icon={props.showDanmaku ? "message-square-text" : "message-square-off"} label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"} size="media" tone="media" selected={props.showDanmaku} onPress={props.onDanmaku} />
-          </>}
+          </VideoOverlayActions>}
           panelAction={
             <If when={!props.immersive}>
               <VideoSidebarToggle visible={props.sidebar} onPress={props.onSidebar} />

@@ -191,7 +191,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   const id = "BV1GJ411x7h7";
   const otherId = "BV1xx411c7mD";
   const card = { id, kind: "ugc", siteId: "bilibili", title: "点播排版测试", cover: "", author: "测试作者", duration: 95 };
-  const first = { id: "11", bvid: id, cid: 11, index: 1, title: "稿件第一段", duration: 95 };
+  const first = { id: "11", bvid: id, aid: "101", cid: 11, index: 1, title: "稿件第一段", duration: 95 };
   const second = { id: "12", bvid: id, cid: 12, index: 2, title: "稿件第二段", duration: 88 };
   const other = { id: "21", bvid: otherId, cid: 21, index: 1, title: "合集下一首", duration: 75 };
   const opened: string[] = [];
@@ -230,7 +230,8 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
           commentLoads += 1;
           return { items: [{ id: "comment-1", author: "保留的评论", content: "本段内容", createdAt: 0, likeCount: 0, isUploader: false, pictures: [], replies: [], replyCount: 0 }], hasMore: false, total: 1, nextPage: null };
         },
-        "Video.subtitles": async () => [],
+        "Video.playerMeta": async () => ({ subtitles: [], chapters: [] }),
+        "LiveDanmakuSend.status": async () => ({ available: false }),
         "Video.danmaku": async () => ({ items: Array.from({ length: 78 }, (_, index) => ({
           id: String(index), progressMs: index * 1000, mode: 1, fontSize: 25, color: 0xffffff,
           content: `测试弹幕 ${index}`, weight: 1, pool: 0,
@@ -246,6 +247,17 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.waitUntil(() => loading.started);
   const initialStage = app.layout("id:seekable-player");
   const initialActions = app.layout("id:video-playback-actions");
+  const controlSelectors = [
+    "id:seekable-player-hud", "id:video-audio-only", "label:看短视频", "id:video-more-actions",
+    "id:seekable-player-controls", "label:下一集", "label:刷新播放", "id:video-volume-toggle",
+    "id:video-danmaku-composer", "id:seekable-player-playback-settings", "id:video-captions-toggle",
+    "label:关闭飘屏", "id:video-window-fill", "id:video-sidebar-toggle",
+  ];
+  const initialControls = controlSelectors.map((selector) => app.layout(selector));
+  expect(app.shows("label:播放倍速")).toBe(false);
+  expect(app.enabled("id:seekable-player-playback-settings")).toBe(false);
+  expect(app.enabled("id:video-more-actions")).toBe(false);
+  expect(app.enabled("id:video-danmaku-input")).toBe(false);
   const hasLoadingIndicator = app.shows("label:正在加载视频资料");
   loading.release?.();
   await openVideo;
@@ -253,6 +265,12 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.waitFor("id:video-sidebar-related");
   expect(app.layout("id:seekable-player")).toEqual(initialStage);
   expect(app.layout("id:video-playback-actions")).toEqual(initialActions);
+  controlSelectors.forEach((selector, index) => {
+    expect(initialControls[index]).not.toBeNull();
+    expect(app.layout(selector)).toEqual(initialControls[index]);
+  });
+  expect(app.enabled("id:video-more-actions")).toBe(true);
+  expect(app.enabled("id:video-captions-toggle")).toBe(false);
   const timeline = app.layout("id:seekable-timeline-row");
   const controls = app.layout("id:seekable-player-controls");
   expect(timeline?.height).toBe(28);
@@ -333,7 +351,7 @@ for (const colorScheme of ["dark", "light"] as const) {
           "Video.close": () => {},
           "Video.danmaku": async () => ({ items: [] }),
           "Video.sidebarStats": async () => ({ followerCount: 0, archiveCount: 0, onlineTotal: "" }),
-          "Video.subtitles": async () => [{ lan: "zh-CN", label: "简体中文", url: "https://example.com/zh.json" }, { lan: "en", label: "English", url: "https://example.com/en.json" }],
+          "Video.playerMeta": async () => ({ chapters: [], subtitles: [{ lan: "zh-CN", label: "简体中文", url: "https://example.com/zh.json" }, { lan: "en", label: "English", url: "https://example.com/en.json" }] }),
           "Video.subtitle": async (url: string) => { subtitleRequests.push(url); return JSON.stringify({ body: [] }); },
         },
       },

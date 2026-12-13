@@ -1184,10 +1184,6 @@ export function LiveRoomView(props: {
     if (paused()) return "已暂停";
     return null;
   };
-  const settingsSession = () => {
-    const current = session();
-    return current && (current.qualities.length > 0 || current.sources.length > 1) ? current : null;
-  };
   const requestErrorText = () => requestError() ?? "请稍后重试。";
   const followName = () =>
     anchorDisplayName(
@@ -1614,14 +1610,27 @@ export function LiveRoomView(props: {
               />
             )}
           </If>
-          <If when={playableUrl() !== null}>
-            <PlayerAudioOnlyButton
-              active={audioOnly()}
-              testID="live-audio-only-toggle"
-              onPress={toggleAudioOnly}
-            />
-          </If>
-          <If when={currentRoom() !== null}>
+          <PlayerAudioOnlyButton
+            active={audioOnly()}
+            disabled={!playableUrl() || exiting()}
+            testID="live-audio-only-toggle"
+            onPress={toggleAudioOnly}
+          />
+          <If
+            when={currentRoom() !== null}
+            else={
+              <IconButton
+                icon="ellipsis"
+                label="更多房间操作"
+                accessibilityHint={
+                  roomRequestPending() ? "正在读取直播间资料" : "直播间资料不可用"
+                }
+                size="media"
+                disabled
+                testID="live-room-more-actions"
+              />
+            }
+          >
             <LiveRoomMoreActions
               roomDisabled={copyRoomDisabled()}
               directDisabled={copyDirectDisabled()}
@@ -1774,23 +1783,20 @@ export function LiveRoomView(props: {
               </If>
             </View>
             <View class="flex-1 flex-row items-center justify-end gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
-              <If when={settingsSession()}>
-                {(current) => (
-                  <LivePlaybackSettings
-                    session={current()}
-                    disabled={status() !== "ready" || pendingKind() !== null}
-                    onChooseQuality={chooseQuality}
-                    onChooseSource={chooseSource}
-                    onOpenChange={(open) => settingsPopoverOpen.set(open)}
-                  />
-                )}
-              </If>
-              <If when={danmakuAvailable()}>
+              <LivePlaybackSettings
+                session={session()}
+                disabled={status() !== "ready" || pendingKind() !== null}
+                onChooseQuality={chooseQuality}
+                onChooseSource={chooseSource}
+                onOpenChange={settingsPopoverOpen.set}
+              />
+              <If when={props.api.chat !== undefined}>
                 <IconButton
                   icon={danmakuOpen() ? "message-square-text" : "message-square-off"}
                   label={danmakuOpen() ? "关闭飘屏弹幕" : "打开飘屏弹幕"}
                   size="media"
-                  selected={danmakuOpen()}
+                  selected={danmakuOpen() && danmakuAvailable()}
+                  disabled={!danmakuAvailable()}
                   accessibilityHint="在直播画面上显示新弹幕，不发送消息"
                   testID="live-danmaku-toggle"
                   onPress={toggleDanmaku}

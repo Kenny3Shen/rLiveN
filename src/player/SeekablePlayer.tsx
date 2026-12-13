@@ -16,6 +16,7 @@ const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
 
 export function SeekablePlayer(props: {
+  controls: "video" | "offline";
   title: string;
   src?: string;
   resume?: number;
@@ -310,7 +311,7 @@ export function SeekablePlayer(props: {
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
             <View class="flex-row items-center gap-1">
               <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
-              <If when={props.onNext}><IconButton icon="chevron-right" label="下一集" size="media" tone="media" onPress={props.onNext} /></If>
+              <If when={props.controls === "video"}><IconButton icon="chevron-right" label="下一集" size="media" disabled={!props.onNext} onPress={props.onNext} /></If>
               <IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} />
               <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
             </View>
@@ -320,7 +321,7 @@ export function SeekablePlayer(props: {
               </View>
             </If>
             <View class="flex-row items-center gap-1">
-              <If when={props.playbackOptions} else={
+              <If when={props.controls === "video"} else={
                 <MediaHoverPopover
                   open={rateOpen()}
                   disabled={() => !available()}

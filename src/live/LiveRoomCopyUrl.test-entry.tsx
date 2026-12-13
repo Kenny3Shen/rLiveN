@@ -1,7 +1,7 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { LiveRoomView } from "./LiveRoomView";
-import type { LiveApi, LiveRoomSession, LiveRoomTarget } from "./types";
+import type { LiveApi, LiveChatApi, LiveRoomSession, LiveRoomTarget } from "./types";
 
 const PUBLIC_ONLINE_URL = "https://live.example.com/rooms/100?from=public";
 const PUBLIC_OFFLINE_URL = "https://live.example.com/rooms/100/offline?from=public";
@@ -19,6 +19,7 @@ function sessionFor(scenario: Scenario): LiveRoomSession {
       online: scenario === "online" ? 1 : 0,
       liveStatus: scenario === "online",
     },
+    chatRoomId: scenario === "online" ? "100" : null,
     roomUrl:
       scenario === "online"
         ? PUBLIC_ONLINE_URL
@@ -34,7 +35,10 @@ function sessionFor(scenario: Scenario): LiveRoomSession {
 }
 
 function TestEntry() {
-  const { openDelayMs = 0 } = host.params as { openDelayMs?: number };
+  const { openDelayMs = 0, chat: withChat = false } = host.params as {
+    openDelayMs?: number;
+    chat?: boolean;
+  };
   const scenario = signal<Scenario>("online");
   const target = signal<LiveRoomTarget>({ siteId: "twitch", roomId: "online" });
 
@@ -42,6 +46,12 @@ function TestEntry() {
     scenario.set(next);
     target.set({ siteId: "twitch", roomId: next });
   }
+
+  const chat: LiveChatApi | undefined = withChat ? {
+    start: async () => "live-copy-url-chat",
+    poll: () => ({ state: "connected", messages: [] }),
+    stop: () => {},
+  } : undefined;
 
   const api: LiveApi = {
     browse: async () => ({ items: [], hasMore: false }),
@@ -59,6 +69,7 @@ function TestEntry() {
     },
     closeRoom: () => {},
     recordWatch: async () => {},
+    chat,
   };
 
   return (

@@ -5,34 +5,44 @@ import type { PlaybackClock } from "../player/SeekablePlayer";
 import { Button, Icon } from "../ui";
 import { videoErrorText } from "./videoFeed";
 
-export function VideoDanmakuComposer(props: {
+type DanmakuPlayback = {
   aid: string;
   cid: number;
   clock: () => PlaybackClock;
   onSent: (seconds: number) => void;
-}) {
-  const status = resource(() => LiveDanmakuSend.status("bilibili"));
+};
+
+export function VideoDanmakuComposer(props: { playback?: DanmakuPlayback | null }) {
+  const status = resource(() => Boolean(props.playback), () => LiveDanmakuSend.status("bilibili"));
   const draft = signal("");
   const sending = signal(false);
   const feedback = signal<{ text: string; failed: boolean } | null>(null);
-  const canEdit = () => status()?.available === true && props.clock().advanced;
-  const canSend = () => canEdit() && !props.clock().seeking && !sending() && Boolean(draft().trim());
-  const placeholder = () => status.loading() ? "正在检查登录" : status.state() === "errored" ? "无法读取登录状态" : status()?.available !== true ? "登录 B 站后发送弹幕" : props.clock().advanced ? "输入弹幕…" : "起播后可发送弹幕";
+  const canEdit = () => status()?.available === true && props.playback?.clock().advanced === true;
+  const canSend = () => canEdit() && !props.playback?.clock().seeking && !sending() && Boolean(draft().trim());
+  function placeholder() {
+    if (props.playback === null) return "当前视频无法发送弹幕";
+    if (!props.playback) return "起播后可发送弹幕";
+    if (status.loading()) return "正在检查登录";
+    if (status.state() === "errored") return "无法读取登录状态";
+    if (!status()?.available) return "登录 B 站后发送弹幕";
+    return canEdit() ? "输入弹幕…" : "起播后可发送弹幕";
+  }
   let disposed = false;
   cleanup(() => { disposed = true; });
 
   async function submit(text = draft()) {
     const message = text.trim();
-    if (!canSend() || !message) return;
-    const seconds = props.clock().position;
+    const playback = props.playback;
+    if (!playback || !canSend() || !message) return;
+    const seconds = playback.clock().position;
     sending.set(true);
     feedback.set(null);
     try {
-      await Video.sendDanmaku(props.aid, props.cid, Math.round(seconds * 1000), message);
+      await Video.sendDanmaku(playback.aid, playback.cid, Math.round(seconds * 1000), message);
       if (disposed) return;
       draft.set("");
       feedback.set({ text: "平台已接受弹幕。", failed: false });
-      props.onSent(seconds);
+      playback.onSent(seconds);
     } catch (error) {
       if (!disposed) feedback.set({ text: videoErrorText(error, "弹幕发送失败，请稍后重试。"), failed: true });
     } finally {

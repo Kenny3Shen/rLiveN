@@ -4,7 +4,7 @@ import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator }
 import type { LiveRoomSession } from "./types";
 
 export function LivePlaybackSettings(props: {
-  session: LiveRoomSession;
+  session: LiveRoomSession | null;
   disabled: boolean;
   onChooseQuality: (value: string) => void;
   onChooseSource: (value: string) => void;
@@ -13,12 +13,13 @@ export function LivePlaybackSettings(props: {
   const open = signal(false);
   let trigger: ViewRef | null = null;
 
-  const qualities = () => props.session.qualities;
-  const sources = () => props.session.sources;
+  const qualities = () => props.session?.qualities ?? [];
+  const sources = () => props.session?.sources ?? [];
+  const disabled = () => props.disabled || (!qualities().length && sources().length < 2);
 
   return (
     <MediaHoverMenu
-      disabled={() => props.disabled}
+      disabled={disabled}
       presentation="popover"
       placement="top"
       align="end"
@@ -38,7 +39,7 @@ export function LivePlaybackSettings(props: {
           variant="media"
           size="media"
           accessibilityLabel="播放设置"
-          disabled={props.disabled}
+          disabled={disabled()}
           class={open() ? "bg-media-control-hover" : undefined}
           testID="live-playback-settings"
           viewRef={(node) => { trigger = node; }}
@@ -50,7 +51,7 @@ export function LivePlaybackSettings(props: {
       <If when={qualities().length > 0}>
         <MediaMenuHeading testID="live-quality-options" label="清晰度" />
         <Each of={qualities()} key={(quality) => quality}>
-          {(quality) => <MediaMenuOption size="compact" label={quality()} checked={quality() === props.session.selectedQuality} onSelect={() => props.onChooseQuality(quality())} />}
+          {(quality) => <MediaMenuOption size="compact" label={quality()} checked={quality() === props.session?.selectedQuality} onSelect={() => props.onChooseQuality(quality())} />}
         </Each>
       </If>
       <If when={qualities().length > 0 && sources().length > 0}>
@@ -59,7 +60,7 @@ export function LivePlaybackSettings(props: {
       <If when={sources().length > 0}>
         <MediaMenuHeading testID="live-line-options" label="线路" />
         <Each of={sources()} key={(source) => source.id}>
-          {(source) => <MediaMenuOption size="compact" label={source().label} checked={source().id === props.session.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
+          {(source) => <MediaMenuOption size="compact" label={source().label} checked={source().id === props.session?.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
         </Each>
       </If>
     </MediaHoverMenu>
