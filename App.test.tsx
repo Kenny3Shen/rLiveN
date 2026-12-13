@@ -343,7 +343,7 @@ for (const colorScheme of ["dark", "light"] as const) {
         "rlive-native": {
           ...baseNativeModules,
           "Video.browse": async () => ({ items: [card], hasMore: false }),
-          "Video.detail": async () => ({ ...card, description: "", parts: [{ id: "11", cid: 11, title: "第一集", duration: 95 }, { id: "12", cid: 12, title: "第二集", duration: 90 }], related: [] }),
+          "Video.detail": async () => ({ ...card, description: "", descriptionSpans: [{ kind: "link", text: "查看资料", url: "https://example.com/info" }], parts: [{ id: "11", cid: 11, title: "第一集", duration: 95 }, { id: "12", cid: 12, title: "第二集", duration: 90 }], related: [] }),
           "VideoLibrary.videoHistoryGet": async () => null,
           "Video.open": async (_kind: string, _id: string, _part: string, quality: string | null) => {
             opened.push(quality ?? "32");
@@ -364,6 +364,9 @@ for (const colorScheme of ["dark", "light"] as const) {
     await app.press("label:打开 播放浮层回归");
     await app.waitUntil(() => app.enabled("id:seekable-player-playback-settings"));
 
+    await app.press("id:video-description-toggle");
+    await app.press("text:查看资料");
+    await app.waitUntil(() => app.openedUrls().includes("https://example.com/info"));
     const chapters = "id:video-chapters-toggle";
     await app.waitFor(chapters);
     const row = app.layout("id:seekable-timeline-row")!;

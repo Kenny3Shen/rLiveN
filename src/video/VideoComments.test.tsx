@@ -41,12 +41,12 @@ test("评论正文与回复预览中的 HTTP(S) 链接可点击打开", async ()
   });
 
   await app.waitFor("id:video-comment-content-comment-1");
-  await app.press("role:link[http://main.example/page]");
-  await app.press("role:link[https://reply.example/thread]");
+  await app.press("text:http://main.example/page");
+  await app.press("text:https://reply.example/thread");
   await app.press("label:查看全部 1 条回复");
   await app.waitFor("id:video-comment-content-reply-1");
-  await app.press("role:link[https://reply.example/thread]");
-  await app.press("role:link[http://main.example/page]");
+  await app.press("text:https://reply.example/thread");
+  await app.press("text:http://main.example/page");
   expect(app.openedUrls()).toEqual([
     "http://main.example/page",
     "https://reply.example/thread",

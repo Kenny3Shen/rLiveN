@@ -11,9 +11,9 @@ export function InlineLink(props: { url: string; label: string; testID?: string;
       onOpen={({ href }) => props.onOpen?.(href)}
       accessibilityLabel={props.label}
       accessibilityHint="在浏览器中打开"
-      class={`max-w-full rounded-sm align-text-bottom hover:bg-primary/10 active:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
+      class={`max-w-full select-none rounded-sm align-text-bottom hover:bg-primary/10 active:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
     >
-      <Text class="truncate text-primary underline underline-offset-2">{props.label}</Text>
+      <Text class="select-none truncate text-primary underline underline-offset-2">{props.label}</Text>
     </Link>
   );
 }

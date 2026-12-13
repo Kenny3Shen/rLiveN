@@ -1,8 +1,8 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import type { VideoDescriptionSpan } from "rlive-native";
 import { VideoDescriptionBody } from "./VideoDescription";
 
-const description = "开场 00：12 后面的内容";
+const description = "开场 00：12，资料 https://example.com/raw 。";
 const spans: VideoDescriptionSpan[] = [
   { kind: "text", text: description, url: "" },
   { kind: "link", text: "扩展阅读", url: "https://example.com/extended" },

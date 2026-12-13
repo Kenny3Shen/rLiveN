@@ -10,14 +10,17 @@ test("简介时间识别返回可点击的区间并忽略非法范围", () => {
   expect(findVideoTimes("错误 1:60")).toEqual([]);
 });
 
-test("简介时间点与链接都通过原生按钮触发对应回调", async () => {
+test("简介中的时间点与链接可点击并触发对应回调", async () => {
   const app = await open("./VideoDescription.test-entry.tsx", {
     platform: "windows",
     width: 1000,
     height: 700,
   });
   await app.waitFor("id:video-description-seek-12");
+  await app.press("text:https://example.com/raw");
+  await app.press("text:扩展阅读");
   await app.press("id:video-description-seek-12");
-  await app.press("id:video-description-link-1");
-  expect(app.accessibility("id:description-calls")?.name).toBe("seek:12,open:https://example.com/extended");
+  expect(app.accessibility("id:description-calls")?.name).toBe(
+    "open:https://example.com/raw,open:https://example.com/extended,seek:12",
+  );
 });

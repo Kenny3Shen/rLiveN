@@ -135,6 +135,7 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
   const authorId = () => props.kind === "ugc" ? props.work.authorId?.trim() : undefined;
   const descriptionBody = () => props.description.trim();
   const descriptionSpans = () => props.spans;
+  const hasDescription = () => Boolean(descriptionBody() || descriptionSpans().some((span) => span.text.trim() || span.url));
   const tags = () => props.work.tags?.length ? props.work.tags.join("  ") : undefined;
   const episodeTitle = () => props.kind === "pgc" && props.part.title !== props.work.title ? props.part.title : undefined;
   const stats = () => <VideoInfoStats work={props.work} episodeTitle={episodeTitle()} online={props.stats?.onlineTotal} />;
@@ -167,7 +168,7 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
           </If>
         </View>
       </If>
-      <If when={descriptionBody() || tags()} else={<>
+      <If when={hasDescription() || tags()} else={<>
         <Text role="header" class="min-h-6 truncate text-sm font-medium leading-6 text-foreground">{props.work.title}</Text>
         {stats()}
       </>}>
@@ -180,8 +181,8 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
           testID="video-description-toggle"
           summary={stats()}
         >
-          <View selectable class="gap-2 pt-2">
-            <If when={descriptionBody()}>
+          <View class="gap-2 pt-2">
+            <If when={hasDescription()}>
               <VideoDescriptionBody
                 description={descriptionBody()}
                 spans={descriptionSpans()}
