@@ -67,9 +67,9 @@ export function LiveChatRow(props: {
         <Button
           variant="card"
           testID={`live-chat-row:${props.message.id}`}
-          accessibilityLabel={`选择 ${user()} 的弹幕`}
+          accessibilityLabel={props.message.isSelf ? "选择我发送的弹幕" : `选择 ${user()} 的弹幕`}
           accessibilityHint={props.message.text}
-          class="w-full items-start rounded-md border border-transparent px-1.5 py-1 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+          class={`w-full items-start rounded-md border ${props.message.isSelf ? "border-primary/60" : "border-transparent"} px-1.5 py-1 outline-none hover:bg-muted/50 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted`}
         >
           <Text class="w-full text-sm font-semibold leading-[22.75px] text-foreground" style={liveContentTextStyle}>
             <Text class="text-primary" style={userColorStyle()}>

@@ -602,6 +602,44 @@ test("快捷弹幕贴底居中，选取表情、收藏或历史不直接发送",
   expect(app.texts().join("\n")).not.toContain("send:");
 }, 15_000);
 
+test("弹幕框内显示发送回执，失败时同时保留草稿和错误提示", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { composer: true, chatTest: true } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    reducedMotion: true,
+  });
+  const input = "id:live-danmaku-send-input";
+  const composer = "id:live-danmaku-composer";
+  const feedback = "id:live-danmaku-send-feedback";
+  await app.waitFor(input);
+
+  await app.type(input, "框内反馈");
+  await app.press("id:live-danmaku-send-submit");
+  await app.waitUntil(() => app.accessibility(input)?.description === "平台已接受弹幕。");
+  expect(app.value(input)).toBe("");
+  expect(app.shows(`${composer} >> text:平台已接受弹幕。`)).toBe(true);
+
+  await app.type(input, "发送失败");
+  await app.press("id:live-danmaku-send-submit");
+  await app.waitFor(feedback);
+  expect(app.value(input)).toBe("发送失败");
+  expect(app.accessibility(input)?.description).toBe("发送失败：模拟发送失败");
+  const frame = app.layout(composer);
+  const message = app.layout(feedback);
+  const draft = app.layout(input);
+  if (!frame || !message || !draft) throw new Error("弹幕框未布局");
+  expect(draft.width).toBeGreaterThan(0);
+  expect(message.width).toBeGreaterThan(0);
+  expect(message.x).toBeGreaterThanOrEqual(draft.x + draft.width - 1);
+  expect(message.x + message.width).toBeLessThanOrEqual(frame.x + frame.width);
+  expect(message.y).toBeGreaterThanOrEqual(frame.y);
+  expect(message.y + message.height).toBeLessThanOrEqual(frame.y + frame.height);
+  await app.type(input, "重试");
+  expect(app.shows(feedback)).toBe(false);
+}, 15_000);
+
 test("进入直播间默认开启飘屏弹幕，允许手动关闭和重新开启", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     host: { params: { chatTest: true } },
@@ -651,6 +689,31 @@ test("弹幕操作菜单使用原生菜单语义，选择复制后关闭并反�
   });
 }, 15_000);
 
+test("本人回显在舞台顶部居中停留十五秒后移除", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { selfEchoTest: true } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+    reducedMotion: true,
+  });
+  const overlay = "id:live-danmaku-overlay";
+  const item = "id:live-danmaku-item:0";
+  await app.waitFor("id:live-echo-test-state");
+  await app.waitFor(item);
+  const stage = app.layout(overlay);
+  const bullet = app.layout("id:live-danmaku-text:0");
+  if (!stage || !bullet) throw new Error("本人弹幕布局未生成");
+  expect(Math.abs((bullet.x + bullet.width / 2) - (stage.x + stage.width / 2))).toBeLessThanOrEqual(1);
+  expect(bullet.y - stage.y).toBeLessThanOrEqual(1);
+
+  await app.clock!.runFor(14_000);
+  expect(app.shows(item)).toBe(true);
+  await app.waitUntil(() => !app.shows(item), { timeout: 2_000 });
+  expect(app.shows(item)).toBe(false);
+}, 15_000);
+
 test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下方", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     host: { params: { chatTest: true, chatCount: 5 } },
@@ -660,6 +723,8 @@ test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下�
   });
 
   await app.waitFor(chatRowID(5));
+  expect(app.accessibility(chatRowID(1))?.label).toBe("选择我发送的弹幕");
+  expect(app.accessibility(chatRowID(2))?.label).toBe("选择 用户2 的弹幕");
   const chatTextStyle = {
     fontSize: 14,
     fontWeight: 600,

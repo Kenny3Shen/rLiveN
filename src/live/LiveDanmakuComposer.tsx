@@ -1,7 +1,7 @@
 import { batch, cleanup, effect, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh/types";
 import { Input } from "nsh/base";
-import { Button, Icon } from "../ui";
+import { Button, Icon, TooltipHint } from "../ui";
 import { errorMessage, LIVE_SITE_LABELS } from "./liveModel";
 import {
   LiveDanmakuPicker,
@@ -66,6 +66,7 @@ export function LiveDanmakuComposer(props: {
     : props.session.availabilityMessage();
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
   const feedbackKind = () => feedback()?.kind ?? null;
+  const inputStatus = () => unavailableReason() ?? feedback()?.text;
 
   effect(() => {
     const key = `${props.siteId()}\u0000${props.roomKey()}`;
@@ -194,10 +195,11 @@ export function LiveDanmakuComposer(props: {
           testID="live-danmaku-send-input"
           accessibilityLabel={`${siteLabel()}弹幕内容`}
           accessibilityHint="按 Enter 发送单条普通弹幕"
-          accessibilityDescription={unavailableReason()}
+          accessibilityDescription={inputStatus()}
+          accessibilityLiveRegion="polite"
           accessibilityState={{ disabled: !canEdit() }}
           value={draft()}
-          placeholder={unavailableReason() ?? "输入弹幕…"}
+          placeholder={inputStatus() ?? "输入弹幕…"}
           disabled={!canEdit()}
           readonly={props.session.busy()}
           maxLength={props.session.maxLength()}
@@ -213,6 +215,19 @@ export function LiveDanmakuComposer(props: {
           onSubmit={({ text }) => void submit(text)}
           class="h-full min-w-0 flex-1 bg-transparent px-1.5 text-sm text-media-controls-foreground placeholder:text-media-controls-foreground/60 focus-visible:outline-none"
         />
+        <If when={draft().length > 0 ? inputStatus() : undefined}>
+          {(status) => (
+            <Text
+              testID="live-danmaku-send-feedback"
+              role={feedbackKind() === "error" ? "alert" : undefined}
+              tooltip={<TooltipHint label={status()} />}
+              class="min-w-0 shrink truncate px-1 text-xs text-media-controls-foreground"
+              style={{ maxWidth: "50%" }}
+            >
+              {status()}
+            </Text>
+          )}
+        </If>
         <Button
           testID="live-danmaku-send-submit"
           variant="media"
@@ -236,20 +251,6 @@ export function LiveDanmakuComposer(props: {
           />
         </Button>
       </View>
-      <If when={feedback()}>
-        {(result) => (
-          <View class="absolute inset-x-0 bottom-full mb-1" style={{ pointerEvents: "none" }}>
-            <Text
-              testID="live-danmaku-send-feedback"
-              role={result().kind === "error" ? "alert" : undefined}
-              accessibilityLiveRegion="polite"
-              class={`rounded-md bg-media-popover px-2 py-1 text-xs ${result().kind === "error" ? "text-destructive" : "text-media-controls-foreground"}`}
-            >
-              {result().text}
-            </Text>
-          </View>
-        )}
-      </If>
     </View>
   );
 }

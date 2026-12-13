@@ -3,6 +3,8 @@ import { Button } from "nsh/base";
 import { LiveCaptionControls } from "./LiveCaptionControls";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
+import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
+import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { createLiveCaptionSession } from "./liveCaptionSession";
 import { captionTranscript } from "./liveCaptionTranscript";
 import type {
@@ -92,15 +94,34 @@ function CaptionTestEntry() {
   );
 }
 
+function DanmakuEchoTestEntry() {
+  const messages = signal<LiveChatMessage[]>([
+    { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
+  ]);
+  return (
+    <View class="relative min-h-0 flex-1 bg-media-stage">
+      <Text testID="live-echo-test-state">回显测试就绪</Text>
+      <LiveDanmakuOverlay
+        fixedTracks={new Set()}
+        messages={messages}
+        appearance={() => DEFAULT_DANMAKU_APPEARANCE}
+        mergeWindowSeconds={() => 10}
+      />
+    </View>
+  );
+}
+
 function TestEntry() {
   const params = host.params as {
     captionTest?: boolean;
     chatCount?: number;
     chatTest?: boolean;
+    selfEchoTest?: boolean;
     composer?: boolean;
     mediaUrl?: string;
   };
   if (params.captionTest) return <CaptionTestEntry />;
+  if (params.selfEchoTest) return <DanmakuEchoTestEntry />;
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
@@ -111,6 +132,7 @@ function TestEntry() {
         kind: "chat",
         userName: `用户${index + 1}`,
         text: `弹幕 ${index + 1}`,
+        isSelf: index === 0,
         ts: index + 1,
       }))
       : [],
@@ -127,6 +149,7 @@ function TestEntry() {
       kind: "chat",
       userName: `用户${id}`,
       text: `弹幕 ${id}`,
+      isSelf: false,
       ts: id,
     }]);
   }
@@ -168,7 +191,10 @@ function TestEntry() {
     chat,
     danmakuSend: params.composer ? {
       status: async () => ({ available: true, message: "可发送" }),
-      send: async (_siteId, _roomId, message) => record(`send:${message}`),
+      send: async (_siteId, _roomId, message) => {
+        if (message === "发送失败") throw new Error("模拟发送失败");
+        record(`send:${message}`);
+      },
     } : undefined,
     danmakuFavorites: params.composer ? {
       list: async () => [{ content: "收藏样例", addedAt: 1 }],

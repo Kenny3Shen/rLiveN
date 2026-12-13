@@ -20,6 +20,7 @@ import {
   superChatDurationMs,
 } from "../shared/superChat";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
+import { reserveFixedTrack } from "./danmakuTracks";
 import { Icon } from "../ui";
 import { MediaMenu } from "../ui/MediaPopup";
 import {
@@ -62,6 +63,7 @@ function superChatInfo(message: LiveChatMessage) {
 }
 
 export function LiveSuperChatOverlay(props: {
+  fixedTracks: Set<number>;
   messages: () => readonly LiveChatMessage[];
   appearance: () => DanmakuAppearance | undefined;
   playing: () => boolean;
@@ -125,20 +127,12 @@ export function LiveSuperChatOverlay(props: {
     expirePending(performance.now());
     const count = laneCount();
     if (count <= 0) return false;
-    const used = new Set(active.map((item) => item.lane));
     let admitted = false;
     while (pending.length > 0) {
-      let lane = -1;
-      for (let index = 0; index < count; index += 1) {
-        if (!used.has(index)) {
-          lane = index;
-          break;
-        }
-      }
-      if (lane < 0) break;
+      const lane = reserveFixedTrack(props.fixedTracks, count);
+      if (lane === null) break;
       const item = pending.shift()!;
       item.lane = lane;
-      used.add(lane);
       active.push(item);
       admitted = true;
     }
@@ -231,7 +225,10 @@ export function LiveSuperChatOverlay(props: {
     for (const item of active) {
       if (openedKey === item.key) continue;
       if (counted) item.remainingMs -= elapsed;
-      if (item.remainingMs <= 0) removed = true;
+      if (item.remainingMs <= 0) {
+        if (item.lane !== null) props.fixedTracks.delete(item.lane);
+        removed = true;
+      }
     }
     if (removed) {
       active.splice(
@@ -265,6 +262,9 @@ export function LiveSuperChatOverlay(props: {
     disposed = true;
     clearInterval(timer);
     if (openKey() !== null) props.onMenuOpenChange?.(false);
+    for (const item of active) {
+      if (item.lane !== null) props.fixedTracks.delete(item.lane);
+    }
     active.length = 0;
     pending.length = 0;
   });

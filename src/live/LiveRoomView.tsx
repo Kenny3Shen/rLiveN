@@ -332,6 +332,7 @@ export function LiveRoomView(props: {
   const immersive = () => fullScreen() || windowFill();
   const danmakuOpen = signal(true);
   const danmakuMessages = signal<readonly LiveChatMessage[]>([]);
+  const fixedTracks = new Set<number>();
   const superChatMessages = signal<readonly LiveChatMessage[]>([]);
   const danmakuAppearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
 
@@ -1505,6 +1506,7 @@ export function LiveRoomView(props: {
 
         <If when={danmakuRenderable()}>
           <LiveDanmakuOverlay
+            fixedTracks={fixedTracks}
             messages={danmakuMessages}
             appearance={danmakuAppearance}
             mergeWindowSeconds={chatSession.mergeWindowSeconds}
@@ -1513,6 +1515,7 @@ export function LiveRoomView(props: {
 
         <If when={superChatOverlayAvailable()}>
           <LiveSuperChatOverlay
+            fixedTracks={fixedTracks}
             messages={superChatMessages}
             appearance={danmakuAppearance}
             playing={superChatPlaying}

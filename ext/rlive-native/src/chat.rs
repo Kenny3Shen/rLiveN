@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
+use rlive_account::DanmakuIdentity;
 use rlive_danmaku::message_id_cache::MessageIdCache;
 use rlive_danmaku::{ChatUpdate, acfun, bilibili, douyin, douyu, huya, twitch, youtube};
 use rlive_live::error::{AppError, AppResult};
@@ -77,6 +78,8 @@ pub struct LiveChatMessage {
     pub spans: Option<Vec<LiveChatSpan>>,
     /// 仅 `super_chat` 消息携带平台已校验的展示元数据。
     pub super_chat: Option<LiveSuperChatInfo>,
+    /// 是否为当前本机登录账号发出的消息。
+    pub is_self: bool,
     /// 共享弹幕事件的 Unix 毫秒时间戳。
     pub ts: i64,
 }
@@ -101,7 +104,7 @@ impl LiveChat {
     /// `room_id` 是进房返回的弹幕标识：B 站、抖音为内部正式房号，斗鱼、虎牙、
     /// AcFun 为公开房号，Twitch 为频道 login，YouTube 为当场直播的视频 ID。
     /// `public_room_id` 仅供抖音读取官方房间页的会话标识。B 站和抖音可使用本机
-    /// Web 账号；该入口不打开播放中继，不向界面返回凭据。
+    /// Web 账号。斗鱼和虎牙仅在本机识别本人消息，接收连接保持匿名。
     pub async fn start(
         site_id: String,
         room_id: String,
@@ -124,6 +127,8 @@ impl LiveChat {
         let account_site = match site_id.as_str() {
             "bilibili" => Some(SiteId::Bilibili),
             "douyin" => Some(SiteId::Douyin),
+            "douyu" => Some(SiteId::Douyu),
+            "huya" => Some(SiteId::Huya),
             _ => None,
         };
         let douyin_public_room_id = if site_id == "douyin" {
@@ -260,6 +265,8 @@ pub(crate) fn apply_douyin_send_confirmation(
 impl ActiveChat {
     fn apply_confirmation(&self, guard: DouyinSendGuard, message_id: &str, event: DanmakuEvent) {
         if self.id == guard.0 {
+            let mut event = event;
+            event.is_self = true;
             push_event(&self.state, event, Some(message_id));
         }
     }
@@ -305,9 +312,20 @@ fn prepare_chat(
     state: Arc<Mutex<ChatState>>,
     cancelled: oneshot::Receiver<()>,
 ) -> Result<impl Future<Output = ()> + Send + 'static, String> {
+    let identity = cookie.as_deref().and_then(|cookie| {
+        SiteId::from_str_loose(site_id).map(|site| DanmakuIdentity::from_cookie(&site, cookie))
+    });
     let event_state = state.clone();
-    let events = move |update| apply_update(&event_state, update);
-    let task = room_chat_task(site_id, room_id, public_room_id, route, cookie, events)?;
+    let events = move |update| apply_update(&event_state, identity.as_ref(), update);
+    let connection_cookie = cookie.filter(|_| matches!(site_id, "bilibili" | "douyin"));
+    let task = room_chat_task(
+        site_id,
+        room_id,
+        public_room_id,
+        route,
+        connection_cookie,
+        events,
+    )?;
     Ok(async move {
         let _closed = CloseOnDrop(state.clone());
         tokio::select! {
@@ -421,15 +439,17 @@ impl Drop for CloseOnDrop {
     }
 }
 
-fn apply_update(state: &Mutex<ChatState>, update: ChatUpdate) {
-    match update {
-        ChatUpdate::Connected => lock(state).status = ChatStatus::Connected,
-        ChatUpdate::Reconnecting => lock(state).status = ChatStatus::Reconnecting,
-        ChatUpdate::Event(event) => push_event(state, event, None),
-        ChatUpdate::EventWithId { message_id, event } => {
-            push_event(state, event, message_id.as_deref())
-        }
+fn apply_update(state: &Mutex<ChatState>, identity: Option<&DanmakuIdentity>, update: ChatUpdate) {
+    let (mut event, message_id) = match update {
+        ChatUpdate::Connected => return lock(state).status = ChatStatus::Connected,
+        ChatUpdate::Reconnecting => return lock(state).status = ChatStatus::Reconnecting,
+        ChatUpdate::Event(event) => (event, None),
+        ChatUpdate::EventWithId { message_id, event } => (event, message_id),
+    };
+    if let Some(identity) = identity {
+        identity.mark(&mut event);
     }
+    push_event(state, event, message_id.as_deref());
 }
 
 fn push_event(state: &Mutex<ChatState>, event: DanmakuEvent, message_id: Option<&str>) {
@@ -469,6 +489,7 @@ fn push_event(state: &Mutex<ChatState>, event: DanmakuEvent, message_id: Option<
         color: safe_chat_color(event.color),
         spans,
         super_chat,
+        is_self: event.is_self,
         ts: event.ts,
     });
 }
@@ -638,21 +659,12 @@ mod tests {
             state: Arc::new(Mutex::new(ChatState::default())),
             cancel: None,
         };
-        let event = DanmakuEvent {
-            kind: DanmakuKind::Chat,
-            user: "发言者".into(),
-            is_self: true,
-            user_id: None,
-            content: "确认回执".into(),
-            color: None,
-            spans: None,
-            super_chat: None,
-            ts: 0,
-        };
+        let event = chat_event("发言者", None, "确认回执");
         chat.apply_confirmation(DouyinSendGuard("previous".into()), "41", event.clone());
         chat.apply_confirmation(DouyinSendGuard("current".into()), "42", event.clone());
         apply_update(
             &chat.state,
+            None,
             ChatUpdate::EventWithId {
                 message_id: Some("42".into()),
                 event,
@@ -661,7 +673,53 @@ mod tests {
         let state = lock(&chat.state);
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].text, "确认回执");
+        assert!(state.messages[0].is_self);
         assert!(!state.message_ids.contains("41"));
+    }
+
+    fn chat_event(user: &str, user_id: Option<&str>, content: &str) -> DanmakuEvent {
+        DanmakuEvent {
+            kind: DanmakuKind::Chat,
+            user: user.into(),
+            is_self: false,
+            user_id: user_id.map(str::to_owned),
+            content: content.into(),
+            color: None,
+            spans: None,
+            super_chat: None,
+            ts: 0,
+        }
+    }
+
+    #[test]
+    fn identity_marks_both_chat_update_variants() {
+        let identity = DanmakuIdentity::from_cookie(&SiteId::Bilibili, "DedeUserID=42");
+        let state = Mutex::new(ChatState::default());
+
+        apply_update(
+            &state,
+            Some(&identity),
+            ChatUpdate::Event(chat_event("别人", Some("99"), "本人回显")),
+        );
+        apply_update(
+            &state,
+            Some(&identity),
+            ChatUpdate::Event(chat_event("本人", Some("42"), "本人回显")),
+        );
+        apply_update(
+            &state,
+            Some(&identity),
+            ChatUpdate::EventWithId {
+                message_id: Some("message-1".into()),
+                event: chat_event("本人", Some("42"), "本人回显"),
+            },
+        );
+
+        let messages = messages_after(&lock(&state), 0);
+        assert_eq!(messages.len(), 3);
+        assert!(!messages[0].is_self);
+        assert!(messages[1].is_self);
+        assert!(messages[2].is_self);
     }
 
     #[test]

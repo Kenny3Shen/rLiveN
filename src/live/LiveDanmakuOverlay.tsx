@@ -21,6 +21,7 @@ import {
 } from "../shared/danmakuAggregation";
 import { safeDanmuColor } from "../shared/danmakuColor";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
+import { reserveFixedTrack } from "./danmakuTracks";
 import {
   DANMAKU_IMAGE_HORIZONTAL_GAP,
   DANMAKU_IMAGE_SCALE,
@@ -37,12 +38,14 @@ import {
 import type { LiveChatMessage } from "./types";
 
 const STATIC_MS = 4_000;
+const SELF_DISPLAY_MS = 15_000;
 const REMOVE_DELAY_MS = 16;
 
 type DanmakuItem = {
   id: number;
   text: string;
   track: number;
+  pinned: boolean;
   readyAt: number;
   offset: AnimatedValue | null;
   color: string | null;
@@ -79,6 +82,7 @@ function availableTrack(times: readonly number[], start: number, now: number) {
 }
 
 export function LiveDanmakuOverlay(props: {
+  fixedTracks: Set<number>;
   messages: () => readonly LiveChatMessage[];
   appearance: () => DanmakuAppearance | undefined;
   mergeWindowSeconds: () => number;
@@ -111,6 +115,7 @@ export function LiveDanmakuOverlay(props: {
     const list = untracked(items);
     for (const item of list) {
       item.removed = true;
+      if (item.pinned) props.fixedTracks.delete(item.track);
       clearTimeout(item.timer);
       void item.offset?.stop().catch(() => undefined);
     }
@@ -128,7 +133,8 @@ export function LiveDanmakuOverlay(props: {
   function startItem(item: DanmakuItem, width: number) {
     if (disposed || item.removed || item.timer !== undefined || width <= 0) return;
     const speed = appearance().speed;
-    const duration = item.offset ? ((overlayWidth + width) / speed) * 1_000 : STATIC_MS;
+    const duration = item.offset ? ((overlayWidth + width) / speed) * 1_000
+      : item.pinned ? SELF_DISPLAY_MS : STATIC_MS;
     if (item.offset) {
       item.readyAt = performance.now() + ((width + 4) / speed) * 1_000;
       void item.offset.timing(-width, { duration, easing: Easing.linear }).catch(() => undefined);
@@ -136,6 +142,7 @@ export function LiveDanmakuOverlay(props: {
     item.timer = setTimeout(() => {
       if (disposed || item.removed) return;
       item.removed = true;
+      if (item.pinned) props.fixedTracks.delete(item.track);
       if (item.group && targets.get(item.group.key) === item) forgetTarget(item.group.key);
       items.update((list) => list.filter((entry) => entry !== item));
     }, duration + REMOVE_DELAY_MS);
@@ -146,10 +153,16 @@ export function LiveDanmakuOverlay(props: {
     if (overlayWidth <= 0 || overlayHeight <= 0 || opacity <= 0) return;
     const reduced = reduceMotion();
     const trackCount = Math.max(1, Math.floor((overlayHeight * area) / trackHeight()));
+    const fixedCount = Math.max(1, Math.floor(overlayHeight / trackHeight()));
     const cap = reduced ? trackCount : trackCount * 2;
     const current = items();
     const times = Array<number>(trackCount).fill(0);
-    for (const item of current) times[item.track] = Math.max(times[item.track]!, item.readyAt);
+    let scrolling = 0;
+    for (const item of current) {
+      if (item.pinned) continue;
+      scrolling++;
+      times[item.track] = Math.max(times[item.track]!, item.readyAt);
+    }
     const now = performance.now();
     const list = current.slice();
     for (const message of batch) {
@@ -158,14 +171,16 @@ export function LiveDanmakuOverlay(props: {
       if (text.length === 0 && !parts) continue;
       const { key, count } =
         message.kind === "chat"
-          ? aggregator.aggregate({ kind: "chat", content: message.text, ts: message.ts })
+          ? aggregator.aggregate({ kind: "chat", content: message.text, is_self: message.isSelf, ts: message.ts })
           : { key: null, count: 1 };
       const existing = key ? targets.get(key)?.group : null;
       if (existing && count > 1) {
         existing.count.set(count);
         continue;
       }
-      const track = list.length < cap ? availableTrack(times, nextTrack, now) : null;
+      const pinned = message.isSelf === true;
+      const track = pinned ? reserveFixedTrack(props.fixedTracks, fixedCount)
+        : scrolling < cap ? availableTrack(times, nextTrack, now) : null;
       if (track === null) {
         if (key) forgetTarget(key);
         continue;
@@ -174,18 +189,21 @@ export function LiveDanmakuOverlay(props: {
         id: nextKey++,
         text,
         track,
+        pinned,
         readyAt: Number.POSITIVE_INFINITY,
-        offset: reduced ? null : createAnimatedValue(overlayWidth),
+        offset: pinned || reduced ? null : createAnimatedValue(overlayWidth),
         color: message.color ?? null,
         rowWidth: signal(0),
         textWidth: signal(0),
         parts,
         partWidths: signal<Readonly<Record<number, number>>>({}),
-        group: key ? { key, count: signal(1), slotWidth: countSlotWidth() } : null,
+        group: key ? { key, count: signal(1), slotWidth: Math.min(countSlotWidth(), overlayWidth / 3) } : null,
         removed: false,
       };
       if (key) targets.set(key, item);
       list.push(item);
+      if (pinned) continue;
+      scrolling++;
       nextTrack = (track + 1) % trackCount;
       times[track] = item.readyAt;
     }
@@ -196,9 +214,14 @@ export function LiveDanmakuOverlay(props: {
     const width = Number.isFinite(bounds.size.width) ? Math.max(0, bounds.size.width) : 0;
     const height = Number.isFinite(bounds.size.height) ? Math.max(0, bounds.size.height) : 0;
     if (Math.abs(width - overlayWidth) <= 0.5 && Math.abs(height - overlayHeight) <= 0.5) return;
+    const firstLayout = overlayWidth <= 0 || overlayHeight <= 0;
     overlayWidth = width;
     overlayHeight = height;
     clearAll();
+    if (firstLayout) {
+      const batch = props.messages();
+      if (batch.length > 0) admitBatch(batch);
+    }
   }
 
   let layoutFontSize: number | null = null;
@@ -247,11 +270,12 @@ export function LiveDanmakuOverlay(props: {
           const current = item();
           const stroke = () => appearance().fontStroke;
           const color = () => safeDanmuColor(current.color, token("media-danmaku-text"));
+          const leadingSpace = current.pinned ? current.group?.slotWidth ?? 0 : 0;
           const rowWidth = current.rowWidth;
           const textWidth = current.textWidth;
           const imageSize = () => appearance().fontSize * DANMAKU_IMAGE_SCALE;
           const contentMaxWidth = () =>
-            Math.max(0, overlayWidth - (current.group?.slotWidth ?? 0));
+            Math.max(0, overlayWidth - leadingSpace - (current.group?.slotWidth ?? 0));
           const contentWidth = () => {
             const parts = current.parts;
             if (!parts) return textWidth();
@@ -268,12 +292,18 @@ export function LiveDanmakuOverlay(props: {
           };
           return (
             <View
-              class="absolute left-0 flex-row items-center"
+              testID={`live-danmaku-item:${current.id}`}
+              class="absolute flex-row items-center"
               style={{
+                left: current.pinned
+                  ? Math.max(0, (overlayWidth - rowWidth()) / 2)
+                  : 0,
+                zIndex: current.pinned ? 1 : 0,
                 top: current.track * trackHeight(),
                 height: trackHeight(),
                 maxWidth: overlayWidth,
-                opacity: appearance().opacity,
+                paddingLeft: leadingSpace,
+                opacity: current.pinned && !rowWidth() ? 0 : appearance().opacity,
                 translate: current.offset ?? 0,
               }}
               onLayout={({ bounds }) => {
@@ -285,6 +315,7 @@ export function LiveDanmakuOverlay(props: {
                 when={current.parts}
                 else={
                   <Text
+                    testID={`live-danmaku-text:${current.id}`}
                     style={[
                       font(),
                       textStyle,
@@ -363,9 +394,9 @@ export function LiveDanmakuOverlay(props: {
                   accessible={false}
                   style={{
                     position: "absolute",
-                    left: -stroke(),
+                    left: leadingSpace - stroke(),
                     top: 0,
-                    width: Math.max(0, rowWidth() + stroke() * 2),
+                    width: Math.max(0, rowWidth() - leadingSpace + stroke() * 2),
                     height: trackHeight(),
                     pointerEvents: "none",
                   }}

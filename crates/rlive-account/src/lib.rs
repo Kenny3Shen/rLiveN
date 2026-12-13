@@ -18,8 +18,8 @@ use error::{AppError, AppResult};
 use qr::{QrLoginPoll, QrLoginStart};
 
 pub use cookie::{
-    clear_cookie, cookie_header_value, get_cookie, percent_decode_cookie_value, set_cookie,
-    validate_manual_cookie,
+    DanmakuIdentity, clear_cookie, cookie_header_value, get_cookie, percent_decode_cookie_value,
+    set_cookie, validate_manual_cookie,
 };
 pub use huya_qr::image as huya_qr_image;
 pub use profile::{AccountProfile, AccountStatus, lookup_profile};
