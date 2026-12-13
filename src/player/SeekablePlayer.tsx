@@ -62,9 +62,11 @@ export function SeekablePlayer(props: {
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
   const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
+  // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
+  const running = computed(() => advanced() && !paused() && !buffering() && !seekPending() && available());
   const clock = computed((): PlaybackClock => ({
     position: position(), duration: duration(), rate: rate(), advanced: advanced(), seeking: seekPending(),
-    running: advanced() && !paused() && !buffering() && !seekPending() && available(),
+    running: running(),
   }));
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
     canEnter: available, popupOpen, onEscape: () => props.onBack(),
@@ -79,9 +81,9 @@ export function SeekablePlayer(props: {
   }
   const chrome = createPlayerChrome({
     windowMode,
-    canAutoHide: () => clock().running && !popupOpen() && preview() === null,
+    canAutoHide: () => running() && !popupOpen() && preview() === null,
   });
-  holdDisplayAwake(() => clock().running);
+  holdDisplayAwake(running);
 
   let video: VideoRef | undefined;
   let stage: ViewRef | undefined;
@@ -153,6 +155,8 @@ export function SeekablePlayer(props: {
   function pressStage(clickCount: number) {
     if (!clickCount || popupOpen()) return;
     stage?.focus();
+    // 空白舞台保留快捷键焦点，但不因此阻止控制栏休眠。
+    chrome.setFocused(false);
     chrome.reveal();
     clearTap();
     if (clickCount === 2) toggleNativeFullScreen();
@@ -176,11 +180,14 @@ export function SeekablePlayer(props: {
   effect(() => { props.onDialogOpenChange?.(popupOpen()); });
   effect(() => {
     if (!focused() || popupOpen()) return;
-    const buttons = keymap.bind({ space: togglePause, k: togglePause, m: togglePlayerAudioMute, f: toggleNativeFullScreen }, { when: "notEditing" });
+    const wake = (action: () => void) => () => { chrome.reveal(); action(); };
+    const buttons = keymap.bind({
+      space: wake(togglePause), k: wake(togglePause), m: wake(togglePlayerAudioMute), f: wake(toggleNativeFullScreen),
+    }, { when: "notEditing" });
     const arrows = keymap.bind({
-      left: () => seek((seeking ?? position()) - 5), right: () => seek((seeking ?? position()) + 5),
-      up: () => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5),
-      down: () => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5),
+      left: wake(() => seek((seeking ?? position()) - 5)), right: wake(() => seek((seeking ?? position()) + 5)),
+      up: wake(() => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5)),
+      down: wake(() => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5)),
     }, { when: "notEditing", repeat: true });
     return () => { buttons(); arrows(); };
   });
@@ -194,12 +201,18 @@ export function SeekablePlayer(props: {
       accessibilityLabel="视频播放画面"
       accessibilityHint="空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"
       class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onMouseEnter={chrome.reveal}
       onMouseMove={chrome.reveal}
       onMouseLeave={chrome.leaveStage}
+      onKeyDown={chrome.reveal}
       onFocusIn={() => chrome.setFocused(true)}
       onFocusOut={() => { chrome.setFocused(false); preview.set(null); }}
       onFocus={() => focused.set(true)}
-      onBlur={() => focused.set(false)}
+      onBlur={() => {
+        focused.set(false);
+        // 舞台转向子控件不重新触发 onFocusIn，需恢复输入和键盘操作的焦点保护。
+        chrome.setFocused(true);
+      }}
     >
       <Each of={sources()} key={(url) => url}>
         {(url) => {
