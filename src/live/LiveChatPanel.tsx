@@ -355,7 +355,7 @@ export function LiveChatPanel(props: {
             ref={(node) => (listRef = node)}
             each={visibleMessages()}
             keyExtractor={(message) => String(message.id)}
-            estimatedItemSize={35}
+            estimatedItemSize={32}
             initialScrollAtEnd
             onLayout={followLatestMessages}
             onScroll={handleScroll}

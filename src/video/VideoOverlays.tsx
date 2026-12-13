@@ -156,7 +156,7 @@ export function VideoOverlays(props: {
       context.save();
       context.globalAlpha = paint.alpha;
       context.translate(paint.offsetX, 0);
-      paintCanvasText(context, text, 0, centerY, appearance.fontStroke * 2, color);
+      paintCanvasText(context, text, 0, centerY, appearance.fontStroke, color);
       context.restore();
     }
   }

@@ -9,7 +9,7 @@ import {
   untracked,
   View,
 } from "nsh";
-import type { Signal, TextStyle, ViewStyle } from "nsh";
+import type { Signal, ViewStyle } from "nsh";
 import { Button, MenuItem } from "nsh/base";
 import type { DanmakuAppearance } from "rlive-native";
 import {
@@ -24,8 +24,8 @@ import { reserveFixedTrack } from "./danmakuTracks";
 import { Icon } from "../ui";
 import { MediaMenu } from "../ui/MediaPopup";
 import {
-  DANMAKU_TEXT_SHADOW,
   danmakuCanvasFont,
+  danmakuTextStyle,
   fitCanvasText,
   paintCanvasText,
 } from "./danmakuCanvasText";
@@ -83,16 +83,7 @@ export function LiveSuperChatOverlay(props: {
     const track = trackHeight();
     return height > 0 && track > 0 ? Math.max(1, Math.floor(height / track)) : 0;
   };
-  const font = computed<TextStyle>(() => ({
-    fontSize: appearance().fontSize,
-    fontWeight: 700,
-    lineHeight: appearance().fontSize * 1.35,
-  }));
-  const textStyle: TextStyle = {
-    numberOfLines: 1,
-    textOverflow: "ellipsis",
-    textShadow: DANMAKU_TEXT_SHADOW,
-  };
+  const textStyle = computed(() => danmakuTextStyle(appearance().fontSize));
 
   let disposed = false;
   let lastTickAt = performance.now();
@@ -329,8 +320,7 @@ export function LiveSuperChatOverlay(props: {
                   >
                     <Text
                       style={[
-                        font(),
-                        textStyle,
+                        textStyle(),
                         {
                           color: current.color,
                           maxWidth: "100%",

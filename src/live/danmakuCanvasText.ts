@@ -1,10 +1,27 @@
 import { token } from "nsh";
-import type { CanvasRenderingContext2D } from "nsh";
+import type { CanvasRenderingContext2D, TextStyle } from "nsh";
+import theme from "../../theme.json";
 
-export const DANMAKU_TEXT_SHADOW = "0 1px 2px rgba(0,0,0,.92), 0 0 3px rgba(0,0,0,.72)";
+const FONT_WEIGHT = 700;
+const SHADOW_COLOR = theme.cssVars.theme["media-danmaku-shadow"];
+const SHADOW_BLUR = 3;
+const SHADOW_OFFSET_Y = 1;
+export const DANMAKU_TEXT_SHADOW = `0 ${SHADOW_OFFSET_Y}px ${SHADOW_BLUR}px ${SHADOW_COLOR}`;
+
+export function danmakuTextStyle(fontSize: number): TextStyle {
+  return {
+    fontFamily: token("font-sans"),
+    fontWeight: FONT_WEIGHT,
+    fontSize,
+    lineHeight: fontSize * 1.35,
+    numberOfLines: 1,
+    textOverflow: "ellipsis",
+    textShadow: DANMAKU_TEXT_SHADOW,
+  };
+}
 
 export function danmakuCanvasFont(fontSize: number): string {
-  return `700 ${fontSize}px ${token("font-sans")}`;
+  return `${FONT_WEIGHT} ${fontSize}px ${token("font-sans")}`;
 }
 
 export function fitCanvasText(
@@ -38,14 +55,14 @@ export function paintCanvasText(
 ) {
   if (text.length === 0) return;
   if (stroke > 0) {
-    context.strokeStyle = "rgba(0,0,0,.92)";
-    context.lineWidth = stroke;
+    context.strokeStyle = theme.cssVars.theme["media-danmaku-stroke"];
+    context.lineWidth = stroke * 2;
     context.strokeText(text, x, y);
   }
   context.save();
-  context.shadowColor = "rgba(0,0,0,.72)";
-  context.shadowBlur = 3;
-  context.shadowOffsetY = 1;
+  context.shadowColor = SHADOW_COLOR;
+  context.shadowBlur = SHADOW_BLUR;
+  context.shadowOffsetY = SHADOW_OFFSET_Y;
   context.fillStyle = color;
   context.fillText(text, x, y);
   context.restore();

@@ -12,7 +12,7 @@ import {
   untracked,
   View,
 } from "nsh";
-import type { AnimatedValue, Signal, TextStyle, ViewStyle } from "nsh";
+import type { AnimatedValue, Signal, ViewStyle } from "nsh";
 import type { DanmakuAppearance } from "rlive-native";
 import {
   createDanmakuContentAggregator,
@@ -32,6 +32,7 @@ import {
 import {
   DANMAKU_TEXT_SHADOW,
   danmakuCanvasFont,
+  danmakuTextStyle,
   fitCanvasText,
   paintCanvasText,
 } from "./danmakuCanvasText";
@@ -100,16 +101,7 @@ export function LiveDanmakuOverlay(props: {
   let nextKey = 0;
   let disposed = false;
 
-  const font = computed<TextStyle>(() => ({
-    fontSize: appearance().fontSize,
-    fontWeight: 700,
-    lineHeight: appearance().fontSize * 1.35,
-  }));
-  const textStyle: TextStyle = {
-    numberOfLines: 1,
-    textOverflow: "ellipsis",
-    textShadow: DANMAKU_TEXT_SHADOW,
-  };
+  const textStyle = computed(() => danmakuTextStyle(appearance().fontSize));
 
   function clearAll(updateItems = true) {
     const list = untracked(items);
@@ -260,7 +252,7 @@ export function LiveDanmakuOverlay(props: {
       onLayout={(event) => handleLayout(event.bounds)}
     >
       <Text
-        style={[font(), { position: "absolute", left: 0, top: 0, opacity: 0 }]}
+        style={[textStyle(), { position: "absolute", left: 0, top: 0, opacity: 0 }]}
         onLayout={({ bounds }) => zeroWidth.set(bounds.size.width)}
       >
         0
@@ -317,8 +309,7 @@ export function LiveDanmakuOverlay(props: {
                   <Text
                     testID={`live-danmaku-text:${current.id}`}
                     style={[
-                      font(),
-                      textStyle,
+                      textStyle(),
                       { color: color(), flexShrink: 1 },
                       stroke() > 0 ? { opacity: 0 } : null,
                     ]}
@@ -339,8 +330,7 @@ export function LiveDanmakuOverlay(props: {
                         return value.type === "text" ? (
                           <Text
                             style={[
-                              font(),
-                              textStyle,
+                              textStyle(),
                               { color: color(), flexShrink: 1, minWidth: 0 },
                               stroke() > 0 ? { opacity: 0 } : null,
                             ]}
@@ -374,8 +364,7 @@ export function LiveDanmakuOverlay(props: {
                 {(group) => (
                   <Text
                     style={[
-                      font(),
-                      textStyle,
+                      textStyle(),
                       {
                         width: group().slotWidth,
                         color: color(),

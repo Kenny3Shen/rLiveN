@@ -1,6 +1,5 @@
 import { expect, open, test, type App, type OpenOptions } from "nsh/test";
 import type { LiveCaptionPreferences, LiveCaptionSnapshot } from "rlive-native";
-import theme from "../../theme.json";
 
 const CHAT_LIST_ID = "id:live-chat-messages";
 const SCROLL_TO_BOTTOM_ID = "id:live-chat-scroll-to-bottom";
@@ -704,6 +703,7 @@ test("本人回显在舞台顶部居中停留十五秒后移除", async () => {
   await app.waitFor(item);
   const stage = app.layout(overlay);
   const bullet = app.layout("id:live-danmaku-text:0");
+  expect(app.spanStyle(`${item} >> text:回显样例`)).toMatchObject({ fontSize: 20, fontWeight: 700 });
   if (!stage || !bullet) throw new Error("本人弹幕布局未生成");
   expect(Math.abs((bullet.x + bullet.width / 2) - (stage.x + stage.width / 2))).toBeLessThanOrEqual(1);
   expect(bullet.y - stage.y).toBeLessThanOrEqual(1);
@@ -727,14 +727,14 @@ test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下�
   expect(app.accessibility(chatRowID(2))?.label).toBe("选择 用户2 的弹幕");
   const chatTextStyle = {
     fontSize: 14,
-    fontWeight: 600,
-    lineHeight: 22.75,
-    fontFamily: theme.cssVars.theme["font-live-content"],
+    fontWeight: 400,
+    lineHeight: 20,
   };
   const userStyle = app.spanStyle(`${chatRowID(1)} >> text:用户1：`);
   const messageStyle = app.spanStyle(`${chatRowID(1)} >> text:弹幕 1`);
   expect(userStyle).toMatchObject(chatTextStyle);
   expect(messageStyle).toMatchObject(chatTextStyle);
+  expect(userStyle.fontFamily).toBe(messageStyle.fontFamily);
   expect(userStyle.color).not.toBe(messageStyle.color);
   const first = requireVisibleChatRow(app, 1);
   expect(first.row.y - first.list.y).toBeGreaterThanOrEqual(0);

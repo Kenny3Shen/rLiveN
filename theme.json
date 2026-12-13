@@ -16,6 +16,8 @@
       "media-heat": "#ff8904",
       "media-title-shadow": "#000000bf",
       "media-danmaku-text": "var(--media-controls-foreground)",
+      "media-danmaku-shadow": "rgba(0,0,0,.72)",
+      "media-danmaku-stroke": "rgba(0,0,0,.92)",
       "site-accent-bilibili": "#FB7299",
       "site-accent-douyu": "#FF5D23",
       "site-accent-huya": "#FF9A00",
