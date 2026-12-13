@@ -12,11 +12,13 @@ type ImageViewerState = { urls: string[]; index: number };
 
 const datePart = (value: number) => String(value).padStart(2, "0");
 
-function commentTime(content: string) {
-  const matched = /(?:^|[\s(（])((?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d)(?![:：\d])/.exec(content);
+export function parseCommentTime(content: string) {
+  const matched = /(?:^|[\s(（\[])(\d{1,2}[:：]\d{1,2}(?:[:：]\d{1,2})?)(?![:：\d])/.exec(content);
   if (!matched) return null;
   const label = matched[1];
-  const seconds = label.split(/[:：]/).reduce((total, part) => total * 60 + Number(part), 0);
+  const parts = label.split(/[:：]/).map(Number);
+  if (parts.some((part) => !Number.isInteger(part) || part < 0) || parts[parts.length - 1] >= 60 || (parts.length === 3 && parts[1] >= 60)) return null;
+  const seconds = parts.reduce((total, part) => total * 60 + part, 0);
   return { label, seconds };
 }
 
@@ -201,7 +203,7 @@ function CommentRow(props: {
   onSeek?: (seconds: number) => void;
   onOpenImage: (urls: string[], index: number) => void;
 }) {
-  const timestamp = () => props.onSeek ? commentTime(props.comment.content) : null;
+  const timestamp = () => props.onSeek ? parseCommentTime(props.comment.content) : null;
   const date = () => formatCommentDate(props.comment.createdAt);
   const pictures = () => commentPictureUrls(props.comment);
   const replyTotal = () => Math.max(props.comment.replyCount, props.comment.replies.length);

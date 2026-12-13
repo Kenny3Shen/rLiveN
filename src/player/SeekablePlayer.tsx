@@ -98,11 +98,16 @@ export function SeekablePlayer(props: {
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
   let seeking: number | null = null;
+  let pendingSeek: number | null = null;
   let seekUntil = 0;
   const sources = () => props.src && !failure() ? [props.src] : [];
 
   function seek(seconds: number) {
-    if (!video || !loaded() || !available() || !Number.isFinite(seconds)) return;
+    if (!Number.isFinite(seconds) || failure()) return;
+    if (!video || !loaded()) {
+      pendingSeek = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
+      return;
+    }
     const target = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
     seeking = target;
     seekUntil = Date.now() + 2000;
@@ -124,6 +129,7 @@ export function SeekablePlayer(props: {
   function startSource() {
     lastClock = null;
     seeking = null;
+    pendingSeek = null;
     batch(() => {
       loaded.set(false);
       advanced.set(false);
@@ -255,7 +261,10 @@ export function SeekablePlayer(props: {
                 if (!current()) return;
                 updateLength(seconds);
                 loaded.set(true);
-                if (!didLoad && props.resume && props.resume > 0 && (duration() <= 0 || props.resume < duration() - 1)) seek(props.resume);
+                const requestedSeek = pendingSeek;
+                pendingSeek = null;
+                if (requestedSeek !== null) seek(requestedSeek);
+                else if (!didLoad && props.resume && props.resume > 0 && (duration() <= 0 || props.resume < duration() - 1)) seek(props.resume);
                 didLoad = true;
               }}
               onProgress={({ currentTime, duration: seconds }) => { if (current()) updateClock(currentTime, seconds); }}
