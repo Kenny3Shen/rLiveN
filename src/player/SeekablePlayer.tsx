@@ -197,7 +197,12 @@ export function SeekablePlayer(props: {
     }, { when: "notEditing", repeat: true });
     return () => { buttons(); arrows(); };
   });
-  cleanup(clearTap);
+  cleanup(() => {
+    clearTap();
+    video = undefined;
+    stage = undefined;
+    playbackSettingsTrigger = null;
+  });
 
   return (
     <View
@@ -224,17 +229,25 @@ export function SeekablePlayer(props: {
         {(url) => {
           const src = url();
           let didLoad = false;
+          let currentVideo: VideoRef | undefined;
           const current = () => props.src === src && !failure();
+          cleanup(() => {
+            if (video === currentVideo) video = undefined;
+            currentVideo = undefined;
+          });
           return (
             <Video
-              ref={(ref) => { if (ref || props.src === src) video = ref; }}
+              ref={(ref) => {
+                currentVideo = ref;
+                if (ref || props.src === src) video = ref;
+              }}
               testID="seekable-video"
               class={`absolute inset-0 size-full object-contain ${props.audioOnly ? "opacity-0" : ""}`}
               src={src}
               controls={false}
               focusable={false}
               paused={effectivePaused()}
-              muted={playerAudioMuted()}
+              muted={playerAudioMuted() || !isActive()}
               volume={playerAudioVolume()}
               rate={rate()}
               onLoad={({ duration: seconds }) => {

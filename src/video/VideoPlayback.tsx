@@ -378,6 +378,8 @@ function VideoPartPlayback(props: {
 
   cleanup(() => {
     closed = true;
+    seek = undefined;
+    captionTrigger = null;
     props.onPopupChange(false);
     if (sessionId) NativeVideo.close(sessionId);
     if (watch) saveClock(watch);
