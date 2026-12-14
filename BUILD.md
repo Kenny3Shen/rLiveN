@@ -32,10 +32,13 @@ nsh run --target windows
 
 ## 聚焦检查
 
-`nsh check` 检查 Rust 和 TSX 类型；`nsh build` 编译 Rust 桥接描述和 TSX bundle，检查资源和能力声明，不生成 Windows EXE 或发行包。按改动选择最接近的现有测试。NSH 生成 `.nsh/types/` 和 runner 源码，不需要手动修改。
+`nsh check` 检查 Rust 和 TSX 类型。`nsh build` 编译 Rust 桥接描述和 TSX bundle，检查资源和能力声明，不生成 Windows EXE 或发行包。NSH 生成 `.nsh/types/` 和 runner 源码，不需要手动修改。
+
+按改动选择最接近的现有测试。`bun run test:nsh` 在临时数据目录中运行 `App.test.tsx`，也可以指定一个测试文件。`bun run test:iptv` 使用同一入口运行 IPTV 页面测试。筛选、诊断和原生验证见[开发指南](docs/zh/开发指南.md#分层测试)。
 
 ```powershell
-nsh test App.test.tsx
+bun run test:nsh
+bun run test:nsh src/live/LivePage.test.tsx --filter 转圈
 bun run test:iptv
 cargo test --locked --manifest-path ext/rlive-iptv-native/Cargo.toml --test local_http
 ```

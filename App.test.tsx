@@ -1,8 +1,22 @@
 import { expect, open, test } from "nsh/test";
 import type { VideoSearchFilters } from "rlive-native";
 
+const desktop = { platform: "windows", width: 1280, height: 720, clock: {} } as const;
+const minimumWindow = { ...desktop, width: 960, height: 600 };
+const emptyIptv = {
+  "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
+  "Iptv.loadPlaylist": async () => [],
+};
 const baseNativeModules = {
+  "AnchorFollows.list": async () => [],
+  "AnchorFollows.listTags": async () => [],
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
+  "Recording.active": [],
+  "Recording.pollAutoTargets": async () => [],
+  "Settings.getTheme": async () => "system",
+  "Settings.setTheme": async () => undefined,
+  "Settings.getDisabledSiteIds": async () => [],
+  "Settings.getIptvEntryVisible": async () => true,
   "Settings.getLiveStartNotificationsEnabled": async () => false,
   "Settings.getIptvCustomM3uUrl": async () => null,
   "Settings.getProxySettings": async () => ({ mode: "auto", address: null }),
@@ -29,16 +43,13 @@ test("启动自动检测主播状态，切页复用结果并在失败后定时�
   let checks = 0;
   let liveStatus = false;
   const app = await open("./App.tsx", {
-    platform: "windows",
-    clock: {},
+    ...desktop,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
         "AnchorFollows.list": async () => [{
           siteId: "bilibili", roomId: "123", userName: "测试主播", tagIds: [], liveStatus,
         }],
-        "AnchorFollows.listTags": async () => [],
-        "Settings.getDisabledSiteIds": async () => [],
         "AnchorFollows.refreshStatuses": async () => {
           checks++;
           if (checks === 2) throw new Error("模拟网络失败");
@@ -64,8 +75,10 @@ test("启动自动检测主播状态，切页复用结果并在失败后定时�
   await app.clock!.fastForward(60_000);
   await app.waitUntil(() => checks === 2);
   expect(app.accessibility(status)?.name).toBe("直播中");
-  await app.wait(100);
-  await app.clock!.fastForward(120_000);
+  await app.clock!.fastForward(60_000);
+  expect(checks).toBe(2);
+  expect(app.accessibility(status)?.name).toBe("直播中");
+  await app.clock!.fastForward(60_000);
   await app.waitUntil(() => app.accessibility(status)?.name === "未开播");
   expect(checks).toBe(3);
 }, 15_000);
@@ -74,17 +87,10 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   let playlistRequests = 0;
   let favoriteRequests = 0;
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
     colorScheme: "dark",
     modules: {
-      "rlive-native": {
-        ...baseNativeModules,
-        "AnchorFollows.list": async () => [],
-        "AnchorFollows.listTags": async () => [],
-        "Settings.getDisabledSiteIds": async () => [],
-      },
+      "rlive-native": baseNativeModules,
       "rlive-iptv-native": {
         "Iptv.listFavoriteLibrary": async () => {
           favoriteRequests++;
@@ -200,9 +206,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   let commentLoads = 0;
   const loading = { started: false, release: null as (() => void) | null };
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 960,
-    height: 600,
+    ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -305,18 +309,18 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.press("id:seekable-time-display");
   expect(app.accessibility("id:seekable-time-display")?.name).toContain("总时长 1:35");
   await app.press("id:video-sidebar-toggle");
-  await app.waitUntil(() => !app.shows("id:video-playback-sidebar"));
+  await app.waitFor("id:video-playback-sidebar", { state: "gone" });
   await app.press("id:video-sidebar-toggle");
   await app.waitFor("id:settings-danmaku-filter");
   await app.press("id:video-download-current");
   await app.waitFor("id:download-dialog");
   await app.keyboard.press("escape");
-  await app.waitUntil(() => !app.shows("id:download-dialog"));
+  await app.waitFor("id:download-dialog", { state: "gone" });
   expect(app.shows("id:seekable-player")).toBe(true);
 
   await app.press("id:video-sidebar-related");
   await app.press("id:video-parts-toggle");
-  await app.waitUntil(() => !app.shows("id:video-parts-12"));
+  await app.waitFor("id:video-parts-12", { state: "gone" });
   await app.press("id:video-parts-toggle");
   await app.press("id:video-parts-12");
   await app.waitUntil(() => opened.length === 2 && closed.includes(`${id}:11`));
@@ -339,7 +343,7 @@ for (const colorScheme of ["dark", "light"] as const) {
     const opened: string[] = [];
     const subtitleRequests: string[] = [];
     const app = await open("./App.tsx", {
-      platform: "windows", width: 960, height: 600, colorScheme, reducedMotion: colorScheme === "light", clock: {},
+      ...minimumWindow, colorScheme, reducedMotion: colorScheme === "light",
       modules: {
         "rlive-native": {
           ...baseNativeModules,
@@ -501,7 +505,7 @@ test("视频列表滚动追加，尾部失败后重试保留旧结果", async ()
   const card = (index: number) => ({ id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `测试视频 ${index}`, cover: "", author: "测试作者", duration: 30 });
   const first = Array.from({ length: 40 }, (_, index) => card(index + 1));
   const app = await open("./App.tsx", {
-    platform: "windows", width: 960, height: 600,
+    ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -538,9 +542,7 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
   const saveCalls: { mode: string; address: string | null }[] = [];
 
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
     colorScheme: "dark",
     modules: {
       "rlive-native": {
@@ -561,10 +563,7 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
           };
         },
       },
-      "rlive-iptv-native": {
-        "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
-        "Iptv.loadPlaylist": async () => [],
-      },
+      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -632,9 +631,7 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
 test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统", async () => {
   const setCalls: string[] = [];
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
     colorScheme: "dark",
     modules: {
       "rlive-native": {
@@ -644,10 +641,7 @@ test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统",
           setCalls.push(theme);
         },
       },
-      "rlive-iptv-native": {
-        "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
-        "Iptv.loadPlaylist": async () => [],
-      },
+      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -674,18 +668,15 @@ test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统",
   expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
   await app.press("id:appearance-toggle");
   expect(app.accessibility("id:theme-light")?.selected).toBe(true);
-  await app.waitUntil(() =>
-    setCalls.length >= 4 && setCalls[setCalls.length - 1] === "light",
-  );
+  await app.waitUntil(() => setCalls.length >= 4);
+  expect(setCalls).toEqual(["system", "light", "dark", "light"]);
 }, 25_000);
 
 test("主题读取失败时默认跟随系统，写入失败提示仅本次生效并在成功后清除", async () => {
   let failWrites = true;
   const setCalls: string[] = [];
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
     colorScheme: "dark",
     modules: {
       "rlive-native": {
@@ -698,10 +689,7 @@ test("主题读取失败时默认跟随系统，写入失败提示仅本次生�
           if (failWrites) throw new Error("settings read only");
         },
       },
-      "rlive-iptv-native": {
-        "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
-        "Iptv.loadPlaylist": async () => [],
-      },
+      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -722,21 +710,19 @@ test("主题读取失败时默认跟随系统，写入失败提示仅本次生�
 
   failWrites = false;
   await app.press("id:theme-dark");
-  await app.waitUntil(() => setCalls.length === 2 && setCalls[1] === "dark");
-  expect(app.shows("text:仅本次生效")).toBe(false);
+  await app.waitFor("text:仅本次生效", { state: "gone" });
+  expect(setCalls).toEqual(["light", "dark"]);
   expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
 }, 25_000);
 
 test("历史记录按原生直播能力标记 B站与抖音可进房", async () => {
-  const now = Date.now();
+  const now = Date.UTC(2026, 0, 15, 6);
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
+    clock: { time: now },
     modules: {
       "rlive-native": {
         ...baseNativeModules,
-        "Settings.getDisabledSiteIds": async () => [],
         "History.historyList": async () => [
           {
             siteId: "bilibili",
@@ -756,10 +742,7 @@ test("历史记录按原生直播能力标记 B站与抖音可进房", async () 
           },
         ],
       },
-      "rlive-iptv-native": {
-        "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
-        "Iptv.loadPlaylist": async () => [],
-      },
+      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -794,14 +777,11 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
   const stopping = new Promise<void>((resolve) => { noteStop = resolve; });
   let stopAttempts = 0;
   const app = await open("./App.tsx", {
-    platform: "windows",
-    width: 1280,
-    height: 720,
+    ...desktop,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
         "Recording.active": items,
-        "Recording.pollAutoTargets": async () => [],
         "Recording.startIptv": async (request: { channelId: string; continueOnLeave: boolean }) => {
           startChoice = request.continueOnLeave;
           return findItem(request.channelId);
@@ -876,7 +856,7 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
 test("视频搜索组合筛选从首屏重查，续载保留条件，换词后重置", async () => {
   const requests: { keyword: string; page: number; filters: VideoSearchFilters }[] = [];
   const app = await open("./App.tsx", {
-    platform: "windows", width: 960, height: 600,
+    ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -940,7 +920,7 @@ test("视频搜索组合筛选从首屏重查，续载保留条件，换词后�
 test("视频搜索按平台和文章入口请求，原生失败可重试", async () => {
   const queries: string[][] = [];
   const app = await open("./App.tsx", {
-    platform: "windows", width: 960, height: 600,
+    ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -995,7 +975,7 @@ test("视频发现浮动刷新失败保留位置，成功回到首屏", async ()
     cover: "", author: "测试作者", duration: 30,
   }));
   const app = await open("./App.tsx", {
-    platform: "windows", width: 960, height: 600,
+    ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,

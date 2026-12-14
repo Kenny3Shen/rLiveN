@@ -2,14 +2,13 @@ import { expect, open, test } from "nsh/test";
 
 const PUBLIC_ONLINE_URL = "https://live.example.com/rooms/100?from=public";
 const PUBLIC_OFFLINE_URL = "https://live.example.com/rooms/100/offline?from=public";
+const desktop = { platform: "windows", width: 1200, height: 800, clock: {} } as const;
 
 async function feedbackForClipboardResult(
   writeText: () => Promise<string>,
 ): Promise<string | undefined> {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
-    platform: "windows",
-    width: 1200,
-    height: 800,
+    ...desktop,
     modules: {
       nsh: {
         "Clipboard.writeText": writeText,
@@ -25,11 +24,10 @@ async function feedbackForClipboardResult(
 
 test("首次进房即显示底部横栏，等待房间资料不改变布局", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
-    platform: "windows",
+    ...desktop,
     width: 960,
     height: 600,
     reducedMotion: true,
-    clock: {},
     host: { params: { openDelayMs: 3000, chat: true } },
   });
   const bar = "id:live-room-link-bar";
@@ -75,7 +73,9 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   expect(app.enabled("id:live-playback-settings")).toBe(false);
   expect(app.enabled("id:live-danmaku-toggle")).toBe(false);
 
-  await app.wait(2500);
+  await app.clock!.fastForward(2_500);
+  expect(app.shows(loading)).toBe(true);
+  expect(app.enabled(roomLink)).toBe(false);
   expect(app.layout(bar)).toEqual(bounds);
   expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   await app.waitUntil(() => app.enabled(roomLink));
@@ -83,6 +83,7 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   await app.waitUntil(() => app.enabled("id:live-room-more-actions"));
   await app.waitUntil(() => app.enabled("id:live-danmaku-toggle"));
   expect(app.layout(bar)).toEqual(bounds);
+  expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   actionIDs.forEach((id, index) => expect(app.layout(id)).toEqual(actionBounds[index]));
   expect(app.enabled("id:live-playback-settings")).toBe(false);
   expect(app.shows(loading)).toBe(true);
@@ -100,9 +101,7 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
 
 test("复制房间链接只写公开地址，并在换房后清除旧反馈", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
-    platform: "windows",
-    width: 1200,
-    height: 800,
+    ...desktop,
     clipboard: "旧的剪贴板内容",
   });
 
@@ -152,10 +151,7 @@ test("复制反馈区分写入、请求、拒绝与剪贴板异常", async () =>
 test("复制成功提示自动消失，失败提示可关闭", async () => {
   let fail = false;
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
-    platform: "windows",
-    width: 1200,
-    height: 800,
-    clock: {},
+    ...desktop,
     modules: {
       nsh: {
         "Clipboard.writeText": async () => {
@@ -171,14 +167,18 @@ test("复制成功提示自动消失，失败提示可关闭", async () => {
   await app.press("id:live-copy-room-url");
   await app.waitFor(feedback);
   expect(app.accessibility(feedback)?.name).toBe("房间链接已复制");
+  expect(app.shows(`${feedback}-dismiss`)).toBe(false);
 
-  await app.wait(3600);
-  await app.waitFor(feedback, { state: "gone" });
+  await app.clock!.runFor(3_000);
+  expect(app.shows(feedback)).toBe(true);
+  await app.waitFor(feedback, { state: "gone", timeout: 1_000 });
 
   fail = true;
   await app.press("id:live-copy-room-url");
   await app.waitFor(feedback);
   expect(app.accessibility(feedback)?.name).toBe("无法访问剪贴板，请重试。");
-  await app.press("id:live-copy-room-url-feedback-dismiss");
+  await app.clock!.runFor(4_000);
+  expect(app.shows(`${feedback}-dismiss`)).toBe(true);
+  await app.press(`${feedback}-dismiss`);
   await app.waitFor(feedback, { state: "gone" });
 }, 15_000);

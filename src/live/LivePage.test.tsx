@@ -31,12 +31,11 @@ function settingsModule(read: () => Promise<LiveSitePreferences>, write: (siteId
 async function openPage(
   modules: ReturnType<typeof settingsModule>,
   params?: Record<string, unknown>,
-  manualClock = false,
 ) {
   return open("./LivePage.test-entry.tsx", {
     modules,
     host: params === undefined ? undefined : { params },
-    clock: manualClock ? {} : undefined,
+    clock: {},
     platform: "windows",
     width: 1200,
     height: 800,
@@ -319,52 +318,63 @@ test("列表续载时尾部转圈，不显示静态加载文案", async () => {
   const app = await openPage(
     settingsModule(async () => preferences("bilibili", [])),
     { infinite: true, appendDelay: 60_000 },
-    true,
   );
+  const calls = () => app.texts().join("\n");
 
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   await app.scroll("id:live-room-list", 2500);
+  await app.waitUntil(() => calls().includes("browse:bilibili::2"));
   await app.waitFor("id:live-feed-loading");
   expect(app.accessibility("id:live-feed-loading")?.role).toBe("progressbar");
   expect(app.accessibility("id:live-feed-loading")?.name).toBe("正在加载更多直播");
   expect(app.texts()).not.toContain("正在加载更多直播");
-  await app.clock?.fastForward(60_000);
+  await app.clock!.fastForward(60_000);
   await app.waitFor("id:live-room-card-bilibili-bilibili-61");
-  expect(app.shows("id:live-feed-loading")).toBe(false);
+  await app.waitFor("id:live-feed-loading", { state: "gone" });
 }, 15_000);
 
-test("读取平台设置、分类横栏和全部分类时用转圈等待，不显示静态文案", async () => {
+test("重试读取平台设置、分类横栏和全部分类时用转圈等待，不显示静态文案", async () => {
+  let settingsReads = 0;
+  let finishRead!: (value: LiveSitePreferences) => void;
   const app = await openPage(
     settingsModule(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 5_000));
-      return preferences("bilibili", []);
+      settingsReads += 1;
+      if (settingsReads === 1) throw new Error("settings_unavailable");
+      return new Promise<LiveSitePreferences>((resolve) => { finishRead = resolve; });
     }),
     { categoriesDelay: 5_000 },
-    true,
   );
+  const calls = () => app.texts().join("\n");
 
+  await app.waitFor("id:live-sites-error");
+  const retry = app.press("id:live-sites-retry");
+  await app.waitUntil(() => settingsReads === 2);
   await app.waitFor("id:live-sites-loading");
   expect(app.accessibility("id:live-sites-loading")?.role).toBe("progressbar");
   expect(app.accessibility("id:live-sites-loading")?.name).toBe("正在读取直播平台设置");
   expect(app.texts()).not.toContain("正在读取直播平台设置");
   expect(app.texts()).not.toContain("请稍候。");
+  expect(calls()).not.toContain("categories:");
 
-  await app.clock?.fastForward(5_000);
+  finishRead(preferences("bilibili", []));
+  await retry;
+  await app.waitUntil(() => calls().includes("categories:bilibili"));
   await app.waitFor("id:live-category-loading");
   expect(app.accessibility("id:live-category-loading")?.name).toBe("正在读取分类");
   expect(app.texts()).not.toContain("正在读取分类");
 
-  await app.clock?.fastForward(5_000);
+  await app.clock!.fastForward(5_000);
   await app.waitFor("id:live-category-open");
   await app.press("id:live-category-open");
   await app.waitFor("id:live-category-catalog-list");
 
   await app.press("id:live-site-douyu");
+  await app.waitUntil(() => calls().includes("categories:douyu"));
   await app.waitFor("id:live-category-catalog-loading");
   expect(app.accessibility("id:live-category-catalog-loading")?.name).toBe("正在读取直播分类");
   expect(app.texts()).not.toContain("正在读取直播分类");
 
-  await app.clock?.fastForward(5_000);
+  await app.clock!.fastForward(5_000);
   await app.waitFor("id:live-category-catalog-list");
   await app.waitFor("id:live-catalog-option-game-strategy");
 }, 15_000);
@@ -433,6 +443,7 @@ test("用原生浮层重用、删除和清空最近搜索，改变范围立即�
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),
     storage: { live_search_history: '["直播","主播","体育"]' },
+    clock: {},
     platform: "windows",
     width: 1200,
     height: 800,
