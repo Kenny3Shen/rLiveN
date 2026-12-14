@@ -27,7 +27,7 @@ const PAGE = {
   nextPage: null,
 };
 
-function openComments(page = PAGE) {
+function openComments(page = PAGE, loadReplies = async () => ({ ...page, items: page.items[0].replies })) {
   return open("./VideoComments.test-entry.tsx", {
     platform: "windows",
     width: 340,
@@ -35,7 +35,7 @@ function openComments(page = PAGE) {
     modules: {
       "rlive-native": {
         "Video.comments": async () => page,
-        "Video.commentReplies": async () => ({ ...page, items: page.items[0].replies }),
+        "Video.commentReplies": loadReplies,
       },
     },
   });
@@ -81,4 +81,46 @@ test("回复预览、楼主原文与完整回复的时间点可跳转，网址�
   await app.press("label:跳到 1：23");
   expect(app.accessibility("id:comment-targets")?.name).toBe("0,66,83");
   expect(app.openedUrls()).toEqual(["https://example.com/?t=02:53"]);
+});
+
+test("进入楼层后显示完整楼主原文，并可返回评论", async () => {
+  const comment = PAGE.items[0];
+  const replies = Array.from({ length: 12 }, (_, index) => ({
+    ...comment.replies[0], id: `reply-${index}`, authorId: String(index + 1), author: comment.author,
+  }));
+  const content = [
+    ...Array.from({ length: 11 }, (_, index) => `第 ${index + 1} 行楼主原文`),
+    "最后一行【00:12】",
+  ].join("\n");
+  const parent = { ...comment, content, authorId: "1", replies, replyCount: replies.length };
+  const app = await openComments({ ...PAGE, items: [parent] });
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.press("label:查看全部 12 条回复");
+  await app.waitFor("label:返回评论");
+  await app.waitFor("id:video-comment-content-reply-0");
+  expect(app.texts().filter((text) => text === "楼主")).toHaveLength(2);
+  expect(app.layout("id:video-comment-parent-content")?.height).toBeGreaterThan(120);
+  expect(app.layout("id:video-comment-parent-content")?.clipped).toBe(false);
+  await app.press("label:跳到 00:12");
+  expect(app.accessibility("id:comment-targets")?.name).toBe("12");
+  const back = app.layout("label:返回评论");
+  await app.scroll("id:video-reply-list", 160);
+  expect(app.layout("id:video-comment-parent-content")?.clipped).toBe(true);
+  expect(app.layout("label:返回评论")).toEqual(back);
+  await app.press("label:返回评论");
+  await app.waitFor("id:video-comment-content-comment-1");
+});
+
+test("回复加载失败和重试后为空时仍可阅读楼主原文", async () => {
+  let attempts = 0;
+  const app = await openComments(PAGE, async () => {
+    if (++attempts === 1) throw new Error("网络暂不可用");
+    return { ...PAGE, items: [], total: 0 };
+  });
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("回复加载失败");
+  expect(app.shows("id:video-comment-parent-content")).toBe(true);
+  await app.press("重试");
+  await app.waitFor("暂时没有回复");
+  expect(app.shows("id:video-comment-parent-content")).toBe(true);
 });

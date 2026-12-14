@@ -4,7 +4,7 @@ import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { InlineAction, InlineLink } from "../ui/InlineLink";
-import { colorMotion, controlMotion } from "../ui/motion";
+import { colorMotion, controlMotion, createEntrance } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { createVideoFeed } from "./videoFeed";
 import { videoTextLinks } from "./videoTextLinks";
@@ -13,6 +13,7 @@ type Sort = "hot" | "time";
 type ImageViewerState = { urls: string[]; index: number };
 
 const datePart = (value: number) => String(value).padStart(2, "0");
+const replyCount = (comment: VideoComment) => Math.max(comment.replyCount, comment.replies.length);
 
 function CommentLinkedText(props: {
   content: string;
@@ -24,7 +25,7 @@ function CommentLinkedText(props: {
   const textClass = () => props.size === "comment"
     ? "text-[13px] leading-[19.5px] text-foreground"
     : props.size === "parent"
-      ? "line-clamp-4 text-xs leading-5 text-foreground"
+      ? "text-sm leading-[21px] text-foreground"
       : "line-clamp-2 text-xs leading-[18px] text-muted-foreground";
   return (
     <View selectable testID={props.testID} class="min-w-0">
@@ -124,46 +125,56 @@ export function VideoComments(props: {
             <Button size="compact" variant="ghost" label="最新" selected={order() === "time"} onPress={() => selectSort("time")} />
           </View>
         }>{(comment) => (
-          <View class="gap-2">
-            <View class="flex-row items-center gap-1.5">
-              <Button size="compact" variant="ghost" class="px-1.5" onPress={() => threads.set(null)}>
-                <Icon name="arrow-left" size={14} tone="foreground" />
-                <Text class="text-xs font-medium text-foreground">返回评论</Text>
-              </Button>
-              <If when={comment().replyCount > 0}>
-                <Text class="ml-auto text-xs tabular-nums text-muted-foreground">共 {formatOnline(comment().replyCount)} 条回复</Text>
-              </If>
-            </View>
-            <View class="gap-1.5 rounded-xl border border-border-subtle bg-card/75 px-2.5 py-2">
-              <View class="flex-row items-center gap-2">
-                <CommentAvatar avatar={comment().avatar} author={comment().author} size="sm" />
-                <Text class="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{comment().author || "评论用户"}</Text>
-                <If when={comment().isUploader}><Badge label="UP" tone="primary" pill class="h-4 px-1.5" /></If>
-                <If when={formatCommentDate(comment().createdAt)}>
-                  {(date) => <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{date()}</Text>}
-                </If>
-              </View>
-              <CommentLinkedText content={comment().content} size="parent" onSeek={props.onSeek} testID="video-comment-parent-content" />
-              <CommentPictures urls={commentPictureUrls(comment())} onOpen={openImage} />
-            </View>
+          <View class="flex-row items-center justify-between gap-2">
+            <Button size="compact" variant="ghost" accessibilityLabel="返回评论" class="px-1.5" onPress={() => threads.set(null)}>
+              <Icon name="arrow-left" size={16} tone="foreground" />
+              <Text class="text-sm font-medium text-foreground">返回评论</Text>
+            </Button>
+            <Text class="text-xs tabular-nums text-muted-foreground">共 {formatOnline(replyCount(comment()))} 条回复</Text>
           </View>
         )}</If>
       </View>
-      <If when={state().status === "loading"}><View class="flex-1 items-center justify-center"><LoadingIndicator label={`正在加载${label()}`} /></View></If>
-      <If when={state().status === "error"}>
-        <EmptyState title={`${label()}加载失败`} description={state().error} action={<Button label="重试" size="sm" onPress={() => current().retry()} />} />
+      <If when={!threads() && state().status === "loading"}><View class="flex-1 items-center justify-center"><LoadingIndicator label="正在加载评论" /></View></If>
+      <If when={!threads() && state().status === "error"}>
+        <EmptyState title="评论加载失败" description={state().error} action={<Button label="重试" size="sm" onPress={root.retry} />} />
       </If>
-      <If when={comments().length > 0 || state().status === "ready"}>
+      <If when={threads() || comments().length > 0 || state().status === "ready"}>
         <Each of={[threads()?.id ?? "root"]} key={(id) => id}>
-          {(id) => <List each={comments()} keyExtractor={(comment) => comment.id} estimatedItemSize={120} class="min-h-0 flex-1" contentClass="gap-0 px-3 py-1"
-            contentOffset={{ y: id() === "root" ? rootOffset : 0 }}
-            onScroll={(event) => { if (id() === "root" && !threads()) rootOffset = event.offset.y; }}
-            empty={() => <EmptyState title={`暂时没有${label()}`} collection />}
-            onLoadMore={() => current().loadMore()} loadMoreThreshold={0.25}
-            footer={() => <If when={comments().length}><VideoFeedFooter state={state} label={label()} onRetry={() => current().retry()} /></If>}
-          >
-            {(comment) => <CommentRow comment={comment()} showReplies={!threads()} onReplies={() => openReplies(comment())} onSeek={props.onSeek} onOpenImage={openImage} />}
-          </List>}
+          {(id) => {
+            const isRoot = id() === "root";
+            const entrance = isRoot ? undefined : createEntrance("forward");
+            return (
+              <List each={comments()} keyExtractor={(comment) => comment.id} estimatedItemSize={120} class="min-h-0 flex-1" contentClass="gap-0 px-3 py-1"
+                testID={isRoot ? "video-comment-list" : "video-reply-list"} style={entrance}
+                contentOffset={{ y: isRoot ? rootOffset : 0 }}
+                onScroll={(event) => { if (isRoot && !threads()) rootOffset = event.offset.y; }}
+                header={() => <If when={threads()}>{(parent) => (
+                  <View>
+                    <CommentRow comment={parent()} mode="parent" onSeek={props.onSeek} onOpenImage={openImage} />
+                    <View class="flex-row items-center gap-3 pt-2">
+                      <Text role="header" class="text-sm font-medium leading-5 text-foreground">全部回复</Text>
+                      <View class="h-px flex-1 bg-border-subtle" />
+                    </View>
+                  </View>
+                )}</If>}
+                empty={() => (
+                  <View>
+                    <If when={state().status === "loading"}>
+                      <View class="items-center py-8"><LoadingIndicator label="正在加载回复" /></View>
+                    </If>
+                    <If when={state().status === "error"}>
+                      <EmptyState collection title="回复加载失败" description={state().error} action={<Button label="重试" size="sm" onPress={replies.retry} />} />
+                    </If>
+                    <If when={state().status === "ready"}><EmptyState title={`暂时没有${label()}`} collection /></If>
+                  </View>
+                )}
+                onLoadMore={() => current().loadMore()} loadMoreThreshold={0.25}
+                footer={() => <If when={comments().length}><VideoFeedFooter state={state} label={label()} onRetry={() => current().retry()} /></If>}
+              >
+                {(comment) => <CommentRow comment={comment()} mode={isRoot ? "root" : "reply"} parentAuthorId={threads()?.authorId} onReplies={() => openReplies(comment())} onSeek={props.onSeek} onOpenImage={openImage} />}
+              </List>
+            );
+          }}
         </Each>
       </If>
       <CommentImageViewer state={viewer()} onChange={(index) => viewer.update((prev) => prev ? { ...prev, index } : null)} onClose={() => viewer.set(null)} />
@@ -171,13 +182,11 @@ export function VideoComments(props: {
   );
 }
 
-function CommentAvatar(props: { avatar?: string | null; author: string; size?: "sm" | "md" }) {
+function CommentAvatar(props: { avatar?: string | null; author: string }) {
   const src = () => videoCover(props.avatar ?? "");
-  const dim = () => props.size === "sm" ? "size-5" : "size-7";
-  const textSize = () => props.size === "sm" ? "text-[10px]" : "text-xs";
   return (
-    <View class={`relative shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ring-1 ring-border-subtle ${dim()}`} accessible={false}>
-      <If when={src()} else={<Text class={`font-medium text-muted-foreground ${textSize()}`}>{authorInitial(props.author || "评")}</Text>}>
+    <View class="relative size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ring-1 ring-border-subtle" accessible={false}>
+      <If when={src()} else={<Text class="text-xs font-medium text-muted-foreground">{authorInitial(props.author || "评")}</Text>}>
         {(avatar) => <Image src={avatar()} class="size-full object-cover" accessible={false} />}
       </If>
     </View>
@@ -219,21 +228,26 @@ function CommentPictures(props: { urls: string[]; onOpen: (urls: string[], index
 
 function CommentRow(props: {
   comment: VideoComment;
-  showReplies: boolean;
-  onReplies: () => void;
+  mode: "root" | "parent" | "reply";
+  parentAuthorId?: string | null;
+  onReplies?: () => void;
   onSeek?: (seconds: number) => void;
   onOpenImage: (urls: string[], index: number) => void;
 }) {
   const date = () => formatCommentDate(props.comment.createdAt);
   const pictures = () => commentPictureUrls(props.comment);
-  const replyTotal = () => Math.max(props.comment.replyCount, props.comment.replies.length);
+  const replyTotal = () => replyCount(props.comment);
+  const parent = () => props.mode === "parent";
+  const byParent = () => parent() || (props.mode === "reply" && !!props.parentAuthorId && props.parentAuthorId !== "0" && props.comment.authorId === props.parentAuthorId);
 
   return (
-    <View class="flex-row items-start gap-2.5 border-b border-border-subtle/70 py-3">
-      <CommentAvatar avatar={props.comment.avatar} author={props.comment.author} />
-      <View class="min-w-0 flex-1 gap-1.5">
+    <View class={parent() ? "py-3" : "flex-row items-start gap-2.5 border-b border-border-subtle/70 py-3"}>
+      <If when={!parent()}><CommentAvatar avatar={props.comment.avatar} author={props.comment.author} /></If>
+      <View class={parent() ? "gap-2.5" : "min-w-0 flex-1 gap-1.5"}>
         <View class="flex-row items-center gap-1.5">
+          <If when={parent()}><CommentAvatar avatar={props.comment.avatar} author={props.comment.author} /></If>
           <Text class="min-w-0 shrink truncate text-[13px] font-medium leading-5 text-foreground">{props.comment.author || "评论用户"}</Text>
+          <If when={byParent()}><Badge label="楼主" tone="secondary" pill class="shrink-0 px-1.5" /></If>
           <If when={props.comment.isUploader}>
             <Badge label="UP" tone="primary" pill class="h-4 px-1.5" />
           </If>
@@ -245,8 +259,8 @@ function CommentRow(props: {
           <CommentLinkedText
             content={props.comment.content}
             onSeek={props.onSeek}
-            size="comment"
-            testID={`video-comment-content-${props.comment.id}`}
+            size={parent() ? "parent" : "comment"}
+            testID={parent() ? "video-comment-parent-content" : `video-comment-content-${props.comment.id}`}
           />
         </If>
         <CommentPictures urls={pictures()} onOpen={props.onOpenImage} />
@@ -256,7 +270,7 @@ function CommentRow(props: {
             <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground">{formatOnline(props.comment.likeCount)}</Text>
           </View>
         </If>
-        <If when={props.showReplies && replyTotal() > 0}>
+        <If when={props.mode === "root" && replyTotal() > 0}>
           <View class="mt-0.5 gap-1.5 rounded-xl border border-border-subtle/80 bg-muted/45 px-2.5 py-2">
             <Each of={props.comment.replies.slice(0, 2)} key={(reply) => reply.id}>
               {(reply) => (
