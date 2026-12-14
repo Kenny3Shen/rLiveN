@@ -1,5 +1,6 @@
 mod danmaku;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
@@ -993,22 +994,8 @@ impl BilibiliClient {
         })
     }
 
-    pub async fn subtitles(
-        &self,
-        kind: &str,
-        id: &str,
-        part_id: Option<&str>,
-    ) -> VideoResult<Vec<VideoSubtitle>> {
-        Ok(self.player_meta(kind, id, part_id).await?.subtitles)
-    }
-
     pub async fn fetch_subtitle(&self, url: &str) -> VideoResult<String> {
-        let url = if let Some(rest) = url.strip_prefix("//") {
-            format!("https://{rest}")
-        } else {
-            url.to_string()
-        };
-        self.http.text(&url).await
+        self.http.text(&subtitle_url(url)).await
     }
 }
 
@@ -2291,6 +2278,15 @@ fn comment_from_item(item: &Value, upper_mid: &str) -> VideoComment {
     }
 }
 
+fn subtitle_url<'a>(url: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
+    let url = url.into();
+    if url.starts_with("//") {
+        Cow::Owned(format!("https:{url}"))
+    } else {
+        url
+    }
+}
+
 fn parse_subtitles(list: Option<&Value>) -> Vec<VideoSubtitle> {
     let mut subtitles = Vec::new();
     for item in list.and_then(Value::as_array).into_iter().flatten() {
@@ -2301,15 +2297,10 @@ fn parse_subtitles(list: Option<&Value>) -> Vec<VideoSubtitle> {
         if url.is_empty() {
             continue;
         }
-        let url = if let Some(rest) = url.strip_prefix("//") {
-            format!("https://{rest}")
-        } else {
-            url
-        };
         subtitles.push(VideoSubtitle {
             lan: item.get("lan").map(json_string).unwrap_or_default(),
             label: item.get("lan_doc").map(json_string).unwrap_or_default(),
-            url,
+            url: subtitle_url(url).into_owned(),
         });
     }
     subtitles
@@ -2469,6 +2460,16 @@ mod tests {
         assert_eq!(chapters[1].title, "第二段");
         assert_eq!(chapters[1].start_time, 120.5);
         assert_eq!(chapters[1].end_time, 180.0);
+    }
+
+    #[test]
+    fn absolute_subtitle_urls_are_borrowed_unchanged() {
+        for url in [
+            "http://example.com/sub.json",
+            "https://example.com/sub.json",
+        ] {
+            assert!(matches!(subtitle_url(url), Cow::Borrowed(value) if value == url));
+        }
     }
 
     #[test]
