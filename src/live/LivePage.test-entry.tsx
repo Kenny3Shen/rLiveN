@@ -56,6 +56,7 @@ function TestEntry() {
     cover?: string;
     appendDelay?: number;
     categoriesDelay?: number;
+    categoryNames?: string[];
     prefetch?: boolean;
   };
   const target = signal<LiveRoomTarget | null>(
@@ -114,6 +115,13 @@ function TestEntry() {
     categories: async (siteId) => {
       record(`categories:${siteId}`);
       if (params.categoriesDelay) await delay(params.categoriesDelay);
+      if (params.categoryNames) {
+        return [{
+          id: "game",
+          name: "游戏",
+          children: params.categoryNames.map((name, index) => ({ id: String(index + 1), name, parentId: "game" })),
+        }];
+      }
       return [
         {
           id: "game",

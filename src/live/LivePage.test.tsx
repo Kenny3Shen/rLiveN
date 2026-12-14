@@ -185,6 +185,42 @@ test("Twitch 和 YouTube 直播封面通过原生代理客户端请求", async (
   await app.waitUntil(() => requests.includes(cover));
 });
 
+test("Twitch 长分类名撑开整个标签，悬停和键盘切换时相邻标签不重叠", async () => {
+  const categoryNames = [
+    "Grand Theft Auto V", "World of Warcraft", "League of Legends", "Counter-Strike 2",
+    "Tom Clancy's Rainbow Six Siege", "Escape from Tarkov", "The Legend of Zelda: Tears of the Kingdom",
+  ];
+  const app = await open("./LivePage.test-entry.tsx", {
+    modules: settingsModule(async () => preferences("twitch", [])),
+    host: { params: { categoryNames } },
+    platform: "windows",
+    width: 960,
+    height: 600,
+  });
+  const first = "id:live-category-chip-game-1";
+  const second = "id:live-category-chip-game-2";
+  const last = `id:live-category-chip-game-${categoryNames.length}`;
+  await app.waitFor(first);
+  const chip = app.layout(first)!;
+  const next = app.layout(second)!;
+  const label = app.layout(`${first}-label`)!;
+  expect(label.x).toBeGreaterThan(chip.x);
+  expect(label.x + label.width).toBeLessThan(chip.x + chip.width);
+  expect(chip.width).toBeGreaterThan(app.layout("id:live-category-recommend")!.width);
+  expect(chip.x + chip.width).toBeLessThan(next.x);
+  expect(app.layout(last)?.clipped).toBe(true);
+  await app.hover(first);
+  expect(app.layout(first)).toEqual(chip);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("right");
+  await app.waitUntil(() => app.accessibility(first)?.selected === true);
+  await app.keyboard.press("end");
+  await app.waitUntil(() => app.accessibility(last)?.selected === true);
+  expect(app.layout(last)?.clipped).toBe(false);
+});
+
 test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房", async () => {
   const app = await openPage(
     settingsModule(async () =>

@@ -20,14 +20,19 @@ export function ChipTabs(props: { label: string; align?: "start" | "center"; chi
 export function ChipTab(props: {
   label: string;
   compact?: boolean;
+  fitLabel?: boolean;
   selected: boolean;
   testID?: string;
   onPress: () => void;
 }) {
   let anchor: ViewRef | null = null;
   const reveal = () => anchor?.reveal({ horizontal: "nearest", animated: false });
+  const sizing = () => {
+    const width = props.compact ? Math.ceil(56 * fontScale()) + 16 : Math.max(88, Math.ceil(70 * fontScale()) + 16);
+    return props.fitLabel ? { minWidth: width } : { width };
+  };
   return (
-    <View class="shrink-0" style={{ width: props.compact ? Math.ceil(56 * fontScale()) + 16 : Math.max(88, Math.ceil(70 * fontScale()) + 16) }} ref={(node) => {
+    <View class="shrink-0" style={sizing()} ref={(node) => {
       anchor = node;
       if (node && props.selected) {
         void node.measure().then((layout) => {
@@ -39,13 +44,16 @@ export function ChipTab(props: {
         selected={props.selected}
         accessibilityLabel={props.label}
         testID={props.testID}
-        class={`group h-7 w-full flex-row items-center justify-center rounded-(--radius) px-2 hover:bg-muted/60 active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${controlMotion}`}
+        class={`group h-7 flex-row items-center justify-center rounded-(--radius) px-2 hover:bg-muted/60 active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${controlMotion}`}
         onPress={() => {
           reveal();
           props.onPress();
         }}
       >
-        <Text class={`min-w-0 truncate text-center text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
+        <Text
+          testID={props.testID && `${props.testID}-label`}
+          class={`${props.fitLabel ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"} text-center text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}
+        >
           {props.label}
         </Text>
       </Tab>

@@ -29,6 +29,7 @@ export function LiveCategoryBar(props: Props & {
           {(chip) => (
             <ChipTab
               label={chip().label}
+              fitLabel
               selected={props.selected !== null && liveCategoryKey(props.selected) === liveCategoryKey(chip().category)}
               testID={`live-category-chip-${chip().category.parentId}-${chip().category.id}`}
               onPress={() => props.onSelect(chip().category)}
