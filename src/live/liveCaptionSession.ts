@@ -14,22 +14,6 @@ const TRANSLATION_BATCH_SIZE = 8;
 const TRANSLATION_BATCH_CHAR_LIMIT = 20_000;
 const TRANSLATION_CACHE_LIMIT = 160;
 
-let consentGranted = false;
-
-export async function hasLiveCaptionConsent(): Promise<boolean> {
-  if (consentGranted) return true;
-  try {
-    return await LiveCaptions.resourcesReady();
-  } catch {
-    // 无法确认资源完整时仍需用户同意，不能静默触发下载。
-    return false;
-  }
-}
-
-export function grantLiveCaptionConsent(): void {
-  consentGranted = true;
-}
-
 export type LiveCaptionPhase = "idle" | "waiting" | "preparing" | "listening" | "failed";
 
 /** 当前会话的展示句子；定稿按 seq 保持身份，临时句不会进入转录历史。 */

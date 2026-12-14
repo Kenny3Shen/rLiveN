@@ -70,11 +70,8 @@ import { LiveDurationClock } from "./LiveDurationClock";
 import { LiveCaptionConsentDialog } from "./LiveCaptionConsentDialog";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveCaptionControls } from "./LiveCaptionControls";
-import {
-  createLiveCaptionSession,
-  grantLiveCaptionConsent,
-  hasLiveCaptionConsent,
-} from "./liveCaptionSession";
+import { createLiveCaptionConsent } from "./liveCaptionConsent";
+import { createLiveCaptionSession } from "./liveCaptionSession";
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
@@ -302,9 +299,6 @@ export function LiveRoomView(props: {
   const captionToolbarActive = signal(false);
   const moreActionsOpen = signal(false);
   const superChatMenuOpen = signal(false);
-  const liveCaptionConsentOpen = signal(false);
-  const liveCaptionConsentChecking = signal(false);
-  let liveCaptionConsentRevision = 0;
   const recordingDialogOpen = signal(false);
   const recordingTarget = (): RecordingTarget | null => {
     const current = session();
@@ -322,17 +316,6 @@ export function LiveRoomView(props: {
   const exiting = signal(false);
   const windowFill = signal(false);
   const window = currentWindow();
-  const popupOpen = () =>
-    volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
-    || superChatMenuOpen() || pickerOpen() || liveCaptionConsentOpen() || liveCaptionConsentChecking() || recordingDialogOpen() || followDialog() !== null
-    || Boolean(props.recording?.leaveRequest());
-  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
-    canEnter: () => !!playableUrl(),
-    popupOpen,
-    canEscapeWindowed: windowFill,
-    onEscape: () => setWindowFill(false),
-  });
-  const immersive = () => fullScreen() || windowFill();
   const danmakuOpen = signal(true);
   const danmakuMessages = signal<readonly LiveChatMessage[]>(EMPTY_CHAT_MESSAGES);
   const fixedTracks = new Set<number>();
@@ -355,7 +338,6 @@ export function LiveRoomView(props: {
   let followReadSequence = 0;
   let followWriteSequence = 0;
   let copySequence = 0;
-  let liveCaptionConsentRoomKey: string | null = null;
   let stageFocusRef: ViewRef | undefined;
 
   const roomKey = () => targetKey(props.target());
@@ -372,6 +354,22 @@ export function LiveRoomView(props: {
       pendingKind() === null &&
       playerError() === null,
   });
+  const captionConsent = createLiveCaptionConsent({
+    session: liveCaptions,
+    eligibleKey: () => exiting() || playableUrl() === null || offline() || playerError() !== null ? null : roomKey(),
+    reveal: () => chrome.reveal(),
+  });
+  const popupOpen = () =>
+    volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
+    || superChatMenuOpen() || pickerOpen() || captionConsent.busy() || recordingDialogOpen() || followDialog() !== null
+    || Boolean(props.recording?.leaveRequest());
+  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+    canEnter: () => !!playableUrl(),
+    popupOpen,
+    canEscapeWindowed: windowFill,
+    onEscape: () => setWindowFill(false),
+  });
+  const immersive = () => fullScreen() || windowFill();
   const sleepTimer = createLiveRoomSleepTimer({
     roomKey,
     onExpire: () => void closeForSleepTimer(),
@@ -443,8 +441,7 @@ export function LiveRoomView(props: {
     activeUrl = null;
     batch(() => {
       exiting.set(true);
-      dismissLiveCaptionConsent();
-      liveCaptions.disable();
+      captionConsent.reset();
       danmakuOpen.set(false);
       clearDanmakuMessages();
       clearSuperChatMessages();
@@ -877,8 +874,7 @@ export function LiveRoomView(props: {
     setWindowFill(false);
     followDialog.set(null);
     danmakuOpen.set(true);
-    dismissLiveCaptionConsent();
-    liveCaptions.disable();
+    captionConsent.reset();
     clearDanmakuMessages();
     clearSuperChatMessages();
     restoreWindowMode();
@@ -923,8 +919,7 @@ export function LiveRoomView(props: {
     sidebarOverlay.set(null);
     sidebarOpen.set(false);
     danmakuOpen.set(false);
-    dismissLiveCaptionConsent();
-    liveCaptions.disable();
+    captionConsent.reset();
     clearDanmakuMessages();
     clearSuperChatMessages();
     releaseActiveUrl();
@@ -1015,8 +1010,7 @@ export function LiveRoomView(props: {
     sidebarOverlay.set(null);
     sidebarOpen.set(false);
     danmakuOpen.set(false);
-    dismissLiveCaptionConsent();
-    liveCaptions.disable();
+    captionConsent.reset();
     clearDanmakuMessages();
     clearSuperChatMessages();
     releaseActiveUrl();
@@ -1227,62 +1221,6 @@ export function LiveRoomView(props: {
   } : undefined;
   const sidebarButtonLabel = () => (sidebarOpen() ? "收起侧栏" : "打开侧栏");
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
-  const liveCaptionToggleDisabled = () =>
-    exiting() ||
-    liveCaptionConsentOpen() ||
-    liveCaptionConsentChecking() ||
-    (!liveCaptions.enabled() && (playableUrl() === null || offline() || playerError() !== null));
-
-  function dismissLiveCaptionConsent(revealChrome = false) {
-    liveCaptionConsentRevision++;
-    liveCaptionConsentChecking.set(false);
-    liveCaptionConsentRoomKey = null;
-    liveCaptionConsentOpen.set(false);
-    if (revealChrome && !disposed) chrome.reveal();
-  }
-
-  function enableLiveCaptionsFromConsent() {
-    const key = liveCaptionConsentRoomKey;
-    dismissLiveCaptionConsent(true);
-    if (
-      key === null ||
-      disposed ||
-      exiting() ||
-      targetKey(props.target()) !== key ||
-      playableUrl() === null ||
-      offline() ||
-      playerError() !== null
-    ) {
-      return;
-    }
-    grantLiveCaptionConsent();
-    liveCaptions.enable();
-  }
-
-  async function toggleLiveCaptions() {
-    if (disposed || exiting()) return;
-    if (liveCaptions.enabled()) {
-      liveCaptions.disable();
-      chrome.reveal();
-      return;
-    }
-    if (liveCaptionToggleDisabled()) return;
-
-    const key = targetKey(props.target());
-    const revision = ++liveCaptionConsentRevision;
-    liveCaptionConsentChecking.set(true);
-    const consent = await hasLiveCaptionConsent();
-    if (revision !== liveCaptionConsentRevision) return;
-    liveCaptionConsentChecking.set(false);
-    if (disposed || exiting() || targetKey(props.target()) !== key || liveCaptionToggleDisabled()) return;
-    if (consent) {
-      liveCaptions.enable();
-    } else {
-      liveCaptionConsentRoomKey = key;
-      liveCaptionConsentOpen.set(true);
-    }
-    chrome.reveal();
-  }
 
   effect(() => {
     if (!sidebarVisible()) sidebarOverlay.set(null);
@@ -1808,9 +1746,9 @@ export function LiveRoomView(props: {
               </If>
               <LiveCaptionControls
                 session={liveCaptions}
-                disabled={liveCaptionToggleDisabled()}
+                disabled={exiting() || captionConsent.disabled()}
                 testID="live-captions-toggle"
-                onToggle={toggleLiveCaptions}
+                onToggle={captionConsent.toggle}
                 onOpenChange={captionMenuOpen.set}
               />
               <If when={!fullScreen()}>
@@ -1927,9 +1865,9 @@ export function LiveRoomView(props: {
         />}
       </If>
       <LiveCaptionConsentDialog
-        open={liveCaptionConsentOpen()}
-        onCancel={() => dismissLiveCaptionConsent(true)}
-        onEnable={enableLiveCaptionsFromConsent}
+        open={captionConsent.open()}
+        onCancel={captionConsent.cancel}
+        onEnable={captionConsent.confirm}
       />
     </View>
   );

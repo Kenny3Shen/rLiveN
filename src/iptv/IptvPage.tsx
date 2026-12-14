@@ -37,36 +37,18 @@ import type { IptvChannel } from "../features/iptv/types";
 import { CustomSourceDialog } from "./CustomSourceDialog";
 import { IptvChannelLogo } from "./IptvChannelLogo";
 import { IptvPlayer } from "./IptvPlayer";
+import {
+  createIptvFavoritesSession,
+  type IptvFavoriteRowState,
+} from "./iptvFavoritesSession";
 import { iptvPlaybackSupport, protocolLabel } from "./playback";
 import type { IptvPageProps } from "./types";
 
 const EMPTY_CHANNELS: IptvChannel[] = [];
-const EMPTY_FAVORITES: IptvChannel[] = [];
 const EMPTY_AVAILABILITY = new Map<string, IptvAvailabilityState>();
 const CHANNEL_SKELETONS = Array.from({ length: 12 }, (_, index) => index);
 
 type BrowseMode = "all" | "favorites";
-
-type FavoritesSnapshot = {
-  sourceId: string;
-  channels: IptvChannel[];
-};
-
-type FavoriteRowState = {
-  favorite: boolean;
-  pending: boolean;
-  disabled: boolean;
-  hint?: string;
-};
-
-type FavoriteWriteTrack = {
-  writes: Set<Promise<void>>;
-  waiters: Set<() => void>;
-};
-
-function favoritePendingKey(sourceId: string, channelUrl: string, revision: number): string {
-  return `${revision}\0${sourceId}\0${channelUrl}`;
-}
 
 const AVAILABILITY_ITEMS = [
   { value: "all", title: "全部状态" },
@@ -94,19 +76,6 @@ function availabilityClass(state: IptvAvailabilityState | undefined): string {
   return state.status === "available" ? "text-primary" : "text-destructive";
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : "";
-}
-
-function favoritesUnavailableDescription(error: unknown): string {
-  const message = errorMessage(error);
-  if (/database|数据库|missing|no such table/i.test(message)) {
-    return "本机关注数据库尚未就绪，仍可浏览全部频道。";
-  }
-  return "关注列表暂时无法读取，仍可浏览全部频道。";
-}
-
 type IptvPageIntegrationProps = IptvPageProps & {
   onWindowFillChange?: (filled: boolean) => void;
 };
@@ -122,7 +91,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const activeChannel = signal<IptvChannel | null>(null);
   const checkRun = signal(0);
   const customEditorOpen = signal(false);
-  const sourceRevision = signal(0);
   const customUrl = resource(
     () => props.getCustomM3uUrl,
     (load) => load(),
@@ -131,61 +99,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const favoritesApi = props.favorites;
   const browseMode = signal<BrowseMode>("all");
   const favoriteSourceId = computed(() => iptvFavoriteSourceId(source()));
-  const favoriteWrites = new Map<string, FavoriteWriteTrack>();
-  const loadedFavorites = resource(
-    () => (favoritesApi ? favoriteSourceId() : undefined),
-    async (sourceId, info) => {
-      if (!favoritesApi) return { sourceId, channels: EMPTY_FAVORITES };
-      await waitForFavoriteWrites(sourceId, info.signal);
-      return {
-        sourceId,
-        channels: await favoritesApi.list(sourceId),
-      };
-    },
-  );
-  const favoriteSnapshot = computed<FavoritesSnapshot | null>(() => {
-    const loaded = loadedFavorites();
-    return loaded && loaded.sourceId === favoriteSourceId() ? loaded : null;
-  });
-  const favoriteChannels = computed(() => favoriteSnapshot()?.channels ?? EMPTY_FAVORITES);
-  const favoriteUrls = computed(() => new Set(favoriteChannels().map((channel) => channel.url)));
-  const favoritePending = signal<ReadonlySet<string>>(new Set());
-  const favoritesLoading = computed(
-    () =>
-      favoritesApi !== undefined &&
-      favoriteSnapshot() === null &&
-      (loadedFavorites.state() === "unresolved" ||
-        loadedFavorites.state() === "pending" ||
-        loadedFavorites.state() === "refreshing"),
-  );
-  const favoritesErrorText = computed(() => {
-    if (favoritesApi === undefined || loadedFavorites.state() !== "errored") return null;
-    return favoritesUnavailableDescription(loadedFavorites.error());
-  });
-  const favoritesUnavailable = computed(
-    () =>
-      favoritesApi !== undefined &&
-      favoriteSnapshot() === null &&
-      loadedFavorites.state() === "errored",
-  );
-  const favoritesUnavailableText = computed(() =>
-    favoritesUnavailable() ? favoritesErrorText() : null,
-  );
-  const favoritesReady = computed(() => favoritesApi !== undefined && favoriteSnapshot() !== null);
-  const favoritesRefreshWarning = computed(() => {
-    if (favoritesApi === undefined) return null;
-    if (favoritesUnavailable()) return favoritesUnavailableText();
-    if (favoriteSnapshot() !== null && loadedFavorites.state() === "errored") {
-      return "关注列表刷新失败，仍在显示上次保存的频道。";
-    }
-    return null;
-  });
-  const favoriteActionHint = computed(() => {
-    if (favoritesApi === undefined) return undefined;
-    if (favoritesLoading()) return "关注列表正在载入";
-    if (!favoritesReady()) return "关注列表暂不可用";
-    return undefined;
-  });
   const effectiveBrowseMode = computed<BrowseMode>(() =>
     favoritesApi !== undefined && browseMode() === "favorites" ? "favorites" : "all",
   );
@@ -214,58 +127,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     }, 4_000);
   }
 
-  function waitForFavoriteWrites(sourceId: string, signal: AbortSignal): Promise<void> {
-    const track = favoriteWrites.get(sourceId);
-    if (!track || track.writes.size === 0) return Promise.resolve();
-    if (signal.aborted) return Promise.reject(signal.reason);
-
-    return new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => {
-        track.waiters.delete(onIdle);
-        signal.removeEventListener("abort", onAbort);
-      };
-      const onIdle = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
-      };
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(signal.reason);
-      };
-
-      track.waiters.add(onIdle);
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-  }
-
-  function trackFavoriteWrite(sourceId: string, write: Promise<void>) {
-    const current = favoriteWrites.get(sourceId);
-    const track = current ?? { writes: new Set<Promise<void>>(), waiters: new Set<() => void>() };
-    if (!current) favoriteWrites.set(sourceId, track);
-    track.writes.add(write);
-  }
-
-  function untrackFavoriteWrite(sourceId: string, write: Promise<void>) {
-    const track = favoriteWrites.get(sourceId);
-    if (!track || !track.writes.delete(write)) return;
-    if (track.writes.size > 0) return;
-
-    const waiters = [...track.waiters];
-    track.waiters.clear();
-    favoriteWrites.delete(sourceId);
-    for (const resolve of waiters) resolve();
-    if (waiters.length === 0) requestFavoriteReload(sourceId);
-  }
-
-  function requestFavoriteReload(sourceId: string) {
-    if (disposed || favoriteSourceId() !== sourceId) return;
-    loadedFavorites.refetch();
-  }
+  const favorites = createIptvFavoritesSession({
+    api: favoritesApi,
+    sourceId: favoriteSourceId,
+    onNotice: showNotice,
+  });
 
   const playlist = resource(
     () => source(),
@@ -291,22 +157,22 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     return playlist.state() === "errored" ? (playlist.error() ?? new Error("load failed")) : null;
   });
   const isFavoritesMode = computed(() => effectiveBrowseMode() === "favorites");
-  const channels = computed(() => (isFavoritesMode() ? favoriteChannels() : playlistChannels()));
-  const browseLoading = computed(() => (isFavoritesMode() ? favoritesLoading() : loading()));
+  const channels = computed(() => (isFavoritesMode() ? favorites.channels() : playlistChannels()));
+  const browseLoading = computed(() => (isFavoritesMode() ? favorites.loading() : loading()));
   const browseRefreshing = computed(() =>
     isFavoritesMode()
-      ? loadedFavorites.state() === "refreshing"
+      ? favorites.refreshing()
       : playlist.state() === "refreshing",
   );
   const browseHasError = computed(() =>
-    isFavoritesMode() ? favoritesUnavailable() : loadError() !== null,
+    isFavoritesMode() ? favorites.unavailable() : loadError() !== null,
   );
   const browseErrorTitle = computed(() =>
     isFavoritesMode() ? "关注列表读取失败" : "频道列表加载失败",
   );
   const browseErrorDescription = computed(() =>
     isFavoritesMode()
-      ? (favoritesUnavailableText() ?? "关注列表暂时无法读取，请稍后重试。")
+      ? (favorites.unavailableText() ?? "关注列表暂时无法读取，请稍后重试。")
       : "请检查网络或播放列表地址，然后重试。",
   );
   const groupOptions = computed(() => getIptvGroupOptions(channels()));
@@ -363,9 +229,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     resetBrowseScroll(true);
     batch(() => {
       cancelCheck();
-      sourceRevision.update((value) => value + 1);
+      favorites.selectSource();
       browseMode.set("all");
-      favoritePending.set(new Set());
       source.set(next);
       query.set("");
       group.set("all");
@@ -434,90 +299,19 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     activeChannel.set(null);
     availability.set(EMPTY_AVAILABILITY);
     notice.set(null);
-    if (isFavoritesMode()) loadedFavorites.refetch();
+    if (isFavoritesMode()) favorites.refresh();
     else playlist.refetch();
   }
 
-  function updateFavoritePending(key: string, pending: boolean) {
-    favoritePending.update((current) => {
-      const next = new Set(current);
-      if (pending) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }
-
-  function favoriteRowState(channel: IptvChannel): FavoriteRowState | null {
-    if (favoritesApi === undefined) return null;
-    const key = favoritePendingKey(favoriteSourceId(), channel.url, sourceRevision());
-    const pending = favoritePending().has(key);
-    return {
-      favorite: favoriteUrls().has(channel.url),
-      pending,
-      disabled: !favoritesReady() || pending,
-      hint: pending ? "正在更新关注" : favoriteActionHint(),
-    };
-  }
-
   function playerFavorite(channel: IptvChannel) {
-    const state = favoriteRowState(channel);
+    const state = favorites.rowState(channel);
     if (!state) return undefined;
     return {
       selected: state.favorite,
       disabled: state.disabled,
       pending: state.pending,
-      onPress: () => void toggleFavorite(channel),
+      onPress: () => void favorites.toggle(channel),
     };
-  }
-
-  async function toggleFavorite(channel: IptvChannel) {
-    const api = favoritesApi;
-    const snapshot = favoriteSnapshot();
-    if (!api || !snapshot) return;
-
-    const sourceId = snapshot.sourceId;
-    const revision = sourceRevision();
-    const key = favoritePendingKey(sourceId, channel.url, revision);
-    if (favoritePending().has(key)) return;
-
-    const wasFavorite = snapshot.channels.some((item) => item.url === channel.url);
-    const optimisticChannels = wasFavorite
-      ? snapshot.channels.filter((item) => item.url !== channel.url)
-      : [channel, ...snapshot.channels.filter((item) => item.url !== channel.url)];
-
-    updateFavoritePending(key, true);
-    loadedFavorites.mutate({ sourceId, channels: optimisticChannels });
-
-    const write = Promise.resolve().then(() =>
-      wasFavorite ? api.remove(sourceId, channel.url) : api.add(sourceId, channel),
-    );
-    trackFavoriteWrite(sourceId, write);
-
-    try {
-      await write;
-      if (disposed || sourceRevision() !== revision || favoriteSourceId() !== sourceId) {
-        return;
-      }
-      showNotice(wasFavorite ? "已取消关注" : "已关注频道");
-    } catch {
-      if (disposed || sourceRevision() !== revision || favoriteSourceId() !== sourceId) {
-        return;
-      }
-
-      const current = favoriteSnapshot();
-      if (current && current.sourceId === sourceId) {
-        const rolledBack = wasFavorite
-          ? current.channels.some((item) => item.url === channel.url)
-            ? current.channels
-            : [channel, ...current.channels]
-          : current.channels.filter((item) => item.url !== channel.url);
-        loadedFavorites.mutate({ sourceId, channels: rolledBack });
-      }
-      showNotice(wasFavorite ? "取消关注失败，请稍后重试" : "关注操作失败，请稍后重试");
-    } finally {
-      untrackFavoriteWrite(sourceId, write);
-      if (!disposed) updateFavoritePending(key, false);
-    }
   }
 
   async function checkChannels() {
@@ -746,8 +540,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               <If when={notice()}>
                 <Text accessibilityLiveRegion="polite" class="px-2 text-sm text-muted-foreground">{notice()}</Text>
               </If>
-              <If when={!isFavoritesMode() && favoritesRefreshWarning() !== null}>
-                <IptvFavoritesWarning text={favoritesRefreshWarning() ?? ""} onRetry={() => loadedFavorites.refetch()} />
+              <If when={!isFavoritesMode() && favorites.refreshWarning() !== null}>
+                <IptvFavoritesWarning text={favorites.refreshWarning() ?? ""} onRetry={favorites.refresh} />
               </If>
             </View>
 
@@ -783,12 +577,12 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   !browseLoading() &&
                   !browseHasError() &&
                   isFavoritesMode() &&
-                  favoritesRefreshWarning() !== null
+                  favorites.refreshWarning() !== null
                 }
               >
                 <IptvFavoritesWarning
-                  text={favoritesRefreshWarning() ?? ""}
-                  onRetry={() => loadedFavorites.refetch()}
+                  text={favorites.refreshWarning() ?? ""}
+                  onRetry={favorites.refresh}
                 />
               </If>
               <If when={!browseLoading() && !browseHasError() && filteredChannels().length === 0}>
@@ -853,10 +647,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                         channel={channel}
                         availability={availability}
                         onOpen={openChannel}
-                        favoriteState={favoritesApi ? favoriteRowState : undefined}
-                        onToggleFavorite={
-                          favoritesApi ? (channel) => void toggleFavorite(channel) : undefined
-                        }
+                        favoriteState={favorites.rowState}
+                        onToggleFavorite={(channel) => void favorites.toggle(channel)}
                       />
                     </CollectionRevealItem>
                   )}
@@ -938,7 +730,7 @@ function IptvChannelRow(props: {
   channel: () => IptvChannel;
   availability: () => ReadonlyMap<string, IptvAvailabilityState>;
   onOpen: (channel: IptvChannel) => void;
-  favoriteState?: (channel: IptvChannel) => FavoriteRowState | null;
+  favoriteState?: (channel: IptvChannel) => IptvFavoriteRowState | null;
   onToggleFavorite?: (channel: IptvChannel) => void;
 }) {
   const identity = computed(() => iptvCheckIdentity(props.channel()));

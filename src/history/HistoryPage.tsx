@@ -9,6 +9,7 @@ import {
   Text,
   untracked,
   View,
+  type Resource,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
@@ -19,15 +20,13 @@ import { Icon } from "../ui/Icon";
 import { createEntrance, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import {
-  buildTimelineRows,
+  buildHistoryTimeline,
   DANMAKU_CARD_ESTIMATE,
   danmakuItemKey,
   type DanmakuSendHistoryItem,
   enabledSiteIds,
-  filterHistoryItems,
   formatDuration,
   formatRelativeTime,
-  groupHistoryByDate,
   type HistoryDateFilter,
   type HistoryItem,
   type HistoryPageState,
@@ -40,7 +39,6 @@ import {
   videoItemKey,
   videoSiteId,
   type VideoHistoryItem,
-  VIEW_ACCESSIBILITY_LABELS,
   VIEW_LABELS,
   watchItemKey,
 } from "./historyModel";
@@ -58,28 +56,10 @@ import {
 const WATCH_CARD_ESTIMATE = 98;
 const VIDEO_CARD_ESTIMATE = 98;
 
-const CLEAR_COPY: Record<
-  HistoryView,
-  { title: string; description: string; success: string; failure: string }
-> = {
-  watch: {
-    title: "清空观看历史？",
-    description: "将删除本机保存的全部直播观看记录，此操作无法恢复。",
-    success: "已清空观看历史",
-    failure: "清空观看历史失败，请稍后重试。",
-  },
-  video: {
-    title: "清空视频历史？",
-    description: "将删除本机保存的全部视频观看记录，此操作无法恢复。",
-    success: "已清空视频历史",
-    failure: "清空视频历史失败，请稍后重试。",
-  },
-  danmaku: {
-    title: "清空弹幕历史？",
-    description: "将删除本机保存的全部已发送弹幕记录，此操作无法恢复。",
-    success: "已清空弹幕历史",
-    failure: "清空弹幕历史失败，请稍后重试。",
-  },
+const CLEAR_DESCRIPTIONS: Record<HistoryView, string> = {
+  watch: "将删除本机保存的全部直播观看记录，此操作无法恢复。",
+  video: "将删除本机保存的全部视频观看记录，此操作无法恢复。",
+  danmaku: "将删除本机保存的全部已发送弹幕记录，此操作无法恢复。",
 };
 
 export type HistoryPageProps = {
@@ -159,7 +139,6 @@ export function HistoryPage(props: HistoryPageProps) {
 
   let noticeTimer: number | undefined;
   let disposed = false;
-  let creatingDatabaseRequest = false;
   cleanup(() => {
     disposed = true;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
@@ -181,78 +160,60 @@ export function HistoryPage(props: HistoryPageProps) {
     const current = platformFilter();
     return platformOptions().some((option) => option.value === current) ? current : "all";
   });
+  const timelineFilters = computed(() => ({
+    keyword: keyword(),
+    dateFilter: dateFilter(),
+    platform: effectivePlatform(),
+    visibleSiteIds: visibleSiteIds(),
+  }));
 
   const liveRows = computed(() =>
-    buildTimelineRows(
-      groupHistoryByDate(
-        filterHistoryItems(liveHistory() ?? [], {
-          keyword: keyword(),
-          dateFilter: dateFilter(),
-          platform: effectivePlatform(),
-          visibleSiteIds: visibleSiteIds(),
-          getTimestamp: (item) => item.watchedAt,
-          getSearchFields: (item) => [
-            item.title,
-            item.userName,
-            item.roomId,
-            siteLabel(item.siteId),
-          ],
-          getSiteId: (item) => item.siteId,
-        }),
-        (item) => item.watchedAt,
-      ),
-      watchItemKey,
-    ),
+    buildHistoryTimeline(liveHistory() ?? [], {
+      ...timelineFilters(),
+      getTimestamp: (item) => item.watchedAt,
+      getSearchFields: (item) => [
+        item.title,
+        item.userName,
+        item.roomId,
+        siteLabel(item.siteId),
+      ],
+      getSiteId: (item) => item.siteId,
+      itemKey: watchItemKey,
+    }),
   );
 
   const videoRows = computed(() =>
-    buildTimelineRows(
-      groupHistoryByDate(
-        filterHistoryItems(videoHistory() ?? [], {
-          keyword: keyword(),
-          dateFilter: dateFilter(),
-          platform: effectivePlatform(),
-          visibleSiteIds: visibleSiteIds(),
-          getTimestamp: (item) => item.watchedAt,
-          getSearchFields: (item) => [
-            item.title,
-            item.author,
-            item.partTitle,
-            item.oid,
-            item.bvid,
-            item.partId,
-            siteLabel(videoSiteId(item)),
-          ],
-          getSiteId: videoSiteId,
-        }),
-        (item) => item.watchedAt,
-      ),
-      videoItemKey,
-    ),
+    buildHistoryTimeline(videoHistory() ?? [], {
+      ...timelineFilters(),
+      getTimestamp: (item) => item.watchedAt,
+      getSearchFields: (item) => [
+        item.title,
+        item.author,
+        item.partTitle,
+        item.oid,
+        item.bvid,
+        item.partId,
+        siteLabel(videoSiteId(item)),
+      ],
+      getSiteId: videoSiteId,
+      itemKey: videoItemKey,
+    }),
   );
 
   const danmakuRows = computed(() =>
-    buildTimelineRows(
-      groupHistoryByDate(
-        filterHistoryItems(danmakuHistory() ?? [], {
-          keyword: keyword(),
-          dateFilter: dateFilter(),
-          platform: effectivePlatform(),
-          visibleSiteIds: visibleSiteIds(),
-          getTimestamp: (item) => item.sentAt,
-          getSearchFields: (item) => [
-            item.content,
-            item.roomTitle,
-            item.roomUserName,
-            item.roomId,
-            siteLabel(item.siteId),
-          ],
-          getSiteId: (item) => item.siteId,
-        }),
-        (item) => item.sentAt,
-      ),
-      danmakuItemKey,
-    ),
+    buildHistoryTimeline(danmakuHistory() ?? [], {
+      ...timelineFilters(),
+      getTimestamp: (item) => item.sentAt,
+      getSearchFields: (item) => [
+        item.content,
+        item.roomTitle,
+        item.roomUserName,
+        item.roomId,
+        siteLabel(item.siteId),
+      ],
+      getSiteId: (item) => item.siteId,
+      itemKey: danmakuItemKey,
+    }),
   );
 
   effect(() => {
@@ -262,10 +223,15 @@ export function HistoryPage(props: HistoryPageProps) {
     untracked(() => props.prefetch?.cancel());
   });
 
+  function activeHistory() {
+    if (activeView() === "video") return videoHistory;
+    if (activeView() === "danmaku") return danmakuHistory;
+    return liveHistory;
+  }
+
   const activeCount = computed(() => {
-    if (activeView() === "video") return videoHistory()?.length ?? 0;
-    if (activeView() === "danmaku") return danmakuHistory()?.length ?? 0;
-    return liveHistory()?.length ?? 0;
+    const history = activeHistory();
+    return history()?.length ?? 0;
   });
 
   const hasFilters = computed(
@@ -275,35 +241,16 @@ export function HistoryPage(props: HistoryPageProps) {
       effectivePlatform() !== "all",
   );
 
-  const liveLoading = computed(() =>
-    historyViewLoading(
-      preferencesLoading(),
-      liveHistory.state(),
-      liveHistory() !== undefined,
-    ),
-  );
+  function viewLoading<T>(history: Resource<T>) {
+    return computed(() =>
+      historyViewLoading(preferencesLoading(), history.state(), history() !== undefined),
+    );
+  }
 
-  const videoLoading = computed(() =>
-    historyViewLoading(
-      preferencesLoading(),
-      videoHistory.state(),
-      videoHistory() !== undefined,
-    ),
-  );
-
-  const danmakuLoading = computed(() =>
-    historyViewLoading(
-      preferencesLoading(),
-      danmakuHistory.state(),
-      danmakuHistory() !== undefined,
-    ),
-  );
-
-  const activeRefreshing = computed(() => {
-    if (activeView() === "video") return videoHistory.state() === "refreshing";
-    if (activeView() === "danmaku") return danmakuHistory.state() === "refreshing";
-    return liveHistory.state() === "refreshing";
-  });
+  const liveLoading = viewLoading(liveHistory);
+  const videoLoading = viewLoading(videoHistory);
+  const danmakuLoading = viewLoading(danmakuHistory);
+  const activeRefreshing = computed(() => activeHistory().state() === "refreshing");
 
   function selectView(next: HistoryView) {
     if (next === activeView()) return;
@@ -333,14 +280,6 @@ export function HistoryPage(props: HistoryPageProps) {
     props.onOpenVideo(item);
   }
 
-  function setDateFilter(next: HistoryDateFilter) {
-    dateFilter.set(next);
-  }
-
-  function setPlatformFilter(next: string) {
-    platformFilter.set(next);
-  }
-
   function resetFilters() {
     keyword.set("");
     dateFilter.set("all");
@@ -351,9 +290,7 @@ export function HistoryPage(props: HistoryPageProps) {
     if (disabledSiteIdsResource.state() === "errored") {
       void disabledSiteIdsResource.refetch();
     }
-    if (activeView() === "video") void videoHistory.refetch();
-    else if (activeView() === "danmaku") void danmakuHistory.refetch();
-    else void liveHistory.refetch();
+    void activeHistory().refetch();
   }
 
   function refetchAllHistory() {
@@ -364,11 +301,10 @@ export function HistoryPage(props: HistoryPageProps) {
   }
 
   async function createLocalDatabase() {
-    if (creatingDatabaseRequest) return;
+    if (creatingDatabase()) return;
     const target = availableCreationTarget();
     if (target === null) return;
 
-    creatingDatabaseRequest = true;
     creatingDatabase.set(true);
     databaseCreateError.set(null);
     try {
@@ -381,14 +317,19 @@ export function HistoryPage(props: HistoryPageProps) {
       databaseCreateError.set(databaseCreateFailureText(error));
       creationTarget.refetch();
     } finally {
-      creatingDatabaseRequest = false;
       if (!disposed) creatingDatabase.set(false);
     }
   }
 
   async function clearActiveHistory() {
     const view = activeView();
-    const copy = CLEAR_COPY[view];
+    const label = VIEW_LABELS[view];
+    const copy = {
+      title: `清空${label}？`,
+      description: CLEAR_DESCRIPTIONS[view],
+      success: `已清空${label}`,
+      failure: `清空${label}失败，请稍后重试。`,
+    };
     if (activeCount() === 0) return;
 
     if (!(await confirmHistoryClear(copy))) return;
@@ -413,43 +354,46 @@ export function HistoryPage(props: HistoryPageProps) {
     }
   }
 
-  async function removeLiveHistory(item: HistoryItem) {
+  async function removeHistoryEntry(
+    key: string,
+    label: string,
+    execute: () => Promise<void>,
+  ) {
     if (removingKey() !== null) return;
-    const key = watchItemKey(item);
     removingKey.set(key);
     try {
+      await execute();
+      showNotice({ kind: "success", text: `已删除${label}` });
+    } catch {
+      showNotice({ kind: "error", text: `删除${label}失败，请稍后重试。` });
+    } finally {
+      removingKey.set(null);
+    }
+  }
+
+  function removeLiveHistory(item: HistoryItem) {
+    return removeHistoryEntry(watchItemKey(item), "直播观看记录", async () => {
       await History.historyRemove(item.siteId, item.roomId);
-      const next = (liveHistory() ?? []).filter(
-        (entry) => entry.siteId !== item.siteId || entry.roomId !== item.roomId,
+      liveHistory.mutate(
+        (liveHistory() ?? []).filter(
+          (entry) => entry.siteId !== item.siteId || entry.roomId !== item.roomId,
+        ),
       );
-      liveHistory.mutate(next);
-      showNotice({ kind: "success", text: "已删除直播观看记录" });
-    } catch {
-      showNotice({ kind: "error", text: "删除直播观看记录失败，请稍后重试。" });
-    } finally {
-      removingKey.set(null);
-    }
+    });
   }
 
-  async function removeVideoHistory(item: VideoHistoryItem) {
-    if (removingKey() !== null) return;
-    const key = videoItemKey(item);
-    removingKey.set(key);
-    try {
+  function removeVideoHistory(item: VideoHistoryItem) {
+    return removeHistoryEntry(videoItemKey(item), "视频观看记录", async () => {
       await History.videoHistoryRemove(item.kind, item.oid);
-      const next = (videoHistory() ?? []).filter(
-        (entry) => entry.kind !== item.kind || entry.oid !== item.oid,
+      videoHistory.mutate(
+        (videoHistory() ?? []).filter(
+          (entry) => entry.kind !== item.kind || entry.oid !== item.oid,
+        ),
       );
-      videoHistory.mutate(next);
-      showNotice({ kind: "success", text: "已删除视频观看记录" });
-    } catch {
-      showNotice({ kind: "error", text: "删除视频观看记录失败，请稍后重试。" });
-    } finally {
-      removingKey.set(null);
-    }
+    });
   }
 
-  const activeViewLabel = () => VIEW_ACCESSIBILITY_LABELS[activeView()];
+  const activeViewLabel = () => VIEW_LABELS[activeView()];
 
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
@@ -497,10 +441,10 @@ export function HistoryPage(props: HistoryPageProps) {
               icon="list-filter"
               class="w-[120px]"
               testID="history-platform-filter"
-              onChange={setPlatformFilter}
+              onChange={platformFilter.set}
             />
           </If>
-          <HistoryDateControl value={dateFilter()} onChange={setDateFilter} />
+          <HistoryDateControl value={dateFilter()} onChange={dateFilter.set} />
         </View>
 
         <If when={preferencesReadFailed() && !historyReadFailed()}>

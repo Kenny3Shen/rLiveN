@@ -49,12 +49,6 @@ export const VIEW_LABELS: Record<HistoryView, string> = {
   danmaku: "弹幕历史",
 };
 
-export const VIEW_ACCESSIBILITY_LABELS: Record<HistoryView, string> = {
-  watch: "观看历史",
-  video: "视频历史",
-  danmaku: "弹幕历史",
-};
-
 export const DATE_OPTIONS: { value: HistoryDatePreset; title: string }[] = [
   { value: "all", title: "全部时间" },
   { value: "today", title: "今天" },
@@ -253,6 +247,20 @@ export function buildTimelineRows<T>(
   }
 
   return rows;
+}
+
+export function buildHistoryTimeline<T>(
+  items: readonly T[],
+  options: HistoryFilterOptions<T> & { itemKey: (item: T) => string },
+): TimelineRow<T>[] {
+  return buildTimelineRows(
+    groupHistoryByDate(
+      filterHistoryItems(items, options),
+      options.getTimestamp,
+      options.now,
+    ),
+    options.itemKey,
+  );
 }
 
 export function siteOptions<T>(items: readonly T[], getSiteId: (item: T) => string): SiteOption[] {
