@@ -233,6 +233,70 @@ test("关注与取消关注使用当前来源，切换自定义源后互不混�
   expect(calls()).toContain("remove:chinese:https://example.com/news.m3u8");
 }, 15_000);
 
+for (const colorScheme of ["light", "dark"] as const) {
+test(`IPTV 频道卡片整卡悬停，关注动作保留独立热区（${colorScheme}）`, async () => {
+  const app = await open("./IptvPage.favorites-test-entry.tsx", {
+    platform: "windows",
+    colorScheme,
+    width: 1200,
+    height: 800,
+  });
+
+  await app.waitFor("text:新闻直播");
+  await app.waitUntil(() => app.enabled("id:iptv-favorite-toggle-news"));
+  const card = "id:iptv-channel-card-news";
+  const openChannel = "id:iptv-channel-news";
+  const favorite = "id:iptv-favorite-toggle-news";
+  const bounds = app.layout(card);
+  if (!bounds) throw new Error("IPTV 频道卡片未布局");
+  expect(bounds.height).toBe(68);
+  expect(app.layout(openChannel)).toEqual(bounds);
+
+  const rest = app.viewStyle(card)?.backgroundColor;
+  const openBackground = app.viewStyle(openChannel)?.backgroundColor;
+  const favoriteBackground = app.viewStyle(favorite)?.backgroundColor;
+  await app.hover(openChannel);
+  const hovered = app.viewStyle(card)?.backgroundColor;
+  expect(hovered).not.toBe(rest);
+  expect(app.viewStyle(openChannel)?.backgroundColor).toBe(openBackground);
+  expect(app.viewStyle(favorite)?.backgroundColor).toBe(favoriteBackground);
+  expect(app.layout(card)).toEqual(bounds);
+
+  await app.hover(favorite);
+  expect(app.viewStyle(card)?.backgroundColor).toBe(hovered);
+  expect(app.viewStyle(openChannel)?.backgroundColor).toBe(openBackground);
+  expect(app.viewStyle(favorite)?.backgroundColor).not.toBe(favoriteBackground);
+  expect(app.layout(openChannel)).toEqual(bounds);
+
+  await app.hover("id:iptv-source-mainland");
+  expect(app.viewStyle(card)?.backgroundColor).toBe(rest);
+}, 15_000);
+}
+
+test("IPTV 频道列表滚动条贴右缘并避让最右列卡片", async () => {
+  const app = await open("./IptvPage.cancel-test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+  });
+
+  for (const [width, height, columns] of [[1200, 800, 3], [960, 600, 2]]) {
+    await app.setViewport(width, height);
+    const card = `id:iptv-channel-card-batch-${columns}`;
+    await app.waitFor(card);
+    await app.hover(card);
+    const page = app.layout("id:iptv-page");
+    const list = app.layout("id:iptv-channel-list");
+    const scrollbar = app.layout("label:IPTV 频道列表滚动条");
+    const rightmost = app.layout(card);
+    if (!page || !list || !scrollbar || !rightmost) throw new Error("IPTV 频道列表未完成布局");
+    expect(Math.abs(list.x + list.width - (page.x + page.width))).toBeLessThanOrEqual(1);
+    expect(Math.abs(scrollbar.x + scrollbar.width - (list.x + list.width))).toBeLessThanOrEqual(1);
+    expect(scrollbar.x - rightmost.x - rightmost.width).toBeGreaterThanOrEqual(9);
+    expect(scrollbar.x - rightmost.x - rightmost.width).toBeLessThanOrEqual(11);
+  }
+}, 15_000);
+
 test("关注请求未完成时切换来源，旧失败结果不会覆盖新来源快照", async () => {
   const app = await open("./IptvPage.favorites-test-entry.tsx", {
     platform: "windows",

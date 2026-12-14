@@ -10,7 +10,7 @@ import {
   type InputRef,
   type ListRef,
 } from "nsh";
-import { Input, Select } from "nsh/base";
+import { Input, Select, type ScrollbarTheme } from "nsh/base";
 import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { skeletonMotion } from "../ui/motion";
@@ -35,18 +35,25 @@ import {
 } from "../features/iptv/playlistSource";
 import type { IptvChannel } from "../features/iptv/types";
 import { CustomSourceDialog } from "./CustomSourceDialog";
-import { IptvChannelLogo } from "./IptvChannelLogo";
+import { IptvChannelCard } from "./IptvChannelCard";
 import { IptvPlayer } from "./IptvPlayer";
-import {
-  createIptvFavoritesSession,
-  type IptvFavoriteRowState,
-} from "./iptvFavoritesSession";
-import { iptvPlaybackSupport, protocolLabel } from "./playback";
+import { createIptvFavoritesSession } from "./iptvFavoritesSession";
+import { iptvPlaybackSupport } from "./playback";
 import type { IptvPageProps } from "./types";
 
 const EMPTY_CHANNELS: IptvChannel[] = [];
 const EMPTY_AVAILABILITY = new Map<string, IptvAvailabilityState>();
 const CHANNEL_SKELETONS = Array.from({ length: 12 }, (_, index) => index);
+
+const iptvChannelScrollbar: ScrollbarTheme = {
+  mode: "hover",
+  minThumbLength: 48,
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+    accessibilityLabel: "IPTV 频道列表滚动条",
+  },
+};
 
 type BrowseMode = "all" | "favorites";
 
@@ -57,24 +64,6 @@ const AVAILABILITY_ITEMS = [
   { value: "unchecked", title: "未检测" },
   { value: "stale", title: "结果已陈旧" },
 ];
-
-function formatLatency(latencyMs: number | null): string {
-  if (latencyMs === null || !Number.isFinite(latencyMs) || latencyMs <= 0) return "网络可达";
-  if (latencyMs < 1_000) return `网络可达 ${Math.max(1, Math.round(latencyMs))} ms`;
-  return `网络可达 ${(latencyMs / 1_000).toFixed(1)} s`;
-}
-
-function availabilityText(state: IptvAvailabilityState | undefined): string {
-  if (!state) return "未检测";
-  if (state.status === "checking") return "检测中";
-  if (state.status === "available") return formatLatency(state.latencyMs);
-  return state.message ? `不可用：${state.message}` : "不可用";
-}
-
-function availabilityClass(state: IptvAvailabilityState | undefined): string {
-  if (!state || state.status === "checking") return "text-muted-foreground";
-  return state.status === "available" ? "text-primary" : "text-destructive";
-}
 
 type IptvPageIntegrationProps = IptvPageProps & {
   onWindowFillChange?: (filled: boolean) => void;
@@ -628,31 +617,34 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 />
               </If>
               <If when={!browseLoading() && !browseHasError() && filteredChannels().length > 0}>
-                <List
-                  testID="iptv-channel-list"
-                  ref={(node) => { channelList = node; }}
-                  accessibilityLabel="IPTV 频道列表"
-                  each={filteredChannels()}
-                  keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
-                  numColumns={collectionColumns()}
-                  estimatedItemSize={68}
-                  class="min-h-0 flex-1"
-                  contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
-                  contentOffset={{ y: channelOffset }}
-                  onScroll={({ offset }) => { channelOffset = offset.y; }}
-                >
-                  {(channel, index) => (
-                    <CollectionRevealItem reveal={channelReveal} index={index}>
-                      <IptvChannelRow
-                        channel={channel}
-                        availability={availability}
-                        onOpen={openChannel}
-                        favoriteState={favorites.rowState}
-                        onToggleFavorite={(channel) => void favorites.toggle(channel)}
-                      />
-                    </CollectionRevealItem>
-                  )}
-                </List>
+                <View class="-mr-5 min-h-0 flex-1">
+                  <List
+                    testID="iptv-channel-list"
+                    ref={(node) => { channelList = node; }}
+                    accessibilityLabel="IPTV 频道列表"
+                    each={filteredChannels()}
+                    keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
+                    numColumns={collectionColumns()}
+                    estimatedItemSize={68}
+                    class="min-h-0 flex-1"
+                    contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: 20, paddingTop: 1, paddingBottom: 56 }}
+                    contentOffset={{ y: channelOffset }}
+                    scrollbar={iptvChannelScrollbar}
+                    onScroll={({ offset }) => { channelOffset = offset.y; }}
+                  >
+                    {(channel, index) => (
+                      <CollectionRevealItem reveal={channelReveal} index={index}>
+                        <IptvChannelCard
+                          channel={channel}
+                          availability={availability}
+                          onOpen={openChannel}
+                          favoriteState={favorites.rowState}
+                          onToggleFavorite={(channel) => void favorites.toggle(channel)}
+                        />
+                      </CollectionRevealItem>
+                    )}
+                  </List>
+                </View>
               </If>
             </View>
           </View>
@@ -722,90 +714,6 @@ function IptvLoading(props: { testID?: string }) {
           </View>
         )}
       </Each>
-    </View>
-  );
-}
-
-function IptvChannelRow(props: {
-  channel: () => IptvChannel;
-  availability: () => ReadonlyMap<string, IptvAvailabilityState>;
-  onOpen: (channel: IptvChannel) => void;
-  favoriteState?: (channel: IptvChannel) => IptvFavoriteRowState | null;
-  onToggleFavorite?: (channel: IptvChannel) => void;
-}) {
-  const identity = computed(() => iptvCheckIdentity(props.channel()));
-  const support = computed(() => iptvPlaybackSupport(props.channel()));
-  const availabilityState = computed(() => props.availability().get(identity()));
-  const name = () => props.channel().name || "未命名频道";
-  const group = () => props.channel().group || "未分组";
-  const favorite = () => props.favoriteState?.(props.channel()) ?? null;
-  const accessibilityLabel = () => {
-    const state = availabilityState();
-    return [
-      "打开频道",
-      name(),
-      group(),
-      protocolLabel(props.channel().protocol),
-      support().playable ? "可原生播放" : "暂不支持",
-      availabilityText(state),
-    ].join("，");
-  };
-
-  return (
-    <View class="h-[68px] min-w-0 flex-row items-center overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle">
-      <Button
-        variant="ghost"
-        accessibilityLabel={accessibilityLabel()}
-        testID={`iptv-channel-${props.channel().id}`}
-        class="h-full min-w-0 flex-1 justify-start gap-2.5 rounded-none px-3 hover:bg-card-elevated active:bg-muted focus-visible:ring-inset"
-        onPress={() => props.onOpen(props.channel())}
-      >
-        <IptvChannelLogo
-          url={() => props.channel().logo}
-          class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-(--radius) bg-muted"
-          iconSize={20}
-          imageClass="size-full object-contain p-1"
-        />
-
-        <View class="min-w-0 flex-1 gap-0.5">
-          <View class="flex-row items-center gap-2">
-            <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {name()}
-            </Text>
-          </View>
-          <View class="min-w-0 flex-row items-center gap-2">
-            <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{group()}</Text>
-            <Text class={`min-w-0 shrink truncate text-xs ${availabilityClass(availabilityState())}`}>
-              {availabilityText(availabilityState())}
-            </Text>
-            <If when={!support().playable}>
-              <Text class="shrink-0 text-xs text-muted-foreground">暂不支持</Text>
-            </If>
-          </View>
-        </View>
-        <Text class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-          {protocolLabel(props.channel().protocol)}
-        </Text>
-      </Button>
-
-      <If when={favorite()}>
-        {(state) => (
-          <Button
-            variant="ghost"
-            size="iconSm"
-            selected={state().favorite}
-            loading={state().pending}
-            disabled={state().disabled}
-            accessibilityLabel={state().favorite ? `取消关注 ${name()}` : `关注 ${name()}`}
-            accessibilityHint={state().hint}
-            testID={`iptv-favorite-toggle-${props.channel().id}`}
-            class="mr-2"
-            onPress={() => props.onToggleFavorite?.(props.channel())}
-          >
-            <Icon name={state().favorite ? "heart-filled" : "follow"} size={16} tone={state().favorite ? "primary" : "muted"} />
-          </Button>
-        )}
-      </If>
     </View>
   );
 }
