@@ -22,6 +22,7 @@ const baseNativeModules = {
   "Settings.getProxySettings": async () => ({ mode: "auto", address: null }),
   "Settings.setProxySettings": async () => undefined,
   "Settings.getQualityLevel": async () => "high",
+  "Settings.getVideoRecommendApi": async () => "app",
   "Settings.setQualityLevel": async (level: string) => level,
   "Settings.getLiveSitePreferences": async () => ({ defaultSite: "bilibili", disabledSiteIds: [] }),
   "Settings.getVideoEntryVisible": async () => true,
@@ -240,6 +241,157 @@ test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新�
   expect(app.layout(visibleCard)).toEqual(position);
   await app.press("id:iptv-reload");
   await app.waitUntil(() => requests.iptv === 2);
+}, 15_000);
+
+test("B 站推荐切换接口只刷新推荐，保存失败保留原列表并可重试", async () => {
+  let saved = "app";
+  let writes = 0;
+  const loads: string[] = [];
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Settings.setVideoRecommendApi": async (api: string) => {
+        if (++writes === 1) throw new Error("模拟写入失败");
+        saved = api;
+        return saved;
+      },
+      "Video.browse": async (_site: string, section: string) => {
+        loads.push(`${section}:${saved}`);
+        return { items: [{ id: saved, kind: "ugc", title: `${saved}推荐`, cover: "", author: "作者" }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.waitFor("app推荐");
+  expect(app.accessibility("id:video-api-app")?.selected).toBe(true);
+  await app.press("id:video-api-web");
+  await app.waitFor("id:video-api-retry");
+  expect(app.shows("app推荐")).toBe(true);
+  await app.press("id:video-api-retry");
+  await app.waitFor("web推荐");
+  await app.press("id:video-api-web");
+  expect(writes).toBe(2);
+  await app.press("id:nav-settings");
+  await app.press("id:settings-open-playback");
+  expect(app.accessibility("id:video-api-web")?.selected).toBe(true);
+  await app.press("id:video-api-app");
+  await app.press("id:nav-video");
+  await app.waitFor("app推荐");
+  expect(loads).toEqual(["recommend:app", "recommend:web", "recommend:app"]);
+  await app.press("id:video-section-bilibili-popular");
+  expect(app.shows("id:video-api-app")).toBe(false);
+});
+
+test("短视频默认只看竖屏，混合画幅单独取流，切回保留位置", async () => {
+  const filters: boolean[] = [];
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => {
+        filters.push(portrait);
+        const items = (portrait ? [1, 2] : [3]).map((cid) => ({
+          id: `BV${cid}`, kind: "ugc", siteId: "bilibili", cid, title: `画幅测试${cid}`, author: "作者", duration: 60,
+        }));
+        return { items, hasMore: false };
+      },
+      "Video.open": async (_kind: string, id: string) => ({ sessionId: id, url: `https://example.com/${id}.mp4` }),
+      "Video.close": () => {},
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.press("id:video-shorts-open");
+  await app.waitFor("画幅测试1");
+  expect(app.accessibility("id:shorts-portrait")?.selected).toBe(true);
+  await app.press("label:下一条短视频");
+  await app.waitFor("画幅测试2");
+  await app.press("id:shorts-mixed");
+  await app.waitFor("画幅测试3");
+  await app.press("id:shorts-portrait");
+  await app.waitFor("画幅测试2");
+  expect(filters).toEqual([true, false]);
+});
+
+test("短视频直接取流，换片释放迟到会话，评论不触发换片", async () => {
+  const items = [1, 2, 3].map((index) => ({
+    kind: "ugc", siteId: "bilibili", id: `BV${index}`, cid: index, aid: `${index + 10}`,
+    title: `短片${index}`, author: "测试作者", cover: "", duration: 30, playCount: 50,
+  }));
+  const opened: string[] = [];
+  const closed: string[] = [];
+  let release!: () => void;
+  let comments = 0;
+  let details = 0;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.shorts": async () => ({ items, hasMore: false }),
+      "Video.open": async (_kind: string, id: string, part: string) => {
+        opened.push(`${id}:${part}`);
+        const sessionId = String(opened.length);
+        if (sessionId === "1") await new Promise<void>((resolve) => { release = resolve; });
+        return { sessionId, url: `https://example.com/${sessionId}.mp4` };
+      },
+      "Video.close": (session: string) => { closed.push(session); },
+      "Video.comments": async () => { comments++; return { items: [], hasMore: false }; },
+      "Video.detail": async () => {
+        details++;
+        return { ...items[2], description: "", parts: [{ id: "3", cid: 3, title: "测试详情", duration: 30 }], related: [] };
+      },
+      "VideoLibrary.videoHistoryGet": async () => null,
+      "Video.playerMeta": async () => ({ subtitles: [], chapters: [] }),
+      "Video.sidebarStats": async () => ({}),
+      "Video.danmaku": async () => ({ items: [] }),
+      "LiveDanmakuSend.status": async () => ({ available: false }),
+    } },
+  });
+  await app.press("id:nav-video");
+  const opening = app.press("id:video-shorts-open");
+  await app.waitUntil(() => opened.length === 1);
+  await app.waitFor("短片1");
+  const moving = app.keyboard.press("down");
+  await app.waitFor("短片2");
+  release();
+  await Promise.all([opening, moving]);
+  await app.waitFor("id:seekable-video");
+  await app.waitUntil(() => closed.includes("1"));
+  expect(opened).toEqual(["BV1:1", "BV2:2"]);
+  const media = app.layout("id:seekable-video")!;
+  expect(media.y + media.height).toBeLessThanOrEqual(app.layout("id:shorts-info")!.y);
+  expect(comments).toBe(0);
+  expect(details).toBe(0);
+  await app.press("label:隐藏视频信息");
+  expect(app.shows("id:shorts-info")).toBe(false);
+  expect(app.layout("id:seekable-video")!.height).toBeGreaterThan(media.height);
+  await app.press("label:显示视频信息");
+  await app.press("label:开启飘屏");
+  await app.waitFor("label:关闭飘屏");
+  await app.press("label:查看评论");
+  await app.waitFor("id:shorts-comments");
+  await app.waitUntil(() => comments === 1);
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
+  expect(app.shows("短片2")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("label:下一条短视频");
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
+  await app.waitFor("短片3");
+  await app.press("label:上一条短视频");
+  await app.waitFor("短片2");
+  await app.press("label:下一条短视频");
+  await app.waitFor("短片3");
+  await app.press("视频详情");
+  await app.waitUntil(() => app.enabled("label:看短视频"));
+  await app.press("label:看短视频");
+  await app.waitFor("id:shorts-info");
+  await app.waitFor("短片3");
+  expect(details).toBe(1);
+  expect(app.enabled("label:上一条短视频")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-shorts-open");
+  expect(opened.length).toBe(6);
+  expect(closed.sort()).toEqual(["1", "2", "3", "4", "5", "6"]);
 }, 15_000);
 
 test("最小窗口的点播加载、侧栏与选集切换", async () => {

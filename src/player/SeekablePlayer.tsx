@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
@@ -17,7 +17,11 @@ const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
 
 export function SeekablePlayer(props: {
-  controls: "video" | "offline";
+  controls: "video" | "offline" | "shorts";
+  itemKey?: string;
+  onStep?: (direction: -1 | 1) => void;
+  stageActions?: JSX.Element;
+  mediaInfo?: JSX.Element;
   title: string;
   src?: string;
   resume?: number;
@@ -59,6 +63,9 @@ export function SeekablePlayer(props: {
   const buffering = signal(false);
   const nativeFailure = signal<string | null>(null);
   const rate = signal(1);
+  const shorts = props.controls === "shorts";
+  const accelerated = signal(false);
+  const playbackRate = () => accelerated() ? 3 : rate();
   const audioOpen = signal(false);
   const rateOpen = signal(false);
   const chaptersOpen = signal(false);
@@ -73,7 +80,7 @@ export function SeekablePlayer(props: {
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
   const clock = computed((): PlaybackClock => ({
-    position: position(), duration: duration(), rate: rate(), advanced: advanced(), seeking: seekPending(),
+    position: position(), duration: duration(), rate: playbackRate(), advanced: advanced(), seeking: seekPending(),
     running: running(),
   }));
   const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
@@ -92,7 +99,7 @@ export function SeekablePlayer(props: {
   }
   const chrome = createPlayerChrome({
     windowMode,
-    canAutoHide: () => running() && !popupOpen() && preview() === null,
+    canAutoHide: () => !shorts && running() && !popupOpen() && preview() === null,
   });
   holdDisplayAwake(running);
 
@@ -174,12 +181,34 @@ export function SeekablePlayer(props: {
     // 空白舞台保留快捷键焦点，但不因此阻止控制栏休眠。
     chrome.setFocused(false);
     chrome.reveal();
+    if (shorts) {
+      if (clickCount === 1) togglePause();
+      return;
+    }
     clearTap();
     if (clickCount === 2) toggleNativeFullScreen();
     else if (clickCount === 1) tapTimer = setTimeout(() => {
       tapTimer = undefined;
       if (focused() && !popupOpen()) togglePause();
     }, 220);
+  }
+
+  function step(direction: -1 | 1) {
+    if (isActive() && !popupOpen()) props.onStep?.(direction);
+  }
+
+  if (shorts) {
+    effect(() => {
+      props.itemKey;
+      pendingSeek = null;
+      paused.set(false);
+      accelerated.set(false);
+    });
+    effect(() => {
+      props.itemKey;
+      if (isActive()) stage?.focus();
+    });
+    effect(() => { if (!running()) accelerated.set(false); });
   }
 
   effect(() => {
@@ -202,8 +231,8 @@ export function SeekablePlayer(props: {
     }, { when: "notEditing" });
     const arrows = keymap.bind({
       left: wake(() => seek((seeking ?? position()) - 5)), right: wake(() => seek((seeking ?? position()) + 5)),
-      up: wake(() => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5)),
-      down: wake(() => setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5)),
+      up: wake(() => shorts ? step(-1) : setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5)),
+      down: wake(() => shorts ? step(1) : setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5)),
     }, { when: "notEditing", repeat: true });
     return () => { buttons(); arrows(); };
   });
@@ -220,7 +249,7 @@ export function SeekablePlayer(props: {
       ref={(node) => { stage = node; }}
       focusable
       accessibilityLabel="视频播放画面"
-      accessibilityHint="空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"
+      accessibilityHint={shorts ? "上下方向键换片，空格或 K 暂停，长按画面临时三倍速" : "空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"}
       class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onMouseEnter={chrome.reveal}
       onMouseMove={chrome.reveal}
@@ -235,6 +264,7 @@ export function SeekablePlayer(props: {
         chrome.setFocused(true);
       }}
     >
+      <View class={shorts ? "relative min-h-0 flex-1 overflow-hidden" : "absolute inset-0"} style={{ pointerEvents: "box-none" }}>
       <Each of={sources()} key={(url) => url}>
         {(url) => {
           const src = url();
@@ -259,7 +289,7 @@ export function SeekablePlayer(props: {
               paused={effectivePaused()}
               muted={playerAudioMuted() || !isActive()}
               volume={playerAudioVolume()}
-              rate={rate()}
+              rate={playbackRate()}
               onLoad={({ duration: seconds }) => {
                 if (!current()) return;
                 updateLength(seconds);
@@ -287,21 +317,31 @@ export function SeekablePlayer(props: {
       <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
       </If>
-      <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
+      <If when={shorts} else={<View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />}>
+        <ShortsGestures onPress={pressStage} onStep={step} onHold={(held) => accelerated.set(held && running() && !popupOpen())} />
+        <If when={accelerated()}>
+          <View class="absolute inset-x-0 top-14 items-center" style={{ pointerEvents: "none" }}>
+            <Text class="rounded-lg bg-media-stage/70 px-3 py-1 text-sm text-media-controls-foreground">3 倍速播放中</Text>
+          </View>
+        </If>
+      </If>
       <If when={!failure() && (!props.src || buffering() || (!effectivePaused() && !advanced()))}>
         <LoadingIndicator label={buffering() ? "正在缓冲" : props.loadingLabel ?? "正在加载视频"} class="absolute inset-0" tone="media" size={24} />
       </If>
       <If when={failure()}>
         {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={back} onRetry={() => props.onRetry(position())} />}
       </If>
+      {props.stageActions}
+      </View>
       <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="seekable-player-hud">
         <IconButton icon="chevron-left" label={fullScreen() ? "退出全屏" : props.windowFill ? "退出窗口全屏" : "返回"} placement="bottom" size="media" tone="media" onPress={back} />
         <If when={!fullScreen() && !props.windowFill}>{props.hudLeading}</If>
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-media-controls-foreground">{props.title}</Text>
         {props.hudActions}
       </PlayerChromeBand>
-      <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered}>
-        <View class="min-w-0 flex-1 gap-1">
+      <PlayerChromeBand edge="bottom" inFlow={shorts} visible={chrome.visible()} onHoverChange={chrome.setHovered}>
+        <View class={shorts ? "mx-auto min-w-0 max-w-xl flex-1 gap-1" : "min-w-0 flex-1 gap-1"}>
+          {props.mediaInfo}
           <MediaTimeline
             position={preview() ?? position()}
             duration={duration()}
@@ -326,6 +366,7 @@ export function SeekablePlayer(props: {
               </View>
             </If>
             <View class="flex-row items-center gap-1">
+              <If when={!shorts}>
               <If when={props.controls === "video"} else={
                 <MediaHoverPopover
                   open={rateOpen()}
@@ -393,6 +434,7 @@ export function SeekablePlayer(props: {
                   {props.playbackOptions}
                 </MediaHoverMenu>
               </If>
+              </If>
               {props.overlayAction}
               <If when={props.onWindowFillChange && !fullScreen()}>
                 <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />
@@ -405,4 +447,44 @@ export function SeekablePlayer(props: {
       </PlayerChromeBand>
     </View>
   );
+}
+
+function ShortsGestures(props: {
+  onPress: (count: number) => void;
+  onStep: (direction: -1 | 1) => void;
+  onHold: (held: boolean) => void;
+}) {
+  const drag = createAnimatedValue(0);
+  let lastWheel = 0;
+  let deltaY = 0;
+  let switched = false;
+  let held = false;
+
+  return <View class="absolute inset-0" testID="shorts-gestures" accessible={false} focusable={false}
+    onPressDown={() => { held = false; }}
+    onLongPress={() => { held = true; props.onHold(true); }}
+    onPressUp={() => props.onHold(false)}
+    onPress={({ clickCount }) => { if (!held) props.onPress(clickCount); }}
+    onWheel={({ delta, deltaMode, modifiers }) => {
+      if (modifiers.control || modifiers.shift || Math.abs(delta.y) <= Math.abs(delta.x)) return;
+      const now = Date.now();
+      if (now - lastWheel > (deltaMode === "points" ? 160 : 120) || deltaY * delta.y < 0) {
+        deltaY = 0;
+        switched = false;
+      }
+      lastWheel = now;
+      deltaY += delta.y;
+      if (switched || (deltaMode === "points" && Math.abs(deltaY) < 40)) return;
+      switched = true;
+      props.onStep(deltaY > 0 ? 1 : -1);
+    }}
+    pan={{ y: drag }}
+    onPanStart={() => props.onHold(false)}
+    onPanEnd={({ cancelled, translation, velocity }) => {
+      drag.set(0);
+      props.onHold(false);
+      const distance = Math.abs(translation.y);
+      if (cancelled || distance <= Math.abs(translation.x)) return;
+      if (distance >= 60 || (distance >= 18 && Math.abs(velocity.y) >= 550)) props.onStep(translation.y < 0 ? 1 : -1);
+    }} />;
 }

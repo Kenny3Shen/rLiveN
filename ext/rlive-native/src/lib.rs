@@ -155,6 +155,15 @@ impl Settings {
         run(|| store::read(None, settings::get_quality_level)).await
     }
 
+    /// 读取视频推荐使用的平台接口：`app` 或 `web`，未保存时默认 `app`。
+    pub async fn get_video_recommend_api() -> Result<String, String> {
+        run(|| match store::read(None, settings::get_video_recommend_api) {
+            Err(error) if error.code() == "history_database_missing" => Ok("app".to_owned()),
+            result => result,
+        })
+        .await
+    }
+
     /// 读取浏览页直播卡片悬停预览开关；旧库缺少字段或数据库时默认开启。
     pub async fn get_room_card_preview_enabled() -> Result<bool, String> {
         run(
@@ -357,6 +366,12 @@ impl Settings {
                 settings::set_quality_level(connection, &quality_level)
             })
         })
+        .await
+    }
+
+    /// 更新视频推荐接口；只接受 `app` 或 `web`，返回持久化的规范值。
+    pub async fn set_video_recommend_api(api: String) -> Result<String, String> {
+        run(move || store::write_or_create(|connection| settings::set_video_recommend_api(connection, &api)))
         .await
     }
 }

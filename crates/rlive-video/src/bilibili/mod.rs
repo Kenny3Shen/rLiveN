@@ -30,6 +30,15 @@ const TIMELINE_MAX_SPRITE_IMAGES: usize = 256;
 const TIMELINE_MAX_GRID_SIDE: i64 = 100;
 const TIMELINE_MAX_GRID_CELLS: i64 = 10_000;
 const TIMELINE_MAX_FRAME_EDGE: i64 = 16_384;
+const APP_FEED_URL: &str = "https://app.bilibili.com/x/v2/feed/index";
+/// App 推荐每页目标 20 条。
+///
+/// 单批约 9~11 条，3 批去重后偶尔不足 20；4 批并发可稳定满页，相比串行只多一轮
+/// 网络耗时，请求量仍很小，不必继续增加并发批数。
+const APP_RECOMMEND_LIMIT: usize = 20;
+const MAX_AID: u64 = 1 << 51;
+const BV_XOR: u64 = 23_442_827_791_579;
+const BV_TABLE: &[u8; 58] = b"FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf";
 
 const ZONES: &[(&str, i64)] = &[
     ("全站", 0),
@@ -178,6 +187,17 @@ impl BilibiliClient {
         parse_web_recommend(&root)
     }
 
+    pub async fn app_recommend(&self, _page: u32) -> VideoResult<VideoPage> {
+        let params = app_feed_params();
+        let _ = self.http.ensure_buvid().await;
+        let fetch = || self.http.json_with_buvid(APP_FEED_URL, &params);
+        // 4 批并发对应 APP_RECOMMEND_LIMIT 的满页目标与上游窗口重叠之间的折中。
+        let (first, second, third, fourth) = tokio::join!(fetch(), fetch(), fetch(), fetch());
+        let results = [first, second, third, fourth]
+            .map(|result| result.and_then(|root| parse_app_recommend(&root)));
+        collect_app_recommend(results)
+    }
+
     async fn popular(&self, page: u32) -> VideoResult<VideoPage> {
         let root = self
             .http
@@ -273,13 +293,29 @@ impl BilibiliClient {
     }
 
     pub async fn shorts(&self, seed: Option<&str>, more: bool) -> VideoResult<VideoPage> {
-        let batches = if more { 6 } else { 2 };
+        self.shorts_filtered(seed, more, false).await
+    }
+
+    pub async fn shorts_filtered(
+        &self,
+        seed: Option<&str>,
+        more: bool,
+        portrait_only: bool,
+    ) -> VideoResult<VideoPage> {
+        let batches = if portrait_only {
+            if more { 7 } else { 5 }
+        } else if more {
+            4
+        } else {
+            2
+        };
         let seed = seed
             .map(str::trim)
             .filter(|value| !value.is_empty() && *value != "0");
-        let mut seen = HashSet::new();
+        let mut seen = seed.into_iter().map(str::to_owned).collect::<HashSet<_>>();
         let mut items = Vec::new();
         let mut last_error = None;
+        let goal = shorts_batch_goal(more, portrait_only);
         for _ in 0..batches {
             let mut query = vec![("pull".into(), "1".into())];
             if let Some(seed) = seed {
@@ -294,9 +330,15 @@ impl BilibiliClient {
             match result {
                 Ok(page) => {
                     for item in page.items {
+                        if !short_card_allowed(&item, portrait_only) {
+                            continue;
+                        }
                         if seen.insert(item.id.clone()) {
                             items.push(item);
                         }
+                    }
+                    if items.len() >= goal {
+                        break;
                     }
                 }
                 Err(error) => last_error = Some(error),
@@ -1559,6 +1601,8 @@ fn card_from_item(item: &Value) -> Option<VideoCard> {
             .get("tname")
             .map(json_string)
             .filter(|value| !value.is_empty()),
+        cid: None,
+        aid: None,
     })
 }
 
@@ -1609,6 +1653,73 @@ fn story_card(item: &Value) -> Option<VideoCard> {
         dimension,
         channel_id: None,
         channel_name: None,
+        cid: Some(cid),
+        aid: item
+            .pointer("/player_args/aid")
+            .map(json_string)
+            .filter(|value| !value.is_empty() && value != "0"),
+    })
+}
+
+fn short_card_allowed(card: &VideoCard, portrait_only: bool) -> bool {
+    !portrait_only || card.orientation == "portrait"
+}
+
+/// 竖屏首屏拿到一条即可交给前端队列继续预取；续页凑到三条再早停，避免一次请求等满整批。
+fn shorts_batch_goal(more: bool, portrait_only: bool) -> usize {
+    match (more, portrait_only) {
+        (false, _) => 1,
+        (true, true) => 3,
+        (true, false) => 2,
+    }
+}
+
+/// 合并 App 推荐的多批结果；单批空页或失败不能覆盖后续有效批次。
+fn collect_app_recommend(
+    results: impl IntoIterator<Item = VideoResult<Vec<VideoCard>>>,
+) -> VideoResult<VideoPage> {
+    let mut items = Vec::with_capacity(APP_RECOMMEND_LIMIT);
+    let mut seen = HashSet::new();
+    let mut last_error = None;
+    let mut saw_response = false;
+    for result in results {
+        match result {
+            Ok(cards) => {
+                saw_response = true;
+                for card in cards {
+                    if seen.insert(card.id.clone()) {
+                        items.push(card);
+                        if items.len() >= APP_RECOMMEND_LIMIT {
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(error) => last_error = Some(error),
+        }
+        if items.len() >= APP_RECOMMEND_LIMIT {
+            break;
+        }
+    }
+    if items.is_empty() {
+        return Err(if saw_response {
+            media_error(
+                "bilibili_app_recommend_empty",
+                "App API 推荐流未返回可播放视频",
+            )
+        } else {
+            last_error.unwrap_or_else(|| {
+                media_error(
+                    "bilibili_app_recommend_empty",
+                    "App API 推荐流未返回可播放视频",
+                )
+            })
+        });
+    }
+    Ok(VideoPage {
+        has_more: true,
+        items,
+        next_cursor: None,
     })
 }
 
@@ -1627,6 +1738,223 @@ fn parse_web_recommend(root: &Value) -> VideoResult<VideoPage> {
         items,
         next_cursor: None,
     })
+}
+
+fn app_feed_params() -> Vec<(String, String)> {
+    [
+        ("build", "8130300"),
+        ("mobi_app", "android"),
+        ("platform", "android"),
+        ("device", "phone"),
+        ("style", "2"),
+        ("column", "4"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.into(), value.into()))
+    .collect()
+}
+
+fn parse_app_recommend(root: &Value) -> VideoResult<Vec<VideoCard>> {
+    let items = root
+        .pointer("/data/items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            media_error(
+                "bilibili_app_recommend_shape",
+                "App API 推荐缺少 data.items",
+            )
+        })?;
+    Ok(items.iter().filter_map(app_recommend_card).collect())
+}
+
+fn app_recommend_card(item: &Value) -> Option<VideoCard> {
+    let goto = item.get("goto").map(json_string)?;
+    if !matches!(goto.as_str(), "av" | "vertical_av") || app_ad(item) {
+        return None;
+    }
+    let uri = item
+        .get("uri")
+        .map(json_string)
+        .and_then(|raw| Url::parse(&raw).ok())
+        .filter(|url| {
+            url.scheme() == "bilibili" && matches!(url.host_str(), Some("video" | "story"))
+        });
+    let query = |key: &str| {
+        uri.as_ref().and_then(|url| {
+            let mut values = url.query_pairs().filter(|(name, _)| name == key);
+            let value = values.next()?.1;
+            values.next().is_none().then_some(value)
+        })
+    };
+    let raw_aid = item
+        .get("param")
+        .or_else(|| item.pointer("/player_args/aid"))
+        .or_else(|| item.pointer("/args/aid"))
+        .cloned()
+        .or_else(|| {
+            uri.as_ref()?
+                .path()
+                .trim_start_matches('/')
+                .parse::<u64>()
+                .ok()
+                .map(Value::from)
+        })?;
+    let aid = match raw_aid {
+        Value::String(value) if value.bytes().all(|byte| byte.is_ascii_digit()) => {
+            value.parse::<u64>().ok()?
+        }
+        Value::Number(value) => value.as_u64()?,
+        _ => return None,
+    };
+    let id = aid_to_bvid(aid)?;
+    let cid = item
+        .pointer("/player_args/cid")
+        .and_then(json_u64)
+        .or_else(|| query("cid").and_then(|value| value.parse::<u64>().ok()))
+        .and_then(|value| i64::try_from(value).ok())
+        .filter(|value| *value > 0);
+    let dimension = parse_dimension(item.get("dimension")).or_else(|| {
+        let width = query("player_width")?.parse::<i64>().ok()?;
+        let height = query("player_height")?.parse::<i64>().ok()?;
+        let rotate = query("player_rotate")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0);
+        visual_dimension(width, height, rotate)
+    });
+    let author_value = item
+        .get("up_args")
+        .filter(|value| value.get("up_name").is_some())
+        .or_else(|| item.get("args"))
+        .or_else(|| item.get("owner"));
+    let cover = video_cover(&item.get("cover").map(json_string).unwrap_or_default());
+    Some(VideoCard {
+        kind: "ugc".into(),
+        site_id: "bilibili".into(),
+        id,
+        title: strip_tags(&item.get("title").map(json_string).unwrap_or_default()),
+        cover,
+        author: author_value
+            .and_then(|value| value.get("up_name"))
+            .map(json_string)
+            .unwrap_or_default(),
+        author_id: author_value
+            .and_then(|value| value.get("up_id"))
+            .map(json_string)
+            .filter(|value| !value.is_empty() && value != "0"),
+        author_avatar: author_value
+            .and_then(|value| value.get("up_face"))
+            .map(json_string)
+            .and_then(|face| avatar(&face)),
+        duration: item
+            .pointer("/player_args/duration")
+            .map(json_i64)
+            .unwrap_or(0)
+            .max(0),
+        published_at: item.get("pubdate").map(json_i64).unwrap_or(0).max(0),
+        play_count: app_cover_count(item, 1),
+        danmaku_count: [item.get("cover_left_icon_1"), item.get("cover_left_icon_2")]
+            .into_iter()
+            .flatten()
+            .any(|icon| json_u64(icon) == Some(3))
+            .then(|| app_cover_count(item, 3)),
+        comment_count: None,
+        badge: None,
+        reason: item
+            .get("rcmd_reason")
+            .map(json_string)
+            .filter(|value| !value.is_empty())
+            .or_else(|| item.pointer("/rcmd_reason_style/text").map(json_string)),
+        orientation: orientation(dimension),
+        dimension,
+        channel_id: None,
+        channel_name: None,
+        cid,
+        aid: Some(aid.to_string()),
+    })
+}
+
+fn app_ad(item: &Value) -> bool {
+    item.get("card_goto")
+        .map(json_string)
+        .is_some_and(|value| value.starts_with("ad"))
+        || [
+            "/is_ad",
+            "/is_advertisement",
+            "/ad_info/is_ad",
+            "/ad_info/is_advertisement",
+        ]
+        .iter()
+        .any(|pointer| {
+            item.pointer(pointer).is_some_and(|value| {
+                value.as_bool() == Some(true)
+                    || value.as_i64().is_some_and(|number| number > 0)
+                    || value
+                        .as_str()
+                        .is_some_and(|text| text.eq_ignore_ascii_case("true") || text == "1")
+            })
+        })
+}
+
+fn json_u64(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value.as_str().and_then(|text| {
+            (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| text.parse().ok())
+                .flatten()
+        })
+    })
+}
+
+fn aid_to_bvid(aid: u64) -> Option<String> {
+    if aid == 0 || aid >= MAX_AID {
+        return None;
+    }
+    let mut value = (MAX_AID | aid) ^ BV_XOR;
+    let mut bvid = *b"BV1000000000";
+    for index in (3..12).rev() {
+        if value == 0 {
+            break;
+        }
+        bvid[index] = BV_TABLE[(value % 58) as usize];
+        value /= 58;
+    }
+    bvid.swap(3, 9);
+    bvid.swap(4, 7);
+    String::from_utf8(bvid.to_vec()).ok()
+}
+
+fn app_cover_count(item: &Value, icon: u64) -> i64 {
+    if item.get("cover_left_icon_1").and_then(json_u64) == Some(icon) {
+        return item
+            .get("cover_left_text_1")
+            .map(json_string)
+            .as_deref()
+            .and_then(display_count)
+            .unwrap_or(0);
+    }
+    if item.get("cover_left_icon_2").and_then(json_u64) == Some(icon) {
+        return item
+            .get("cover_left_text_2")
+            .map(json_string)
+            .as_deref()
+            .and_then(display_count)
+            .unwrap_or(0);
+    }
+    0
+}
+
+fn display_count(raw: &str) -> Option<i64> {
+    let text = raw.trim();
+    let (number, scale) = text
+        .strip_suffix('万')
+        .map(|value| (value, 10_000.0))
+        .or_else(|| text.strip_suffix('亿').map(|value| (value, 100_000_000.0)))
+        .unwrap_or((text, 1.0));
+    let value = number
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value >= 0.0)?;
+    Some((value * scale).round() as i64)
 }
 
 fn parse_popular(root: &Value) -> VideoResult<VideoPage> {
@@ -1946,6 +2274,8 @@ fn parse_pgc_index(root: &Value) -> VideoResult<VideoPage> {
                 dimension: None,
                 channel_id: None,
                 channel_name: None,
+                cid: None,
+                aid: None,
             })
         })
         .collect::<Vec<_>>();
@@ -2743,6 +3073,8 @@ mod tests {
         assert_eq!(item.orientation, "portrait");
         assert_eq!(item.comment_count, Some(5));
         assert_eq!(item.dimension.unwrap().height, 1920);
+        assert_eq!(item.cid, Some(99));
+        assert_eq!(item.aid.as_deref(), Some("42"));
     }
 
     #[test]
@@ -2982,5 +3314,152 @@ mod tests {
             parse_timeline_preview(&root).unwrap_err().code,
             "bilibili_timeline_index"
         );
+    }
+
+    #[test]
+    fn app_recommend_converts_aid_and_keeps_playable_fields() {
+        let root = serde_json::json!({
+            "data": { "items": [
+                {
+                    "goto": "vertical_av", "param": "170001",
+                    "player_args": { "aid": 170001, "cid": 99, "duration": 61 },
+                    "title": "App 推荐", "cover": "//i0.hdslb.com/a.jpg",
+                    "up_args": { "up_id": 42, "up_name": "作者", "up_face": "//i0.hdslb.com/face.jpg" },
+                    "dimension": { "width": 1080, "height": 1920, "rotate": 0 },
+                    "cover_left_icon_1": 1, "cover_left_text_1": "77.4万",
+                    "rcmd_reason": "热门推荐"
+                },
+                { "goto": "ad_av", "param": "455017605" },
+                { "goto": "live", "param": "882584971" },
+                { "goto": "av", "param": "bad", "player_args": { "cid": 1 } },
+                { "goto": "av", "param": "455017605", "is_ad": true, "player_args": { "cid": 1 } }
+            ] }
+        });
+        let items = parse_app_recommend(&root).unwrap();
+        assert_eq!(items.len(), 1);
+        let card = &items[0];
+        assert_eq!(card.id, "BV17x411w7KC");
+        assert_eq!(card.cid, Some(99));
+        assert_eq!(card.aid.as_deref(), Some("170001"));
+        assert_eq!(card.author, "作者");
+        assert_eq!(card.author_id.as_deref(), Some("42"));
+        assert_eq!(card.play_count, 774000);
+        assert_eq!(card.orientation, "portrait");
+        assert_eq!(card.reason.as_deref(), Some("热门推荐"));
+        assert!(card.cover.starts_with("https://i0.hdslb.com/"));
+    }
+
+    #[test]
+    fn app_recommend_reads_uri_dimensions_only_without_inventing_keys() {
+        let root = serde_json::json!({
+            "data": { "items": [{
+                "goto": "av", "param": "170001",
+                "uri": "bilibili://video/170001?cid=123&player_width=1080&player_height=1920&player_rotate=0",
+                "title": "URI"
+            }] }
+        });
+        let card = &parse_app_recommend(&root).unwrap()[0];
+        assert_eq!(card.cid, Some(123));
+        assert_eq!(card.orientation, "portrait");
+        let root = serde_json::json!({
+            "data": { "items": [{ "goto": "av", "param": "170001", "uri": "https://example.com/" }] }
+        });
+        let card = &parse_app_recommend(&root).unwrap()[0];
+        assert_eq!(card.cid, None);
+        assert_eq!(card.orientation, "unknown");
+    }
+
+    fn app_card(id: &str) -> VideoCard {
+        VideoCard {
+            id: id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn app_recommend_uses_later_batches_after_leading_failure_or_empty() {
+        let leading_results: [VideoResult<Vec<VideoCard>>; 2] = [
+            Err(media_error("bilibili_http", "首批失败")),
+            Ok(Vec::new()),
+        ];
+        for leading in leading_results {
+            let page = collect_app_recommend([
+                leading,
+                Ok(vec![app_card("BV1first"), app_card("BV1first")]),
+                Ok(vec![app_card("BV1second")]),
+                Ok(Vec::new()),
+            ])
+            .unwrap();
+            let ids = page
+                .items
+                .iter()
+                .map(|card| card.id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["BV1first", "BV1second"]);
+            assert!(page.has_more);
+        }
+    }
+
+    #[test]
+    fn app_recommend_deduplicates_caps_and_keeps_errors_when_nothing_is_usable() {
+        let mut middle = (0..25)
+            .map(|index| app_card(&format!("BV{index:02}")))
+            .collect::<Vec<_>>();
+        middle.insert(0, app_card("BVdup"));
+        let page = collect_app_recommend([
+            Ok(vec![app_card("BVdup")]),
+            Ok(middle),
+            Ok(vec![app_card("BVlater")]),
+        ])
+        .unwrap();
+        assert_eq!(page.items.len(), APP_RECOMMEND_LIMIT);
+        assert_eq!(page.items[0].id, "BVdup");
+        assert!(page.items.iter().all(|card| card.id != "BVlater"));
+
+        let empty = collect_app_recommend([
+            Ok(Vec::new()),
+            Err(media_error("bilibili_http", "后续失败")),
+        ])
+        .unwrap_err();
+        assert_eq!(empty.code, "bilibili_app_recommend_empty");
+
+        let failed = collect_app_recommend([
+            Err(media_error("bilibili_http", "首批失败")),
+            Err(media_error("bilibili_api", "最后一错")),
+        ])
+        .unwrap_err();
+        assert_eq!(failed.code, "bilibili_api");
+        assert_eq!(failed.message, "最后一错");
+    }
+
+    #[test]
+    fn short_portrait_filter_uses_rotated_visual_dimensions() {
+        let portrait = story_card(&serde_json::json!({
+            "bvid": "BV1story", "player_args": { "cid": 99 },
+            "dimension": { "width": 1920, "height": 1080, "rotate": 1 }
+        }))
+        .unwrap();
+        let landscape = story_card(&serde_json::json!({
+            "bvid": "BV1other", "player_args": { "cid": 100 },
+            "dimension": { "width": 1920, "height": 1080, "rotate": 0 }
+        }))
+        .unwrap();
+        let unknown = story_card(&serde_json::json!({
+            "bvid": "BV1unknown", "player_args": { "cid": 101 }
+        }))
+        .unwrap();
+        assert!(short_card_allowed(&portrait, true));
+        assert!(!short_card_allowed(&landscape, true));
+        assert!(!short_card_allowed(&unknown, true));
+        assert!(short_card_allowed(&landscape, false));
+        assert!(short_card_allowed(&unknown, false));
+    }
+
+    #[test]
+    fn short_batch_goals_keep_portrait_first_page_fast_and_stop_more_at_three() {
+        assert_eq!(shorts_batch_goal(false, true), 1);
+        assert_eq!(shorts_batch_goal(true, true), 3);
+        assert_eq!(shorts_batch_goal(false, false), 1);
+        assert_eq!(shorts_batch_goal(true, false), 2);
     }
 }

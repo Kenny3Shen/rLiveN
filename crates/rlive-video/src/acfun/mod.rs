@@ -303,6 +303,8 @@ fn card_from_video(item: AcfunVideoItem) -> VideoCard {
         dimension: None,
         channel_id: item.channel_id,
         channel_name: item.channel_name,
+        cid: None,
+        aid: None,
     }
 }
 
@@ -327,6 +329,8 @@ fn card_from_article(item: crate::model::AcfunArticleItem) -> VideoCard {
         dimension: None,
         channel_id: item.channel_id,
         channel_name: item.channel_name,
+        cid: None,
+        aid: None,
     }
 }
 

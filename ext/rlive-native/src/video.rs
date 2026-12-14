@@ -74,6 +74,9 @@ pub struct VideoCard {
     pub dimension: Option<VideoDimension>,
     pub channel_id: Option<String>,
     pub channel_name: Option<String>,
+    /// 短视频卡携带的首个分 P，用于跳过详情查询直接取流。
+    pub cid: Option<i64>,
+    pub aid: Option<String>,
 }
 
 #[derive(JsObject)]
@@ -310,20 +313,27 @@ impl Video {
         filters: Option<VideoSearchFilters>,
     ) -> Result<VideoPage, String> {
         run_network(async move {
-            let (route, cookie) = session(&site_id).await?;
+            let account_site = match site_id.as_str() {
+                "bilibili" => Some(SiteId::Bilibili),
+                "acfun" => Some(SiteId::Acfun),
+                _ => None,
+            };
+            let (settings, cookie) = configured_site_session(account_site).await?;
+            let route = settings.proxy_route();
             let filters = filters.map(|filters| source::VideoSearchFilters {
                 order: filters.order,
                 duration: filters.duration,
                 zone: filters.zone,
                 pub_time: filters.pub_time,
             });
-            source::browse(
+            source::browse_with_recommend_api(
                 &site_id,
                 &section,
                 query.as_deref(),
                 page,
                 cursor.as_deref(),
                 filters.as_ref(),
+                settings.video_recommend_api,
                 &route,
                 cookie.as_deref(),
             )
@@ -339,10 +349,18 @@ impl Video {
         site_id: String,
         seed: Option<String>,
         more: bool,
+        portrait_only: Option<bool>,
     ) -> Result<VideoPage, String> {
         run_network(async move {
             let (route, cookie) = session(&site_id).await?;
-            source::shorts(&site_id, seed.as_deref(), more, &route, cookie.as_deref())
+            source::shorts_filtered(
+                &site_id,
+                seed.as_deref(),
+                more,
+                portrait_only.unwrap_or(false),
+                &route,
+                cookie.as_deref(),
+            )
                 .await
                 .map(page_view)
                 .map_err(error)
@@ -738,6 +756,8 @@ fn card(value: source::VideoCard) -> VideoCard {
         dimension: value.dimension.map(dimension),
         channel_id: value.channel_id,
         channel_name: value.channel_name,
+        cid: value.cid,
+        aid: value.aid,
     }
 }
 

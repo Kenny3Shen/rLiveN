@@ -12,6 +12,7 @@ import captionsIcon from "./icons/captions.svg";
 import captionsOffIcon from "./icons/captions-off.svg";
 import checkIcon from "./icons/check.svg";
 import chevronDownIcon from "./icons/chevron-down.svg";
+import chevronUpIcon from "./icons/chevron-up.svg";
 import chevronLeftIcon from "./icons/chevron-left.svg";
 import chevronRightIcon from "./icons/chevron-right.svg";
 import circleAlertIcon from "./icons/circle-alert.svg";
@@ -73,6 +74,7 @@ import shieldAlertIcon from "./icons/shield-alert.svg";
 import share2Icon from "./icons/share-2.svg";
 import shrinkIcon from "./icons/shrink.svg";
 import smilePlusIcon from "./icons/smile-plus.svg";
+import smartphoneIcon from "./icons/smartphone.svg";
 import squareIcon from "./icons/square.svg";
 import starIcon from "./icons/star.svg";
 import sunIcon from "./icons/sun.svg";
@@ -102,6 +104,7 @@ const sources = {
   "cassette-tape": cassetteTapeIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
+  "chevron-up": chevronUpIcon,
   "chevron-left": chevronLeftIcon,
   "chevron-right": chevronRightIcon,
   "circle-alert": circleAlertIcon,
@@ -163,6 +166,7 @@ const sources = {
   "share-2": share2Icon,
   shrink: shrinkIcon,
   "smile-plus": smilePlusIcon,
+  smartphone: smartphoneIcon,
   square: squareIcon,
   star: starIcon,
   sun: sunIcon,

@@ -1,3 +1,5 @@
+import type { VideoCard } from "rlive-native";
+
 export type VideoWorkKind = "ugc" | "pgc" | "acfun";
 export type VideoSearchRoute = { kind: "search"; site: "bilibili" | "acfun"; keyword: string };
 
@@ -5,7 +7,7 @@ export type VideoRoute =
   | VideoSearchRoute
   | { kind: VideoWorkKind | "acfun-article"; id: string; partId?: string }
   | { kind: "author"; id: string; title: string }
-  | { kind: "shorts"; id: string };
+  | { kind: "shorts"; id: string; initial?: VideoCard; resume?: number };
 
 export function videoWorkKind(kind: string): kind is VideoWorkKind {
   return kind === "ugc" || kind === "pgc" || kind === "acfun";

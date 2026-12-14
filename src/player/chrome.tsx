@@ -67,6 +67,7 @@ export function createPlayerChrome(options: {
 
 export function PlayerChromeBand(props: {
   edge: ChromeEdge;
+  inFlow?: boolean;
   visible: boolean;
   onHoverChange: (edge: ChromeEdge, hovered: boolean) => void;
   testID?: string;
@@ -75,13 +76,13 @@ export function PlayerChromeBand(props: {
   const top = () => props.edge === "top";
   return (
     <View
-      class={`absolute inset-x-0 z-20 ${chromeMotion(props.edge, props.visible)} ${top() ? "top-0" : "bottom-0"}`}
+      class={props.inFlow ? "shrink-0 bg-media-stage" : `absolute inset-x-0 z-20 ${chromeMotion(props.edge, props.visible)} ${top() ? "top-0" : "bottom-0"}`}
       style={{ pointerEvents: props.visible ? "box-none" : "none" }}
       accessibilityElementsHidden={!props.visible}
       onMouseEnter={() => props.onHoverChange(props.edge, true)}
       onMouseLeave={() => props.onHoverChange(props.edge, false)}
     >
-      <View
+      <If when={!props.inFlow}><View
         accessible={false}
         class={
           top()
@@ -89,7 +90,7 @@ export function PlayerChromeBand(props: {
             : "absolute inset-x-0 bottom-0 h-full min-h-[68px] bg-linear-to-t from-media-stage/50 via-media-stage/30 via-25% to-transparent"
         }
         style={{ pointerEvents: "none" }}
-      />
+      /></If>
       <View
         testID={props.testID}
         class={

@@ -17,7 +17,7 @@ import { VideoDanmakuList, createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
 import { VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
 import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
-import { isVideoFinished, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
+import { isVideoFinished, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
 
@@ -48,22 +48,13 @@ function followingPart(work: VideoDetail, part: VideoPart) {
   return nextWork ? { part: nextWork, collection: true } : undefined;
 }
 
-let queuedProgress = Promise.resolve();
-
-function savePlaybackProgress(item: VideoHistoryItem) {
-  queuedProgress = queuedProgress.then(() => videoLibrary.set(item)).catch(() => {});
-}
-
 export function VideoPlayback(props: {
   route: WorkRoute;
   active?: boolean;
-  compact?: boolean;
   onBack: () => void;
   onHome: () => void;
   onOpen: (route: VideoRoute) => void;
   onWindowFillChange: (filled: boolean) => void;
-  onNextShort?: () => void;
-  onPrevShort?: () => void;
 }) {
   const isActive = () => props.active !== false;
   const selectedWork = signal<WorkRoute | null>(null);
@@ -78,9 +69,9 @@ export function VideoPlayback(props: {
   const partId = signal<string | null>(null);
   const preferredQuality = signal<string | null>(null);
   const autoNext = signal(true);
-  const repeat = signal(Boolean(props.compact));
-  const sidebar = signal(!props.compact);
-  const showDanmaku = signal(!props.compact);
+  const repeat = signal(false);
+  const sidebar = signal(true);
+  const showDanmaku = signal(true);
   const audioOnly = signal(false);
   const panel = signal<SidebarTab>("related");
   const partsOpen = signal(true);
@@ -145,8 +136,7 @@ export function VideoPlayback(props: {
               onBack={props.onBack} onRetry={() => void detail.refetch()}
               fullscreen={fullscreen} windowFill={windowFill()} onWindowFillChange={setWindowFill}
               hudLeading={<VideoHomeButton onPress={props.onHome} />}
-              hudActions={<VideoHudActions kind={activeWork().kind} compact={props.compact} audioOnly={audioOnly()}
-                onPrevShort={props.onPrevShort} onNextShort={props.onNextShort} />}
+              hudActions={<VideoHudActions kind={activeWork().kind} audioOnly={audioOnly()} />}
               centerAction={activeWork().kind !== "acfun" ? <VideoDanmakuComposer /> : undefined}
               overlayAction={<VideoOverlayActions bilibili={activeWork().kind !== "acfun"} showDanmaku={showDanmaku()} />}
               panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => sidebar.update((value) => !value)} /></If>}
@@ -157,16 +147,15 @@ export function VideoPlayback(props: {
               </VideoSidebarFrame>
             </If>
           </View>
-          <If when={!immersive() && (!props.compact || sidebar())}><VideoPlaybackActions kind={props.route.kind} /></If>
+          <If when={!immersive()}><VideoPlaybackActions kind={props.route.kind} /></If>
         </View>
       </If>
       <Each of={currentPart()} key={(entry) => `${entry.work.kind}:${entry.work.id}:${entry.part.id}`}>
         {(data) => <VideoPartPlayback
           detail={data().work} part={data().part} kind={props.route.kind} resume={data().resume}
-          active={isActive()} compact={props.compact === true} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
+          active={isActive()} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
           onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
           onPopupChange={popupOpen.set}
-          onNextShort={props.onNextShort} onPrevShort={props.onPrevShort}
           onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
           onSelectPart={(part) => partId.set(part.id)} onSelectCollectionPart={selectCollectionPart}
           partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? data().work.parts.length <= 1}
@@ -191,21 +180,16 @@ function VideoHomeButton(props: { onPress: () => void }) {
 
 function VideoHudActions(props: {
   kind: VideoWorkKind;
-  compact?: boolean;
   audioOnly: boolean;
   onAudioOnly?: () => void;
   onOpenShorts?: () => void;
-  onPrevShort?: () => void;
-  onNextShort?: () => void;
   children?: JSX.Element;
 }) {
   return <>
     <PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />
-    <If when={props.kind === "ugc" && !props.compact}>
-      <IconButton icon="video" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
+    <If when={props.kind === "ugc"}>
+      <IconButton icon="smartphone" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
     </If>
-    <If when={props.onPrevShort}><IconButton icon="chevron-left" label="上一条短视频" size="media" onPress={props.onPrevShort} /></If>
-    <If when={props.onNextShort}><IconButton icon="chevron-right" label="下一条短视频" size="media" onPress={props.onNextShort} /></If>
     {props.children ?? <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" disabled testID="video-more-actions" />}
   </>;
 }
@@ -260,7 +244,6 @@ function VideoPartPlayback(props: {
   kind: VideoWorkKind;
   resume: number;
   active: boolean;
-  compact: boolean;
   fullscreen: ReturnType<typeof createPlayerFullscreen>;
   immersive: boolean;
   windowFill: boolean;
@@ -269,8 +252,6 @@ function VideoPartPlayback(props: {
   onBack: () => void;
   onHome: () => void;
   onOpen: (route: VideoRoute) => void;
-  onNextShort?: () => void;
-  onPrevShort?: () => void;
   onNextPart?: () => void;
   onSelectPart: (part: VideoPart) => void;
   onSelectCollectionPart: (part: VideoPart) => void;
@@ -353,7 +334,7 @@ function VideoPartPlayback(props: {
   const danmaku = createVideoDanmaku({ kind, id: work.id, partId: part.id, clock,
     initialPosition: props.resume, active: () => props.active && ((props.showDanmaku && !props.audioOnly) || (props.sidebar && props.panel === "danmaku")),
   });
-  const sidebarStats = resource(() => kind === "ugc" && (!props.compact || props.sidebar) && (part.cid ?? 0) > 0, () =>
+  const sidebarStats = resource(() => kind === "ugc" && (part.cid ?? 0) > 0, () =>
     NativeVideo.sidebarStats(work.id, part.cid ?? 0, work.authorId).catch(() => undefined));
   const follows = resource(() => kind === "ugc" && Boolean(work.authorId), () => videoLibrary.load());
   const followed = () => follows()?.follows.some((value) => value.mid === work.authorId) ?? false;
@@ -373,9 +354,26 @@ function VideoPartPlayback(props: {
 
   function onClock(next: PlaybackClock) {
     clock.set(next);
-    if (!next.advanced || next.seeking || next.position < 3) return;
+    if (!props.active || !next.advanced || next.seeking || next.position < 3) return;
     watch = next;
     if (shouldReportVideoProgress(next.position, lastReport)) saveClock(next);
+  }
+
+  function openShorts() {
+    if (watch) saveClock(watch);
+    if (props.windowFill) props.onWindowFillChange(false);
+    const dimension = work.dimension;
+    const portrait = dimension && (dimension.rotate % 2 === 0 ? dimension.height > dimension.width : dimension.width > dimension.height);
+    props.onOpen({
+      kind: "shorts", id: work.id, resume: clock().advanced ? clock().position : resume(),
+      initial: {
+        kind: "ugc", siteId: work.siteId, id: work.id, cid: part.cid, aid: part.aid,
+        title: work.title, cover: work.cover, author: work.author, authorId: work.authorId,
+        authorAvatar: work.authorAvatar, duration: part.duration, publishedAt: work.publishedAt,
+        playCount: work.playCount, commentCount: work.commentCount, dimension: work.dimension,
+        orientation: portrait ? "portrait" : "unknown",
+      },
+    });
   }
 
   function onEnded() {
@@ -472,9 +470,8 @@ function VideoPartPlayback(props: {
           onDialogOpenChange={props.onPopupChange}
           renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={captionSource() && captionCues.state() === "ready" ? captionCues() ?? [] : []} />}
           hudLeading={<VideoHomeButton onPress={props.onHome} />}
-          hudActions={<VideoHudActions kind={kind} compact={props.compact} audioOnly={props.audioOnly}
-            onAudioOnly={clock().advanced ? props.onAudioOnly : undefined} onOpenShorts={() => props.onOpen({ kind: "shorts", id: work.id })}
-            onPrevShort={props.onPrevShort} onNextShort={props.onNextShort}>
+          hudActions={<VideoHudActions kind={kind} audioOnly={props.audioOnly}
+            onAudioOnly={clock().advanced ? props.onAudioOnly : undefined} onOpenShorts={openShorts}>
             <MediaPopover open={actionsOpen()} onClose={finishAction} onOpenChange={({ open }) => {
               if (open) afterActionsClose = undefined;
               actionsOpen.set(open);
@@ -576,7 +573,7 @@ function VideoPartPlayback(props: {
           </VideoSidebarFrame>
         </If>
       </View>
-      <If when={!props.immersive && (!props.compact || props.sidebar)}>
+      <If when={!props.immersive}>
         <VideoPlaybackActions kind={kind} notice={notice()} onDownload={canDownload() ? chooseDownload : undefined} onCopy={copyLink} onOpenLink={openLink} />
       </If>
       <DownloadDialog open={download() !== null} target={download()} onOpenChange={(open) => { if (!open) download.set(null); }} onStarted={() => notice.set("已加入下载队列，可到关注页查看。")} />

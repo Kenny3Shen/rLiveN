@@ -7,6 +7,7 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
       "Settings.getDisabledSiteIds": async () => [],
       "Settings.setSiteEnabled": async () => [],
       "Settings.getQualityLevel": async () => "high",
+      "Settings.getVideoRecommendApi": async () => "app",
       "Settings.setQualityLevel": async (level: string) => level,
       "Settings.getLiveRoomPrefetchEnabled": async () => true,
       "Settings.setLiveRoomPrefetchEnabled": async (enabled: boolean) => enabled,
@@ -349,9 +350,14 @@ test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", as
   await app.hover("id:settings-room-card-preview");
   await app.waitUntil(() => !app.shows(hint));
 
-  for (let focusStep = 0; focusStep < 6 && !app.shows(hint); focusStep++) {
+  const apiHint = "text:切换视频首页的推荐来源。短视频始终使用 App API。";
+  for (let focusStep = 0; focusStep < 6 && !app.shows(apiHint); focusStep++) {
     await app.keyboard.press("tab");
   }
+  expect(app.shows(apiHint)).toBe(true);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
   expect(app.shows(hint)).toBe(true);
 }, 15_000);
 

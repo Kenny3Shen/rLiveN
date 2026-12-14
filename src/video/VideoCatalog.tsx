@@ -23,6 +23,7 @@ import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } f
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
+import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { liveContentTextStyle } from "../ui/tokens";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
@@ -80,6 +81,13 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
     "请检查网络后重试。",
     cardKey,
   );
+  let lastApi = videoRecommendApi();
+  effect(() => {
+    const api = videoRecommendApi();
+    const changed = lastApi !== null && api !== lastApi;
+    lastApi = api;
+    if (changed && site() === "bilibili" && section() === "recommend") untracked(discovery.invalidate);
+  });
   const search = createVideoFeed(
     (page) => {
       if (site() === "bilibili") return NativeVideo.browse("bilibili", "search", query(), page, null, filters());
@@ -291,7 +299,7 @@ export function VideoCatalog(props: {
           <View class="flex-row items-center gap-1">
             <If when={catalog.site() === "bilibili"}>
               <IconButton
-                icon="video"
+                icon="smartphone"
                 label="短视频"
                 size="iconSm"
                 tone="foreground"
@@ -331,6 +339,7 @@ export function VideoCatalog(props: {
           testID="video-category-bar"
           class="mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle px-5"
         >
+          <If when={catalog.site() === "bilibili" && catalog.section() === "recommend"}><View class="w-40 shrink-0" /></If>
           <ChipTabs label="视频分类">
             <Each of={SECTIONS[catalog.site()]} key={(entry) => entry.id}>
               {(entry) => (
@@ -343,6 +352,9 @@ export function VideoCatalog(props: {
               )}
             </Each>
           </ChipTabs>
+          <If when={catalog.site() === "bilibili" && catalog.section() === "recommend"}>
+            <View class="w-40 shrink-0 items-end"><VideoRecommendApi /></View>
+          </If>
         </View>
       </If>
 

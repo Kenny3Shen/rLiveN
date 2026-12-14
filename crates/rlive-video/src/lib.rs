@@ -72,15 +72,51 @@ pub async fn browse(
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<VideoPage> {
+    browse_with_recommend_api(
+        site_id,
+        section,
+        query,
+        page,
+        cursor,
+        filters,
+        rlive_settings::model::VideoRecommendApi::Web,
+        route,
+        cookie,
+    )
+    .await
+}
+
+/// 按设置选择 B 站推荐接口；其余栏目和站点不受影响。
+pub async fn browse_with_recommend_api(
+    site_id: &str,
+    section: &str,
+    query: Option<&str>,
+    page: u32,
+    cursor: Option<&str>,
+    filters: Option<&VideoSearchFilters>,
+    recommend_api: rlive_settings::model::VideoRecommendApi,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPage> {
     match site_id {
         SITE_BILIBILI => {
-            BilibiliClient::new(
+            let client = BilibiliClient::new(
                 route_client(route, cookie)?,
                 cookie.unwrap_or_default(),
                 route,
-            )
-            .browse(section, query, page, filters)
-            .await
+            );
+            if section == "recommend" {
+                match recommend_api {
+                    rlive_settings::model::VideoRecommendApi::App => {
+                        client.app_recommend(page).await
+                    }
+                    rlive_settings::model::VideoRecommendApi::Web => {
+                        client.browse(section, query, page, filters).await
+                    }
+                }
+            } else {
+                client.browse(section, query, page, filters).await
+            }
         }
         SITE_ACFUN => {
             AcfunClient::new(route_client(route, cookie)?)
@@ -98,6 +134,18 @@ pub async fn shorts(
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<VideoPage> {
+    shorts_filtered(site_id, seed, more, false, route, cookie).await
+}
+
+/// 获取短视频；`portrait_only` 按旋转后的实际画幅筛选，未知画幅不会当作竖屏。
+pub async fn shorts_filtered(
+    site_id: &str,
+    seed: Option<&str>,
+    more: bool,
+    portrait_only: bool,
+    route: &ProxyRoute,
+    cookie: Option<&str>,
+) -> VideoResult<VideoPage> {
     match site_id {
         SITE_BILIBILI => {
             BilibiliClient::new(
@@ -105,7 +153,7 @@ pub async fn shorts(
                 cookie.unwrap_or_default(),
                 route,
             )
-            .shorts(seed, more)
+            .shorts_filtered(seed, more, portrait_only)
             .await
         }
         _ => Err(VideoError::new(

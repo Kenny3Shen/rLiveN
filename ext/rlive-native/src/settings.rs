@@ -6,7 +6,7 @@ use rlive_settings::{
     SETTINGS_KEY, decode_saved_settings,
     model::{
         AppSettings, BACKFILLED_SETTINGS_FIELDS, DANMAKU_FONT_STROKE_MAX, DANMAKU_FONT_STROKE_MIN,
-        DANMAKU_MERGE_WINDOW_SECONDS_MAX, ProxyMode, normalize_asr_font_size,
+        DANMAKU_MERGE_WINDOW_SECONDS_MAX, ProxyMode, VideoRecommendApi, normalize_asr_font_size,
         normalize_asr_recognition_preferences, normalize_danmaku_font_stroke,
     },
     site::{SitePreferenceError, SitePreferences, update_site_preferences},
@@ -312,6 +312,10 @@ pub(crate) fn get_theme(connection: &Connection) -> Result<String> {
 
 pub(crate) fn get_quality_level(connection: &Connection) -> Result<String> {
     Ok(normalize_saved_quality_level(&read_settings(connection)?.quality_level).to_owned())
+}
+
+pub(crate) fn get_video_recommend_api(connection: &Connection) -> Result<String> {
+    Ok(video_recommend_api_name(read_settings(connection)?.video_recommend_api).to_owned())
 }
 
 pub(crate) fn get_danmaku_appearance(connection: &Connection) -> Result<DanmakuAppearance> {
@@ -817,6 +821,30 @@ pub(crate) fn set_quality_level(connection: &Connection, quality_level: &str) ->
     Ok(quality_level.to_owned())
 }
 
+pub(crate) fn set_video_recommend_api(
+    connection: &Connection,
+    api: &str,
+) -> Result<String> {
+    let api = parse_video_recommend_api(api)?;
+    let name = video_recommend_api_name(api);
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if let Some(raw) = saved(&transaction)? {
+        decode(&raw)?;
+        transaction.execute(
+            "UPDATE settings_kv SET value = json_set(value, '$.video_recommend_api', ?1) WHERE key = ?2",
+            params![name, SETTINGS_KEY],
+        )?;
+    } else {
+        let settings = AppSettings {
+            video_recommend_api: api,
+            ..AppSettings::default()
+        };
+        insert_settings(&transaction, &settings, "无法保存视频推荐接口")?;
+    }
+    transaction.commit()?;
+    Ok(name.to_owned())
+}
+
 pub(crate) fn set_danmaku_appearance(
     connection: &Connection,
     appearance: DanmakuAppearance,
@@ -1050,6 +1078,24 @@ fn parse_quality_level(level: &str) -> Result<&'static str> {
             "settings_invalid_quality_level",
             "不支持的画质偏好",
         )),
+    }
+}
+
+fn parse_video_recommend_api(api: &str) -> Result<VideoRecommendApi> {
+    match api {
+        "app" => Ok(VideoRecommendApi::App),
+        "web" => Ok(VideoRecommendApi::Web),
+        _ => Err(HistoryError::new(
+            "settings_invalid_video_recommend_api",
+            "不支持的视频推荐接口",
+        )),
+    }
+}
+
+fn video_recommend_api_name(api: VideoRecommendApi) -> &'static str {
+    match api {
+        VideoRecommendApi::App => "app",
+        VideoRecommendApi::Web => "web",
     }
 }
 
@@ -2082,6 +2128,73 @@ mod tests {
             )
             .unwrap();
         assert!(set_quality_level(&connection, "ultra").is_err());
+        assert_eq!(saved(&connection).unwrap().as_deref(), Some(raw.as_str()));
+    }
+
+    #[test]
+    fn video_recommend_api_defaults_to_app_without_a_saved_record() {
+        let connection = database();
+        assert_eq!(get_video_recommend_api(&connection).unwrap(), "app");
+        assert!(saved(&connection).unwrap().is_none());
+    }
+
+    #[test]
+    fn first_video_recommend_api_save_creates_a_complete_settings_record() {
+        let connection = database();
+        assert_eq!(set_video_recommend_api(&connection, "web").unwrap(), "web");
+        assert_eq!(get_video_recommend_api(&connection).unwrap(), "web");
+        let settings = decode_saved_settings(&saved(&connection).unwrap().unwrap()).unwrap();
+        assert_eq!(settings.video_recommend_api, VideoRecommendApi::Web);
+        assert_eq!(settings.quality_level, AppSettings::default().quality_level);
+        assert_eq!(settings.theme, AppSettings::default().theme);
+    }
+
+    #[test]
+    fn video_recommend_api_change_only_updates_its_own_field() {
+        let connection = database();
+        let mut original = serde_json::to_value(AppSettings::default()).unwrap();
+        original["video_recommend_api"] = "app".into();
+        original["quality_level"] = "low".into();
+        original["theme"] = "dark".into();
+        original["danmaku_opacity"] = 0.42.into();
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1,?2)",
+                params![SETTINGS_KEY, original.to_string()],
+            )
+            .unwrap();
+
+        assert_eq!(set_video_recommend_api(&connection, "web").unwrap(), "web");
+
+        let mut expected = original;
+        expected["video_recommend_api"] = "web".into();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved(&connection).unwrap().unwrap())
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn invalid_video_recommend_api_never_changes_the_record() {
+        for api in ["", "App", " web ", "app_api", "web_api"] {
+            let connection = database();
+            let error = set_video_recommend_api(&connection, api).unwrap_err();
+            assert_eq!(error.code(), "settings_invalid_video_recommend_api");
+            assert!(saved(&connection).unwrap().is_none());
+        }
+
+        let connection = database();
+        let raw = serde_json::to_value(AppSettings::default())
+            .unwrap()
+            .to_string();
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1,?2)",
+                params![SETTINGS_KEY, raw],
+            )
+            .unwrap();
+        assert!(set_video_recommend_api(&connection, "unknown").is_err());
         assert_eq!(saved(&connection).unwrap().as_deref(), Some(raw.as_str()));
     }
 

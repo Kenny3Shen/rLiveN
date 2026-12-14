@@ -14,6 +14,7 @@ import type { LiveStartNotificationControls } from "./LiveStartNotificationSetti
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { reloadThemePreference } from "./themePreference";
+import { reloadVideoRecommendApi } from "./VideoRecommendApi";
 
 type Feedback = ProfileImportFeedback;
 
@@ -49,6 +50,7 @@ async function afterProfileImport(
   props.homeEntry?.reload();
   props.liveStartNotifications?.reload();
   reloadLiveRoomPrefetchPreference();
+  reloadVideoRecommendApi();
   const summary = importSummary(result, action);
   return themeReloaded
     ? { kind: "success", text: summary }

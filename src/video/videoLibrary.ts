@@ -135,6 +135,12 @@ export function videoHistoryIdentity(
 /** 低于此秒数不记进度：点开就退、误触与拖动预览不该污染历史。 */
 export const VIDEO_PROGRESS_MIN_SECONDS = 3;
 
+let queuedProgress = Promise.resolve();
+
+export function savePlaybackProgress(item: VideoHistoryItem) {
+  queuedProgress = queuedProgress.then(() => videoLibrary.set(item)).catch(() => {});
+}
+
 /** 两次写盘之间的最小间隔，媒体时钟约每 250ms 回调一次。 */
 export const VIDEO_PROGRESS_REPORT_INTERVAL_MS = 5_000;
 

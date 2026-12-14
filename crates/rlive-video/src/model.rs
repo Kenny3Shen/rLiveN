@@ -53,6 +53,8 @@ pub struct VideoCard {
     pub dimension: Option<VideoDimension>,
     pub channel_id: Option<String>,
     pub channel_name: Option<String>,
+    pub cid: Option<i64>,
+    pub aid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

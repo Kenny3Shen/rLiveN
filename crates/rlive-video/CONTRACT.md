@@ -58,6 +58,10 @@ export interface VideoCard {
   dimension: VideoDimension | null;
   channelId: string | null;
   channelName: string | null;
+  /** 短视频卡携带的首个分 P cid；其他列表为 null。 */
+  cid: number | null;
+  /** 短视频卡携带的 aid；其他列表为 null。 */
+  aid: string | null;
 }
 
 export interface VideoDimension {
@@ -296,7 +300,7 @@ export interface VideoModule {
     filters?: VideoSearchFilters | null,
   ): Promise<VideoPage>;
   /** 竖屏短视频流；seed 为当前 bvid，更多时传 true。 */
-  shorts(siteId: string, seed: string | null, more: boolean): Promise<VideoPage>;
+  shorts(siteId: string, seed: string | null, more: boolean, portraitOnly?: boolean): Promise<VideoPage>;
   detail(kind: string, id: string): Promise<VideoDetail>;
   /** B 站稿件的公开粉丝数、投稿数和分 P 在线人数；字段不可用时为空，不影响播放。 */
   sidebarStats(bvid: string, cid: number, authorId?: string | null): Promise<{
@@ -364,6 +368,10 @@ Cookie、UA 与 Referer。UGC 与 PGC 都只传 `cid` 加一个有效 `bvid` 或
 `code=10008`（稿件没有缩略图）或空图集时降级为空预览。
 
 `browse` 的 `section`：
+
+B 站 `recommend` 按设置的 `video_recommend_api` 选择上游：默认 App API，并发 4 批取得并去重至多 20 条，不回退到 Web；单批空页或失败不会丢弃后续有效批次，全部无可用条目时才失败。显式 Web 时保持原有 WBI 推荐。App 推荐不保证有 `cid` 或日期，未知字段不补造。其他站点和栏目不受该设置影响。
+
+`shorts` 的 `portraitOnly` 为 `true` 时按旋转后的实际宽高只保留竖屏并有限补批，未知画幅不会当作竖屏：首屏首个有效批次有一条即可返回，由前端队列继续预取；续页凑到 3 条早停。省略或 `false` 保持原有混合画幅。带有种子的请求先剔除种子，避免立即重复。
 
 - Bilibili：`recommend`、`popular`、`zone`、`search`、`author`、`bangumi`、
   `movie`、`vertical`。`zone` 使用分区 id，`search` 使用关键词，`author`
