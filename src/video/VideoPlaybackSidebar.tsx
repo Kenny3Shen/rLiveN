@@ -15,6 +15,7 @@ import {
   SidebarSelectionList,
   SidebarSelectionRow,
   SidebarSkeletonBlock,
+  SidebarTag,
 } from "../ui/MediaSidebar";
 import { workRoute, type VideoRoute, type VideoWorkKind } from "./routes";
 import { videoCover } from "./VideoCatalog";
@@ -136,7 +137,7 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
   const descriptionBody = () => props.description.trim();
   const descriptionSpans = () => props.spans;
   const hasDescription = () => Boolean(descriptionBody() || descriptionSpans().some((span) => span.text.trim() || span.url));
-  const tags = () => props.work.tags?.length ? props.work.tags.join("  ") : undefined;
+  const tags = computed(() => [...new Set((props.work.tags ?? []).map((tag) => tag.trim()).filter(Boolean))]);
   const episodeTitle = () => props.kind === "pgc" && props.part.title !== props.work.title ? props.part.title : undefined;
   const stats = () => <VideoInfoStats work={props.work} episodeTitle={episodeTitle()} online={props.stats?.onlineTotal} />;
   const followers = () => displayCount(visibleCount(props.stats?.followerCount));
@@ -168,7 +169,7 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
           </If>
         </View>
       </If>
-      <If when={hasDescription() || tags()} else={<>
+      <If when={hasDescription() || tags().length > 0} else={<>
         <Text role="header" class="min-h-6 truncate text-sm font-medium leading-6 text-foreground">{props.work.title}</Text>
         {stats()}
       </>}>
@@ -190,8 +191,15 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
                 onOpenUrl={(url) => props.onOpenUrl?.(url)}
               />
             </If>
-            <If when={tags()}>
-              <Text class="text-xs leading-5 text-muted-foreground">{tags()}</Text>
+            <If when={tags().length > 0}>
+              <View class="min-w-0 flex-row flex-wrap gap-1.5">
+                <Each of={tags()}>
+                  {(tag) => <SidebarTag
+                    label={tag()}
+                    onPress={() => props.onOpen({ kind: "search", site: props.kind === "acfun" ? "acfun" : "bilibili", keyword: tag() })}
+                  />}
+                </Each>
+              </View>
             </If>
           </View>
         </SidebarDisclosure>

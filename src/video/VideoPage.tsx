@@ -42,17 +42,18 @@ export function VideoPage(props: {
       <Each of={stack()}>
         {(route) => {
           const current = route();
-          if (current.kind === "author") return <VideoAuthorRoute active={active() === current} mid={current.id} title={current.title} onBack={back} onOpen={open} />;
-          if (current.kind !== "acfun-article" && current.kind !== "shorts") {
-            return <VideoPlayback active={active() === current} route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
+          if (current.kind === "search") {
+            const search = createVideoCatalog(() => active() === current, current);
+            return <If when={active() === current}><VideoCatalog catalog={search} onOpen={open} onSearchBack={back} /></If>;
           }
-          const render = () => {
-            switch (current.kind) {
-              case "acfun-article": return <VideoArticlePage id={current.id} onBack={back} />;
-              case "shorts": return <VideoShorts seed={current.id} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
-            }
-          };
-          return <If when={active() === current}>{render()}</If>;
+          if (current.kind === "author") return <VideoAuthorRoute active={active() === current} mid={current.id} title={current.title} onBack={back} onOpen={open} />;
+          if (current.kind === "acfun-article") {
+            return <If when={active() === current}><VideoArticlePage id={current.id} onBack={back} /></If>;
+          }
+          if (current.kind === "shorts") {
+            return <VideoShorts active={active() === current} seed={current.id} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
+          }
+          return <VideoPlayback active={active() === current} route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
         }}
       </Each>
     </View>
@@ -60,6 +61,7 @@ export function VideoPage(props: {
 }
 
 function VideoShorts(props: {
+  active: boolean;
   seed: string;
   onBack: () => void;
   onHome: () => void;
@@ -101,7 +103,7 @@ function VideoShorts(props: {
   }
 
   return (
-    <View class="min-h-0 flex-1 bg-media-stage">
+    <View class="min-h-0 flex-1 bg-media-stage" style={{ display: props.active ? "flex" : "none" }} accessibilityElementsHidden={!props.active}>
       <If when={feed.loading()}>
         <View class="flex-1 bg-background">
           <View class="p-2"><IconButton icon="arrow-left" label="返回" onPress={props.onBack} /></View>
@@ -114,7 +116,7 @@ function VideoShorts(props: {
         } /></View>
       </If>
       <Each of={card() ? [card()!] : []} key={(entry) => entry.id}>
-        {(entry) => <VideoPlayback compact route={{ kind: "ugc", id: entry().id }} onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={props.onWindowFillChange} onPrevShort={selected() ? () => { error.set(""); selected.update((index) => index - 1); } : undefined} onNextShort={() => void next()} />}
+        {(entry) => <VideoPlayback compact active={props.active} route={{ kind: "ugc", id: entry().id }} onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={props.onWindowFillChange} onPrevShort={selected() ? () => { error.set(""); selected.update((index) => index - 1); } : undefined} onNextShort={() => void next()} />}
       </Each>
       <If when={pending() || error()}>
         <View class="absolute bottom-16 right-3 rounded-md bg-card p-2">

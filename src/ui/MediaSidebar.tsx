@@ -1,7 +1,7 @@
 import { effect, fontScale, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Icon, SwapIcon, type IconName } from "./Icon";
-import { colorMotion, iconMotion, revealSpring, skeletonMotion, spinMotion, thumbMotion } from "./motion";
+import { colorMotion, controlMotion, iconMotion, revealSpring, skeletonMotion, spinMotion, thumbMotion } from "./motion";
 import { TooltipHint } from "./Tooltip";
 
 const CARD_SHAPE = "min-w-0 shrink-0 overflow-hidden rounded-[16.8px]";
@@ -16,6 +16,18 @@ export const mediaSidebarCoverCardHeight = 88;
 
 export function SidebarInfoCard(props: { children?: JSX.Element; testID?: string }) {
   return <View testID={props.testID} class={`${DETAIL_CARD_CLASS} px-2.5 py-2`}>{props.children}</View>;
+}
+
+export function SidebarTag(props: { label: string; onPress: () => void }) {
+  return (
+    <BaseButton
+      accessibilityLabel={`搜索标签 ${props.label}`}
+      class={`min-h-5 max-w-full shrink-0 items-center justify-center rounded-full border border-border px-2 hover:bg-muted active:bg-foreground/15 ${FOCUS_CLASS} ${controlMotion}`}
+      onPress={props.onPress}
+    >
+      <Text class="max-w-full truncate text-xs font-medium leading-4 text-foreground">{props.label}</Text>
+    </BaseButton>
+  );
 }
 
 export function SidebarDisclosure(props: {

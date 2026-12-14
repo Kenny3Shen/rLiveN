@@ -25,12 +25,12 @@ import { coverMotion, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { liveContentTextStyle } from "../ui/tokens";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
-import { parseVideoRoute, workRoute, type VideoRoute } from "./routes";
+import { parseVideoRoute, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 
 export { videoErrorText } from "./videoFeed";
 
-type Site = "bilibili" | "acfun";
+type Site = VideoSearchRoute["site"];
 type CatalogView = "browse" | "search";
 
 const SITES: readonly Site[] = ["bilibili", "acfun"];
@@ -66,12 +66,12 @@ export function videoCover(source: string): string | undefined {
   return /^https?:\/\//i.test(source) ? source : undefined;
 }
 
-export function createVideoCatalog(active: () => boolean) {
-  const view = signal<CatalogView>("browse");
-  const site = signal<Site>("bilibili");
+export function createVideoCatalog(active: () => boolean, initialSearch?: VideoSearchRoute) {
+  const view = signal<CatalogView>(initialSearch ? "search" : "browse");
+  const site = signal<Site>(initialSearch?.site ?? "bilibili");
   const section = signal("recommend");
-  const input = signal("");
-  const query = signal("");
+  const input = signal(initialSearch?.keyword ?? "");
+  const query = signal(initialSearch?.keyword ?? "");
   const filters = signal(defaultSearchFilters);
   const scrollPositions: Partial<Record<CatalogView, { generation: number; offset: number }>> = {};
 
@@ -212,6 +212,7 @@ export function VideoCatalog(props: {
   catalog: ReturnType<typeof createVideoCatalog>;
   onOpen: (route: VideoRoute) => void;
   onBack?: () => void;
+  onSearchBack?: () => void;
 }) {
   const catalog = props.catalog;
   const view = () => catalog.view();
@@ -248,6 +249,7 @@ export function VideoCatalog(props: {
   }
 
   function closeSearch() {
+    if (props.onSearchBack) return props.onSearchBack();
     restoreFocus = "search";
     catalog.closeSearch();
   }
@@ -268,7 +270,7 @@ export function VideoCatalog(props: {
 
   effect(() => {
     if (view() === "search") {
-      return keymap.bind("escape", closeSearch, { scope: "app" });
+      return keymap.bind("escape", closeSearch, { scope: "window", when: "always" });
     }
     if (!props.onBack) return;
     return keymap.bind("escape", props.onBack, { scope: "app" });
@@ -280,7 +282,7 @@ export function VideoCatalog(props: {
         leading={view() === "search" ? (
           <IconButton
             icon="arrow-left"
-            label="返回视频发现"
+            label={props.onSearchBack ? "返回视频播放" : "返回视频发现"}
             size="iconSm"
             tone="foreground"
             testID="video-search-back"

@@ -201,6 +201,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   const first = { id: "11", bvid: id, aid: "101", cid: 11, index: 1, title: "稿件第一段", duration: 95 };
   const second = { id: "12", bvid: id, cid: 12, index: 2, title: "稿件第二段", duration: 88 };
   const other = { id: "21", bvid: otherId, cid: 21, index: 1, title: "合集下一首", duration: 75 };
+  const searches: string[] = [];
   const opened: string[] = [];
   const closed: string[] = [];
   let commentLoads = 0;
@@ -210,7 +211,11 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
     modules: {
       "rlive-native": {
         ...baseNativeModules,
-        "Video.browse": async () => ({ items: [card], hasMore: false, nextCursor: null }),
+        "Video.browse": async (site: string, section: string, keyword: string | null, page: number) => {
+          if (section === "search") searches.push(`${site}:${keyword}:${page}`);
+          return { items: [card], hasMore: false, nextCursor: null };
+        },
+        "Video.searchZones": async () => [],
         "Video.detail": async (_kind: string, workId: string) => {
           if (workId === id) await new Promise<void>((resolve) => {
             loading.started = true;
@@ -219,6 +224,7 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
           return {
             ...card, id: workId, title: workId === id ? card.title : other.title,
             description: "播放页布局回归", commentCount: 9800, danmakuCount: 1281,
+            tags: ["音乐", " 中文翻唱 & Live ", "", "音乐"],
             parts: workId === id ? [first, second] : [other],
             collection: { title: "中文歌", parts: [first, other] },
             related: [],
@@ -291,6 +297,20 @@ test("最小窗口的点播加载、侧栏与选集切换", async () => {
   await app.waitFor("text:31.7万");
   expect(app.texts()).toContain("150");
   expect(app.texts()).toContain("51");
+
+  await app.press("id:video-description-toggle");
+  await app.press("role:button[搜索标签 中文翻唱 & Live]");
+  await app.waitFor("id:video-search-filters");
+  expect(app.value("id:video-search-input")).toBe("中文翻唱 & Live");
+  await app.keyboard.press("escape");
+  await app.waitFor("role:button[搜索标签 音乐]");
+  await app.press("role:button[搜索标签 音乐]");
+  await app.waitFor("id:video-search-filters");
+  expect(searches).toEqual(["bilibili:中文翻唱 & Live:1", "bilibili:音乐:1"]);
+  await app.press("label:返回视频播放");
+  await app.waitFor("id:video-description-body");
+  expect(opened).toEqual([`${id}:11`]);
+  expect(closed).toEqual([]);
 
   await app.press("id:video-sidebar-comments");
   await app.waitFor("text:保留的评论");
