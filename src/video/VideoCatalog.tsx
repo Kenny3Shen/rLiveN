@@ -17,13 +17,14 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
-import { Video as NativeVideo, type VideoCard } from "rlive-native";
+import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { SiteLogo } from "../ui/SiteLogo";
 import { liveContentTextStyle } from "../ui/tokens";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, workRoute, type VideoRoute } from "./routes";
+import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 
 export { videoErrorText } from "./videoFeed";
 
@@ -31,6 +32,7 @@ type Site = "bilibili" | "acfun";
 type CatalogView = "browse" | "search";
 
 const SITES: readonly Site[] = ["bilibili", "acfun"];
+const defaultSearchFilters: VideoSearchFilters = { order: "", duration: 0, zone: 0, pubTime: "" };
 const SECTIONS = {
   bilibili: [{ id: "recommend", label: "推荐" }, { id: "popular", label: "热门" }, { id: "bangumi", label: "番剧" }, { id: "movie", label: "影视" }],
   acfun: [{ id: "recommend", label: "视频" }, { id: "article", label: "文章" }],
@@ -68,6 +70,7 @@ export function createVideoCatalog(active: () => boolean) {
   const section = signal("recommend");
   const input = signal("");
   const query = signal("");
+  const filters = signal(defaultSearchFilters);
   const scrollPositions: Partial<Record<CatalogView, { generation: number; offset: number }>> = {};
 
   const discovery = createVideoFeed(
@@ -77,8 +80,9 @@ export function createVideoCatalog(active: () => boolean) {
   );
   const search = createVideoFeed(
     (page) => {
-      const target = site() === "acfun" && section() === "article" ? "article-search" : "search";
-      return NativeVideo.browse(site(), target, query().trim(), page);
+      if (site() === "bilibili") return NativeVideo.browse("bilibili", "search", query(), page, null, filters());
+      const target = section() === "article" ? "article-search" : "search";
+      return NativeVideo.browse("acfun", target, query(), page);
     },
     "请检查网络后重试。",
     cardKey,
@@ -135,6 +139,7 @@ export function createVideoCatalog(active: () => boolean) {
     }
     batch(() => {
       query.set(next);
+      filters.set(defaultSearchFilters);
       search.invalidate();
     });
   }
@@ -143,6 +148,17 @@ export function createVideoCatalog(active: () => boolean) {
     batch(() => {
       input.set("");
       query.set("");
+      filters.set(defaultSearchFilters);
+      search.invalidate();
+    });
+  }
+
+  function changeFilters(next: VideoSearchFilters) {
+    const current = filters();
+    if (current.order === next.order && current.duration === next.duration &&
+        current.zone === next.zone && current.pubTime === next.pubTime) return;
+    batch(() => {
+      filters.set(next);
       search.invalidate();
     });
   }
@@ -174,6 +190,8 @@ export function createVideoCatalog(active: () => boolean) {
     section,
     input,
     query,
+    filters: () => filters(),
+    changeFilters,
     feed: currentFeed,
     selectSite,
     selectSection,
@@ -392,6 +410,10 @@ export function VideoCatalog(props: {
           </View>
         </If>
 
+        <If when={view() === "search" && catalog.site() === "bilibili" && catalog.query()}>
+          <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
+        </If>
+
         <View class="-mr-[30px] min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <If when={searchHint()}>
             <EmptyState
@@ -432,7 +454,9 @@ export function VideoCatalog(props: {
             <EmptyState
               testID="video-search-empty"
               title={`没有找到相关${searchNoun()}`}
-              description={`试试更短的关键词，或换一个${searchArticle() ? "频道" : "平台"}。`}
+              description={catalog.site() === "bilibili"
+                ? "试试其他关键词，或调整筛选条件。"
+                : `试试更短的关键词，或换一个${searchArticle() ? "频道" : "平台"}。`}
               icon="search-x"
               class="min-h-0"
               action={<Button label="清除搜索" size="sm" onPress={clearSearch} />}

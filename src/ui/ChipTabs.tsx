@@ -2,13 +2,13 @@ import { fontScale, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { colorMotion, controlMotion } from "./motion";
 
-export function ChipTabs(props: { label: string; children?: JSX.Element }) {
+export function ChipTabs(props: { label: string; align?: "start" | "center"; children?: JSX.Element }) {
   return (
     <Scroll horizontal class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
       <Tabs
         accessibilityLabel={props.label}
         orientation="horizontal"
-        class="mx-auto h-full shrink-0 flex-row items-center gap-1 px-0.5"
+        class={`h-full shrink-0 flex-row items-center gap-1 px-0.5 ${props.align === "start" ? "" : "mx-auto"}`}
         indicatorClass="inset-y-2.5 rounded-(--radius) bg-accent/20 ring-1 ring-accent/45"
       >
         {props.children}
@@ -19,6 +19,7 @@ export function ChipTabs(props: { label: string; children?: JSX.Element }) {
 
 export function ChipTab(props: {
   label: string;
+  compact?: boolean;
   selected: boolean;
   testID?: string;
   onPress: () => void;
@@ -26,7 +27,7 @@ export function ChipTab(props: {
   let anchor: ViewRef | null = null;
   const reveal = () => anchor?.reveal({ horizontal: "nearest", animated: false });
   return (
-    <View class="shrink-0" style={{ width: Math.max(88, Math.ceil(70 * fontScale()) + 16) }} ref={(node) => {
+    <View class="shrink-0" style={{ width: props.compact ? Math.ceil(56 * fontScale()) + 16 : Math.max(88, Math.ceil(70 * fontScale()) + 16) }} ref={(node) => {
       anchor = node;
       if (node && props.selected) {
         void node.measure().then((layout) => {

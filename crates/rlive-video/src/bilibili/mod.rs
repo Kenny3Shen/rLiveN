@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
 use reqwest::{Client, Url, header};
 use rlive_settings::proxy::ProxyRoute;
 use serde_json::Value;
@@ -18,8 +19,9 @@ use crate::model::{
     BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
     VideoCard, VideoChapter, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage,
     VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
-    VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSection, VideoSidebarStats,
-    VideoSubtitle, VideoTimelinePreview, media_error, orientation, visual_dimension,
+    VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSearchFilters, VideoSection,
+    VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
+    visual_dimension,
 };
 
 const TIMELINE_PREVIEW_URL: &str = "https://api.bilibili.com/x/player/videoshot";
@@ -47,6 +49,32 @@ const ZONES: &[(&str, i64)] = &[
     ("影视", 1001),
 ];
 
+const SEARCH_ZONES: &[(&str, u32)] = &[
+    ("动画", 1),
+    ("番剧", 13),
+    ("国创", 167),
+    ("音乐", 3),
+    ("舞蹈", 129),
+    ("游戏", 4),
+    ("知识", 36),
+    ("科技", 188),
+    ("运动", 234),
+    ("汽车", 223),
+    ("生活", 160),
+    ("美食", 221),
+    ("动物", 217),
+    ("鬼畜", 119),
+    ("时尚", 115),
+    ("资讯", 202),
+    ("娱乐", 5),
+    ("影视", 181),
+    ("纪录片", 177),
+    ("电影", 23),
+    ("电视剧", 11),
+];
+
+const SEARCH_ORDERS: &[&str] = &["", "click", "pubdate", "dm", "stow", "scores"];
+
 pub(crate) fn sections() -> Vec<VideoSection> {
     let mut sections = [
         ("recommend", "推荐"),
@@ -71,6 +99,16 @@ pub(crate) fn sections() -> Vec<VideoSection> {
     sections
 }
 
+pub(crate) fn search_zones() -> Vec<VideoSection> {
+    SEARCH_ZONES
+        .iter()
+        .map(|(name, tid)| VideoSection {
+            id: tid.to_string(),
+            label: (*name).into(),
+        })
+        .collect()
+}
+
 pub(crate) struct BilibiliClient {
     http: BiliHttp,
 }
@@ -87,6 +125,7 @@ impl BilibiliClient {
         section: &str,
         query: Option<&str>,
         page: u32,
+        filters: Option<&VideoSearchFilters>,
     ) -> VideoResult<VideoPage> {
         let (section, inline) = section
             .split_once(':')
@@ -106,7 +145,7 @@ impl BilibiliClient {
             }
             "search" => {
                 let keyword = query.unwrap_or_default();
-                self.search(keyword, page).await
+                self.search(keyword, page, filters).await
             }
             "author" => {
                 let mid = query.unwrap_or_default();
@@ -167,9 +206,14 @@ impl BilibiliClient {
         parse_zone(&root)
     }
 
-    async fn search(&self, keyword: &str, page: u32) -> VideoResult<VideoPage> {
+    async fn search(
+        &self,
+        keyword: &str,
+        page: u32,
+        filters: Option<&VideoSearchFilters>,
+    ) -> VideoResult<VideoPage> {
         let page = page.max(1);
-        let (url, params) = search_request(keyword, page)?;
+        let (url, params) = search_request(keyword, page, filters)?;
         let root = self.http.signed_json(url, params).await?;
         parse_search(&root, page)
     }
@@ -1619,49 +1663,205 @@ fn parse_zone(root: &Value) -> VideoResult<VideoPage> {
     })
 }
 
+fn pub_time_window(pub_time: &str, now: DateTime<Local>) -> Option<(i64, i64)> {
+    let days_back = match pub_time {
+        "day" => 0,
+        "week" => 6,
+        "halfYear" => 179,
+        _ => return None,
+    };
+    let today = now.date_naive();
+    let begin_date = today - chrono::Duration::days(days_back);
+    let begin = begin_date
+        .and_hms_opt(0, 0, 0)?
+        .and_local_timezone(Local)
+        .single()?
+        .timestamp();
+    let end = today
+        .and_hms_opt(23, 59, 59)?
+        .and_local_timezone(Local)
+        .single()?
+        .timestamp();
+    Some((begin, end))
+}
+
+fn search_filter_query(
+    filters: Option<&VideoSearchFilters>,
+    now: DateTime<Local>,
+) -> BTreeMap<String, String> {
+    let order = filters.map_or("", |filters| filters.order.trim());
+    let order = if SEARCH_ORDERS.contains(&order) {
+        order
+    } else {
+        ""
+    };
+    let duration = filters.map_or(0, |filters| filters.duration.min(4));
+    let zone = filters.map_or(0, |filters| filters.zone);
+    let mut query = BTreeMap::from([
+        ("order".into(), order.into()),
+        ("duration".into(), duration.to_string()),
+        ("tids".into(), zone.to_string()),
+    ]);
+    if let Some((begin, end)) = filters.and_then(|filters| pub_time_window(&filters.pub_time, now))
+    {
+        query.insert("pubtime_begin_s".into(), begin.to_string());
+        query.insert("pubtime_end_s".into(), end.to_string());
+    }
+    query
+}
+
 fn search_request(
     keyword: &str,
     page: u32,
+    filters: Option<&VideoSearchFilters>,
 ) -> VideoResult<(&'static str, BTreeMap<String, String>)> {
     let keyword = keyword.trim();
     if keyword.is_empty() {
         return Err(media_error("bilibili_search_empty", "搜索缺少关键词"));
     }
+    let mut params = BTreeMap::from([
+        ("search_type".into(), "video".into()),
+        ("keyword".into(), keyword.into()),
+        ("page".into(), page.to_string()),
+    ]);
+    params.extend(search_filter_query(filters, Local::now()));
     Ok((
         "https://api.bilibili.com/x/web-interface/wbi/search/type",
-        BTreeMap::from([
-            ("search_type".into(), "video".into()),
-            ("keyword".into(), keyword.into()),
-            ("page".into(), page.to_string()),
-            ("order".into(), String::new()),
-            ("duration".into(), "0".into()),
-            ("tids".into(), "0".into()),
-        ]),
+        params,
     ))
 }
 
 #[cfg(test)]
-#[test]
-fn search_uses_wbi_video_endpoint_with_keyword_and_page() {
-    let (url, params) = search_request("  动画 & 游戏  ", 2).unwrap();
-    assert_eq!(
-        url,
-        "https://api.bilibili.com/x/web-interface/wbi/search/type"
-    );
-    assert_eq!(params["search_type"], "video");
-    assert_eq!(params["keyword"], "动画 & 游戏");
-    assert_eq!(params["page"], "2");
-    assert_eq!(
-        search_request("  ", 1).unwrap_err().code,
-        "bilibili_search_empty"
-    );
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn search_accepts_missing_results_only_for_zero_matches() {
+        let empty = serde_json::json!({"data": {"numResults": 0, "numPages": 0}});
+        assert_eq!(parse_search(&empty, 1).unwrap(), VideoPage::default());
+        let malformed = serde_json::json!({"data": {"numResults": 2, "numPages": 1}});
+        assert_eq!(
+            parse_search(&malformed, 1).unwrap_err().code,
+            "bilibili_search_shape"
+        );
+    }
+
+    fn local_dt(year: i32, month: u32, day: u32, hour: u32) -> DateTime<Local> {
+        chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .unwrap()
+            .and_hms_opt(hour, 0, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .single()
+            .unwrap()
+    }
+
+    #[test]
+    fn search_uses_wbi_video_endpoint_with_default_filters() {
+        let (url, params) = search_request("  动画 & 游戏  ", 2, None).unwrap();
+        assert_eq!(
+            url,
+            "https://api.bilibili.com/x/web-interface/wbi/search/type"
+        );
+        assert_eq!(params["search_type"], "video");
+        assert_eq!(params["keyword"], "动画 & 游戏");
+        assert_eq!(params["page"], "2");
+        assert_eq!(params["order"], "");
+        assert_eq!(params["duration"], "0");
+        assert_eq!(params["tids"], "0");
+        assert_eq!(
+            search_request("  ", 1, None).unwrap_err().code,
+            "bilibili_search_empty"
+        );
+    }
+
+    #[test]
+    fn search_filter_query_accepts_known_filters() {
+        let filters = VideoSearchFilters {
+            order: "click".into(),
+            duration: 3,
+            zone: 36,
+            pub_time: "day".into(),
+        };
+        let query = search_filter_query(Some(&filters), local_dt(2026, 9, 6, 12));
+        assert_eq!(query["order"], "click");
+        assert_eq!(query["duration"], "3");
+        assert_eq!(query["tids"], "36");
+        assert_eq!(
+            query["pubtime_begin_s"],
+            local_dt(2026, 9, 6, 0).timestamp().to_string()
+        );
+        assert_eq!(
+            query["pubtime_end_s"],
+            (local_dt(2026, 9, 6, 23).timestamp() + 59 * 60 + 59).to_string()
+        );
+    }
+
+    #[test]
+    fn search_filter_query_sanitizes_unknown_values() {
+        let filters = VideoSearchFilters {
+            order: "hack".into(),
+            duration: 9,
+            zone: 36,
+            pub_time: "lastYear".into(),
+        };
+        let query = search_filter_query(Some(&filters), local_dt(2026, 9, 6, 12));
+        assert_eq!(query["order"], "");
+        assert_eq!(query["duration"], "4");
+        assert_eq!(query["tids"], "36");
+        assert!(!query.contains_key("pubtime_begin_s"));
+        assert!(!query.contains_key("pubtime_end_s"));
+    }
+
+    #[test]
+    fn pub_time_window_spans_local_natural_days() {
+        let (begin, end) = pub_time_window("day", local_dt(2026, 9, 6, 12)).unwrap();
+        assert_eq!(begin, local_dt(2026, 9, 6, 0).timestamp());
+        assert_eq!(end, local_dt(2026, 9, 6, 23).timestamp() + 59 * 60 + 59);
+
+        let (begin, _) = pub_time_window("week", local_dt(2026, 9, 6, 12)).unwrap();
+        assert_eq!(begin, local_dt(2026, 8, 31, 0).timestamp());
+
+        let (begin, _) = pub_time_window("halfYear", local_dt(2026, 9, 6, 12)).unwrap();
+        assert_eq!(begin, local_dt(2026, 3, 11, 0).timestamp());
+
+        assert!(pub_time_window("month", local_dt(2026, 9, 6, 12)).is_none());
+    }
+
+    #[test]
+    fn search_zones_exclude_default_and_keep_search_tids() {
+        let zones = search_zones();
+        assert_eq!(zones.len(), SEARCH_ZONES.len());
+        assert_eq!(
+            zones[0],
+            VideoSection {
+                id: "1".into(),
+                label: "动画".into(),
+            }
+        );
+        assert_eq!(
+            zones.last(),
+            Some(&VideoSection {
+                id: "11".into(),
+                label: "电视剧".into(),
+            })
+        );
+        assert!(
+            zones
+                .iter()
+                .all(|zone| zone.id != "0" && !zone.label.is_empty())
+        );
+    }
 }
 
 fn parse_search(root: &Value, page: u32) -> VideoResult<VideoPage> {
-    let items = root
-        .pointer("/data/result")
-        .and_then(Value::as_array)
-        .ok_or_else(|| media_error("bilibili_search_shape", "搜索缺少 data.result"))?;
+    let items = match root.pointer("/data/result") {
+        Some(Value::Array(items)) => items,
+        None | Some(Value::Null) if root["data"]["numResults"].as_u64() == Some(0) => {
+            return Ok(VideoPage::default());
+        }
+        _ => return Err(media_error("bilibili_search_shape", "搜索缺少 data.result")),
+    };
     let mut seen = HashSet::new();
     let items = items
         .iter()

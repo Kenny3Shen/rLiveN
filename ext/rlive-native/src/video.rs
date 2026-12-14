@@ -35,6 +35,18 @@ pub struct VideoSection {
 }
 
 #[derive(JsObject)]
+pub struct VideoSearchFilters {
+    /// `search/type` 的排序键；空串为综合排序。
+    pub order: String,
+    /// 时长档 0-4；0 为全部时长。
+    pub duration: u32,
+    /// 搜索分区 tid；0 为全部分区。
+    pub zone: u32,
+    /// 发布时间预设：`day`、`week`、`halfYear`；空串为全部时间。
+    pub pub_time: String,
+}
+
+#[derive(JsObject)]
 pub struct VideoPage {
     pub items: Vec<VideoCard>,
     pub has_more: bool,
@@ -283,6 +295,11 @@ impl Video {
             .map_err(error)
     }
 
+    /// 返回 Bilibili 视频搜索可筛选的分区，不含默认的「全部分区」。
+    pub async fn search_zones() -> Vec<VideoSection> {
+        source::search_zones().into_iter().map(section).collect()
+    }
+
     /// 浏览推荐、热门、分区、搜索、作者投稿、PGC 或竖屏流。AcFun 文章发现使用上一批返回的游标。
     pub async fn browse(
         site_id: String,
@@ -290,15 +307,23 @@ impl Video {
         query: Option<String>,
         page: u32,
         cursor: Option<String>,
+        filters: Option<VideoSearchFilters>,
     ) -> Result<VideoPage, String> {
         run_network(async move {
             let (route, cookie) = session(&site_id).await?;
+            let filters = filters.map(|filters| source::VideoSearchFilters {
+                order: filters.order,
+                duration: filters.duration,
+                zone: filters.zone,
+                pub_time: filters.pub_time,
+            });
             source::browse(
                 &site_id,
                 &section,
                 query.as_deref(),
                 page,
                 cursor.as_deref(),
+                filters.as_ref(),
                 &route,
                 cookie.as_deref(),
             )

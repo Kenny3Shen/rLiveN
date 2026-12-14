@@ -17,6 +17,14 @@ pub struct VideoSection {
     pub label: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoSearchFilters {
+    pub order: String,
+    pub duration: u32,
+    pub zone: u32,
+    pub pub_time: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoPage {
     pub items: Vec<VideoCard>,

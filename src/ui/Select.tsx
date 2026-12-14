@@ -6,6 +6,7 @@ import { backdropClass, disabledClass, fieldClass, focusClass, optionClass, popu
 
 /** 原生 Select props，加上默认字段 trigger 的 class 扩展点。 */
 export type AppSelectProps = SelectProps & {
+  highlighted?: boolean;
   /** 仅样式化默认 trigger；自定义 trigger 使用自己的 class/style。 */
   triggerClass?: string;
 };
@@ -16,7 +17,7 @@ export function Select(props: AppSelectProps) {
   const [own, native] = split(props, [
     "class", "trigger", "triggerClass", "popupClass", "popupStartingClass", "popupEndingClass",
     "backdropClass", "listClass", "itemClass", "groupClass", "searchClass", "clearButtonClass",
-    "clearButton", "onChange",
+    "clearButton", "onChange", "highlighted",
   ]);
   // 只镜像非受控值以显示标题；不接管 BaseSelect 的选择状态。
   const initialValue = signal(props.defaultValue ?? null);
@@ -41,8 +42,8 @@ export function Select(props: AppSelectProps) {
         own.onChange?.(event);
       }}
       trigger={own.trigger === undefined ? (
-        <View class={`${fieldClass} flex-row items-center gap-2 hover:bg-muted/50 active:bg-muted aria-expanded:bg-muted ${focusClass} ${disabledClass} ${colorMotion} ${own.triggerClass ?? ""}`}>
-          <Text class={`min-w-0 flex-1 truncate ${value() == null ? "text-muted-foreground" : "text-foreground"}`}>{title()}</Text>
+        <View class={`${fieldClass} flex-row items-center gap-2 hover:bg-muted/50 active:bg-muted aria-expanded:bg-muted ${focusClass} ${disabledClass} ${colorMotion} ${own.highlighted ? "border-primary/50" : ""} ${own.triggerClass ?? ""}`}>
+          <Text class={`min-w-0 flex-1 truncate ${value() == null ? "text-muted-foreground" : own.highlighted ? "text-primary" : "text-foreground"}`}>{title()}</Text>
           <If when={props.cleanable && value() != null}><View class="w-6" /></If>
           <Icon name="chevron-down" size={14} tone="muted" />
         </View>

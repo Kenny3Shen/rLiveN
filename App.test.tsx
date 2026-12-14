@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import type { VideoSearchFilters } from "rlive-native";
 
 const baseNativeModules = {
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
@@ -872,6 +873,70 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
   expect(stopped).toBe("parity-b");
 }, 15_000);
 
+test("视频搜索组合筛选从首屏重查，续载保留条件，换词后重置", async () => {
+  const requests: { keyword: string; page: number; filters: VideoSearchFilters }[] = [];
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 960, height: 600,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async (_site: string, section: string, keyword: string, page: number, _cursor: null, filters: VideoSearchFilters) => {
+          if (section !== "search") return { items: [], hasMore: false };
+          requests.push({ keyword, page, filters });
+          const items = Array.from({ length: page === 1 ? 40 : 1 }, (_, index) => ({
+            id: `${page}-${index}`, kind: "ugc", siteId: "bilibili", cover: "", author: "作者", duration: 30,
+            title: `请求${requests.length} 视频${index}`,
+          }));
+          return { items, hasMore: page === 1 };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-video");
+  await app.press("id:video-search-open");
+  expect(app.shows("id:video-search-filters")).toBe(false);
+  await app.type("id:video-search-input", "动画");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:打开 请求1 视频0");
+  const lastOrder = app.layout("label:评论最多")!;
+  expect(lastOrder.x + lastOrder.width).toBeLessThanOrEqual(app.layout("label:按时长筛选")!.x);
+  const defaults = { order: "", duration: 0, zone: 0, pubTime: "" };
+  expect(requests[0].filters).toEqual(defaults);
+  await app.press("label:最新发布");
+  await app.waitFor("label:打开 请求2 视频0");
+  await app.press("label:最新发布");
+  await app.press("label:按时长筛选");
+  await app.press("10-30分钟");
+  await app.waitFor("label:打开 请求3 视频0");
+  await app.press("label:按分区筛选");
+  await app.press("音乐");
+  await app.waitFor("label:打开 请求4 视频0");
+  await app.press("label:按发布时间筛选");
+  await app.press("最近一周");
+  await app.waitFor("label:打开 请求5 视频0");
+  const combined = { order: "pubdate", duration: 2, zone: 3, pubTime: "week" };
+  expect(requests[4]).toEqual({ keyword: "动画", page: 1, filters: combined });
+  await app.scroll("id:video-cards", 3000);
+  await app.waitFor("label:打开 请求6 视频0");
+  expect(requests[5]).toEqual({ keyword: "动画", page: 2, filters: combined });
+
+  await app.press("label:按发布时间筛选");
+  await app.press("全部时间");
+  await app.waitFor("label:打开 请求7 视频0");
+  expect(requests[6]).toEqual({ keyword: "动画", page: 1, filters: { ...combined, pubTime: "" } });
+  await app.press("label:按分区筛选");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-search-input");
+  await app.type("id:video-search-input", "电影");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:打开 请求8 视频0");
+  expect(requests[7]).toEqual({ keyword: "动画电影", page: 1, filters: defaults });
+  await app.press("id:video-search-clear");
+  await app.waitFor("id:video-search-hint");
+  expect(app.shows("id:video-search-filters")).toBe(false);
+});
+
 test("视频搜索按平台和文章入口请求，原生失败可重试", async () => {
   const queries: string[][] = [];
   const app = await open("./App.tsx", {
@@ -906,6 +971,7 @@ test("视频搜索按平台和文章入口请求，原生失败可重试", async
 
   await app.press("id:video-site-acfun");
   await app.waitFor("text:AcFun 视频搜索服务暂不可用");
+  expect(app.shows("id:video-search-filters")).toBe(false);
   await app.press("role:button[重试]");
   await app.waitFor("label:打开 AcFun 视频搜索结果");
 

@@ -17,6 +17,17 @@ export interface VideoSection {
   label: string;
 }
 
+export interface VideoSearchFilters {
+  /** `search/type` 的排序键；空串为综合排序。 */
+  order: string;
+  /** 时长档 0-4；0 为全部时长。 */
+  duration: number;
+  /** 搜索分区 tid；0 为全部分区。 */
+  zone: number;
+  /** 发布时间预设：`day`、`week`、`halfYear`；空串为全部时间。 */
+  pubTime: string;
+}
+
 export interface VideoPage {
   items: VideoCard[];
   hasMore: boolean;
@@ -272,6 +283,8 @@ export interface VideoArticleBlock {
 export interface VideoModule {
   sites(): Promise<VideoSite[]>;
   sections(siteId: string): Promise<VideoSection[]>;
+  /** Bilibili 搜索筛选分区；id 为搜索 tid，不含默认的「全部分区」。 */
+  searchZones(): Promise<VideoSection[]>;
   browse(
     siteId: string,
     section: string,
@@ -279,6 +292,8 @@ export interface VideoModule {
     page: number,
     /** AcFun 文章发现续载时使用上一批的 `nextCursor`。 */
     cursor?: string | null,
+    /** 仅 Bilibili 的 `search` 使用；省略等同四个字段均为默认值。 */
+    filters?: VideoSearchFilters | null,
   ): Promise<VideoPage>;
   /** 竖屏短视频流；seed 为当前 bvid，更多时传 true。 */
   shorts(siteId: string, seed: string | null, more: boolean): Promise<VideoPage>;
@@ -361,6 +376,13 @@ Cookie、UA 与 Referer。UGC 与 PGC 都只传 `cid` 加一个有效 `bvid` 或
 `author:123456`、`article:1`、`article-search:原神`；UI 也可继续走单独的
 `query` 参数，二者等价。
 
+Bilibili 搜索筛选会并入现有 WBI 签名请求。`order` 只接受空串、`click`、
+`pubdate`、`dm`、`stow`、`scores`，未知值回落综合排序；`duration` 夹到
+0-4；`zone` 是搜索 tid，不是分区榜 rid。`pubTime` 的 `day`、`week`、
+`halfYear` 分别表示今天、含今天在内最近 7 个自然日、最近 180 个自然日，
+按本地时区换算为 `pubtime_begin_s` 和 `pubtime_end_s`。默认筛选仍发送
+`order=""`、`duration=0`、`tids=0`，不带发布时间范围。
+
 ## Rust 公开接口
 
 ```rust
@@ -378,6 +400,15 @@ pub enum MediaProtocol {
     Hls,
     Dash,
 }
+
+pub struct VideoSearchFilters {
+    pub order: String,
+    pub duration: u32,
+    pub zone: u32,
+    pub pub_time: String,
+}
+
+pub fn search_zones() -> Vec<VideoSection>;
 
 pub struct MediaTrack {
     pub role: String,      // "video" | "audio"

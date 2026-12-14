@@ -12,8 +12,8 @@ pub use model::{
     DownloadRequest, DownloadSource, MediaProtocol, MediaTrack, VideoArticleBlock,
     VideoArticleInline, VideoCard, VideoChapter, VideoComment, VideoCommentPage, VideoDanmakuItem,
     VideoDanmakuPage, VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart,
-    VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSection,
-    VideoSidebarStats, VideoSite, VideoSubtitle, VideoTimelinePreview,
+    VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSearchFilters,
+    VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle, VideoTimelinePreview,
 };
 
 pub use rlive_live::error::AppError as VideoError;
@@ -51,6 +51,11 @@ pub fn sections(site_id: &str) -> VideoResult<Vec<VideoSection>> {
     }
 }
 
+/// Bilibili 视频搜索可筛选的分区，不含表示全部分区的默认项。
+pub fn search_zones() -> Vec<VideoSection> {
+    bilibili::search_zones()
+}
+
 fn route_client(route: &ProxyRoute, cookie: Option<&str>) -> VideoResult<reqwest::Client> {
     let _ = cookie;
     rlive_live::http_client::client_for_route(route)
@@ -63,6 +68,7 @@ pub async fn browse(
     query: Option<&str>,
     page: u32,
     cursor: Option<&str>,
+    filters: Option<&VideoSearchFilters>,
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<VideoPage> {
@@ -73,7 +79,7 @@ pub async fn browse(
                 cookie.unwrap_or_default(),
                 route,
             )
-            .browse(section, query, page)
+            .browse(section, query, page, filters)
             .await
         }
         SITE_ACFUN => {
