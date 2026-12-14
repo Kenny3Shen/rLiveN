@@ -7,13 +7,14 @@ import type { VideoRoute } from "./routes";
 import { VideoPlayback } from "./VideoPlayback";
 
 export function VideoPage(props: {
+  catalog?: ReturnType<typeof createVideoCatalog>;
   entry: VideoRoute | null;
   onExit?: () => void;
   onWindowFillChange: (filled: boolean) => void;
 }) {
   const stack = signal<VideoRoute[]>(props.entry ? [props.entry] : []);
   const active = computed(() => stack().at(-1));
-  const catalog = createVideoCatalog(() => !active());
+  const catalog = props.catalog ?? createVideoCatalog();
 
   function open(target: VideoRoute) {
     stack.update((current) => [...current, target]);
@@ -43,7 +44,7 @@ export function VideoPage(props: {
         {(route) => {
           const current = route();
           if (current.kind === "search") {
-            const search = createVideoCatalog(() => active() === current, current);
+            const search = createVideoCatalog(current);
             return <If when={active() === current}><VideoCatalog catalog={search} onOpen={open} onSearchBack={back} /></If>;
           }
           if (current.kind === "author") return <VideoAuthorRoute active={active() === current} mid={current.id} title={current.title} onBack={back} onOpen={open} />;

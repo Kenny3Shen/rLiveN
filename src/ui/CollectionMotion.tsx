@@ -8,9 +8,9 @@ export type CollectionMotion = {
   claim: (index: number) => ViewStyle | undefined;
 };
 
-export function createCollectionMotion(columns = () => 1): CollectionMotion {
+export function createCollectionMotion(columns = () => 1, animateFirstBatch = true): CollectionMotion {
   const rows = new Map<number, ViewStyle>();
-  let open = true;
+  let open = animateFirstBatch;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   cleanup(() => {

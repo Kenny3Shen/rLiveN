@@ -444,7 +444,7 @@ export function LiveBrowse(props: {
     snapshot().status === "ready" &&
     !showList() &&
     (snapshot().hasMore || snapshot().page > 1);
-  const reveal = createCollectionMotion(roomGridColumns);
+  const reveal = createCollectionMotion(roomGridColumns, !showList());
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | "catalog" | null = null;
   cleanup(() => { restoreFocus = null; });

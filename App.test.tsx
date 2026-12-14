@@ -194,6 +194,54 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.waitUntil(() => favoriteRequests === 1);
 }, 25_000);
 
+test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新请求", async () => {
+  const requests = { live: 0, categories: 0, video: 0, iptv: 0 };
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Live.browse": async () => { requests.live++; return { items: [], hasMore: false }; },
+        "Live.categories": async () => { requests.categories++; return []; },
+        "Video.browse": async () => { requests.video++; return { items: [], hasMore: false }; },
+      },
+      "rlive-iptv-native": {
+        "Iptv.listFavorites": async () => [],
+        "Iptv.loadPlaylist": async () => {
+          requests.iptv++;
+          return Array.from({ length: 60 }, (_, index) => ({
+            id: `nav-${index}`, name: index === 1 ? "新闻" : `体育 ${index}`, group: "测试", protocol: "hls", logo: null,
+            url: `https://example.test/${index}.m3u8`,
+          }));
+        },
+      },
+    },
+  });
+  await app.waitFor("id:live-browse-empty");
+  expect(requests).toEqual({ live: 1, categories: 1, video: 0, iptv: 0 });
+  await app.press("id:nav-video");
+  await app.waitFor("id:video-browse-empty");
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-nav-1");
+  await app.type("id:iptv-search", "体育");
+  await app.waitFor("id:iptv-channel-nav-1", { state: "gone" });
+  await app.scroll("id:iptv-channel-list", 450);
+  const visibleCard = "id:iptv-channel-nav-22";
+  await app.waitFor(visibleCard);
+  const position = app.layout(visibleCard);
+  await app.press("id:nav-live");
+  await app.waitFor("id:live-browse-empty");
+  await app.press("id:nav-video");
+  await app.waitFor("id:video-browse-empty");
+  await app.press("id:nav-iptv");
+  await app.waitFor(visibleCard);
+  expect(requests).toEqual({ live: 1, categories: 1, video: 1, iptv: 1 });
+  expect(app.shows("id:iptv-clear-filters")).toBe(true);
+  expect(app.layout(visibleCard)).toEqual(position);
+  await app.press("id:iptv-reload");
+  await app.waitUntil(() => requests.iptv === 2);
+}, 15_000);
+
 test("最小窗口的点播加载、侧栏与选集切换", async () => {
   const id = "BV1GJ411x7h7";
   const otherId = "BV1xx411c7mD";

@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
-import { Settings, type LiveSitePreferences } from "rlive-native";
+import { Settings } from "rlive-native";
 import {
   isDirectRoomInput,
   prepareSearchResults,
@@ -38,6 +38,7 @@ import { rememberLiveSearch } from "./liveSearchHistory";
 
 export type LivePageProps = {
   api: LiveApi;
+  session?: ReturnType<typeof createLiveBrowseSession>;
   follows?: AnchorFollowApi;
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
@@ -55,7 +56,7 @@ const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", d
 
 let pendingDefaultWrite = Promise.resolve();
 
-export function LivePage(props: LivePageProps) {
+export function createLiveBrowseSession(api: LiveApi) {
   const siteId = signal<LiveSiteId>(DEFAULT_SITE_ID as LiveSiteId);
   const view = signal<LiveBrowseView>("browse");
   const search = signal(EMPTY_SEARCH);
@@ -114,7 +115,6 @@ export function LivePage(props: LivePageProps) {
 
   cleanup(() => {
     disposed = true;
-    dismissLiveRoomPreview();
   });
 
   async function loadBrowse(
@@ -165,11 +165,11 @@ export function LivePage(props: LivePageProps) {
         keyword && scope === "room" && page === 1 && isDirectRoomInput(targetSite, keyword)
           ? parseDirectTarget(targetSite, keyword).target
           : null;
-      const room = target ? await props.api.lookupRoom?.(target).catch(() => null) : null;
+      const room = target ? await api.lookupRoom?.(target).catch(() => null) : null;
       if (expired()) return;
       const readPage = (next: number) => category
-        ? props.api.categoryRooms(targetSite, category, next)
-        : props.api.browse(targetSite, keyword, next);
+        ? api.categoryRooms(targetSite, category, next)
+        : api.browse(targetSite, keyword, next);
       let result = room ? { items: [room], hasMore: false } : await readPage(page);
       if (expired()) return;
       let rooms = appendLiveRooms(previousRooms, keyword && !room
@@ -220,13 +220,13 @@ export function LivePage(props: LivePageProps) {
     };
     update({ items: [], status: "loading", error: null });
     try {
-      update({ items: await props.api.categories(targetSite), status: "ready", error: null });
+      update({ items: await api.categories(targetSite), status: "ready", error: null });
     } catch (error) {
       update({ items: [], status: "error", error: errorMessage(error, "分类加载失败。") });
     }
   }
 
-  effect(() => {
+  function ensureLoaded(inRoom: boolean) {
     const currentSite = siteId();
     const preferences = sitePreferences();
     if (preferences === undefined || settingsFailed()) return;
@@ -235,7 +235,7 @@ export function LivePage(props: LivePageProps) {
 
     if (!initialSiteApplied) {
       initialSiteApplied = true;
-      if (props.target === null) {
+      if (!inRoom) {
         const initialSite = resolveInitialLiveSiteId(preferences);
         if (initialSite !== null && initialSite !== currentSite) {
           siteId.set(initialSite);
@@ -251,7 +251,7 @@ export function LivePage(props: LivePageProps) {
         return;
       }
     }
-    if (props.target !== null) return;
+    if (inRoom) return;
     const activeView = view();
     if (activeView !== "search" && !(currentSite in directories())) {
       untracked(() => { void loadCategories(currentSite); });
@@ -270,7 +270,7 @@ export function LivePage(props: LivePageProps) {
     if (results[kind]()[currentSite].status === "idle") {
       untracked(() => { void loadBrowse(currentSite, kind, 1, "clear"); });
     }
-  });
+  }
 
   function selectSite(next: LiveSiteId) {
     if (next === siteId()) return;
@@ -291,6 +291,23 @@ export function LivePage(props: LivePageProps) {
         });
     }
   }
+
+  return {
+    siteId, view, search, results, directories, selections, selectedCategory, resultKind, currentResults,
+    failedCovers, defaultSaveFailed, disabledSiteIds, settingsLoaded, settingsLoading, settingsErrorText,
+    enabledSites, scrollOffsets, ensureLoaded, selectSite, loadBrowse, loadCategories, reloadSites: sitePreferences.refetch,
+  };
+}
+
+export function LivePage(props: LivePageProps) {
+  const {
+    siteId, view, search, results, directories, selections, selectedCategory, resultKind, currentResults,
+    failedCovers, defaultSaveFailed, disabledSiteIds, settingsLoaded, settingsLoading, settingsErrorText,
+    enabledSites, scrollOffsets, ensureLoaded, selectSite, loadBrowse, loadCategories, reloadSites,
+  } = props.session ?? createLiveBrowseSession(props.api);
+
+  effect(() => ensureLoaded(props.target !== null));
+  cleanup(dismissLiveRoomPreview);
 
   function updateDraft(value: string) {
     search.update((current) => ({ ...current, draft: value, directError: null }));
@@ -402,10 +419,6 @@ export function LivePage(props: LivePageProps) {
 
   function saveScroll(site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) {
     if (results[kind]()[site].revision === revision) scrollOffsets.set(`${kind}:${site}`, Math.max(0, offset));
-  }
-
-  function reloadSites() {
-    void sitePreferences.refetch();
   }
 
   return (

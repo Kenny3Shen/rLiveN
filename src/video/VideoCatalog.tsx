@@ -66,7 +66,7 @@ export function videoCover(source: string): string | undefined {
   return /^https?:\/\//i.test(source) ? source : undefined;
 }
 
-export function createVideoCatalog(active: () => boolean, initialSearch?: VideoSearchRoute) {
+export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
   const view = signal<CatalogView>(initialSearch ? "search" : "browse");
   const site = signal<Site>(initialSearch?.site ?? "bilibili");
   const section = signal("recommend");
@@ -89,21 +89,6 @@ export function createVideoCatalog(active: () => boolean, initialSearch?: VideoS
     "请检查网络后重试。",
     cardKey,
   );
-
-  effect(() => {
-    const currentView = view();
-    const keyword = query().trim();
-    if (!active()) return;
-    discovery.state().generation;
-    search.state().generation;
-    untracked(() => {
-      if (currentView === "browse") {
-        discovery.loadFirst();
-      } else if (keyword) {
-        search.loadFirst();
-      }
-    });
-  });
 
   function selectSite(next: Site) {
     if (next === site()) return;
@@ -222,6 +207,10 @@ export function VideoCatalog(props: {
   const loading = () => state().status === "loading" || state().status === "refreshing";
   const hasItems = () => items().length > 0;
   const searchHint = () => view() === "search" && catalog.query().trim().length === 0;
+  effect(() => {
+    if (searchHint() || state().status !== "idle") return;
+    untracked(() => feed().loadFirst());
+  });
   const searchEmpty = () =>
     view() === "search" &&
     catalog.query().trim().length > 0 &&
@@ -238,7 +227,7 @@ export function VideoCatalog(props: {
   const resultIdentity = () =>
     `${view()}:${catalog.site()}:${catalog.section()}:${catalog.query()}:${state().generation}`;
   const feedLabel = () => view() === "search" ? "搜索结果" : "视频";
-  const reveal = createCollectionMotion(videoGridColumns);
+  const reveal = createCollectionMotion(videoGridColumns, !hasItems());
 
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | null = null;

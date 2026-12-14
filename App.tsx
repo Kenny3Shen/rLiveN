@@ -11,7 +11,7 @@ import { IptvFollowPage } from "./src/follow/IptvFollowPage";
 import { LiveStartToasts, createLiveStartToasts } from "./src/follow/LiveStartToasts";
 import { createLiveStartNotifications } from "./src/follow/liveStartNotifications";
 import { HistoryPage } from "./src/history/HistoryPage";
-import { IptvPage } from "./src/iptv/IptvPage";
+import { createIptvBrowseSession, IptvPage } from "./src/iptv/IptvPage";
 import {
   checkChannels,
   favoriteLibrary,
@@ -19,7 +19,7 @@ import {
   loadPlaylist,
   mediaPreview,
 } from "./src/iptvNative";
-import { LivePage } from "./src/live/LivePage";
+import { createLiveBrowseSession, LivePage } from "./src/live/LivePage";
 import { createLiveRoomPrefetch } from "./src/live/liveRoomPrefetch";
 import { liveApi } from "./src/liveNative";
 import { MultiRoomPage } from "./src/multiRoom";
@@ -31,6 +31,7 @@ import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNot
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { AppShell } from "./src/shell/AppShell";
 import { isSiteId } from "./src/shared/siteId";
+import { createVideoCatalog } from "./src/video/VideoCatalog";
 import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
 import { VideoPage } from "./src/video/VideoPage";
 import { videoWorkKind } from "./src/video/routes";
@@ -44,6 +45,9 @@ function App(props: { recording: RecordingController }) {
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts);
   const follows = createAnchorFollowsApi(liveStartNotifications);
+  const liveBrowse = createLiveBrowseSession(liveApi);
+  const videoCatalog = createVideoCatalog();
+  const iptvBrowse = createIptvBrowseSession(loadPlaylist);
   const videoFollowGroup = signal<string | null>(null);
   const bilibiliTvExpiryNotice = createBilibiliTvExpiryNotice({
     show: toasts.showBilibiliTvExpired,
@@ -75,6 +79,7 @@ function App(props: { recording: RecordingController }) {
       )}
       live={(target, onOpen, onBack, onBrowse, onWindowFillChange) => (
         <LivePage
+          session={liveBrowse}
           api={liveApi}
           prefetch={prefetch}
           recording={props.recording}
@@ -87,7 +92,7 @@ function App(props: { recording: RecordingController }) {
         />
       )}
       video={({ entry, hasBack, back, onWindowFillChange }) => (
-        <VideoPage entry={entry()} onExit={hasBack() ? back : undefined} onWindowFillChange={onWindowFillChange} />
+        <VideoPage catalog={videoCatalog} entry={entry()} onExit={hasBack() ? back : undefined} onWindowFillChange={onWindowFillChange} />
       )}
       multiRoom={({ onWindowFillChange }) => <MultiRoomPage api={liveApi} follows={follows} onWindowFillChange={onWindowFillChange} />}
       follow={(actions) => (
@@ -122,6 +127,7 @@ function App(props: { recording: RecordingController }) {
       )}
       iptv={(actions) => (
         <IptvPage
+          session={iptvBrowse}
           recording={props.recording}
           favorites={favorites}
           mediaPreview={mediaPreview}

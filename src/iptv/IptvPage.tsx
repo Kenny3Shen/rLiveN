@@ -2,6 +2,7 @@ import {
   batch,
   cleanup,
   computed,
+  effect,
   List,
   resource,
   signal,
@@ -66,15 +67,34 @@ const AVAILABILITY_ITEMS = [
 ];
 
 type IptvPageIntegrationProps = IptvPageProps & {
+  session?: ReturnType<typeof createIptvBrowseSession>;
   onWindowFillChange?: (filled: boolean) => void;
 };
 
-export function IptvPage(props: IptvPageIntegrationProps) {
+export function createIptvBrowseSession(loadPlaylist: IptvPageProps["loadPlaylist"]) {
+  const started = signal(false);
   const source = signal<PlaylistSource>(DEFAULT_PLAYLIST_SOURCE);
-  const query = signal("");
-  const group = signal("all");
-  const availabilityFilter = signal<IptvAvailabilityFilter>("all");
-  const availability = signal<ReadonlyMap<string, IptvAvailabilityState>>(EMPTY_AVAILABILITY);
+  const playlist = resource(
+    () => started() ? source().url : undefined,
+    async (sourceUrl) => ({ sourceUrl, channels: await loadPlaylist(sourceUrl) }),
+  );
+  return {
+    start: () => started.set(true),
+    source, playlist,
+    query: signal(""),
+    group: signal("all"),
+    browseMode: signal<BrowseMode>("all"),
+    availabilityFilter: signal<IptvAvailabilityFilter>("all"),
+    availability: signal<ReadonlyMap<string, IptvAvailabilityState>>(EMPTY_AVAILABILITY),
+    channelOffset: 0,
+    groupOffset: 0,
+  };
+}
+
+export function IptvPage(props: IptvPageIntegrationProps) {
+  const session = props.session ?? createIptvBrowseSession(props.loadPlaylist);
+  const { source, playlist, query, group, browseMode, availabilityFilter, availability } = session;
+  effect(session.start);
   const progress = signal<{ completed: number; total: number } | null>(null);
   const notice = signal<string | null>(null);
   const activeChannel = signal<IptvChannel | null>(null);
@@ -86,20 +106,17 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   );
   const sources = computed(() => playlistSourcesForSettings(customUrl()));
   const favoritesApi = props.favorites;
-  const browseMode = signal<BrowseMode>("all");
   const favoriteSourceId = computed(() => iptvFavoriteSourceId(source()));
   const effectiveBrowseMode = computed<BrowseMode>(() =>
     favoritesApi !== undefined && browseMode() === "favorites" ? "favorites" : "all",
   );
-  const channelReveal = createCollectionMotion(collectionColumns);
-  const groupReveal = createCollectionMotion();
+  const channelReveal = createCollectionMotion(collectionColumns, !playlist());
+  const groupReveal = createCollectionMotion(undefined, !playlist());
 
   let disposed = false;
   let searchInput: InputRef | null = null;
   let channelList: ListRef | null = null;
   let groupList: ListRef | null = null;
-  let channelOffset = 0;
-  let groupOffset = 0;
   let noticeTimer: number | undefined;
   cleanup(() => {
     disposed = true;
@@ -121,14 +138,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     sourceId: favoriteSourceId,
     onNotice: showNotice,
   });
-
-  const playlist = resource(
-    () => source(),
-    async (current) => ({
-      sourceUrl: current.url,
-      channels: await props.loadPlaylist(current.url),
-    }),
-  );
 
   const loadedPlaylist = () => {
     const loaded = playlist();
@@ -201,14 +210,17 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function cancelCheck() {
     checkRun.update((value) => value + 1);
+    if (progress()) {
+      availability.update((states) => new Map([...states].filter(([, state]) => state.status !== "checking")));
+    }
     progress.set(null);
   }
 
   function resetBrowseScroll(resetGroups = false) {
-    channelOffset = 0;
+    session.channelOffset = 0;
     channelList?.scrollToOffset({ offset: 0 });
     if (resetGroups) {
-      groupOffset = 0;
+      session.groupOffset = 0;
       groupList?.scrollToOffset({ offset: 0 });
     }
   }
@@ -500,8 +512,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 estimatedItemSize={34}
                 contentClass="gap-1 px-0.5 py-0.5"
                 class="min-h-0 flex-1"
-                contentOffset={{ y: groupOffset }}
-                onScroll={({ offset }) => { groupOffset = offset.y; }}
+                contentOffset={{ y: session.groupOffset }}
+                onScroll={({ offset }) => { session.groupOffset = offset.y; }}
               >
                 {(item, index) => (
                   <CollectionRevealItem reveal={groupReveal} index={index}>
@@ -628,9 +640,9 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                     estimatedItemSize={68}
                     class="min-h-0 flex-1"
                     contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: 20, paddingTop: 1, paddingBottom: 56 }}
-                    contentOffset={{ y: channelOffset }}
+                    contentOffset={{ y: session.channelOffset }}
                     scrollbar={iptvChannelScrollbar}
-                    onScroll={({ offset }) => { channelOffset = offset.y; }}
+                    onScroll={({ offset }) => { session.channelOffset = offset.y; }}
                   >
                     {(channel, index) => (
                       <CollectionRevealItem reveal={channelReveal} index={index}>
