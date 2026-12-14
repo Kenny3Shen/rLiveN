@@ -224,11 +224,13 @@ impl From<RecordingStorageInfo> for NativeRecordingStorage {
     }
 }
 
+/// 管理直播与 IPTV 录制、本地回放和弹幕导出。
 #[module]
 pub struct Recording;
 
 #[module]
 impl Recording {
+    /// 同步返回当前进程跟踪的录制快照，按开始时间从新到旧排列。
     pub fn active() -> Vec<NativeRecordingItem> {
         MANAGER
             .get()
@@ -238,6 +240,7 @@ impl Recording {
             .collect()
     }
 
+    /// 列出录制库中的记录，包括正在进行的录制。
     pub async fn list() -> Result<Vec<NativeRecordingItem>, String> {
         with_library(|manager| {
             Ok(manager
@@ -250,6 +253,7 @@ impl Recording {
         .await
     }
 
+    /// 解析直播源并开始录制，未指定是否录制弹幕时使用本机偏好。
     pub async fn start_live(request: LiveRecordingRequest) -> Result<NativeRecordingItem, String> {
         let manager = with_library(Ok).await?;
         let site_id = request.site_id.trim().to_ascii_lowercase();
@@ -321,6 +325,7 @@ impl Recording {
         .await
     }
 
+    /// 使用频道地址和请求头开始 IPTV 录制，不采集弹幕。
     pub async fn start_iptv(request: IptvRecordingRequest) -> Result<NativeRecordingItem, String> {
         let channel_id = request.channel_id.trim();
         if channel_id.is_empty() || channel_id.len() > 128 {
@@ -359,6 +364,7 @@ impl Recording {
         run_network(async move { start(&manager, &settings, input).await.map(Into::into) }).await
     }
 
+    /// 停止指定录制，等待收尾后返回更新的记录。
     pub async fn stop(id: String) -> Result<NativeRecordingItem, String> {
         let manager = MANAGER.get().ok_or("没有正在进行的录制")?;
         run_network(async move {
@@ -383,10 +389,12 @@ impl Recording {
         .await
     }
 
+    /// 删除已结束的录制及其本地文件。
     pub async fn delete(id: String) -> Result<(), String> {
         with_library(move |manager| manager.delete(id.trim()).map_err(message)).await
     }
 
+    /// 在资源管理器中定位录制文件。
     pub async fn reveal(id: String) -> Result<(), String> {
         let path = saved_media_path(id).await?;
         reveal_path(path)
@@ -394,6 +402,7 @@ impl Recording {
             .map_err(|_| "无法在资源管理器中显示该文件".into())
     }
 
+    /// 使用系统关联的播放器打开录制文件。
     pub async fn play_external(id: String) -> Result<(), String> {
         let path = saved_media_path(id).await?;
         open_path(path)
@@ -401,6 +410,7 @@ impl Recording {
             .map_err(|_| "无法打开文件，请检查是否已安装支持该格式的播放器".into())
     }
 
+    /// 为指定录制准备原生回放地址，使用 key 标识本次回放请求。
     pub async fn start_replay(id: String, key: u64) -> Result<String, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         *REPLAY.lock().unwrap_or_else(|error| error.into_inner()) = Some(ReplayRequest {
@@ -431,6 +441,7 @@ impl Recording {
         .await
     }
 
+    /// 仅在 key 匹配当前请求时取消或关闭回放。
     pub fn close_replay(key: u64) {
         let mut replay = REPLAY.lock().unwrap_or_else(|error| error.into_inner());
         if replay.as_ref().is_some_and(|current| current.key == key) {
@@ -438,11 +449,13 @@ impl Recording {
         }
     }
 
+    /// 返回回放弹幕地址，没有弹幕时返回 null。
     pub async fn replay_danmaku_url(id: String) -> Result<Option<String>, String> {
         let manager = with_library(Ok).await?;
         run_network(async move { manager.danmaku_url(id.trim()).await.map_err(message) }).await
     }
 
+    /// 按当前样式和屏蔽规则导出 ASS 弹幕字幕，返回文件路径。
     pub async fn export_ass(id: String) -> Result<String, String> {
         let (settings, _) = configured_site_session(None).await?;
         let options = AssExportOptions::try_from_settings(&settings)
@@ -457,10 +470,12 @@ impl Recording {
         .await
     }
 
+    /// 返回当前录制保存目录及可用空间。
     pub async fn storage() -> Result<NativeRecordingStorage, String> {
         with_library(|manager| Ok(manager.storage_info().into())).await
     }
 
+    /// 设置录制保存目录，传入 null 恢复默认目录。
     pub async fn set_storage(path: Option<String>) -> Result<NativeRecordingStorage, String> {
         with_library(move |manager| {
             manager
@@ -471,6 +486,7 @@ impl Recording {
         .await
     }
 
+    /// 在资源管理器中打开当前录制保存目录。
     pub async fn reveal_storage() -> Result<(), String> {
         let path = with_library(|manager| Ok(PathBuf::from(manager.storage_info().path))).await?;
         reveal_path(path)
@@ -478,16 +494,19 @@ impl Recording {
             .map_err(|_| "无法打开录制保存位置".into())
     }
 
+    /// 返回新建直播录制时是否默认采集弹幕。
     pub async fn default_include_danmaku() -> Result<bool, String> {
         let (settings, _) = configured_site_session(None).await?;
         Ok(settings.recording_include_danmaku)
     }
 
+    /// 读取本机录制偏好。
     pub async fn preferences() -> Result<NativeRecordingPreferences, String> {
         let (settings, _) = configured_site_session(None).await?;
         Ok(settings.into())
     }
 
+    /// 保存录制偏好并返回实际写入的配置。
     pub async fn save_preferences(
         preferences: NativeRecordingPreferences,
     ) -> Result<NativeRecordingPreferences, String> {
@@ -530,10 +549,12 @@ impl Recording {
         .map(Into::into)
     }
 
+    /// 查询已开启自动录制的关注主播及其开播状态。
     pub async fn poll_auto_targets() -> Result<Vec<AutoRecordingTarget>, String> {
         poll_auto_recording().await
     }
 
+    /// 应用退出时关闭当前回放，等待所有录制停止并完成收尾。
     pub async fn shutdown() -> Result<(), String> {
         CLOSING.store(true, Ordering::Release);
         REPLAY

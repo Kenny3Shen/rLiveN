@@ -348,6 +348,7 @@ pub struct AnchorFollows;
 
 #[module]
 impl AnchorFollows {
+    /// 开启或关闭指定关注主播的开播自动录制。
     pub async fn set_auto_record(
         site_id: String,
         room_id: String,
