@@ -64,7 +64,7 @@ export function PageTab(props: {
       onPress={props.onPress}
     >
       {props.icon}
-      <Text class={`${props.equalWidth ? "min-w-0 shrink truncate" : "shrink-0"} text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground`}>
+      <Text class={`${props.equalWidth ? "min-w-0 shrink truncate" : "shrink-0"} text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
         {props.label}
       </Text>
       <If when={props.count}>

@@ -70,7 +70,7 @@ export function RecordingWindowFeedback(props: {
         role="alertdialog"
         accessibilityLabel="结束录制并退出"
         testID="recording-exit-dialog"
-        animation="none"
+        animation={reduceMotion() ? "none" : "fade"}
         backdropClass="bg-overlay"
         class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
         closeOnEscape={!props.closing}

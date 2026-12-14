@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { Button } from "../ui";
 
@@ -17,7 +17,7 @@ export function LiveCaptionConsentDialog(props: {
       role="alertdialog"
       accessibilityLabel="开启语音字幕"
       accessibilityDescription={CONSENT_DESCRIPTION}
-      animation="none"
+      animation={reduceMotion() ? "none" : "fade"}
       backdropClass="bg-overlay backdrop-blur-xs"
       class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
       closeOnBackdropPress={false}

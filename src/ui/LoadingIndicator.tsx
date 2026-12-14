@@ -1,5 +1,6 @@
 import { View } from "nsh";
 import { Icon, type IconSize } from "./Icon";
+import { spinMotion } from "./motion";
 
 export function LoadingIndicator(props: {
   label: string;
@@ -19,7 +20,7 @@ export function LoadingIndicator(props: {
       class={`shrink-0 items-center justify-center ${props.class ?? ""}`}
       style={{ pointerEvents: "none" }}
     >
-      <View class="animate-spin motion-reduce:animate-none">
+      <View class={spinMotion}>
         <Icon name="loader-circle" size={props.size} tone={props.tone} />
       </View>
     </View>

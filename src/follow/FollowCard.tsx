@@ -1,6 +1,6 @@
 import { Text, View, type ContextMenuEvent, type JSX } from "nsh";
 import { Button, IconButton } from "../ui";
-import { colorMotion } from "../ui/motion";
+import { colorMotion, spinMotion } from "../ui/motion";
 
 const cardRadius = "rounded-[16.8px]";
 
@@ -34,7 +34,7 @@ export function FollowCard(props: {
   return (
     <View
       testID={controlID("card")}
-      class={`${followCardFrame} transition duration-150 ease-out hover:bg-card-elevated hover:ring-foreground/20 motion-reduce:transition-none`}
+      class={`${followCardFrame} ${colorMotion} hover:bg-card-elevated hover:ring-foreground/20`}
       style={{ height: followCardHeight }}
     >
       <If when={props.live}>
@@ -63,7 +63,7 @@ export function FollowCard(props: {
           icon={props.removing ? "loader-circle" : "trash"}
           size="iconXs"
           class="group/follow-remove size-7 self-center rounded-[9.6px] hover:bg-destructive/10 active:bg-destructive/10"
-          iconClass={props.removeDisabled ? undefined : "group-hover/follow-remove:tint-destructive"}
+          iconClass={props.removing ? spinMotion : props.removeDisabled ? undefined : "group-hover/follow-remove:tint-destructive"}
           disabled={props.removeDisabled}
           label={props.removeLabel}
           testID={controlID("remove")}

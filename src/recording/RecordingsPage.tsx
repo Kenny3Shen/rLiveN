@@ -1,9 +1,11 @@
-import { cleanup, computed, List, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, List, reduceMotion, resource, signal, Text, View } from "nsh";
 import { Dialog, Select, Tab, Tabs } from "nsh/base";
 import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { LIVE_SITE_IDS, SITE_LABELS } from "../shared/siteId";
 import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, Separator } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { colorMotion } from "../ui/motion";
 import { AssExportDialog } from "./AssExportDialog";
 import { type RecordingController, recordingMessage } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
@@ -55,6 +57,7 @@ export function RecordingsPage(props: {
     ? scopedItems()
     : scopedItems().filter((item) => item.sourceKey === selectedGroup()),
   );
+  const reveal = createCollectionMotion();
 
   cleanup(() => props.onPlayingChange?.(false));
 
@@ -115,10 +118,10 @@ export function RecordingsPage(props: {
           />
           <Separator class="my-1" />
           <Text class="mb-1 px-2 text-sm text-muted-foreground">范围</Text>
-          <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1">
+          <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1" indicatorClass="inset-x-0 rounded-lg bg-secondary">
             <Each of={scopes} key={(entry) => entry.value}>
               {(entry) => (
-                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class="group h-9 flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-muted selected:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">
+                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class={`group h-9 flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}>
                   <Icon name={entry().icon} size={16} tone={scope() === entry().value ? "foreground" : "muted"} />
                   <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">{entry().label}</Text>
                 </Tab>
@@ -152,7 +155,8 @@ export function RecordingsPage(props: {
         />
       </If>
       <List class="min-h-0 flex-1" contentClass="gap-3 px-px pt-px pb-14" each={items()} keyExtractor={(item) => item.id} estimatedItemSize={92}>
-          {(read) => (
+          {(read, index) => (
+            <CollectionRevealItem reveal={reveal} index={index}>
             <View testID="recording-row" class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle">
               <View class="relative h-14 w-[98px] shrink-0 items-center justify-center rounded-[16.8px] bg-muted">
                 <Icon name={read().siteId ? "live" : "iptv"} size={24} />
@@ -186,6 +190,7 @@ export function RecordingsPage(props: {
                 <Button label="删除" variant="danger" size="sm" disabled={busy() !== null} onPress={() => deleting.set(read())} />
               </If>
             </View>
+            </CollectionRevealItem>
           )}
       </List>
       </CollectionLayout>
@@ -196,7 +201,7 @@ export function RecordingsPage(props: {
         open={deleting() !== null}
         role="alertdialog"
         accessibilityLabel="删除录制"
-        animation="none"
+        animation={reduceMotion() ? "none" : "fade"}
         backdropClass="bg-overlay"
         class="absolute left-1/2 top-1/2 w-[416px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover"
         closeOnBackdropPress={false}

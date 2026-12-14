@@ -1,5 +1,6 @@
 import { View } from "nsh";
 import { collectionColumns } from "../ui";
+import { skeletonMotion } from "../ui/motion";
 import { followCardFooter, followCardFrame, followCardHeader, followCardHeight } from "./FollowCard";
 
 const items = Array.from({ length: 10 }, (_, index) => index);
@@ -15,7 +16,7 @@ export function FollowSkeleton(props: { testID: string; label: string; roundAvat
     >
       <Each of={items}>
         {() => (
-          <View class={`${followCardFrame} animate-pulse motion-reduce:animate-none`} style={{ height: followCardHeight }}>
+          <View class={`${followCardFrame} ${skeletonMotion}`} style={{ height: followCardHeight }}>
             <View class={followCardHeader}>
               <View class="h-10 min-w-0 flex-1 flex-row items-center gap-2.5">
                 <View class={`size-10 shrink-0 bg-muted ${props.roundAvatar ? "rounded-full" : "rounded-lg"}`} />

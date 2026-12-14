@@ -1,6 +1,7 @@
 import { computed, Text, View } from "nsh";
 import { Button, EmptyState, Icon, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
+import { createEntrance } from "../ui/motion";
 import { SettingsScroll } from "./SettingsSectionFrame";
 
 export type SettingsSectionId =
@@ -150,7 +151,7 @@ function SettingsOverviewRow(props: {
         accessibilityLabel={props.entry.label}
         accessibilityDescription={props.available ? undefined : props.reason}
         accessibilityHint={props.available ? undefined : props.reason}
-        class={`h-16 w-full flex-row items-center gap-3 rounded-none px-4 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${
+        class={`h-16 w-full flex-row items-center gap-3 rounded-none px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${
           props.available
             ? "hover:bg-muted/40 active:bg-muted/60"
             : "cursor-default"
@@ -188,7 +189,9 @@ export function SettingsOverview(props: {
   onQueryChange: (query: string) => void;
   canOpen: (section: SettingsSectionId) => boolean;
   onOpen: (section: SettingsSectionId) => void;
+  returning?: boolean;
 }) {
+  const entrance = props.returning ? createEntrance("back") : undefined;
   const visibleGroups = computed(() => {
     const tokens = props.query.toLocaleLowerCase().match(/\S+/g) ?? [];
     return settingsOverviewGroups
@@ -202,7 +205,7 @@ export function SettingsOverview(props: {
   });
 
   return (
-    <SettingsScroll testID="settings-scroll">
+    <SettingsScroll testID="settings-scroll" style={entrance}>
       <View class="min-h-full w-full flex-col gap-6">
         <View class="flex-col gap-4">
           <Text

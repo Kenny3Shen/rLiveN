@@ -1,5 +1,6 @@
 import { Button } from "./Button";
-import { Icon, type IconName } from "./Icon";
+import { SwapIcon, type IconName } from "./Icon";
+import { spinMotion } from "./motion";
 import { TooltipHint } from "./Tooltip";
 
 export function FloatingAction(props: {
@@ -21,11 +22,11 @@ export function FloatingAction(props: {
       testID={props.testID}
       onPress={props.onPress}
     >
-      <Icon
+      <SwapIcon
         name={props.loading ? "loader-circle" : props.icon}
         tone="primary-foreground"
         size={20}
-        class={props.loading ? "animate-spin motion-reduce:animate-none" : undefined}
+        class={props.loading ? spinMotion : undefined}
       />
     </Button>
   );

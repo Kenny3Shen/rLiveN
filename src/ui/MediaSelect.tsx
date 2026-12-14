@@ -1,7 +1,10 @@
 import { cleanup, reduceMotion, signal, Text, View } from "nsh";
 import { Select, type SelectItem } from "nsh/base";
 import { Icon } from "./Icon";
-import { colorMotion, controlMotion, popupMotion } from "./motion";
+import { colorMotion, controlMotion } from "./motion";
+import { anchoredMotion } from "./overlayMotion";
+
+const mediaSelectMotion = anchoredMotion("top", "start");
 
 export function MediaSelect(props: {
   label: string;
@@ -26,9 +29,10 @@ export function MediaSelect(props: {
       placement="top"
       offset={4}
       margin={8}
-      popupClass={`rounded-md border border-media-controls-foreground/16 bg-media-popover p-1 text-media-controls-foreground shadow-lg ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="rounded-md border border-media-controls-foreground/16 bg-media-popover p-1 text-media-controls-foreground shadow-lg"
+      popupStyle={mediaSelectMotion.style}
+      popupStartingStyle={reduceMotion() ? undefined : mediaSelectMotion.startingStyle}
+      popupEndingStyle={reduceMotion() ? undefined : mediaSelectMotion.endingStyle}
       itemClass={`rounded-sm px-2 py-1.5 text-sm text-media-controls-foreground hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover selected:bg-media-control-hover selected:font-medium focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
       onChange={({ value }) => {
         if (value !== null && value !== props.value) props.onChange(value);

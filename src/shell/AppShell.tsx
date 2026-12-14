@@ -8,10 +8,20 @@ import {
   createHomeEntryControls,
   type HomeEntryControls,
 } from "../settings/homeEntryPreference";
+import { createEntrance } from "../ui/motion";
 import type { VideoRoute } from "../video/routes";
 import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
+
+function RouteEnter(props: { children?: JSX.Element }) {
+  const entrance = createEntrance("fade");
+  return (
+    <View style={entrance} class="min-h-0 min-w-0 flex-1 flex-col">
+      {props.children}
+    </View>
+  );
+}
 
 export function AppShell(props: {
   guardNavigation?: (navigate: () => void) => void;
@@ -144,51 +154,65 @@ export function AppShell(props: {
         </If>
         <View testID={`${destination()}-route`} class="min-h-0 min-w-0 flex-1">
           <If when={destination() === "history"}>
-            {props.history({
-              openLive: () => select("live"),
-              openRoom: (target) => openRoom(target, "history"),
-              openVideo: (target) => openVideo(target, "history"),
-              openVideoBrowse: () => openVideo(null, "history"),
-              state: historyState,
-              rememberState: historyState.set,
-            })}
+            <RouteEnter>
+              {props.history({
+                openLive: () => select("live"),
+                openRoom: (target) => openRoom(target, "history"),
+                openVideo: (target) => openVideo(target, "history"),
+                openVideoBrowse: () => openVideo(null, "history"),
+                state: historyState,
+                rememberState: historyState.set,
+              })}
+            </RouteEnter>
           </If>
           <If when={destination() === "iptv"}>
-            {props.iptv({ onWindowFillChange: playerWindowFilled.set })}
+            <RouteEnter>
+              {props.iptv({ onWindowFillChange: playerWindowFilled.set })}
+            </RouteEnter>
           </If>
           <If when={destination() === "follow"}>
-            {props.follow({
-              activeView: followView,
-              selectView: (view) => { if (view !== followView()) navigate(() => followView.set(view)); },
-              openIptv: () => select("iptv"),
-              openLive: () => select("live"),
-              openRoom: (target) => openRoom(target, "follow"),
-              openVideo: (target) => openVideo(target, "follow"),
-              openVideoBrowse: () => openVideo(null, "follow"),
-              onWindowFillChange: playerWindowFilled.set,
-            })}
+            <RouteEnter>
+              {props.follow({
+                activeView: followView,
+                selectView: (view) => { if (view !== followView()) navigate(() => followView.set(view)); },
+                openIptv: () => select("iptv"),
+                openLive: () => select("live"),
+                openRoom: (target) => openRoom(target, "follow"),
+                openVideo: (target) => openVideo(target, "follow"),
+                openVideoBrowse: () => openVideo(null, "follow"),
+                onWindowFillChange: playerWindowFilled.set,
+              })}
+            </RouteEnter>
           </If>
           <If when={destination() === "video"}>
-            {props.video?.({ entry: videoEntry, hasBack: () => videoOrigin() !== "video", back: backFromVideo, onWindowFillChange: playerWindowFilled.set })}
+            <RouteEnter>
+              {props.video?.({ entry: videoEntry, hasBack: () => videoOrigin() !== "video", back: backFromVideo, onWindowFillChange: playerWindowFilled.set })}
+            </RouteEnter>
           </If>
           <If when={destination() === "multi-room"}>
-            {props.multiRoom?.({ onWindowFillChange: playerWindowFilled.set })}
+            <RouteEnter>
+              {props.multiRoom?.({ onWindowFillChange: playerWindowFilled.set })}
+            </RouteEnter>
           </If>
           <If when={destination() === "settings"}>
-            {props.settings({
-              openHistory: () => select("history"),
-              onWindowFillChange: playerWindowFilled.set,
-              homeEntry,
-            })}
+            <RouteEnter>
+              {props.settings({
+                openHistory: () => select("history"),
+                onWindowFillChange: playerWindowFilled.set,
+                homeEntry,
+              })}
+            </RouteEnter>
           </If>
           <If when={destination() === "live"}>
-            {props.live(
-              roomTarget,
-              (target) => openRoom(target, roomTarget() ? roomOrigin() : "live"),
-              backFromRoom,
-              () => select("live"),
-              playerWindowFilled.set,
-            )}
+            <RouteEnter>
+              {props.live(
+                roomTarget,
+                (target) => openRoom(target, roomTarget() ? roomOrigin() : "live"),
+                backFromRoom,
+                () => select("live"),
+                playerWindowFilled.set,
+              )}
+            </RouteEnter>
           </If>
         </View>
       </View>

@@ -1,4 +1,5 @@
-import { Image, token } from "nsh";
+import { createAnimatedValue, effect, Image, reduceMotion, signal, token, View } from "nsh";
+import { motionDuration, motionScale } from "./motion";
 import activityIcon from "./icons/activity.svg";
 import appWindowIcon from "./icons/app-window.svg";
 import minusIcon from "./icons/minus.svg";
@@ -204,13 +205,15 @@ function iconColor(tone: IconToneName) {
   return iconToneColor(tone as IconTone);
 }
 
-export function Icon(props: {
+type IconProps = {
   name: IconName;
   size?: IconSize;
   tone?: IconToneName;
   class?: string;
   testID?: string;
-}) {
+};
+
+export function Icon(props: IconProps) {
   const size = () => props.size ?? 20;
   return (
     <Image
@@ -227,5 +230,44 @@ export function Icon(props: {
         tintColor: iconColor(props.tone ?? "muted"),
       }}
     />
+  );
+}
+
+export function SwapIcon(props: IconProps) {
+  const first = signal(props.name);
+  const second = signal<IconName | null>(null);
+  const progress = createAnimatedValue(0);
+  const inverse = progress.mul(-1).add(1);
+  const firstScale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, motionScale.glyph] });
+  const secondScale = progress.interpolate({ inputRange: [0, 1], outputRange: [motionScale.glyph, 1] });
+  let current = props.name;
+  let target = 0;
+
+  effect(() => {
+    const next = props.name;
+    const reduced = reduceMotion();
+    if (current !== next) {
+      current = next;
+      target = 1 - target;
+      if (target) second.set(next);
+      else first.set(next);
+      if (!reduced) void progress.timing(target, { duration: motionDuration.base, easing: "easeInOut" });
+    }
+    if (reduced) progress.set(target);
+  });
+
+  return (
+    <View class="relative shrink-0" accessibilityElementsHidden style={{ pointerEvents: "none" }}>
+      <View style={{ opacity: inverse, scale: firstScale }}>
+        <Icon name={first()} size={props.size} tone={props.tone} class={props.class} />
+      </View>
+      <If when={second()}>
+        {(name) => (
+          <View class="absolute inset-0" style={{ opacity: progress, scale: secondScale }}>
+            <Icon name={name()} size={props.size} tone={props.tone} class={props.class} />
+          </View>
+        )}
+      </If>
+    </View>
   );
 }

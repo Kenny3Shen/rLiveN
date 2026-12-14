@@ -1,7 +1,7 @@
 import { effect, fontScale, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
-import { Icon, type IconName } from "./Icon";
-import { colorMotion, controlMotion } from "./motion";
+import { Icon, SwapIcon, type IconName } from "./Icon";
+import { colorMotion, iconMotion, revealSpring, skeletonMotion, spinMotion, thumbMotion } from "./motion";
 import { TooltipHint } from "./Tooltip";
 
 const CARD_SHAPE = "min-w-0 shrink-0 overflow-hidden rounded-[16.8px]";
@@ -37,6 +37,7 @@ export function SidebarDisclosure(props: {
       class={section() ? DETAIL_CARD_CLASS : "min-w-0"}
       open={props.open}
       reveal
+      revealSpring={revealSpring}
       content={props.children}
     >
       <BaseButton
@@ -50,7 +51,7 @@ export function SidebarDisclosure(props: {
         onPress={() => props.onOpenChange(!props.open)}
       >
         <If when={section()}>
-          <Icon name={props.open ? "chevron-down" : "chevron-right"} size={12} tone="foreground" />
+          <Icon name="chevron-right" size={12} tone="foreground" class={`${thumbMotion} ${props.open ? "rotate-90" : ""}`} />
         </If>
         <Text class={`${labelClass()} text-sm font-medium leading-5 text-foreground`}>{props.label}</Text>
         <If when={section() && props.title}>
@@ -60,7 +61,7 @@ export function SidebarDisclosure(props: {
           <Text class="ml-auto shrink-0 text-right text-sm leading-5 tabular-nums text-muted-foreground">{props.count}</Text>
         </If>
         <If when={!section()}>
-          <Icon name="chevron-down" size={12} class={props.open ? "rotate-180" : undefined} />
+          <Icon name="chevron-down" size={12} class={`${thumbMotion} ${props.open ? "rotate-180" : ""}`} />
         </If>
       </BaseButton>
       {props.summary}
@@ -156,13 +157,13 @@ export function SidebarFollowButton(props: { followed: boolean; disabled: boolea
       disabled={props.disabled || props.busy}
       accessibilityLabel={label()}
       tooltip={<TooltipHint label={label()} placement="left" />}
-      class={`size-7 shrink-0 items-center justify-center rounded-md selected:bg-primary/12 hover:bg-muted/70 active:bg-muted disabled:opacity-40 ${FOCUS_CLASS} ${controlMotion}`}
+      class={`size-7 shrink-0 items-center justify-center rounded-md selected:bg-primary/12 hover:bg-muted/70 active:bg-muted disabled:opacity-40 ${FOCUS_CLASS} ${iconMotion}`}
       onPress={props.onPress}
     >
-      <Icon
+      <SwapIcon
         name={props.busy ? "loader-circle" : props.followed ? "heart-filled" : "follow"}
         size={16} tone={props.followed ? "primary" : "foreground"}
-        class={props.busy ? "animate-spin motion-reduce:animate-none" : undefined}
+        class={props.busy ? spinMotion : undefined}
       />
     </BaseButton>
   );
@@ -214,5 +215,5 @@ export function SidebarCoverCard(props: {
 }
 
 export function SidebarSkeletonBlock(props: { class: string }) {
-  return <View class={`shrink-0 rounded-md bg-muted animate-pulse motion-reduce:animate-none ${props.class}`} />;
+  return <View class={`shrink-0 rounded-md bg-muted ${skeletonMotion} ${props.class}`} />;
 }

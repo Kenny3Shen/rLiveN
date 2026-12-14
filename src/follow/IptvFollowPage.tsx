@@ -17,6 +17,7 @@ import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
 import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
@@ -86,6 +87,7 @@ export function IptvFollowPage(props: {
   const busy = () => writing() !== null || loaded.loading();
   const feedback = signal<IptvFollowFeedbackState | null>(null);
   const groupDialogOpen = signal(false);
+  const reveal = createCollectionMotion(collectionColumns);
 
   const groupRows = computed(() => iptvFollowGroups(favorites(), groups()));
   const groupCounts = computed(() => {
@@ -477,16 +479,18 @@ export function IptvFollowPage(props: {
                   class={followCardListClass}
                   contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
                 >
-                  {(favorite) => (
-                    <IptvFollowRow
-                      favorite={favorite}
-                      groups={groups}
-                      busy={busy}
-                      writing={writing}
-                      onOpen={openFavorite}
-                      onMove={(item, groupID) => void moveFavorite(item, groupID)}
-                      onRemove={(item) => void removeFavorite(item)}
-                    />
+                  {(favorite, index) => (
+                    <CollectionRevealItem reveal={reveal} index={index}>
+                      <IptvFollowRow
+                        favorite={favorite}
+                        groups={groups}
+                        busy={busy}
+                        writing={writing}
+                        onOpen={openFavorite}
+                        onMove={(item, groupID) => void moveFavorite(item, groupID)}
+                        onRemove={(item) => void removeFavorite(item)}
+                      />
+                    </CollectionRevealItem>
                   )}
                 </List>
               </If>

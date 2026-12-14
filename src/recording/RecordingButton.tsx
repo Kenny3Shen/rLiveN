@@ -1,10 +1,9 @@
-import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Recording } from "rlive-native";
 import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
-import { Button, Icon } from "../ui";
+import { Button, Icon, SwapIcon } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
-import { popupMotion } from "../ui/motion";
 import { type RecordingController, type RecordingTarget, recordingMessage } from "./recordingController";
 
 function sameTarget(current: RecordingTarget | null, target: RecordingTarget) {
@@ -86,9 +85,7 @@ export function RecordingButton(props: {
       offset={6}
       margin={12}
       radiusClass="rounded-xl"
-      popupClass={`w-80 ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="w-80"
       onOpenChange={({ open }) => {
         if (open) void press();
         else selection.set(null);
@@ -104,7 +101,7 @@ export function RecordingButton(props: {
           disabled={!props.target || busy()}
           testID={props.testID}
         >
-          <Icon name={active() ? "square" : "circle-dot"} size={24} tone={active() ? "destructive" : "media"} />
+          <SwapIcon name={active() ? "square" : "circle-dot"} size={24} tone={active() ? "destructive" : "media"} />
         </Button>
       }
     >

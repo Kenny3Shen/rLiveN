@@ -1,9 +1,11 @@
 import { reduceMotion, split, Text, View } from "nsh";
 import { DatePicker, type CalendarEntry, type DatePickerProps } from "nsh/base";
 import { Icon } from "./Icon";
-import { colorMotion, popupMotion } from "./motion";
+import { colorMotion } from "./motion";
+import { anchoredMotion } from "./overlayMotion";
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+const datePickerMotion = anchoredMotion("bottom", "end");
 
 function renderDate(entry: CalendarEntry) {
   switch (entry.kind) {
@@ -48,9 +50,10 @@ export function DateRangePicker(props: DateRangePickerProps) {
       align="end"
       offset={4}
       margin={12}
-      popupClass={`w-72 gap-2 rounded-(--radius) border border-border bg-popover p-2 shadow-lg ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="w-72 gap-2 rounded-(--radius) border border-border bg-popover p-2 shadow-lg"
+      popupStyle={datePickerMotion.style}
+      popupStartingStyle={reduceMotion() ? undefined : datePickerMotion.startingStyle}
+      popupEndingStyle={reduceMotion() ? undefined : datePickerMotion.endingStyle}
       contentClass="w-full"
       calendarClass="min-w-0 flex-1 gap-1"
       headerClass="min-w-0 flex-row items-center justify-between gap-1"

@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, keymap, List, reduceMotion, resource, signal, Text, Video, View } from "nsh";
+import { batch, cleanup, effect, keymap, List, resource, signal, Text, Video, View } from "nsh";
 import type { VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
@@ -15,7 +15,7 @@ import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
-import { colorMotion, popupMotion } from "../ui/motion";
+import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { recordingMessage } from "./recordingController";
@@ -300,7 +300,7 @@ export function RecordingPlayback(props: {
           <View testID="recording-playback-surface" class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
           <If when={!error() && (media.loading() || (!advanced() && !paused()) || buffering())}>
             <View class="absolute inset-0 items-center justify-center gap-[7.2px]" style={{ pointerEvents: "none" }}>
-              <Icon name="loader-circle" size={18} tone="media" class="animate-spin motion-reduce:animate-none" />
+              <Icon name="loader-circle" size={18} tone="media" class={spinMotion} />
               <Text class="text-sm text-media-controls-foreground" accessibilityLiveRegion="polite">{buffering() ? "正在缓冲…" : "正在加载录制…"}</Text>
             </View>
           </If>
@@ -348,7 +348,7 @@ export function RecordingPlayback(props: {
                   trackClass="h-7 w-full justify-center"
                   indicatorClass="h-1 rounded-full bg-media-controls-foreground/25"
                   rangeClass="rounded-full bg-media-controls-foreground/80"
-                  thumbClass="size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                  thumbClass={`size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${fadeMotion}`}
                   onChange={({ value }) => { if (typeof value === "number") dragging.set(value); }}
                   onChangeEnd={({ value }) => { dragging.set(null); if (typeof value === "number") seek(value); }}
                 />
@@ -476,9 +476,7 @@ function ReplayRateSettings(props: {
       offset={6}
       margin={8}
       radiusClass="rounded-xl"
-      popupClass={`w-[260px] gap-1.5 p-2 ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="w-[260px] gap-1.5 p-2"
       trigger={
         <Button variant="media" size="media" testID="recording-playback-rate" accessibilityLabel="倍数播放" disabled={props.disabled} class={props.open ? "bg-media-control-hover" : undefined}>
           <Icon name="media-settings" size={24} tone="media" />

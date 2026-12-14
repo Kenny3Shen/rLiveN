@@ -1,15 +1,17 @@
-import { reduceMotion, Text, View, type ViewStyle } from "nsh";
-import { Dialog, Switch } from "nsh/base";
+import { Text, View, type ViewStyle } from "nsh";
+import { Switch } from "nsh/base";
 import type { LiveApi } from "../live/types";
 import {
   Badge,
   Button,
+  Dialog,
   Icon,
   IconButton,
   PageTab,
   PageTabs,
   TooltipHint,
 } from "../ui";
+import { colorMotion, thumbMotion } from "../ui/motion";
 import type { AnchorFollowsApi } from "./multiRoomApi";
 import {
   MULTI_ROOM_FOUR_LAYOUT_OPTIONS,
@@ -38,9 +40,9 @@ const switchStyle = {
     "shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
   hitSlop: { left: 12, right: 12, top: 8, bottom: 8 },
   trackClass:
-    "h-[18.4px] w-8 rounded-full bg-input checked:bg-primary disabled:opacity-50 transition-colors duration-200 motion-reduce:transition-none",
+    `h-[18.4px] w-8 rounded-full bg-input checked:bg-primary disabled:opacity-50 ${colorMotion}`,
   thumbClass:
-    "size-4 translate-x-[1.2px] rounded-full bg-primary-foreground checked:translate-x-[15px] transition-transform duration-200 motion-reduce:transition-none",
+    `size-4 translate-x-[1.2px] rounded-full bg-primary-foreground checked:translate-x-[15px] ${thumbMotion}`,
 } as const;
 
 function EmptySlot(props: {
@@ -55,7 +57,7 @@ function EmptySlot(props: {
   return (
     <View
       testID={`multi-room-empty-slot:${props.index}`}
-      class="items-center justify-center bg-muted/20 hover:bg-muted/30 focus-within:bg-muted/30"
+      class={`items-center justify-center bg-muted/20 hover:bg-muted/30 focus-within:bg-muted/30 ${colorMotion}`}
       style={props.style}
     >
       <IconButton
@@ -378,7 +380,6 @@ export function MultiRoomPage(props: MultiRoomPageProps) {
       <Dialog
         testID="multi-room-clear-dialog"
         open={state.clearOpen()}
-        animation={reduceMotion() ? "none" : "fade"}
         role="alertdialog"
         accessibilityLabel="清空多画面"
         accessibilityDescription={`将关闭全部 ${state.roomCount()} 路直播流。`}

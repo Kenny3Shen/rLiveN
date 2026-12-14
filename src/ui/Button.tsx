@@ -1,6 +1,6 @@
 import { split, Text, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
-import { colorMotion, controlMotion } from "./motion";
+import { colorMotion, controlMotion, iconMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
 export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
@@ -16,9 +16,9 @@ function variantClass(variant: ButtonVariant) {
     case "ghost":
       return "text-muted-foreground hover:bg-muted/70 hover:text-foreground active:bg-muted active:text-foreground selected:bg-primary/12 selected:text-primary selected:ring-1 selected:ring-primary/15";
     case "row":
-      return "border border-transparent text-foreground hover:bg-muted active:bg-muted selected:bg-secondary selected:text-secondary-foreground";
+      return "border border-transparent text-foreground hover:bg-muted/65 active:bg-muted selected:bg-secondary selected:text-secondary-foreground";
     case "media":
-      return "bg-transparent text-media-controls-foreground hover:bg-media-control-hover active:bg-media-control-hover";
+      return "bg-transparent text-media-controls-foreground hover:bg-media-control-hover active:bg-media-controls-foreground/25";
     case "card":
       return "bg-transparent focus-visible:ring-inset";
   }
@@ -82,7 +82,10 @@ export function Button(props: ButtonProps) {
   const [own, native] = split(props, ["label", "variant", "size", "loading", "viewRef", "class", "children"]);
   const variant = () => own.variant ?? "secondary";
   const size = () => own.size ?? "md";
-  const motion = () => variant() === "card" ? colorMotion : controlMotion;
+  const motion = () => {
+    if (variant() === "row" || variant() === "card") return colorMotion;
+    return size() === "compact" || size() === "sm" || size() === "md" ? controlMotion : iconMotion;
+  };
   return (
     <BaseButton
       {...native}

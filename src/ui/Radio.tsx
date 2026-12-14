@@ -1,6 +1,6 @@
 import { split, View, type JSX } from "nsh";
 import { Radio as BaseRadio, RadioGroup as BaseRadioGroup, type RadioProps, type RadioGroupProps } from "nsh/base";
-import { colorMotion } from "./motion";
+import { colorMotion, markMotion } from "./motion";
 import { disabledClass, focusClass } from "./styles";
 
 /** 原生 Radio props，加上 app-owned 圆点指示器的呈现扩展点。 */
@@ -24,7 +24,7 @@ export function Radio(props: AppRadioProps) {
     >
       {own.indicator !== undefined ? own.indicator : (
         <View accessible={false} class={`size-4 shrink-0 items-center justify-center rounded-full border border-input group-checked:border-primary ${colorMotion} ${own.indicatorClass ?? ""}`}>
-          <View class={`size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100 ${colorMotion} ${own.dotClass ?? ""}`} />
+          <View class={`size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100 ${markMotion} ${own.dotClass ?? ""}`} />
         </View>
       )}
       {own.children}

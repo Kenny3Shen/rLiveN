@@ -17,11 +17,15 @@ type MediaPopupProps = {
   radiusClass: string;
 };
 
-type PopupLifecycle = Pick<PopoverProps, "onPosition" | "onClose">;
+type PopupLifecycle = Pick<PopoverProps, "open" | "defaultOpen" | "onPosition" | "onOpen" | "onClose" | "onOpenChange">;
 
 function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
   const hostWindow = currentWindow();
   const bounds = signal<Bounds | null>(null);
+  const positioned = signal(false);
+  const ownOpen = signal(props.defaultOpen ?? false);
+  const glassVisible = signal(false);
+  const open = () => props.open ?? ownOpen();
   const fitsWindow = () => {
     const frame = bounds();
     if (!frame) return false;
@@ -31,22 +35,55 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
       && frame.origin.y + frame.size.height <= height;
   };
 
+  effect(() => {
+    if (!open() || !positioned()) {
+      glassVisible.set(false);
+      return;
+    }
+    if (reduceMotion()) {
+      glassVisible.set(true);
+      return;
+    }
+    const frame = requestAnimationFrame(() => glassVisible.set(true));
+    return () => cancelAnimationFrame(frame);
+  });
+
   const popupClass = (layout: string | null | undefined) =>
-    `${layout ?? ""} ${props.radiusClass} border text-media-controls-foreground ${fitsWindow() ? "border-transparent bg-transparent" : "border-media-controls-foreground/16 bg-media-popover shadow-lg"}`;
+    `${layout ?? ""} ${props.radiusClass} border text-media-controls-foreground ${fitsWindow() ? "border-transparent bg-transparent" : "border-media-controls-foreground/16 bg-media-popover shadow-lg"} ${popupMotion}`;
+
+  const popupStartingClass = (layout: string | null | undefined) =>
+    `${reduceMotion() ? "" : "opacity-0"} ${layout ?? ""}`.trim() || undefined;
+
+  const popupEndingClass = (layout: string | null | undefined) =>
+    `${reduceMotion() ? "" : "opacity-0"} ${layout ?? ""}`.trim() || undefined;
 
   const onPosition: NonNullable<PopoverProps["onPosition"]> = (event) => {
     bounds.set(event.bounds);
+    positioned.set(true);
     props.onPosition?.(event);
   };
 
+  const onOpen = () => {
+    ownOpen.set(true);
+    props.onOpen?.();
+  };
+
+  const onOpenChange: NonNullable<PopoverProps["onOpenChange"]> = (event) => {
+    ownOpen.set(event.open);
+    props.onOpenChange?.(event);
+  };
+
   const onClose = () => {
+    ownOpen.set(false);
     bounds.set(null);
+    positioned.set(false);
+    glassVisible.set(false);
     props.onClose?.();
   };
 
   const Glass = () => (
     <Overlay
-      class={`${props.radiusClass} ${glassClass}`}
+      class={`${props.radiusClass} ${glassClass} ${popupMotion} ${glassVisible() ? "opacity-100" : "opacity-0"}`}
       style={{
         ...glassStyle,
         display: fitsWindow() ? "flex" : "none",
@@ -60,27 +97,61 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
     />
   );
 
-  return { popupClass, onPosition, onClose, Glass };
+  return { popupClass, popupStartingClass, popupEndingClass, onPosition, onOpen, onOpenChange, onClose, Glass };
 }
 
 export function MediaPopover(props: PopoverProps & MediaPopupProps) {
-  const [surface, native] = split(props, ["radiusClass", "popupClass", "onClose", "onPosition"]);
-  const { Glass, popupClass, onClose, onPosition } = createMediaPopup(surface);
+  const [surface, native] = split(props, [
+    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass",
+    "open", "defaultOpen", "onPosition", "onOpen", "onOpenChange", "onClose",
+  ]);
+  const {
+    Glass, popupClass, popupStartingClass, popupEndingClass,
+    onPosition, onOpen, onOpenChange, onClose,
+  } = createMediaPopup(surface);
   return (
     <>
       <Glass />
-      <Popover {...native} popupClass={popupClass(surface.popupClass)} onPosition={onPosition} onClose={onClose} />
+      <Popover
+        {...native}
+        open={surface.open}
+        defaultOpen={surface.defaultOpen}
+        popupClass={popupClass(surface.popupClass)}
+        popupStartingClass={popupStartingClass(surface.popupStartingClass)}
+        popupEndingClass={popupEndingClass(surface.popupEndingClass)}
+        onPosition={onPosition}
+        onOpen={onOpen}
+        onOpenChange={onOpenChange}
+        onClose={onClose}
+      />
     </>
   );
 }
 
 export function MediaMenu(props: MenuProps & MediaPopupProps) {
-  const [surface, native] = split(props, ["radiusClass", "popupClass", "onClose", "onPosition"]);
-  const { Glass, popupClass, onClose, onPosition } = createMediaPopup(surface);
+  const [surface, native] = split(props, [
+    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass",
+    "open", "defaultOpen", "onPosition", "onOpen", "onOpenChange", "onClose",
+  ]);
+  const {
+    Glass, popupClass, popupStartingClass, popupEndingClass,
+    onPosition, onOpen, onOpenChange, onClose,
+  } = createMediaPopup(surface);
   return (
     <>
       <Glass />
-      <Menu {...native} popupClass={popupClass(surface.popupClass)} onPosition={onPosition} onClose={onClose} />
+      <Menu
+        {...native}
+        open={surface.open}
+        defaultOpen={surface.defaultOpen}
+        popupClass={popupClass(surface.popupClass)}
+        popupStartingClass={popupStartingClass(surface.popupStartingClass)}
+        popupEndingClass={popupEndingClass(surface.popupEndingClass)}
+        onPosition={onPosition}
+        onOpen={onOpen}
+        onOpenChange={onOpenChange}
+        onClose={onClose}
+      />
     </>
   );
 }
@@ -127,9 +198,7 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger" | "open"> & Medi
     <MediaMenu
       {...native}
       open={open()}
-      popupClass={`${own.popupClass ?? ""} ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass={own.popupClass}
       onOpenChange={(event) => {
         cancelTimer();
         if (event.open && hoverDisabled(own.disabled)) {
@@ -184,9 +253,7 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
     <MediaPopover
       {...native}
       open={open()}
-      popupClass={`${own.popupClass ?? ""} ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass={own.popupClass}
       onOpenChange={(event) => {
         cancelTimer();
         if (event.open && hoverDisabled(own.disabled)) {

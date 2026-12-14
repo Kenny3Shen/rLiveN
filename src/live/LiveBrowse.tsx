@@ -19,6 +19,8 @@ import {
   type LiveSiteOption,
 } from "./liveModel";
 import { Button, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader } from "../ui";
+import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
+import { coverMotion, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
@@ -102,7 +104,7 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
     >
       <Each of={SKELETON_ITEMS}>
         {() => (
-          <View class="animate-pulse flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle motion-reduce:animate-none">
+          <View class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}>
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
             <View class="gap-2 px-2 pb-2.5 pt-2">
               <View class="h-3.5 w-4/5 rounded-full bg-muted" />
@@ -119,6 +121,7 @@ function LiveRoomResults(props: {
   siteId: LiveSiteId;
   label: string;
   rooms: LiveRoomItem[];
+  reveal: CollectionMotion;
   failedCovers: () => ReadonlySet<string>;
   onCoverError: (room: LiveRoomItem) => void;
   onOpenRoom: (room: LiveRoomItem) => void;
@@ -249,22 +252,24 @@ function LiveRoomResults(props: {
           props.onScroll?.(offset);
         }}
       >
-        {(room) => (
-          <LiveRoomCard
-            siteId={props.siteId}
-            room={room}
-            prefetch={props.prefetch}
-            failed={() => props.failedCovers().has(coverKey(props.siteId, room()))}
-            onPreviewEnter={startPreview}
-            onPreviewLeave={stopPreview}
-            onCoverError={() => props.onCoverError(room())}
-            onOpen={() => props.onOpenRoom(room())}
-            onContextMenu={(event) => {
-              const selected = room();
-              stopPreview();
-              cardActions.open({ siteId: props.siteId, roomId: selected.roomId }, selected, event.pagePosition);
-            }}
-          />
+        {(room, index) => (
+          <CollectionRevealItem reveal={props.reveal} index={index}>
+            <LiveRoomCard
+              siteId={props.siteId}
+              room={room}
+              prefetch={props.prefetch}
+              failed={() => props.failedCovers().has(coverKey(props.siteId, room()))}
+              onPreviewEnter={startPreview}
+              onPreviewLeave={stopPreview}
+              onCoverError={() => props.onCoverError(room())}
+              onOpen={() => props.onOpenRoom(room())}
+              onContextMenu={(event) => {
+                const selected = room();
+                stopPreview();
+                cardActions.open({ siteId: props.siteId, roomId: selected.roomId }, selected, event.pagePosition);
+              }}
+            />
+          </CollectionRevealItem>
         )}
       </List>
       <If when={previewLayer()}>
@@ -439,6 +444,7 @@ export function LiveBrowse(props: {
     snapshot().status === "ready" &&
     !showList() &&
     (snapshot().hasMore || snapshot().page > 1);
+  const reveal = createCollectionMotion(roomGridColumns);
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | "catalog" | null = null;
   cleanup(() => { restoreFocus = null; });
@@ -666,6 +672,7 @@ export function LiveBrowse(props: {
                     siteId={site}
                     label={kind === "search" ? `${resultTitle()}，第 ${snapshot().page} 页` : resultTitle()}
                     rooms={snapshot().rooms}
+                    reveal={reveal}
                     failedCovers={props.failedCovers}
                     lookupRoom={props.lookupRoom}
                     follows={props.follows}
@@ -834,12 +841,12 @@ function LiveRoomCard(props: {
       onFocusOut={cancelPrefetch}
     >
       <Button
-        variant="ghost"
+        variant="card"
         size="md"
         accessibilityLabel={accessibilityLabel()}
         accessibilityHint="右键或按 Shift+F10 查看房间操作"
         testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-        class="w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+        class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
         onPress={() => {
           leave();
           props.onOpen();
@@ -874,7 +881,7 @@ function LiveRoomCard(props: {
                 src={src()}
                 accessible={false}
                 accessibilityElementsHidden
-                class="size-full object-cover"
+                class={`size-full object-cover ${coverMotion}`}
                 onError={props.onCoverError}
               />
             )}

@@ -25,6 +25,7 @@ import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
 import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import {
   anchorFollowBelongsToGroup,
   anchorFollowDisplayName,
@@ -98,6 +99,7 @@ export function AnchorFollowPage(props: {
   const preferencesReadFailed = computed(
     () => disabledSiteIds.state() === "errored",
   );
+  const reveal = createCollectionMotion(collectionColumns);
 
   let disposed = false;
   let loadedOnce = false;
@@ -676,21 +678,23 @@ export function AnchorFollowPage(props: {
             contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
             onScroll={() => props.prefetch?.cancel()}
           >
-            {(item) => (
-              <AnchorFollowRow
-                recording={props.recording}
-                prefetch={props.prefetch}
-                onRecordingChange={() => void load("local")}
-                item={item}
-                now={now}
-                groups={visibleGroups}
-                busy={busy}
-                checking={checkingStatuses}
-                writingKey={writingKey}
-                onOpen={open}
-                onRemove={(entry) => void remove(entry)}
-                onMove={(entry, groupID) => void move(entry, groupID)}
-              />
+            {(item, index) => (
+              <CollectionRevealItem reveal={reveal} index={index}>
+                <AnchorFollowRow
+                  recording={props.recording}
+                  prefetch={props.prefetch}
+                  onRecordingChange={() => void load("local")}
+                  item={item}
+                  now={now}
+                  groups={visibleGroups}
+                  busy={busy}
+                  checking={checkingStatuses}
+                  writingKey={writingKey}
+                  onOpen={open}
+                  onRemove={(entry) => void remove(entry)}
+                  onMove={(entry, groupID) => void move(entry, groupID)}
+                />
+              </CollectionRevealItem>
             )}
           </List>
         </If>

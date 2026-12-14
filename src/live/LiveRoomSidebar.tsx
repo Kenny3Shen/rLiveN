@@ -2,6 +2,7 @@ import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { Icon, IconButton } from "../ui";
+import { colorMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
 import type { LiveRoomItem, LiveSiteId } from "./types";
@@ -26,6 +27,7 @@ export function LiveRoomSidebar(props: {
   overlay?: LiveRoomSidebarOverlay | null;
 }) {
   const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
+  const reveal = createSidebarReveal(() => props.visible);
 
   return (
     <View
@@ -34,7 +36,7 @@ export function LiveRoomSidebar(props: {
       accessibilityLabel="直播间右栏"
       accessibilityElementsHidden={!props.visible}
       importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
-      style={{ display: props.visible ? "flex" : "none" }}
+      style={{ ...reveal, display: props.visible ? "flex" : "none" }}
       class="relative min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-border/80 bg-sidebar xl:w-[340px]"
     >
       <View
@@ -50,21 +52,19 @@ export function LiveRoomSidebar(props: {
             accessibilityLabel="直播间面板"
             orientation="horizontal"
             class="min-w-0 flex-1 flex-row items-stretch gap-1"
+            indicatorClass="bottom-0 h-0.5 bg-foreground"
           >
             {roomTabs.map((tab) => (
               <Tab
                 selected={props.tab === tab.id}
                 accessibilityLabel={tab.label}
                 testID={`live-room-tab-${tab.id}`}
-                class="group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] focus-visible:ring-2 focus-visible:ring-ring"
+                class={`group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] hover:bg-muted/45 active:bg-muted/75 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
                 onPress={() => props.onSelect(tab.id)}
               >
-                <Text class="text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
+                <Text class={`text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
                   {tab.label}
                 </Text>
-                <If when={props.tab === tab.id}>
-                  <View class="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
-                </If>
               </Tab>
             ))}
           </Tabs>
@@ -121,7 +121,7 @@ function LiveRoomHostSkeleton(props: { showFollow: boolean }) {
       accessible
       accessibilityLabel="正在读取主播信息"
       accessibilityLiveRegion="polite"
-      class="min-w-0 flex-1 animate-pulse flex-row items-center gap-2.5 motion-reduce:animate-none"
+      class={`min-w-0 flex-1 flex-row items-center gap-2.5 ${skeletonMotion}`}
     >
       <View class="size-11 shrink-0 rounded-full bg-muted" />
       <View class="min-w-0 flex-1 gap-1.5">
@@ -186,6 +186,7 @@ function LiveRoomHostDetails(props: {
         {(follow) => (
           <IconButton
             icon={follow().selected ? "heart-filled" : "follow"}
+            swap
             label={follow().label}
             placement="left"
             size="iconSm"

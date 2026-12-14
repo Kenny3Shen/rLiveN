@@ -179,7 +179,6 @@ export function QrLoginDialog(props: {
       testID={props.dialogTestID}
       role="dialog"
       accessibilityLabel={props.title}
-      animation="none"
       backdropClass="bg-overlay backdrop-blur-xs"
       class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
       closeOnBackdropPress={false}

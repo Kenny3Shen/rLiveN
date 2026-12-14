@@ -3,6 +3,7 @@ import { AlertDialog, Button, Input, Select } from "nsh/base";
 import { Button as UiButton } from "../ui/Button";
 import { DateRangePicker } from "../ui/DateRangePicker";
 import { Icon, type IconName } from "../ui/Icon";
+import { colorMotion, controlMotion, iconMotion } from "../ui/motion";
 import { DATE_OPTIONS, historyDateFilterLabel, localIsoDay, type HistoryDateFilter } from "./historyModel";
 
 type ButtonVariant = "primary" | "outline" | "ghost" | "danger";
@@ -48,7 +49,7 @@ export function HistoryButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       testID={props.testID}
-      class={`shrink-0 flex-row items-center justify-center rounded-(--radius) font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none motion-reduce:transition-none ${BUTTON_SIZE[size()]} ${BUTTON_VARIANT[variant()]} ${props.class ?? ""}`}
+      class={`shrink-0 flex-row items-center justify-center rounded-(--radius) font-medium ${controlMotion} focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none ${BUTTON_SIZE[size()]} ${BUTTON_VARIANT[variant()]} ${props.class ?? ""}`}
     >
       <Text class={`text-sm font-medium ${buttonTextClass(variant())}`}>{props.label}</Text>
     </Button>
@@ -73,7 +74,7 @@ export function HistoryIconButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`${size()} shrink-0 items-center justify-center rounded-(--radius) transition-colors duration-150 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none ${
+      class={`${size()} shrink-0 items-center justify-center rounded-(--radius) ${iconMotion} hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 ${
         props.destructive ? "text-destructive" : "text-muted-foreground"
       }`}
     >
@@ -93,7 +94,7 @@ export function HistoryInlineButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
-      class="min-w-0 flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-0.5 transition-colors duration-150 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+      class={`min-w-0 flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-0.5 ${colorMotion} hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring`}
     >
       {props.children}
     </Button>
@@ -111,7 +112,7 @@ export function HistoryCardButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
-      class="min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3 transition-colors duration-150 hover:bg-card active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+      class={`min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3 ${colorMotion} hover:bg-card active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring`}
     >
       {props.children}
     </Button>

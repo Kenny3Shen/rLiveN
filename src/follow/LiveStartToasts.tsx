@@ -1,8 +1,9 @@
-import { cleanup, Overlay, signal, Text, View } from "nsh";
+import { cleanup, Overlay, reduceMotion, signal, Text, View } from "nsh";
 import { Toast, ToastManager, ToastStack, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import type { LiveRoomTarget } from "../live/types";
 import { Button, Icon, IconButton } from "../ui";
+import { toastMotion, toastStackMotion } from "../ui/overlayMotion";
 import type { LiveStartNotice } from "./liveStartNotifications";
 
 const DESCRIPTION = "你关注的主播正在直播。";
@@ -23,7 +24,7 @@ function isLiveStartNotice(value: unknown): value is LiveStartNotice {
 }
 
 export function createLiveStartToasts() {
-  const manager = new ToastManager({ expandedGap: 8 });
+  const manager = new ToastManager(toastStackMotion);
   const entries = signal<ToastEntry[]>([]);
   const expanded = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -104,6 +105,7 @@ export function LiveStartToasts(props: {
       >
         <ToastStack
           placement="bottomRight"
+          motion={toastStackMotion}
           onExpandedChange={({ expanded }) => props.toasts.setExpanded(expanded)}
           onCancel={props.toasts.dismissLatest}
         >
@@ -122,10 +124,11 @@ export function LiveStartToasts(props: {
                 <Toast
                   testID={tvExpired() ? "bilibili-tv-expired-notice" : undefined}
                   transitionStatus={entry().status}
-                  startingClass="opacity-0"
-                  endingClass="opacity-0"
+                  startingClass={reduceMotion() ? undefined : toastMotion.starting}
+                  endingClass={reduceMotion() ? undefined : toastMotion.ending}
+                  swipingClass={toastMotion.swiping}
                   accessibilityLabel={accessibilityLabel()}
-                  class="w-full flex-row items-start gap-3 rounded-xl border border-border bg-popover p-3.5 shadow-lg transition-opacity motion-reduce:transition-none"
+                  class={`w-full flex-row items-start gap-3 rounded-xl border border-border bg-popover p-3.5 shadow-lg ${toastMotion.base}`}
                   onDismissRequest={dismiss}
                 >
                   <Icon

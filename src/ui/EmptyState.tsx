@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import { Icon, type IconName } from "./Icon";
+import { createEntrance } from "./motion";
 
 export function EmptyState(props: {
   title: string;
@@ -11,8 +12,10 @@ export function EmptyState(props: {
   collection?: boolean;
   class?: string;
 }) {
+  const reveal = createEntrance("up");
   return (
     <View
+      style={reveal}
       testID={props.testID}
       class={`items-center justify-center p-8 ${props.collection ? "h-64 shrink-0 gap-4" : "flex-1 gap-3"} ${props.class ?? ""}`}
       accessibilityLabel={props.title}

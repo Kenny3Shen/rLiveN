@@ -36,6 +36,8 @@ import {
   IconButton,
   Separator,
 } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { colorMotion, spinMotion } from "../ui/motion";
 import {
   VIDEO_FOLLOW_UNGROUPED_ID,
   VIDEO_FOLLOW_UNGROUPED_NAME,
@@ -89,6 +91,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   const feedback = signal<Notice | null>(null);
   const managerOpen = signal(false);
   const managerFeedback = signal<Notice | null>(null);
+  const reveal = createCollectionMotion(collectionColumns);
 
   let disposed = false;
   cleanup(() => {
@@ -481,18 +484,20 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
             class={followCardListClass}
             contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
           >
-            {(follow) => (
-              <VideoFollowCard
-                follow={follow}
-                groups={groups}
-                blocked={interactionBlocked}
-                writing={writing}
-                onOpen={(item) =>
-                  props.onOpenAuthor(item.mid, item.name)
-                }
-                onMove={(item, groupId) => void moveFollow(item, groupId)}
-                onRemove={(item) => void requestRemove(item)}
-              />
+            {(follow, index) => (
+              <CollectionRevealItem reveal={reveal} index={index}>
+                <VideoFollowCard
+                  follow={follow}
+                  groups={groups}
+                  blocked={interactionBlocked}
+                  writing={writing}
+                  onOpen={(item) =>
+                    props.onOpenAuthor(item.mid, item.name)
+                  }
+                  onMove={(item, groupId) => void moveFollow(item, groupId)}
+                  onRemove={(item) => void requestRemove(item)}
+                />
+              </CollectionRevealItem>
             )}
           </List>
         </If>
@@ -557,7 +562,7 @@ function VideoFollowCard(props: {
   return (
     <View
       testID={`video-follow-card:${identity()}`}
-      class={`${followCardFrame} transition duration-150 ease-out hover:bg-card-elevated hover:ring-foreground/20 motion-reduce:transition-none`}
+      class={`${followCardFrame} ${colorMotion} hover:bg-card-elevated hover:ring-foreground/20`}
       style={{ height: followCardHeight }}
     >
       <Button
@@ -597,7 +602,7 @@ function VideoFollowCard(props: {
           class="group/follow-remove size-7 self-center rounded-[9.6px] hover:bg-destructive/10 active:bg-destructive/10"
           iconClass={
             removing()
-              ? "animate-spin motion-reduce:animate-none"
+              ? spinMotion
               : props.blocked()
                 ? undefined
                 : "group-hover/follow-remove:tint-destructive"

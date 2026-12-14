@@ -4,7 +4,7 @@ export { ChipTab, ChipTabs } from "./ChipTabs";
 export { CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
 export { FloatingAction } from "./FloatingAction";
-export { Icon, type IconName, type IconSize } from "./Icon";
+export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
 export { IconButton } from "./IconButton";
 export { LoadingIndicator } from "./LoadingIndicator";
 export { MediaActionTile } from "./MediaActionTile";

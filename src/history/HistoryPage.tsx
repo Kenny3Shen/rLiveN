@@ -1,12 +1,9 @@
 import {
   cleanup,
   computed,
-  createMotion,
   effect,
   Image,
-  LayoutAnimation,
   List,
-  reduceMotion,
   resource,
   signal,
   Text,
@@ -17,7 +14,9 @@ import { Database, History, Settings } from "rlive-native";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { Button, EmptyState, FloatingAction, PageHeader, PageTab, PageTabs } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
+import { createEntrance, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import {
   buildTimelineRows,
@@ -121,6 +120,9 @@ export function HistoryPage(props: HistoryPageProps) {
   const clearing = signal(false);
   const creatingDatabase = signal(false);
   const databaseCreateError = signal<string | null>(null);
+  const watchReveal = createCollectionMotion();
+  const videoReveal = createCollectionMotion();
+  const danmakuReveal = createCollectionMotion();
 
   const liveHistory = resource(async () => History.historyList());
   const videoHistory = resource(videoRequested, async () => History.videoHistoryList());
@@ -171,10 +173,6 @@ export function HistoryPage(props: HistoryPageProps) {
       notice.set(null);
       noticeTimer = undefined;
     }, 4_000);
-  }
-
-  function animateLayout() {
-    if (!reduceMotion()) LayoutAnimation.easeInEaseOut();
   }
 
   const visibleSiteIds = computed(() => enabledSiteIds(disabledSiteIdsResource()));
@@ -311,7 +309,6 @@ export function HistoryPage(props: HistoryPageProps) {
     if (next === activeView()) return;
     if (next === "video") videoRequested.set(true);
     if (next === "danmaku") danmakuRequested.set(true);
-    animateLayout();
     activeView.set(next);
   }
 
@@ -337,17 +334,14 @@ export function HistoryPage(props: HistoryPageProps) {
   }
 
   function setDateFilter(next: HistoryDateFilter) {
-    animateLayout();
     dateFilter.set(next);
   }
 
   function setPlatformFilter(next: string) {
-    animateLayout();
     platformFilter.set(next);
   }
 
   function resetFilters() {
-    animateLayout();
     keyword.set("");
     dateFilter.set("all");
     platformFilter.set("all");
@@ -403,15 +397,12 @@ export function HistoryPage(props: HistoryPageProps) {
     try {
       if (view === "video") {
         await History.videoHistoryClear();
-        animateLayout();
         videoHistory.mutate([]);
       } else if (view === "danmaku") {
         await History.danmakuSendHistoryClearAll();
-        animateLayout();
         danmakuHistory.mutate([]);
       } else {
         await History.historyClear();
-        animateLayout();
         liveHistory.mutate([]);
       }
       showNotice({ kind: "success", text: copy.success });
@@ -431,7 +422,6 @@ export function HistoryPage(props: HistoryPageProps) {
       const next = (liveHistory() ?? []).filter(
         (entry) => entry.siteId !== item.siteId || entry.roomId !== item.roomId,
       );
-      animateLayout();
       liveHistory.mutate(next);
       showNotice({ kind: "success", text: "已删除直播观看记录" });
     } catch {
@@ -450,7 +440,6 @@ export function HistoryPage(props: HistoryPageProps) {
       const next = (videoHistory() ?? []).filter(
         (entry) => entry.kind !== item.kind || entry.oid !== item.oid,
       );
-      animateLayout();
       videoHistory.mutate(next);
       showNotice({ kind: "success", text: "已删除视频观看记录" });
     } catch {
@@ -576,15 +565,16 @@ export function HistoryPage(props: HistoryPageProps) {
               onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
-                <WatchTimelineRow
-                  row={row}
-                  index={index}
-                  removingKey={removingKey}
-                  prefetch={props.prefetch}
-                  onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
-                  canOpen={props.canOpenRoom}
-                  onRemove={(item) => void removeLiveHistory(item)}
-                />
+                <CollectionRevealItem reveal={watchReveal} index={index}>
+                  <WatchTimelineRow
+                    row={row}
+                    removingKey={removingKey}
+                    prefetch={props.prefetch}
+                    onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
+                    canOpen={props.canOpenRoom}
+                    onRemove={(item) => void removeLiveHistory(item)}
+                  />
+                </CollectionRevealItem>
               )}
             </List>
           </If>
@@ -648,13 +638,14 @@ export function HistoryPage(props: HistoryPageProps) {
               onRefresh={() => void videoHistory.refetch()}
             >
               {(row, index) => (
-                <VideoTimelineRow
-                  row={row}
-                  index={index}
-                  removingKey={removingKey}
-                  onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
-                  onRemove={(item) => void removeVideoHistory(item)}
-                />
+                <CollectionRevealItem reveal={videoReveal} index={index}>
+                  <VideoTimelineRow
+                    row={row}
+                    removingKey={removingKey}
+                    onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
+                    onRemove={(item) => void removeVideoHistory(item)}
+                  />
+                </CollectionRevealItem>
               )}
             </List>
           </If>
@@ -719,13 +710,14 @@ export function HistoryPage(props: HistoryPageProps) {
               onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
-                <DanmakuTimelineRow
-                  row={row}
-                  index={index}
-                  prefetch={props.prefetch}
-                  onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
-                  canOpenRoom={props.canOpenRoom}
-                />
+                <CollectionRevealItem reveal={danmakuReveal} index={index}>
+                  <DanmakuTimelineRow
+                    row={row}
+                    prefetch={props.prefetch}
+                    onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
+                    canOpenRoom={props.canOpenRoom}
+                  />
+                </CollectionRevealItem>
               )}
             </List>
           </If>
@@ -745,19 +737,11 @@ export function HistoryPage(props: HistoryPageProps) {
 }
 
 function HistoryNotice(props: { notice: () => Notice }) {
-  const motion = createMotion({
-    enter: {
-      duration: 240,
-      keyframes: [
-        { opacity: 0, translateY: 6 },
-        { opacity: 1, translateY: 0 },
-      ],
-    },
-  });
+  const entrance = createEntrance("up");
   return (
     <View
       accessibilityLiveRegion="polite"
-      style={motion.style}
+      style={entrance}
       class={`rounded-(--radius) border px-3 py-2 ${
         props.notice().kind === "error"
           ? "border-destructive/35 bg-destructive/10"
@@ -800,7 +784,7 @@ function LoadingState(props: { label: string }) {
     <View accessibilityLabel={props.label} accessibilityLiveRegion="polite" class="gap-2.5 px-px">
       <Each of={[0, 1, 2, 3, 4]}>
         {() => (
-          <View class="animate-pulse h-20 flex-row items-center gap-3 rounded-[21.6px] bg-card/80 p-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+          <View class={`${skeletonMotion} h-20 flex-row items-center gap-3 rounded-[21.6px] bg-card/80 p-3 ring-1 ring-border-subtle`}>
             <View class="h-[54px] w-24 shrink-0 rounded-[16.8px] bg-muted" />
             <View class="min-w-0 flex-1 gap-2">
               <View class="h-3.5 w-2/5 rounded-full bg-muted" />
@@ -899,19 +883,6 @@ function headingOf<T>(row: () => TimelineRow<T>): string {
   return current.kind === "heading" ? current.label : "";
 }
 
-function cardMotion(index: () => number) {
-  return createMotion({
-    enter: {
-      duration: 240,
-      keyframes: [
-        { opacity: 0, translateY: 8 },
-        { opacity: 1, translateY: 0 },
-      ],
-    },
-    delay: Math.min(index(), 10) * 40,
-  });
-}
-
 function Cover(props: {
   cover: () => string;
   fallback: "clock-3" | "monitor-play";
@@ -970,7 +941,6 @@ function Cover(props: {
 
 function WatchTimelineRow(props: {
   row: () => TimelineRow<HistoryItem>;
-  index: () => number;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
   onOpen?: (siteId: string, roomId: string) => void;
@@ -985,7 +955,6 @@ function WatchTimelineRow(props: {
       {(item) => (
         <WatchCard
           item={item}
-          index={props.index}
           removingKey={props.removingKey}
           prefetch={props.prefetch}
           onOpen={props.onOpen}
@@ -999,14 +968,12 @@ function WatchTimelineRow(props: {
 
 function WatchCard(props: {
   item: () => HistoryItem;
-  index: () => number;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
   onOpen?: (siteId: string, roomId: string) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
 }) {
-  const motion = cardMotion(props.index);
   const title = () => props.item().title || "未命名直播间";
   const key = () => watchItemKey(props.item());
   const testKey = () => `${props.item().siteId}:${props.item().roomId}`;
@@ -1063,7 +1030,7 @@ function WatchCard(props: {
   );
 
   return (
-    <View style={motion.style} class="flex-row items-center gap-1">
+    <View class="flex-row items-center gap-1">
       <If
         when={openable()}
         else={
@@ -1105,7 +1072,6 @@ function WatchCard(props: {
 
 function VideoTimelineRow(props: {
   row: () => TimelineRow<VideoHistoryItem>;
-  index: () => number;
   removingKey: () => string | null;
   onOpen?: (item: VideoHistoryItem) => void;
   onRemove: (item: VideoHistoryItem) => void;
@@ -1118,7 +1084,6 @@ function VideoTimelineRow(props: {
       {(item) => (
         <VideoCard
           item={item}
-          index={props.index}
           removingKey={props.removingKey}
           onOpen={props.onOpen}
           onRemove={props.onRemove}
@@ -1130,12 +1095,10 @@ function VideoTimelineRow(props: {
 
 function VideoCard(props: {
   item: () => VideoHistoryItem;
-  index: () => number;
   removingKey: () => string | null;
   onOpen?: (item: VideoHistoryItem) => void;
   onRemove: (item: VideoHistoryItem) => void;
 }) {
-  const motion = cardMotion(props.index);
   const title = () => props.item().title || "未命名视频";
   const subtitle = () => props.item().partTitle || props.item().author || "未知作者";
   const key = () => videoItemKey(props.item());
@@ -1183,7 +1146,7 @@ function VideoCard(props: {
   );
 
   return (
-    <View style={motion.style} class="flex-row items-center gap-1">
+    <View class="flex-row items-center gap-1">
       <If
         when={openable()}
         else={
@@ -1215,7 +1178,6 @@ function VideoCard(props: {
 
 function DanmakuTimelineRow(props: {
   row: () => TimelineRow<DanmakuSendHistoryItem>;
-  index: () => number;
   prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string) => void;
   canOpenRoom?: (siteId: string) => boolean;
@@ -1228,7 +1190,6 @@ function DanmakuTimelineRow(props: {
       {(item) => (
         <DanmakuCard
           item={item}
-          index={props.index}
           prefetch={props.prefetch}
           onOpenRoom={props.onOpenRoom}
           canOpenRoom={props.canOpenRoom}
@@ -1240,12 +1201,10 @@ function DanmakuTimelineRow(props: {
 
 function DanmakuCard(props: {
   item: () => DanmakuSendHistoryItem;
-  index: () => number;
   prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string) => void;
   canOpenRoom?: (siteId: string) => boolean;
 }) {
-  const motion = cardMotion(props.index);
   const roomLabel = () =>
     props.item().roomTitle.trim() ||
     (props.item().roomId.trim() ? `房间 ${props.item().roomId}` : siteLabel(props.item().siteId));
@@ -1270,7 +1229,7 @@ function DanmakuCard(props: {
   cleanup(cancelPrefetch);
 
   return (
-    <View style={motion.style} class="rounded-[1.05rem] border border-border bg-card p-3">
+    <View class="rounded-[1.05rem] border border-border bg-card p-3">
       <View class="flex-row items-center justify-between gap-3">
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
           <View class="size-7 shrink-0 items-center justify-center rounded-lg bg-muted">

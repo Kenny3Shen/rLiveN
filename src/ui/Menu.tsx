@@ -1,25 +1,45 @@
-import { reduceMotion, split } from "nsh";
+import { reduceMotion, signal, split, type Placement } from "nsh";
 import {
   Menu as BaseMenu, MenuItem as BaseMenuItem, MenuSeparator as BaseMenuSeparator,
   type MenuProps, type MenuItemProps, type MenuSeparatorProps,
 } from "nsh/base";
 import { Icon } from "./Icon";
-import { colorMotion, popupMotion } from "./motion";
+import { colorMotion } from "./motion";
+import { anchoredMotion } from "./overlayMotion";
 import { backdropClass, disabledClass, focusClass, grabberClass, optionClass, popupClass } from "./styles";
 
 export type { MenuProps, MenuItemProps, MenuSeparatorProps } from "nsh/base";
 
 /** 命令菜单；定位、子菜单继承、键盘、关闭及焦点归还均由原生负责。 */
 export function Menu(props: MenuProps) {
-  const [own, native] = split(props, ["popupClass", "popupStartingClass", "popupEndingClass", "backdropClass", "grabberClass"]);
+  const [own, native] = split(props, [
+    "popupClass", "popupStartingClass", "popupEndingClass",
+    "popupStyle", "popupStartingStyle", "popupEndingStyle",
+    "backdropClass", "grabberClass",
+  ]);
+  const placed = signal<Placement | null>(null);
+  const placement = () => placed() ?? props.placement ?? "bottom";
+  const motion = () => anchoredMotion(placement(), props.align ?? "start");
+  const usesSheet = () => props.presentation === "sheet";
   return (
     <BaseMenu
       {...native}
-      popupClass={`${popupClass} min-w-40 p-1 ${popupMotion} ${own.popupClass ?? ""}`}
-      popupStartingClass={`${reduceMotion() ? "" : "opacity-0"} ${own.popupStartingClass ?? ""}`}
-      popupEndingClass={`${reduceMotion() ? "" : "opacity-0"} ${own.popupEndingClass ?? ""}`}
+      popupClass={`${popupClass} min-w-40 p-1 ${own.popupClass ?? ""}`}
+      popupStyle={usesSheet() ? own.popupStyle : [own.popupStyle, motion().style]}
+      popupStartingClass={own.popupStartingClass}
+      popupStartingStyle={usesSheet() || reduceMotion() ? own.popupStartingStyle : [own.popupStartingStyle, motion().startingStyle]}
+      popupEndingClass={own.popupEndingClass}
+      popupEndingStyle={usesSheet() || reduceMotion() ? own.popupEndingStyle : [own.popupEndingStyle, motion().endingStyle]}
       backdropClass={`${backdropClass} ${own.backdropClass ?? ""}`}
       grabberClass={`${grabberClass} ${focusClass} ${own.grabberClass ?? ""}`}
+      onPosition={(event) => {
+        placed.set(event.placement);
+        props.onPosition?.(event);
+      }}
+      onClose={() => {
+        placed.set(null);
+        props.onClose?.();
+      }}
     />
   );
 }

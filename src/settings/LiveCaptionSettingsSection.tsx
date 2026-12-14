@@ -2,6 +2,7 @@ import { computed, resource, signal, Text, View } from "nsh";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
 import { Button, Icon, Select, Switch } from "../ui";
+import { colorMotion } from "../ui/motion";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
 import {
   SettingsLabel,
@@ -72,7 +73,7 @@ function PreferenceSelect(props: PreferenceSelectProps) {
       popupClass={SELECT_POPUP_CLASS}
       itemClass={SELECT_ITEM_CLASS}
       trigger={
-        <View class="h-8 w-40 flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
+        <View class={`h-8 w-40 flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}>
           <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{title()}</Text>
           <Icon name="chevron-down" size={14} tone="muted" />
         </View>

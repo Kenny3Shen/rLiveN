@@ -4,6 +4,7 @@ import {
   effect,
   Image,
   List,
+  reduceMotion,
   resource,
   signal,
   Text,
@@ -20,7 +21,9 @@ import {
   Icon,
   Separator,
 } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
+import { skeletonMotion } from "../ui/motion";
 import { downloadsApi, downloadMessage } from "./api";
 import { DownloadPlayback } from "./DownloadPlayback";
 import {
@@ -76,6 +79,7 @@ export function DownloadsPage(props: {
   const deleting = signal<DownloadItem | null>(null);
   const busy = signal<string | null>(null);
   const notice = signal<{ text: string; error: boolean } | null>(null);
+  const reveal = createCollectionMotion();
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const saved = resource(revision, () => downloadsApi.list());
   const rows = () => saved() ?? [];
@@ -331,11 +335,12 @@ export function DownloadsPage(props: {
                   keyExtractor={(item) => item.id}
                   estimatedItemSize={104}
                 >
-                  {(read) => (
-                    <View
-                      testID="download-row"
-                      class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle"
-                    >
+                  {(read, index) => (
+                    <CollectionRevealItem reveal={reveal} index={index}>
+                      <View
+                        testID="download-row"
+                        class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle"
+                      >
                       <View class="relative h-[54px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-muted">
                         <View class="absolute inset-0 items-center justify-center">
                           <Icon name="video" size={24} />
@@ -495,7 +500,8 @@ export function DownloadsPage(props: {
                           onPress={() => deleting.set(read())}
                         />
                       </View>
-                    </View>
+                      </View>
+                    </CollectionRevealItem>
                   )}
                 </List>
               </If>
@@ -526,7 +532,7 @@ export function DownloadsPage(props: {
         open={deleting() !== null}
         role="alertdialog"
         accessibilityLabel="删除下载"
-        animation="none"
+        animation={reduceMotion() ? "none" : "fade"}
         backdropClass="bg-overlay"
         class="absolute left-1/2 top-1/2 w-[416px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover"
         closeOnBackdropPress={false}
@@ -570,7 +576,7 @@ function DownloadSkeleton() {
     >
       <Each of={skeletonRows}>
         {() => (
-          <View class="min-h-[92px] animate-pulse flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+          <View class={`${skeletonMotion} min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle`}>
             <View class="h-[54px] w-24 shrink-0 rounded-[12px] bg-muted" />
             <View class="min-w-0 flex-1 gap-2">
               <View class="h-3.5 w-3/5 rounded-full bg-muted" />

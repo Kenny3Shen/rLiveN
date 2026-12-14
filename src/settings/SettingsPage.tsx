@@ -40,6 +40,7 @@ export function SettingsPage(props: {
   const activeSection = signal<SettingsSectionId | null>(null);
   const query = signal("");
   const dialogOpen = signal(false);
+  const returning = signal(false);
 
   function canOpen(section: SettingsSectionId) {
     switch (section) {
@@ -68,6 +69,7 @@ export function SettingsPage(props: {
       props.onOpenHistory?.();
       return;
     }
+    returning.set(false);
     activeSection.set(section);
     if (section !== "platform") return;
     const notifications = props.liveStartNotifications;
@@ -76,6 +78,7 @@ export function SettingsPage(props: {
   }
 
   function backToSettingsRoot() {
+    returning.set(true);
     activeSection.set(null);
     dialogOpen.set(false);
   }
@@ -93,6 +96,7 @@ export function SettingsPage(props: {
           onQueryChange={(value) => query.set(value)}
           canOpen={canOpen}
           onOpen={openSection}
+          returning={returning()}
         />
       </If>
 

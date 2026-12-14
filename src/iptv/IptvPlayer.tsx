@@ -1,5 +1,6 @@
 import { cleanup, effect, keymap, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
 import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
+import { spinMotion } from "../ui/motion";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController } from "../recording/recordingController";
@@ -481,7 +482,7 @@ export function IptvPlayer(props: {
                 style={{ pointerEvents: "none" }}
               >
                 <If when={status() !== "buffering"}>
-                  <Icon name="loader-circle" size={18} tone="media" class="animate-spin motion-reduce:animate-none" />
+                  <Icon name="loader-circle" size={18} tone="media" class={spinMotion} />
                 </If>
                 <Text
                   testID={reconnectAttempt() ? "iptv-player-recovering" : undefined}
@@ -575,7 +576,7 @@ export function IptvPlayer(props: {
                   disabled={currentFavorite().disabled || currentFavorite().pending}
                   class={
                     currentFavorite().pending
-                      ? "animate-spin motion-reduce:animate-none"
+                      ? spinMotion
                       : undefined
                   }
                   accessibilityHint={currentFavorite().pending ? "正在更新关注" : undefined}

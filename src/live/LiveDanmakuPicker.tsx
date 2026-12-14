@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, Image, signal, List, reduceMotion, resource, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, Image, signal, List, resource, Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import smileImage from "../../assets/danmaku-emoji/smile.svg";
 import laughImage from "../../assets/danmaku-emoji/laugh.svg";
@@ -14,7 +14,7 @@ import {
   LIVE_SITE_LABELS,
 } from "./liveModel";
 import { Button, Icon, IconButton } from "../ui";
-import { colorMotion, popupMotion } from "../ui/motion";
+import { colorMotion } from "../ui/motion";
 import { MediaPopover } from "../ui/MediaPopup";
 import type { DanmakuFavoritesApi, LiveSiteId } from "./types";
 
@@ -283,9 +283,7 @@ export function LiveDanmakuPicker(props: {
   return (
     <MediaPopover
       radiusClass="rounded-(--radius)"
-      popupClass={`overflow-hidden p-2 ${popupMotion}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0"}
+      popupClass="overflow-hidden p-2"
       open={open()}
       placement="top"
       align="start"

@@ -11,6 +11,7 @@ import {
   splitAutoDanmakuText,
 } from "../features/room/danmaku/autoSend";
 import { Icon } from "../ui";
+import { colorMotion, thumbMotion } from "../ui/motion";
 import { errorMessage } from "./liveModel";
 
 export type LiveAutoDanmakuSendPhase = "off" | "waiting" | "sending" | "paused";
@@ -326,9 +327,9 @@ const SWITCH_STYLE = {
   class: "shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
   hitSlop: { left: 12, right: 12, top: 8, bottom: 8 },
   trackClass:
-    "h-[18.4px] w-8 rounded-full bg-media-controls-foreground/20 checked:bg-primary disabled:opacity-50 transition-colors duration-200 motion-reduce:transition-none",
+    `h-[18.4px] w-8 rounded-full bg-media-controls-foreground/20 checked:bg-primary disabled:opacity-50 ${colorMotion}`,
   thumbClass:
-    "size-4 translate-x-[1.2px] rounded-full bg-media-controls-foreground checked:bg-primary-foreground checked:translate-x-[15px] transition-transform duration-200 motion-reduce:transition-none",
+    `size-4 translate-x-[1.2px] rounded-full bg-media-controls-foreground checked:bg-primary-foreground checked:translate-x-[15px] ${thumbMotion}`,
 };
 
 export function LiveAutoDanmakuSendPanel(props: { autoSend: LiveAutoDanmakuSend }) {

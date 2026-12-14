@@ -21,6 +21,7 @@ import { holdDisplayAwake } from "../player/displayAwake";
 import { Popover } from "../ui/Popover";
 import { Badge, Button, Icon, IconButton } from "../ui";
 import { formatMediaClock, type MultiRoomSwapTarget } from "./multiRoomModel";
+import { chromeMotion, spinMotion } from "../ui/motion";
 
 type TileStatus =
   | "idle"
@@ -260,16 +261,11 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
     }
   };
 
-  const controlsVisibilityClass = () =>
-    controlsOpen()
-      ? "opacity-100"
-      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
-
   const hudClass = () =>
-    `pointer-events-none absolute inset-x-0 top-0 z-20 flex-row items-center gap-1.5 bg-gradient-to-b from-media-stage/75 to-transparent px-1.5 pb-4 pt-1.5 transition-opacity duration-150 ease-out motion-reduce:transition-none ${controlsVisibilityClass()}`;
+    `pointer-events-none absolute inset-x-0 top-0 z-20 flex-row items-center gap-1.5 bg-gradient-to-b from-media-stage/75 to-transparent px-1.5 pb-4 pt-1.5 ${chromeMotion("top", controlsOpen(), true)}`;
 
   const footerClass = () =>
-    `pointer-events-none absolute inset-x-0 bottom-0 z-20 flex-row items-center gap-2 bg-gradient-to-t from-media-stage/70 to-transparent px-2 pb-1.5 pt-5 text-media-controls-foreground transition-opacity duration-150 ease-out motion-reduce:transition-none ${controlsVisibilityClass()}`;
+    `pointer-events-none absolute inset-x-0 bottom-0 z-20 flex-row items-center gap-2 bg-gradient-to-t from-media-stage/70 to-transparent px-2 pb-1.5 pt-5 text-media-controls-foreground ${chromeMotion("bottom", controlsOpen(), true)}`;
 
   return (
     <View
@@ -376,7 +372,7 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
               tone="media"
               class={
                 status() === "buffering"
-                  ? "animate-spin motion-reduce:animate-none"
+                  ? spinMotion
                   : undefined
               }
             />

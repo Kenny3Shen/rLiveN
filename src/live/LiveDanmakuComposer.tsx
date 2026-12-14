@@ -1,7 +1,8 @@
 import { batch, cleanup, effect, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh/types";
 import { Input } from "nsh/base";
-import { Button, Icon, TooltipHint } from "../ui";
+import { Button, SwapIcon, TooltipHint } from "../ui";
+import { spinMotion } from "../ui/motion";
 import { errorMessage, LIVE_SITE_LABELS } from "./liveModel";
 import {
   LiveDanmakuPicker,
@@ -243,11 +244,11 @@ export function LiveDanmakuComposer(props: {
           class={canSubmit() ? "bg-media-controls-foreground hover:bg-media-controls-foreground/90 active:bg-media-controls-foreground/80" : ""}
           onPress={() => void submit()}
         >
-          <Icon
+          <SwapIcon
             name={props.session.busy() ? "loader-circle" : "send-horizontal"}
             tone={canSubmit() ? "media-inverse" : "media"}
             size={16}
-            class={props.session.busy() ? "animate-spin motion-reduce:animate-none" : ""}
+            class={props.session.busy() ? spinMotion : ""}
           />
         </Button>
       </View>

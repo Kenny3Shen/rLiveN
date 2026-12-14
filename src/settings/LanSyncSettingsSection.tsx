@@ -19,6 +19,7 @@ import {
   validateLanSyncReceiver,
 } from "../features/settings/lanSync";
 import { Icon, IconButton, Input } from "../ui";
+import { spinMotion } from "../ui/motion";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsLabel, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -144,7 +145,7 @@ function SessionStatusBadge(props: { status: string }) {
       }`}
     >
       <If when={waiting()}>
-        <View class="size-3 animate-spin rounded-full border-[1.5px] border-foreground border-t-transparent motion-reduce:animate-none" />
+        <View class={`size-3 rounded-full border-[1.5px] border-foreground border-t-transparent ${spinMotion}`} />
       </If>
       <If when={completed()}>
         <Icon name="check" size={12} tone="foreground" />

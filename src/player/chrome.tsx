@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, View, type JSX } from "nsh";
+import { chromeMotion } from "../ui/motion";
 
 type ChromeEdge = "top" | "bottom";
 const CHROME_IDLE_MS = 2_000;
@@ -74,8 +75,8 @@ export function PlayerChromeBand(props: {
   const top = () => props.edge === "top";
   return (
     <View
-      class={`absolute inset-x-0 z-20 transition-opacity duration-150 ease-out motion-reduce:transition-none ${top() ? "top-0" : "bottom-0"}`}
-      style={{ opacity: props.visible ? 1 : 0, pointerEvents: props.visible ? "box-none" : "none" }}
+      class={`absolute inset-x-0 z-20 ${chromeMotion(props.edge, props.visible)} ${top() ? "top-0" : "bottom-0"}`}
+      style={{ pointerEvents: props.visible ? "box-none" : "none" }}
       accessibilityElementsHidden={!props.visible}
       onMouseEnter={() => props.onHoverChange(props.edge, true)}
       onMouseLeave={() => props.onHoverChange(props.edge, false)}

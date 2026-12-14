@@ -1,9 +1,7 @@
 import {
   cleanup,
   computed,
-  LayoutAnimation,
   List,
-  reduceMotion,
   resource,
   signal,
   Text,
@@ -13,6 +11,8 @@ import {
 } from "nsh";
 import { Input, Select } from "nsh/base";
 import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs } from "../ui";
+import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { skeletonMotion } from "../ui/motion";
 import {
   availabilityStateFromResult,
   filterIptvChannelsByAvailability,
@@ -188,6 +188,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const effectiveBrowseMode = computed<BrowseMode>(() =>
     favoritesApi !== undefined && browseMode() === "favorites" ? "favorites" : "all",
   );
+  const channelReveal = createCollectionMotion(collectionColumns);
+  const groupReveal = createCollectionMotion();
 
   let disposed = false;
   let searchInput: InputRef | null = null;
@@ -209,10 +211,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       notice.set(null);
       noticeTimer = undefined;
     }, 4_000);
-  }
-
-  function animateLayout() {
-    if (!reduceMotion()) LayoutAnimation.easeInEaseOut();
   }
 
   function waitForFavoriteWrites(sourceId: string, signal: AbortSignal): Promise<void> {
@@ -359,7 +357,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function selectSource(next: PlaylistSource) {
     if (next.id === source().id && next.url === source().url) return;
-    animateLayout();
     cancelCheck();
     resetBrowseScroll(true);
     sourceRevision.update((value) => value + 1);
@@ -376,7 +373,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function selectBrowseMode(next: BrowseMode) {
     if (favoritesApi === undefined || next === effectiveBrowseMode()) return;
-    animateLayout();
     cancelCheck();
     resetBrowseScroll(true);
     activeChannel.set(null);
@@ -396,7 +392,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function setGroup(next: string) {
     if (next === effectiveGroup()) return;
-    animateLayout();
     group.set(next);
     resetBrowseScroll();
   }
@@ -407,7 +402,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   }
 
   function setAvailabilityFilter(next: IptvAvailabilityFilter) {
-    animateLayout();
     availabilityFilter.set(next);
     resetBrowseScroll();
   }
@@ -421,7 +415,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   }
 
   function clearFilters() {
-    animateLayout();
     query.set("");
     group.set("all");
     availabilityFilter.set("all");
@@ -485,7 +478,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       ? snapshot.channels.filter((item) => item.url !== channel.url)
       : [channel, ...snapshot.channels.filter((item) => item.url !== channel.url)];
 
-    animateLayout();
     updateFavoritePending(key, true);
     loadedFavorites.mutate({ sourceId, channels: optimisticChannels });
 
@@ -721,14 +713,16 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 contentOffset={{ y: groupOffset }}
                 onScroll={({ offset }) => { groupOffset = offset.y; }}
               >
-                {(item) => (
-                  <CollectionOption
-                    label={item().value === "all" ? "全部频道" : item().value}
-                    count={item().count}
-                    selected={effectiveGroup() === item().value}
-                    icon={item().value === "all" ? "layers-3" : item().value === "未分组" ? "inbox" : "folder-open"}
-                    onPress={() => setGroup(item().value)}
-                  />
+                {(item, index) => (
+                  <CollectionRevealItem reveal={groupReveal} index={index}>
+                    <CollectionOption
+                      label={item().value === "all" ? "全部频道" : item().value}
+                      count={item().count}
+                      selected={effectiveGroup() === item().value}
+                      icon={item().value === "all" ? "layers-3" : item().value === "未分组" ? "inbox" : "folder-open"}
+                      onPress={() => setGroup(item().value)}
+                    />
+                  </CollectionRevealItem>
                 )}
               </List>
               <Text class="px-2 text-xs text-muted-foreground">{playableCount()} 个可原生播放</Text>
@@ -846,16 +840,18 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   contentOffset={{ y: channelOffset }}
                   onScroll={({ offset }) => { channelOffset = offset.y; }}
                 >
-                  {(channel) => (
-                    <IptvChannelRow
-                      channel={channel}
-                      availability={availability}
-                      onOpen={openChannel}
-                      favoriteState={favoritesApi ? favoriteRowState : undefined}
-                      onToggleFavorite={
-                        favoritesApi ? (channel) => void toggleFavorite(channel) : undefined
-                      }
-                    />
+                  {(channel, index) => (
+                    <CollectionRevealItem reveal={channelReveal} index={index}>
+                      <IptvChannelRow
+                        channel={channel}
+                        availability={availability}
+                        onOpen={openChannel}
+                        favoriteState={favoritesApi ? favoriteRowState : undefined}
+                        onToggleFavorite={
+                          favoritesApi ? (channel) => void toggleFavorite(channel) : undefined
+                        }
+                      />
+                    </CollectionRevealItem>
                   )}
                 </List>
               </If>
@@ -917,7 +913,7 @@ function IptvLoading(props: { testID?: string }) {
     >
       <Each of={CHANNEL_SKELETONS}>
         {() => (
-          <View class="animate-pulse h-[68px] flex-row items-center gap-2.5 rounded-[16.8px] bg-card px-3 ring-1 ring-border-subtle motion-reduce:animate-none">
+          <View class={`${skeletonMotion} h-[68px] flex-row items-center gap-2.5 rounded-[16.8px] bg-card px-3 ring-1 ring-border-subtle`}>
             <View class="size-10 shrink-0 rounded-(--radius) bg-muted" />
             <View class="min-w-0 flex-1 flex-col gap-1.5">
               <View class="h-3.5 w-3/5 rounded-full bg-muted" />

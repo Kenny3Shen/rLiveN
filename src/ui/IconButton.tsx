@@ -1,6 +1,6 @@
 import type { ViewRef } from "nsh";
 import { Button } from "./Button";
-import { Icon, type IconName, type IconSize } from "./Icon";
+import { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
 import { TooltipHint, type TooltipPlacement } from "./Tooltip";
 import type { IconTone } from "./tokens";
 
@@ -20,6 +20,7 @@ export function IconButton(props: {
   testID?: string;
   class?: string;
   iconClass?: string;
+  swap?: boolean;
   viewRef?: (view: ViewRef | null) => void;
   onPress?: () => void;
   onMouseEnter?: () => void;
@@ -53,12 +54,10 @@ export function IconButton(props: {
       onMouseEnter={props.onMouseEnter}
       onMouseLeave={props.onMouseLeave}
     >
-      <Icon
-        name={props.icon}
-        size={props.iconSize ?? iconSizes[props.size ?? "icon"]}
-        tone={tone()}
-        class={props.iconClass}
-      />
+      <If when={props.swap ?? media()}
+        else={<Icon name={props.icon} size={props.iconSize ?? iconSizes[props.size ?? "icon"]} tone={tone()} class={props.iconClass} />}>
+        <SwapIcon name={props.icon} size={props.iconSize ?? iconSizes[props.size ?? "icon"]} tone={tone()} class={props.iconClass} />
+      </If>
     </Button>
   );
 }

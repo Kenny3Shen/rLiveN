@@ -3,6 +3,7 @@ import { Slider } from "nsh/base";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { fadeMotion, thumbMotion } from "./motion";
 import { MediaHoverMenu, MediaMenuOption } from "./MediaPopup";
 
 export function timelineChapters(chapters: readonly VideoChapter[], duration: number) {
@@ -90,7 +91,7 @@ export function MediaTimeline(props: {
               viewRef={(node) => { trigger = node; }}
               class={`max-w-72 gap-1 ${props.chaptersOpen ? "bg-media-control-hover" : "bg-media-stage/50"}`}>
               <Text class="min-w-0 shrink truncate text-sm font-medium text-media-controls-foreground">{current()?.title ?? "视频章节"}</Text>
-              <Icon name="chevron-down" class={props.chaptersOpen ? undefined : "rotate-180"} size={14} tone="media" />
+              <Icon name="chevron-down" class={`${thumbMotion} ${props.chaptersOpen ? "" : "rotate-180"}`} size={14} tone="media" />
             </Button>
           )}
         >
@@ -132,7 +133,7 @@ export function MediaTimeline(props: {
         trackClass="h-7 w-full justify-center"
         indicatorClass={segmented() ? "h-1" : "h-1 rounded-full bg-media-controls-foreground/25"}
         rangeClass={segmented() ? undefined : "rounded-full bg-media-controls-foreground/80"}
-        thumbClass="size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+        thumbClass={`size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${fadeMotion}`}
         min={0}
         max={Math.max(0.1, props.duration)}
         value={props.position}

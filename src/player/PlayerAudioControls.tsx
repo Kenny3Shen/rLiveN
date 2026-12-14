@@ -1,6 +1,7 @@
 import { cleanup, signal, View } from "nsh";
 import { Slider } from "nsh/base";
-import { Button, Icon } from "../ui";
+import { Button, SwapIcon } from "../ui";
+import { colorMotion } from "../ui/motion";
 import { MediaPopover } from "../ui/MediaPopup";
 import {
   playerAudioMuted,
@@ -130,7 +131,7 @@ export function PlayerAudioControls(props: {
             accessibilityHint={toggleHint()}
             testID={`${props.scope}-volume-toggle`}
           >
-            <Icon
+            <SwapIcon
               name={playerAudioMuted() ? "volume-x" : "volume-2"}
               size={24}
               tone="media"
@@ -160,7 +161,7 @@ export function PlayerAudioControls(props: {
             trackClass="h-full w-full cursor-pointer items-center py-1.5"
             indicatorClass="h-full w-1.5 rounded-full bg-media-controls-foreground/20"
             rangeClass="rounded-full bg-media-controls-foreground"
-            thumbClass="size-[10.8px] rounded-full border border-media-controls-foreground/20 bg-media-controls-foreground shadow-sm transition hover:bg-media-controls-foreground active:bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+            thumbClass={`size-[10.8px] rounded-full border border-media-controls-foreground/20 bg-media-controls-foreground shadow-sm hover:bg-media-controls-foreground active:bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
           />
         </View>
       </MediaPopover>

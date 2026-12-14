@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import { Button, Icon } from "../ui";
+import { createEntrance } from "../ui/motion";
 import {
   settingsSectionLabel,
   type SettingsSectionId,
@@ -13,9 +14,10 @@ export function SettingsDetail(props: {
   children?: JSX.Element;
 }) {
   const prefix = () => `settings-${props.section()}`;
+  const entrance = createEntrance("forward");
 
   return (
-    <SettingsScroll testID={`${prefix()}-scroll`} frameTestID="settings-detail" contentClass="gap-5">
+    <SettingsScroll testID={`${prefix()}-scroll`} frameTestID="settings-detail" contentClass="gap-5" style={entrance}>
       <View class="-mr-2.5 flex-row items-center gap-3 border-b border-border-subtle pb-4">
         <View class="size-11 shrink-0 justify-center">
           <Button

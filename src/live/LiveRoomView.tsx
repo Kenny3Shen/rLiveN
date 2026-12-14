@@ -58,6 +58,7 @@ import {
   targetKey,
 } from "./liveModel";
 import { Button, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
+import { toastMotion, toastStackMotion } from "../ui/overlayMotion";
 import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveChatSession } from "./liveChatSession";
@@ -115,7 +116,7 @@ function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback 
 }
 
 function createCopyLinkToast() {
-  const manager = new ToastManager({ duration: 150, exitDuration: 150 });
+  const manager = new ToastManager(toastStackMotion);
   const entry = signal<ToastEntry | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -174,10 +175,11 @@ function CopyLinkToast(props: {
     <Toast
       testID="live-copy-room-url-feedback"
       transitionStatus={props.entry.status}
-      startingClass={reduceMotion() ? undefined : "opacity-0"}
-      endingClass={reduceMotion() ? undefined : "opacity-0"}
+      startingClass={reduceMotion() ? undefined : toastMotion.starting}
+      endingClass={reduceMotion() ? undefined : toastMotion.ending}
+      swipingClass={toastMotion.swiping}
       accessibilityLabel={feedback().text}
-      class="w-full flex-row items-center gap-2.5 rounded-xl border border-media-controls-foreground/16 bg-media-popover px-3 py-2 shadow-lg transition-opacity duration-150 ease-out motion-reduce:transition-none"
+      class={`w-full flex-row items-center gap-2.5 rounded-xl border border-media-controls-foreground/16 bg-media-popover px-3 py-2 shadow-lg ${toastMotion.base}`}
       onDismissRequest={props.onDismiss}
     >
       <Icon

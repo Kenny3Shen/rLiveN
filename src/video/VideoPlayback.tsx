@@ -7,7 +7,8 @@ import { createPlayerFullscreen } from "../player/fullscreen";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
-import { Button, Icon, IconButton, MediaActionTile } from "../ui";
+import { Button, IconButton, MediaActionTile, SwapIcon } from "../ui";
+import { createEntrance } from "../ui/motion";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPopover } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
@@ -229,7 +230,8 @@ function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
 }
 
 function VideoSidebarFrame(props: { children: JSX.Element }) {
-  return <View role="region" accessibilityLabel="视频侧栏" testID="video-playback-sidebar" class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]">{props.children}</View>;
+  const reveal = createEntrance("forward");
+  return <View role="region" accessibilityLabel="视频侧栏" testID="video-playback-sidebar" style={reveal} class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]">{props.children}</View>;
 }
 
 function VideoPlaybackActions(props: {
@@ -311,11 +313,13 @@ function VideoPartPlayback(props: {
   const captionOpen = signal(false);
   let captionTrigger: ViewRef | null = null;
   const actionsOpen = signal(false);
+  let afterActionsClose: (() => void) | undefined;
   const filterOpen = signal(false);
   const commentDialogOpen = signal(false);
   const selectedCaption = signal<string | null>(null);
   effect(() => {
     if (props.active) return;
+    afterActionsClose = undefined;
     actionsOpen.set(false);
     captionOpen.set(false);
   });
@@ -426,8 +430,15 @@ function VideoPartPlayback(props: {
   }
 
   function moreAction(action: () => void) {
+    if (!actionsOpen()) return;
+    afterActionsClose = action;
     actionsOpen.set(false);
-    action();
+  }
+
+  function finishAction() {
+    const action = afterActionsClose;
+    afterActionsClose = undefined;
+    if (!closed && props.active && !actionsOpen()) action?.();
   }
 
   const canDownload = () => kind !== "acfun" && lease.state() === "ready";
@@ -464,7 +475,10 @@ function VideoPartPlayback(props: {
           hudActions={<VideoHudActions kind={kind} compact={props.compact} audioOnly={props.audioOnly}
             onAudioOnly={clock().advanced ? props.onAudioOnly : undefined} onOpenShorts={() => props.onOpen({ kind: "shorts", id: work.id })}
             onPrevShort={props.onPrevShort} onNextShort={props.onNextShort}>
-            <MediaPopover open={actionsOpen()} onOpenChange={({ open }) => actionsOpen.set(open)} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass="w-[512px] p-1.5"
+            <MediaPopover open={actionsOpen()} onClose={finishAction} onOpenChange={({ open }) => {
+              if (open) afterActionsClose = undefined;
+              actionsOpen.set(open);
+            }} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass="w-[512px] p-1.5"
               trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" />}>
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
                 <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text>
@@ -509,7 +523,7 @@ function VideoPartPlayback(props: {
                     viewRef={(node) => { captionTrigger = node; }}
                     selected={selectedCaption() !== null} testID="video-captions-toggle"
                     class={captionOpen() ? "bg-media-control-hover" : undefined}>
-                    <Icon name={selectedCaption() ? "captions" : "captions-off"} size={24} tone="media" />
+                    <SwapIcon name={selectedCaption() ? "captions" : "captions-off"} size={24} tone="media" />
                   </Button>
                 )}
               >

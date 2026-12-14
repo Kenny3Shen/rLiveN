@@ -1,7 +1,8 @@
 import { reduceMotion, signal, split, Text, View } from "nsh";
 import { Select as BaseSelect, type SelectProps } from "nsh/base";
 import { Icon } from "./Icon";
-import { colorMotion, popupMotion } from "./motion";
+import { colorMotion } from "./motion";
+import { anchoredMotion } from "./overlayMotion";
 import { backdropClass, disabledClass, fieldClass, focusClass, optionClass, popupClass } from "./styles";
 
 /** 原生 Select props，加上默认字段 trigger 的 class 扩展点。 */
@@ -16,6 +17,7 @@ export type { SelectProps, SelectItem, SelectEntry, SelectGroup } from "nsh/base
 export function Select(props: AppSelectProps) {
   const [own, native] = split(props, [
     "class", "trigger", "triggerClass", "popupClass", "popupStartingClass", "popupEndingClass",
+    "popupStyle", "popupStartingStyle", "popupEndingStyle",
     "backdropClass", "listClass", "itemClass", "groupClass", "searchClass", "clearButtonClass",
     "clearButton", "onChange", "highlighted",
   ]);
@@ -23,13 +25,17 @@ export function Select(props: AppSelectProps) {
   const initialValue = signal(props.defaultValue ?? null);
   const value = () => props.value === undefined ? initialValue() : props.value;
   const title = () => props.items?.find((item) => item.value === value())?.title ?? props.placeholder ?? "";
+  const motion = () => anchoredMotion(native.placement ?? "bottom", native.align ?? "start");
   return (
     <BaseSelect
       {...native}
       class={`relative min-w-0 ${own.class ?? ""}`}
-      popupClass={`${popupClass} p-1 ${popupMotion} ${own.popupClass ?? ""}`}
-      popupStartingClass={`${reduceMotion() ? "" : "opacity-0"} ${own.popupStartingClass ?? ""}`}
-      popupEndingClass={`${reduceMotion() ? "" : "opacity-0"} ${own.popupEndingClass ?? ""}`}
+      popupClass={`${popupClass} p-1 ${own.popupClass ?? ""}`}
+      popupStyle={[own.popupStyle, motion().style]}
+      popupStartingClass={own.popupStartingClass}
+      popupStartingStyle={reduceMotion() ? own.popupStartingStyle : [own.popupStartingStyle, motion().startingStyle]}
+      popupEndingClass={own.popupEndingClass}
+      popupEndingStyle={reduceMotion() ? own.popupEndingStyle : [own.popupEndingStyle, motion().endingStyle]}
       backdropClass={`${backdropClass} ${own.backdropClass ?? ""}`}
       listClass={`min-h-0 ${own.listClass ?? ""}`}
       itemClass={`${optionClass} selected:bg-secondary selected:text-secondary-foreground selected:font-medium ${focusClass} ${disabledClass} ${colorMotion} ${own.itemClass ?? ""}`}

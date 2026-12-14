@@ -1,5 +1,5 @@
 import { signal, View, type ViewRef } from "nsh";
-import { Button, Icon } from "../ui";
+import { Button, SwapIcon } from "../ui";
 import { MediaHoverMenu, MediaMenuOption } from "../ui/MediaPopup";
 import type { LiveCaptionSession } from "./liveCaptionSession";
 
@@ -36,7 +36,7 @@ export function LiveCaptionControls(props: {
           accessibilityHint="选择关闭字幕或使用本地字幕"
           selected={props.session.enabled()} testID={props.testID}
           class={menuOpen() ? "bg-media-control-hover" : undefined}>
-          <Icon name={props.session.enabled() ? "captions" : "captions-off"} size={24} tone="media" />
+          <SwapIcon name={props.session.enabled() ? "captions" : "captions-off"} size={24} tone="media" />
         </Button>
       )}
     >

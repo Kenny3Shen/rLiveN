@@ -19,7 +19,9 @@ import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
+import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
+import { coverMotion, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { liveContentTextStyle } from "../ui/tokens";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
@@ -235,6 +237,7 @@ export function VideoCatalog(props: {
   const resultIdentity = () =>
     `${view()}:${catalog.site()}:${catalog.section()}:${catalog.query()}:${state().generation}`;
   const feedLabel = () => view() === "search" ? "搜索结果" : "视频";
+  const reveal = createCollectionMotion(videoGridColumns);
 
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | null = null;
@@ -507,6 +510,7 @@ export function VideoCatalog(props: {
                 <VideoCardGrid
                   items={items()}
                   onOpen={props.onOpen}
+                  reveal={reveal}
                   label={view() === "search" ? "搜索结果" : "视频列表"}
                   scrollTop={catalog.scrollTop()}
                   onScroll={(offset) => { if (identity() === resultIdentity()) catalog.rememberScroll(offset); }}
@@ -583,12 +587,14 @@ export function VideoFeedFooter(props: {
 export function VideoCardGrid(props: {
   items: readonly VideoCard[];
   onOpen: (route: VideoRoute) => void;
+  reveal?: CollectionMotion;
   label?: string;
   scrollTop?: number;
   onScroll?: (offset: number) => void;
   onLoadMore?: () => void;
   footer?: JSX.Element;
 }) {
+  const reveal = props.reveal ?? createCollectionMotion(videoGridColumns);
   return (
     <List
       testID="video-cards"
@@ -606,7 +612,11 @@ export function VideoCardGrid(props: {
       onScroll={(event) => props.onScroll?.(event.offset.y)}
       scrollbar={catalogScrollbar}
     >
-      {(item) => <CatalogCard item={item()} onOpen={props.onOpen} />}
+      {(item, index) => (
+        <CollectionRevealItem reveal={reveal} index={index}>
+          <CatalogCard item={item()} onOpen={props.onOpen} />
+        </CollectionRevealItem>
+      )}
     </List>
   );
 }
@@ -622,7 +632,7 @@ function VideoCardSkeletonGrid() {
     >
       <Each of={SKELETON_ITEMS}>
         {() => (
-          <View class="animate-pulse flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle motion-reduce:animate-none">
+          <View class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}>
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
             <View class="gap-2 px-2 pb-2.5 pt-2">
               <View class="h-3.5 w-4/5 rounded-full bg-muted" />
@@ -641,9 +651,9 @@ function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => vo
   const owner = () => props.item.author || props.item.badge || props.item.channelName || " ";
   return (
     <Button
-      variant="ghost"
+      variant="card"
       size="md"
-      class="w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+      class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
       accessibilityLabel={`打开 ${title()}`}
       onPress={() => {
         const route = workRoute(props.item.kind, props.item.id);
@@ -659,7 +669,7 @@ function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => vo
             </View>
           }
         >
-          {(src) => <Image src={src()} accessible={false} accessibilityElementsHidden class="size-full object-cover" />}
+          {(src) => <Image src={src()} accessible={false} accessibilityElementsHidden class={`size-full object-cover ${coverMotion}`} />}
         </If>
         <If when={props.item.duration > 0}>
           <Text class="absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-media-controls-foreground">
@@ -706,6 +716,7 @@ function VideoAuthorPage(props: {
   const showSkeleton = () => state().status === "loading" && items().length === 0;
   const showError = () => state().status === "error" && items().length === 0;
   const showEmpty = () => state().status === "ready" && items().length === 0;
+  const reveal = createCollectionMotion(videoGridColumns);
   return (
     <View class="min-h-0 flex-1" testID="video-author">
       <View class="shrink-0 flex-row items-center gap-3 border-b border-border-subtle px-5 py-2">
@@ -732,6 +743,7 @@ function VideoAuthorPage(props: {
           <VideoCardGrid
             items={items()}
             onOpen={props.onOpen}
+            reveal={reveal}
             label="作者投稿"
             scrollTop={props.scrollTop}
             onScroll={props.onScroll}
