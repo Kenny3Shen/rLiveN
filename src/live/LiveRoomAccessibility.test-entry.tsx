@@ -94,13 +94,22 @@ function CaptionTestEntry() {
   );
 }
 
-function DanmakuEchoTestEntry() {
+function DanmakuEchoTestEntry(props: { count: number }) {
   const messages = signal<LiveChatMessage[]>([
     { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
+    { id: 2, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 2 },
+    ...Array.from({ length: props.count - 1 }, (_, index) => ({
+      id: index + 3, kind: "chat", userName: "观众", text: `测试多轨弹幕同时滚动 ${index}`, isSelf: false, ts: index + 3,
+    })),
   ]);
   return (
     <View class="relative min-h-0 flex-1 bg-media-stage">
-      <Text testID="live-echo-test-state">回显测试就绪</Text>
+      <Button onPress={() => messages.set([
+        { id: 3, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 3 },
+        { id: 4, kind: "chat", userName: "观众", text: "新消息", isSelf: false, ts: 4 },
+      ])}>
+        <Text testID="live-echo-test-state">回显测试就绪</Text>
+      </Button>
       <LiveDanmakuOverlay
         fixedTracks={new Set()}
         messages={messages}
@@ -121,7 +130,7 @@ function TestEntry() {
     mediaUrl?: string;
   };
   if (params.captionTest) return <CaptionTestEntry />;
-  if (params.selfEchoTest) return <DanmakuEchoTestEntry />;
+  if (params.selfEchoTest) return <DanmakuEchoTestEntry count={params.chatCount ?? 1} />;
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);

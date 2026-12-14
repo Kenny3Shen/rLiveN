@@ -47,6 +47,7 @@ export function RecordingPlayback(props: {
   let played = false;
   let lastSavedAt = 0;
   const position = signal(0);
+  const seekRevision = signal(0);
   const duration = signal(props.item.durationMs / 1000);
   const dragging = signal<number | null>(null);
   const paused = signal(false);
@@ -111,8 +112,11 @@ export function RecordingPlayback(props: {
     const next = Math.max(0, duration() > 0 ? Math.min(seconds, duration()) : seconds);
     lastClock = null;
     video.seek(next);
-    ended.set(false);
-    position.set(next);
+    batch(() => {
+      ended.set(false);
+      position.set(next);
+      seekRevision.update((value) => value + 1);
+    });
   }
 
   function togglePause() {
@@ -286,6 +290,7 @@ export function RecordingPlayback(props: {
                 danmakuFilter()?.mergeWindowSeconds ?? DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT
               }
               mediaTime={position}
+              seekRevision={seekRevision}
               playing={() =>
                 advanced() && !paused() && !buffering() && !ended() && !error()
               }

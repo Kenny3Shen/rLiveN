@@ -1,5 +1,5 @@
-import { Canvas, cleanup, effect, reduceMotion, signal, token } from "nsh";
-import type { CanvasRenderingContext2D } from "nsh";
+import { Canvas, cleanup, createAnimatedValue, effect, reduceMotion, signal, token } from "nsh";
+import type { CanvasNumber, CanvasRenderingContext2D } from "nsh";
 import { ImageCache, type DanmakuAppearance } from "rlive-native";
 import { normalizeDanmakuImageUrl } from "../shared/danmakuContent";
 import { safeDanmuColor } from "../shared/danmakuColor";
@@ -12,9 +12,11 @@ import {
 import type { RecordedDanmakuEntry } from "../features/recording/recordedDanmaku";
 import {
   layoutRecordedDanmaku,
-  visibleRecordedDanmaku,
+  recordedDanmakuInWindow,
+  type RecordedDanmakuPlacement,
   type RecordedDanmakuLayout,
 } from "./recordedDanmakuLayout";
+import { createRecordedDanmakuClock } from "./recordedDanmakuClock";
 
 const REDUCED_MOTION_LIFETIME_MS = 4_000;
 const MIN_DANMAKU_LIFETIME_MS = 3_500;
@@ -23,6 +25,7 @@ const HORIZONTAL_PADDING = 20;
 const FADE_OUT_MS = 500;
 const LANE_GAP_RATIO = 0.6;
 const LINE_HEIGHT_RATIO = 1.4;
+const PLAYHEAD_FRAME_RATE = 120;
 
 type RecordedDanmakuSegment =
   | { readonly type: "text"; readonly text: string; readonly width: number }
@@ -51,66 +54,69 @@ type LayoutCache = {
   layout: RecordedDanmakuLayout;
 };
 
+type DanmakuPaint = {
+  width: number;
+  opacity: number;
+  x: CanvasNumber;
+  alpha: CanvasNumber;
+};
+
 /**
  * 由真实媒体时间驱动的录制回放飘屏。
  *
- * `mediaTime` 必须来自播放器的 `onProgress.currentTime`；播放中只在两个进度
- * 事件之间按墙钟和倍率短暂外推，每次收到真实时间都会重新对齐。暂停、缓冲或
- * 结束时调用方把 `playing` 置为 false，画面冻结在最近的媒体时间。
+ * 进度事件之间用原生 Canvas 动画时间轴外推，普通采样从当前画面平滑校时，
+ * 120 Hz 的位移与淡出全部由 UI 线程绑定推进，不再逐帧运行 JS 或对齐整数像素。
+ * 暂停和缓冲时冻结，主动跳转通过 `seekRevision` 立即对齐目标时间。
  */
 export function RecordedDanmakuOverlay(props: {
   entries: () => readonly RecordedDanmakuEntry[];
   appearance: () => DanmakuAppearance;
   mergeWindowSeconds: () => number;
   mediaTime: () => number;
+  seekRevision: () => number;
   playing: () => boolean;
   playbackRate: () => number;
 }) {
-  const frameTick = signal(0);
+  const sceneRevision = signal(0);
   const imageRevision = signal(0);
   const images = new Map<string, CachedImage>();
   const segmentCache = new Map<string, readonly RecordedDanmakuSegment[] | null>();
+  let paints = new Map<RecordedDanmakuPlacement, DanmakuPaint>();
+  const clock = createRecordedDanmakuClock();
+  const playhead = createAnimatedValue(0);
   let layoutCache: LayoutCache | null = null;
-  let anchorMediaMs = 0;
-  let anchorWallMs = performance.now();
   let disposed = false;
 
   cleanup(() => {
     disposed = true;
+    playhead.set(0);
     images.clear();
     segmentCache.clear();
+    paints.clear();
     layoutCache = null;
   });
 
   effect(() => {
-    const media = props.mediaTime();
-    anchorMediaMs = Number.isFinite(media) ? Math.max(0, media * 1_000) : 0;
-    anchorWallMs = performance.now();
-    frameTick.update((value) => value + 1);
-
-    if (!props.playing()) return;
-    let active = true;
-    let animationFrame = 0;
-    const tick = () => {
-      if (!active || disposed) return;
-      frameTick.update((value) => value + 1);
-      animationFrame = requestAnimationFrame(tick);
-    };
-    animationFrame = requestAnimationFrame(tick);
-    return () => {
-      active = false;
-      cancelAnimationFrame(animationFrame);
-    };
+    const update = clock.update({
+      mediaTime: props.mediaTime(),
+      seekRevision: props.seekRevision(),
+      playing: props.playing(),
+      rate: props.playbackRate(),
+      reducedMotion: reduceMotion(),
+    }, performance.now());
+    if (!update) return;
+    if (update.kind === "hold") {
+      playhead.set(update.positionMs);
+    } else {
+      if (update.anchor) playhead.set(update.fromMs);
+      void playhead.timing(update.targetMs, {
+        duration: update.durationMs,
+        easing: "linear",
+        frameRate: PLAYHEAD_FRAME_RATE,
+      });
+    }
+    sceneRevision.update((value) => value + 1);
   });
-
-  function mediaNowMs(): number {
-    if (!props.playing()) return Math.max(0, anchorMediaMs);
-    const rate = props.playbackRate();
-    return Math.max(
-      0,
-      anchorMediaMs + (performance.now() - anchorWallMs) * (rate > 0 ? rate : 1),
-    );
-  }
 
   function imageSource(url: string): CachedImage {
     const existing = images.get(url);
@@ -326,7 +332,7 @@ export function RecordedDanmakuOverlay(props: {
   function draw(context: CanvasRenderingContext2D, size: { width: number; height: number }) {
     const width = size.width;
     const height = size.height;
-    frameTick();
+    sceneRevision();
     imageRevision();
     context.clearRect(0, 0, width, height);
     if (width <= 1 || height <= 1) return;
@@ -336,6 +342,7 @@ export function RecordedDanmakuOverlay(props: {
     const mergeWindowMs = Math.max(0, Math.round(props.mergeWindowSeconds() * 1_000));
     const reduced = reduceMotion();
     if (entries.length === 0 || appearance.opacity <= 0) {
+      paints.clear();
       layoutCache = null;
       return;
     }
@@ -375,41 +382,69 @@ export function RecordedDanmakuOverlay(props: {
     const superChatColor = token("media-heat");
     applyTextStyle(context, appearance.fontSize, appearance.fontStroke);
 
-    for (const bullet of visibleRecordedDanmaku(layout, mediaNowMs())) {
+    const nowMs = performance.now();
+    const currentMs = clock.positionAt(nowMs);
+    const throughMs = Math.max(currentMs, clock.projectedMs());
+    const nextPaints = new Map<RecordedDanmakuPlacement, DanmakuPaint>();
+    for (const bullet of recordedDanmakuInWindow(layout, currentMs, throughMs)) {
       const { placement } = bullet;
-      const x = reduced
-        ? Math.max(HORIZONTAL_PADDING, width - placement.width - HORIZONTAL_PADDING)
-        : width +
-          HORIZONTAL_PADDING -
-          (width + placement.width + HORIZONTAL_PADDING * 2) * bullet.progress;
+      let x: CanvasNumber;
+      let alpha: CanvasNumber;
+      if (reduced) {
+        x = Math.max(HORIZONTAL_PADDING, width - placement.width - HORIZONTAL_PADDING);
+        alpha =
+          appearance.opacity *
+          Math.min(1, Math.max(0, (placement.lifetimeMs - bullet.ageMs) / FADE_OUT_MS));
+      } else {
+        let paint = paints.get(placement);
+        if (!paint || paint.width !== width || paint.opacity !== appearance.opacity) {
+          paint = {
+            width,
+            opacity: appearance.opacity,
+            x: playhead.interpolate({
+              inputRange: [placement.startMs, placement.endMs],
+              outputRange: [width + HORIZONTAL_PADDING, -placement.width - HORIZONTAL_PADDING],
+            }),
+            alpha: playhead.interpolate({
+              inputRange: [placement.endMs - FADE_OUT_MS, placement.endMs],
+              outputRange: [appearance.opacity, 0],
+            }),
+          };
+        }
+        nextPaints.set(placement, paint);
+        x = paint.x;
+        alpha = paint.alpha;
+      }
       const y = HORIZONTAL_PADDING + appearance.fontSize / 2 + placement.lane * lineHeight;
-      const remaining = placement.lifetimeMs - bullet.ageMs;
-      const fade = Math.min(1, Math.max(0, remaining / FADE_OUT_MS));
-      context.globalAlpha = appearance.opacity * fade;
       const color = safeDanmuColor(
         placement.entry.event.color,
         placement.entry.event.kind === "super_chat" ? superChatColor : defaultColor,
       );
       const segments = segmentsFor(context, placement.entry, bullet.count, appearance.fontSize);
+      context.save();
+      context.globalAlpha = alpha;
+      context.translate(x, 0);
       if (segments === null) {
         if (appearance.fontStroke > 0) {
           context.strokeStyle = "rgba(0,0,0,.92)";
-          context.strokeText(bullet.text, x, y);
+          context.strokeText(bullet.text, 0, y);
         }
         context.fillStyle = color;
-        context.fillText(bullet.text, x, y);
+        context.fillText(bullet.text, 0, y);
       } else {
         paintSegments(
           context,
           segments,
-          x,
+          0,
           y,
           appearance.fontSize,
           appearance.fontStroke,
           color,
         );
       }
+      context.restore();
     }
+    paints = nextPaints;
     context.globalAlpha = 1;
   }
 

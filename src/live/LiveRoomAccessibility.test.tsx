@@ -708,11 +708,61 @@ test("本人回显在舞台顶部居中停留十五秒后移除", async () => {
   expect(Math.abs((bullet.x + bullet.width / 2) - (stage.x + stage.width / 2))).toBeLessThanOrEqual(1);
   expect(bullet.y - stage.y).toBeLessThanOrEqual(1);
 
-  await app.clock!.runFor(14_000);
+  await app.clock!.runFor(4_100);
+  expect(app.shows("id:live-danmaku-item:1")).toBe(false);
+  await app.clock!.runFor(9_900);
   expect(app.shows(item)).toBe(true);
   await app.waitUntil(() => !app.shows(item), { timeout: 2_000 });
   expect(app.shows(item)).toBe(false);
 }, 15_000);
+
+test("多轨弹幕同时滚动", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { selfEchoTest: true, chatCount: 6 } },
+    width: 1280, height: 720, clock: {}, reducedMotion: false,
+  });
+  await app.clock!.pause();
+  await app.waitFor("id:live-danmaku-item:6");
+  await app.clock!.runFor(2_000);
+  const tracks = new Set<number>();
+  for (let index = 1; index <= 6; index++) {
+    const row = app.layout(`id:live-danmaku-item:${index}`);
+    if (!row) throw new Error(`第 ${index} 条滚动弹幕提前离场`);
+    tracks.add(row.y);
+  }
+  expect(tracks.size).toBe(6);
+});
+
+test("舞台缩放和后续消息不清空在途飘屏，固定回显继续居中", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { selfEchoTest: true } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    reducedMotion: false,
+    clock: {},
+  });
+  await app.clock!.pause();
+  const scrolling = "id:live-danmaku-item:1";
+  await app.waitFor(scrolling);
+  await app.setViewport(960, 600);
+  expect(app.shows(scrolling)).toBe(true);
+  await app.press("回显测试就绪");
+  await app.waitFor("id:live-danmaku-item:2");
+  expect(app.shows(`${scrolling} >> text:滚动样例`)).toBe(true);
+  expect(app.shows(`${scrolling} >> text:×2`)).toBe(true);
+  expect(app.shows("id:live-danmaku-item:3")).toBe(false);
+  const stage = app.layout("id:live-danmaku-overlay");
+  const bullet = app.layout("id:live-danmaku-text:0");
+  if (!stage || !bullet) throw new Error("舞台缩放后本人弹幕消失");
+  expect(Math.abs(bullet.x + bullet.width / 2 - stage.x - stage.width / 2)).toBeLessThanOrEqual(1);
+  await app.clock!.runFor(2_000);
+  expect(app.shows(scrolling)).toBe(true);
+  expect(app.shows("id:live-danmaku-item:2")).toBe(true);
+  await app.clock!.runFor(12_000);
+  expect(app.shows(scrolling)).toBe(false);
+  expect(app.shows("id:live-danmaku-item:2")).toBe(false);
+});
 
 test("少量弹幕从侧栏顶部向下排列，追加消息接在旧消息下方", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {

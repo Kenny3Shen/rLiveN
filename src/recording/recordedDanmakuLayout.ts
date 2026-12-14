@@ -220,26 +220,30 @@ function firstPlacementStartingAtOrAfter(
 }
 
 /**
- * 在 `currentMs` 时仍存活的弹幕。重复计数只包含已经发生的消息，
- * 因此向后 seek 绝不会泄露未来的计数。
+ * 在 `[fromMs, throughMs]` 内出现过或将要出现的弹幕。`throughMs` 用于把
+ * 即将入场的弹幕提前交给原生 Canvas 动画，让它们在到达开始时从右侧入场，
+ * 而不是等下一次媒体采样才补画。重复计数只统计 `fromMs` 之前已经发生的
+ * 消息，因此向前看和向后 seek 都不会泄露未来的计数。
  */
-export function visibleRecordedDanmaku(
+export function recordedDanmakuInWindow(
   layout: RecordedDanmakuLayout,
-  currentMs: number,
+  fromMs: number,
+  throughMs: number,
 ): RecordedDanmakuBullet[] {
-  const current = Number.isFinite(currentMs) ? Math.max(0, currentMs) : 0;
+  const from = Number.isFinite(fromMs) ? Math.max(0, fromMs) : 0;
+  const through = Number.isFinite(throughMs) ? Math.max(from, throughMs) : from;
   const { placements } = layout;
-  const first = firstPlacementStartingAtOrAfter(placements, current - layout.maxLifetimeMs);
-  const last = firstPlacementStartingAtOrAfter(placements, current + 1);
+  const first = firstPlacementStartingAtOrAfter(placements, from - layout.maxLifetimeMs);
+  const last = firstPlacementStartingAtOrAfter(placements, through + 1);
   const bullets: RecordedDanmakuBullet[] = [];
 
   for (let index = first; index < last; index += 1) {
     const placement = placements[index]!;
-    const ageMs = current - placement.startMs;
-    if (ageMs < 0 || ageMs >= placement.lifetimeMs) continue;
+    if (placement.endMs <= from) continue;
+    const ageMs = from - placement.startMs;
     let happened = 0;
     for (const offsetMs of placement.memberOffsets) {
-      if (offsetMs > current) break;
+      if (offsetMs > from) break;
       happened += 1;
     }
     const count = Math.max(1, happened);
@@ -247,10 +251,21 @@ export function visibleRecordedDanmaku(
       placement,
       text: aggregatedDanmakuText(placement.baseText, count),
       count,
-      progress: Math.min(1, ageMs / placement.lifetimeMs),
+      progress: Math.min(1, Math.max(0, ageMs / placement.lifetimeMs)),
       ageMs,
     });
   }
 
   return bullets;
+}
+
+/**
+ * 在 `currentMs` 时仍存活的弹幕。重复计数只包含已经发生的消息，
+ * 因此向后 seek 绝不会泄露未来的计数。
+ */
+export function visibleRecordedDanmaku(
+  layout: RecordedDanmakuLayout,
+  currentMs: number,
+): RecordedDanmakuBullet[] {
+  return recordedDanmakuInWindow(layout, currentMs, currentMs);
 }
