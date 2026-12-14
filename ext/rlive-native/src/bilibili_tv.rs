@@ -32,7 +32,7 @@ impl BilibiliTvProfile {
 }
 
 #[module]
-/// 独立管理用于 B 站直播推荐的本机 TV 授权。
+/// 管理 B 站扫码登录和 App 推荐授权。
 pub struct BilibiliTv;
 
 #[module]
@@ -76,7 +76,7 @@ impl BilibiliTv {
 
     /// 创建扫码会话，返回二维码图片和本机句柄。
     pub async fn start_qr() -> Result<WebAccountQr, String> {
-        let route = run(|| store::read(None, settings::read_proxy_route)).await?;
+        let route = run(settings::configured_proxy_route).await?;
         run_network(async move {
             let session = bilibili_app::start(&route)
                 .await
@@ -94,7 +94,7 @@ impl BilibiliTv {
 
     /// 查看扫码状态；手机确认后先暂存授权，不写数据库。
     pub async fn poll_qr(handle: String) -> Result<String, String> {
-        let route = run(|| store::read(None, settings::read_proxy_route)).await?;
+        let route = run(settings::configured_proxy_route).await?;
         run_network(async move {
             let poll = bilibili_app::poll(&handle, &route)
                 .await
@@ -110,10 +110,10 @@ impl BilibiliTv {
         .await
     }
 
-    /// 保存仍有效且已确认的扫码授权。
-    pub async fn commit_qr(handle: String) -> Result<(), String> {
+    /// 保存本次扫码授权，返回是否同时保存了 Web 登录。
+    pub async fn commit_qr(handle: String) -> Result<bool, String> {
         run(move || {
-            store::write(None, |connection| {
+            store::write_or_create(|connection| {
                 bilibili_app::commit_qr(connection, &handle).map_err(account_error)
             })
         })
@@ -125,12 +125,11 @@ impl BilibiliTv {
         run(move || bilibili_app::cancel(&handle).map_err(account_error)).await
     }
 
-    /// 移除本机 TV 授权，不删除 Web Cookie。
+    /// 同时移除本机 App 和 Web 登录。
     pub async fn clear() -> Result<(), String> {
         run(|| {
             store::write(None, |connection| {
-                bilibili_app::cancel_all().map_err(account_error)?;
-                bilibili_app::clear(connection).map_err(account_error)
+                bilibili_app::clear_account(connection).map_err(account_error)
             })
         })
         .await
@@ -173,9 +172,11 @@ async fn save_replacement(original: AppCredential, next: AppCredential) -> Resul
     .await
 }
 
-pub(crate) async fn live_recommendations(page: u32) -> Option<RoomListPage> {
-    let SavedAuthorization::Present(credential, route) = run(read_saved).await.ok()? else {
-        return None;
+pub(crate) async fn video_authorization() -> Result<Option<AppAuth>, String> {
+    let (credential, route) = match run(read_saved).await? {
+        SavedAuthorization::Absent => return Ok(None),
+        SavedAuthorization::Invalid => return Err("B 站 App 授权已失效，请重新扫码登录。".into()),
+        SavedAuthorization::Present(credential, route) => (credential, route),
     };
     let source = credential.clone();
     let mut auth = run_network(async move {
@@ -183,13 +184,17 @@ pub(crate) async fn live_recommendations(page: u32) -> Option<RoomListPage> {
             .await
             .map_err(|error| error.to_string())
     })
-    .await
-    .ok()?;
+    .await?;
     if let Some(renewed) = auth.take_renewed()
-        && !save_replacement(credential, renewed).await.ok()?
+        && !save_replacement(credential, renewed).await?
     {
-        return None;
+        return Err("B 站登录已变更，请刷新推荐。".into());
     }
+    Ok(Some(auth))
+}
+
+pub(crate) async fn live_recommendations(page: u32) -> Option<RoomListPage> {
+    let auth = video_authorization().await.ok()??;
     run_network(async move {
         auth.recommend_live_rooms(page)
             .await

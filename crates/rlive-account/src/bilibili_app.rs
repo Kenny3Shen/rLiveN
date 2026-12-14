@@ -1,6 +1,6 @@
 //! Bilibili TV 扫码取得的 APP 凭据、独立存储与个性化推荐请求。
 //!
-//! Web Cookie 登录不参与此流程。上游扫码凭据只保留在进程内会话表中，
+//! Web Cookie 只取自同一次官方扫码响应，刷新不更新 Web 登录。上游扫码凭据只保留在进程内会话表中，
 //! APP 令牌只交给 Rust 调用方；错误信息不包含请求、响应或任何凭据。
 
 use std::future::Future;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use md5::{Digest, Md5};
-use reqwest::cookie::Jar;
+use reqwest::cookie::{CookieStore, Jar};
 use reqwest::header::{ACCEPT, REFERER, USER_AGENT};
 use reqwest::{Client, Url};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,6 +24,7 @@ use rlive_live::sites::bilibili::api::{
     live_recommend_target, parse_live_home_rooms, parse_live_more_recommend_rooms,
 };
 
+use crate::cookie::{bilibili_cookie_uid, get_cookie, set_cookie};
 use crate::error::{AppError, AppResult};
 use crate::qr::{QrSessionStore, QrSite, build_login_client, is_trusted_url, is_valid_session_key};
 
@@ -317,6 +318,7 @@ struct QrSession {
     auth_code: String,
     /// 轮询确认后暂存在会话里的凭据。应用用 `commit_qr` 在同一把会话锁内判活并落库。
     approved: Option<AppCredential>,
+    approved_cookie: Option<String>,
 }
 
 static SESSIONS: QrSessionStore<QrSession> = QrSessionStore::new(SITE);
@@ -347,6 +349,7 @@ pub async fn start(route: &crate::proxy::ProxyRoute) -> AppResult<QrLoginStart> 
         QrSession {
             auth_code,
             approved: None,
+            approved_cookie: None,
         },
     )?;
     Ok(QrLoginStart {
@@ -369,7 +372,8 @@ pub async fn poll(qr_key: &str, route: &crate::proxy::ProxyRoute) -> AppResult<A
         None,
         now(),
     );
-    let response = login_client(route)?
+    let jar = Arc::new(Jar::default());
+    let response = build_login_client(SITE, jar.clone(), TRUSTED_SUFFIXES, true, route)?
         .post(POLL_URL)
         .header(USER_AGENT, USER_AGENT_VALUE)
         .header(REFERER, REFERER_VALUE)
@@ -378,11 +382,42 @@ pub async fn poll(qr_key: &str, route: &crate::proxy::ProxyRoute) -> AppResult<A
         .send()
         .await
         .map_err(|_| qr_unavailable("poll"))?;
-    if !response.status().is_success() {
+    if !response.status().is_success() || response.url().as_str() != POLL_URL {
         return Err(qr_unavailable("poll"));
     }
-    let value: Value = response.json().await.map_err(|_| qr_unavailable("poll"))?;
+    let mut value: Value = response.json().await.map_err(|_| qr_unavailable("poll"))?;
+    if api_code(&value) == Some(0)
+        && value["data"].is_object()
+        && value["data"]["cookie_info"].is_null()
+        && let Some(info) = poll_web_login(&jar)
+    {
+        value["data"]["cookie_info"] = info;
+    }
     finish_poll(qr_key, &value, now())
+}
+
+fn poll_web_login(jar: &Jar) -> Option<Value> {
+    let origin = Url::parse("https://api.bilibili.com/").ok()?;
+    let header = jar.cookies(&origin)?;
+    let cookies = header
+        .to_str()
+        .ok()?
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(|(name, _)| web_login_field(name))
+        .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+        .collect::<Vec<_>>();
+    cookies
+        .iter()
+        .any(|cookie| cookie["name"] == "SESSDATA")
+        .then(|| serde_json::json!({"cookies": cookies}))
+}
+
+fn web_login_field(name: &str) -> bool {
+    matches!(
+        name,
+        "SESSDATA" | "bili_jct" | "DedeUserID" | "DedeUserID__ckMd5"
+    )
 }
 
 /// 在调用方持有数据库锁时原子消费成功会话，随后才能保存凭据。
@@ -409,7 +444,7 @@ pub fn cancel(qr_key: &str) -> AppResult<()> {
 ///
 /// 只有「会话仍存在、手机已确认、数据库写入成功」三者同时成立时才消费会话；
 /// 写入失败保留会话以便重试，取消与提交之间不会出现写回窗口。
-pub fn commit_qr(conn: &Connection, qr_key: &str) -> AppResult<()> {
+pub fn commit_qr(conn: &Connection, qr_key: &str) -> AppResult<bool> {
     if !is_valid_session_key(qr_key) {
         return Err(SITE.error("invalid_key", "APP 登录二维码无效，请刷新二维码"));
     }
@@ -418,8 +453,44 @@ pub fn commit_qr(conn: &Connection, qr_key: &str) -> AppResult<()> {
             .approved
             .as_ref()
             .ok_or_else(|| SITE.error("not_confirmed", "请先在手机上确认 TV 登录"))?;
-        save(conn, credential)
+        let transaction = conn.unchecked_transaction().map_err(|_| storage_error())?;
+        save(&transaction, credential)?;
+        let Some(cookie) = session.approved_cookie.as_deref() else {
+            let existing = get_cookie(&transaction, &rlive_live::models::live::SiteId::Bilibili)?;
+            if existing
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .is_some_and(|value| {
+                    bilibili_cookie_uid(value).as_deref() != Some(credential.mid.as_str())
+                })
+            {
+                return Err(SITE.error(
+                    "web_account_mismatch",
+                    "扫码未提供网页登录，且本机网页端属于其他账号，请重新扫码",
+                ));
+            }
+            transaction.commit().map_err(|_| storage_error())?;
+            return Ok(false);
+        };
+        set_cookie(
+            &transaction,
+            &rlive_live::models::live::SiteId::Bilibili,
+            cookie,
+        )?;
+        transaction.commit().map_err(|_| storage_error())?;
+        Ok(true)
     })
+}
+
+/// 在同一事务内清除本机 Web 与 TV 授权，并取消待确认的扫码。
+pub fn clear_account(conn: &Connection) -> AppResult<()> {
+    cancel_all()?;
+    crate::cancel_all_web_qr(&rlive_live::models::live::SiteId::Bilibili)?;
+    let transaction = conn.unchecked_transaction().map_err(|_| storage_error())?;
+    clear(&transaction)?;
+    crate::cookie::clear_cookie(&transaction, &rlive_live::models::live::SiteId::Bilibili)?;
+    transaction.commit().map_err(|_| storage_error())?;
+    Ok(())
 }
 
 /// 在调用方持有数据库锁时取消全部未完成扫码，随后再清除已保存凭据。
@@ -837,8 +908,6 @@ pub fn sign_params(
 }
 
 fn login_client(route: &crate::proxy::ProxyRoute) -> AppResult<Client> {
-    // 公共构建器要求 Jar，但每个请求都新建且随客户端丢弃，绝不复用 Web 会话，
-    // 也不读取、返回或持久化 Set-Cookie / cookie_info。
     build_login_client(
         SITE,
         Arc::new(Jar::default()),
@@ -885,10 +954,12 @@ fn finish_poll(qr_key: &str, value: &Value, now: i64) -> AppResult<AppQrPoll> {
     }
     let poll = parse_poll(value, now)?;
     if let AppQrPoll::Success(credential) = &poll {
+        let cookie = parse_qr_cookie(&value["data"], &credential.mid)?;
         // 只在仍然有效的会话中暂存批准结果。会话被取消或过期后，迟到的成功
         // 响应既不能覆盖凭据，也不会被 `commit_qr` 消费。
         match SESSIONS.stage(qr_key, |session| {
-            session.approved = Some(credential.clone())
+            session.approved = Some(credential.clone());
+            session.approved_cookie = cookie;
         }) {
             Ok(()) => {}
             Err(error) if error.code == "bilibili_app_qr_expired" => {
@@ -908,6 +979,68 @@ fn parse_poll(value: &Value, now: i64) -> AppResult<AppQrPoll> {
         Some(0) => parse_credential(&value["data"], now).map(AppQrPoll::Success),
         _ => Err(qr_unavailable("poll")),
     }
+}
+
+fn parse_qr_cookie(data: &Value, mid: &str) -> AppResult<Option<String>> {
+    let Some(info) = data.get("cookie_info").filter(|info| !info.is_null()) else {
+        return Ok(None);
+    };
+    let invalid = || SITE.error("cookie_invalid", "扫码返回的网页登录信息不完整，请重新扫码");
+    let cookies = info
+        .get("cookies")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    if cookies.len() > 16 {
+        return Err(invalid());
+    }
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for cookie in cookies {
+        let name = cookie
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if !web_login_field(name) {
+            continue;
+        }
+        let value = cookie
+            .get("value")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if value.is_empty()
+            || value.len() > 4096
+            || value
+                .bytes()
+                .any(|byte| !(0x21..=0x7e).contains(&byte) || byte == b';')
+        {
+            return Err(invalid());
+        }
+        if let Some((_, existing)) = pairs.iter().find(|(key, _)| *key == name) {
+            if *existing != value {
+                return Err(invalid());
+            }
+            continue;
+        }
+        pairs.push((name, value));
+    }
+    let value = |name: &str| {
+        pairs
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(*value))
+    };
+    let uid = value("DedeUserID").ok_or_else(invalid)?;
+    if uid != mid || !uid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(SITE.error("mismatch", "扫码返回的网页账号与 TV 授权不一致，请重新扫码"));
+    }
+    if value("SESSDATA").is_none() || value("bili_jct").is_none() {
+        return Err(invalid());
+    }
+    Ok(Some(
+        pairs
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+    ))
 }
 
 fn parse_credential(data: &Value, now: i64) -> AppResult<AppCredential> {
@@ -1607,10 +1740,7 @@ mod tests {
             parse_poll(&json!({"code": 86038}), NOW).unwrap(),
             AppQrPoll::Expired
         ));
-        for data in [
-            token_data(),
-            json!({"token_info": token_data(), "cookie_info": {"cookies": [{"name": "SESSDATA", "value": "ignored"}]}}),
-        ] {
+        for data in [token_data(), json!({"token_info": token_data()})] {
             let AppQrPoll::Success(credential) =
                 parse_poll(&json!({"code": 0, "data": data}), NOW).unwrap()
             else {
@@ -1631,7 +1761,70 @@ mod tests {
     }
 
     #[test]
+    fn poll_headers_require_web_scope_and_the_same_account() {
+        let jar = Jar::default();
+        let url = Url::parse(POLL_URL).unwrap();
+        jar.add_cookie_str("SESSDATA=passport; Path=/; Secure", &url);
+        assert!(poll_web_login(&jar).is_none());
+        for pair in ["SESSDATA=web", "bili_jct=test", "DedeUserID=42"] {
+            jar.add_cookie_str(
+                &format!("{pair}; Domain=.bilibili.com; Path=/; Secure"),
+                &url,
+            );
+        }
+        let data = json!({"cookie_info": poll_web_login(&jar).unwrap()});
+        let cookie = parse_qr_cookie(&data, "42").unwrap().unwrap();
+        assert!(cookie.contains("SESSDATA=web"));
+        assert!(parse_qr_cookie(&data, "99").is_err());
+    }
+
+    #[test]
+    fn qr_cookie_uses_only_complete_matching_official_values() {
+        let cookies = json!({"cookies": [
+            {"name": "SESSDATA", "value": "session-value"},
+            {"name": "bili_jct", "value": "csrf-value"},
+            {"name": "DedeUserID", "value": "42"},
+            {"name": "DedeUserID__ckMd5", "value": "check-value"},
+            {"name": "unrelated", "value": "not-forwarded"}
+        ]});
+        let data = json!({"cookie_info": cookies.clone()});
+        assert_eq!(
+            parse_qr_cookie(&data, "42").unwrap().unwrap(),
+            "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=42; DedeUserID__ckMd5=check-value"
+        );
+        assert!(parse_qr_cookie(&token_data(), "42").unwrap().is_none());
+        for (data, mid) in [
+            (json!({"cookie_info": {}}), "42"),
+            (
+                json!({"cookie_info": {"cookies": [{"name": "SESSDATA", "value": "a"}]}}),
+                "42",
+            ),
+            (json!({"cookie_info": cookies}), "43"),
+            (
+                json!({"cookie_info": {"cookies": [
+                    {"name": "SESSDATA", "value": "a"},
+                    {"name": "SESSDATA", "value": "other"},
+                    {"name": "bili_jct", "value": "b"},
+                    {"name": "DedeUserID", "value": "42"}
+                ]}}),
+                "42",
+            ),
+            (
+                json!({"cookie_info": {"cookies": [
+                    {"name": "SESSDATA", "value": "a; injected=1"},
+                    {"name": "bili_jct", "value": "b"},
+                    {"name": "DedeUserID", "value": "42"}
+                ]}}),
+                "42",
+            ),
+        ] {
+            assert!(parse_qr_cookie(&data, mid).is_err());
+        }
+    }
+
+    #[test]
     fn successful_sessions_require_atomic_finish_and_cancellation_wins() {
+        let _guard = AUTHORIZATION_CACHE_TEST_LOCK.blocking_lock();
         let expired_key = Uuid::new_v4().simple().to_string();
         SESSIONS
             .insert(
@@ -1639,6 +1832,7 @@ mod tests {
                 QrSession {
                     auth_code: "server-only".into(),
                     approved: None,
+                    approved_cookie: None,
                 },
             )
             .unwrap();
@@ -1652,6 +1846,7 @@ mod tests {
                 QrSession {
                     auth_code: "server-only".into(),
                     approved: None,
+                    approved_cookie: None,
                 },
             )
             .unwrap();
@@ -1671,6 +1866,7 @@ mod tests {
                 QrSession {
                     auth_code: "server-only".into(),
                     approved: None,
+                    approved_cookie: None,
                 },
             )
             .unwrap();
@@ -1840,6 +2036,7 @@ mod tests {
 
     #[test]
     fn commit_qr_consumes_only_after_a_successful_save_and_cancel_wins() {
+        let _guard = AUTHORIZATION_CACHE_TEST_LOCK.blocking_lock();
         let conn = open_in_memory().unwrap();
         let key = Uuid::new_v4().simple().to_string();
         SESSIONS
@@ -1848,6 +2045,7 @@ mod tests {
                 QrSession {
                     auth_code: "server-only".into(),
                     approved: None,
+                    approved_cookie: None,
                 },
             )
             .unwrap();
@@ -1861,7 +2059,7 @@ mod tests {
         SESSIONS
             .stage(&key, |session| session.approved = Some(credential.clone()))
             .unwrap();
-        commit_qr(&conn, &key).unwrap();
+        assert!(!commit_qr(&conn, &key).unwrap());
         assert_eq!(load(&conn).unwrap().unwrap().mid, credential.mid);
         assert!(SESSIONS.get(&key).is_err(), "提交成功后会话必须被消费");
         assert_eq!(
@@ -1877,11 +2075,141 @@ mod tests {
                 QrSession {
                     auth_code: "server-only".into(),
                     approved: Some(credential),
+                    approved_cookie: None,
                 },
             )
             .unwrap();
         cancel(&cancelled).unwrap();
         assert!(commit_qr(&conn, &cancelled).is_err());
+    }
+
+    #[test]
+    fn qr_commit_saves_both_logins_atomically_without_crossing_accounts() {
+        use rlive_live::models::live::SiteId;
+        let _guard = AUTHORIZATION_CACHE_TEST_LOCK.blocking_lock();
+        let conn = open_in_memory().unwrap();
+        let app = credential();
+        let web = "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=42";
+        set_cookie(
+            &conn,
+            &SiteId::Bilibili,
+            "SESSDATA=old; bili_jct=old; DedeUserID=99",
+        )
+        .unwrap();
+        let key = Uuid::new_v4().simple().to_string();
+        SESSIONS
+            .insert(
+                key.clone(),
+                QrSession {
+                    auth_code: "server-only".into(),
+                    approved: Some(app.clone()),
+                    approved_cookie: Some(web.into()),
+                },
+            )
+            .unwrap();
+        assert!(commit_qr(&conn, &key).unwrap());
+        assert_eq!(
+            get_cookie(&conn, &SiteId::Bilibili).unwrap().as_deref(),
+            Some(web)
+        );
+        assert_eq!(load(&conn).unwrap().unwrap().mid, app.mid);
+        assert!(SESSIONS.get(&key).is_err());
+        let mut renewed = app.clone();
+        renewed.access_token = "renewed-access-token".into();
+        assert!(save_if_current(&conn, &app, &renewed).unwrap());
+        assert_eq!(
+            get_cookie(&conn, &SiteId::Bilibili).unwrap().as_deref(),
+            Some(web),
+            "续期只能换 APP 令牌，不得改写网页登录"
+        );
+
+        let app_only = Uuid::new_v4().simple().to_string();
+        let old = "SESSDATA=old; bili_jct=old; DedeUserID=99";
+        set_cookie(&conn, &SiteId::Bilibili, old).unwrap();
+        let mut replacement = app.clone();
+        replacement.access_token = "uncommitted-access-token".into();
+        SESSIONS
+            .insert(
+                app_only.clone(),
+                QrSession {
+                    auth_code: "server-only".into(),
+                    approved: Some(replacement),
+                    approved_cookie: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            error_of(commit_qr(&conn, &app_only)).code,
+            "bilibili_app_qr_web_account_mismatch"
+        );
+        assert_eq!(
+            get_cookie(&conn, &SiteId::Bilibili).unwrap().as_deref(),
+            Some(old)
+        );
+        assert!(SESSIONS.get(&app_only).is_ok(), "冲突不能消耗授权会话");
+        assert_eq!(
+            load(&conn).unwrap().unwrap().access_token,
+            renewed.access_token
+        );
+
+        set_cookie(
+            &conn,
+            &SiteId::Bilibili,
+            "SESSDATA=old; bili_jct=old; DedeUserID=42",
+        )
+        .unwrap();
+        assert!(!commit_qr(&conn, &app_only).unwrap());
+        assert_eq!(
+            get_cookie(&conn, &SiteId::Bilibili).unwrap().as_deref(),
+            Some("SESSDATA=old; bili_jct=old; DedeUserID=42")
+        );
+    }
+
+    #[test]
+    fn qr_commit_rolls_back_both_logins_when_storage_fails() {
+        use rlive_live::models::live::SiteId;
+        let _guard = AUTHORIZATION_CACHE_TEST_LOCK.blocking_lock();
+        let conn = open_in_memory().unwrap();
+        set_cookie(
+            &conn,
+            &SiteId::Bilibili,
+            "SESSDATA=old; bili_jct=old; DedeUserID=42",
+        )
+        .unwrap();
+        let key = Uuid::new_v4().simple().to_string();
+        SESSIONS
+            .insert(
+                key.clone(),
+                QrSession {
+                    auth_code: "server-only".into(),
+                    approved: Some(credential()),
+                    approved_cookie: Some(
+                        "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=42".into(),
+                    ),
+                },
+            )
+            .unwrap();
+        conn.execute("DROP TABLE cookies", []).unwrap();
+        assert!(commit_qr(&conn, &key).is_err());
+        assert!(
+            load(&conn).unwrap().is_none(),
+            "Cookie 保存失败不能留下新的 TV 授权"
+        );
+        assert!(SESSIONS.get(&key).is_ok());
+    }
+
+    #[test]
+    fn clear_account_removes_both_bilibili_logins_only() {
+        use rlive_live::models::live::SiteId;
+        let _guard = AUTHORIZATION_CACHE_TEST_LOCK.blocking_lock();
+        let conn = open_in_memory().unwrap();
+        save(&conn, &credential()).unwrap();
+        set_cookie(&conn, &SiteId::Bilibili, "SESSDATA=session-value").unwrap();
+        set_cookie(&conn, &SiteId::Huya, "other-platform=value").unwrap();
+        clear_account(&conn).unwrap();
+        assert!(load(&conn).unwrap().is_none());
+        assert!(get_cookie(&conn, &SiteId::Bilibili).unwrap().is_none());
+        assert!(get_cookie(&conn, &SiteId::Huya).unwrap().is_some());
     }
 
     #[test]

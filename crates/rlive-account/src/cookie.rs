@@ -158,6 +158,15 @@ fn cookie_values(cookie: &str, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn bilibili_cookie_uid(cookie: &str) -> Option<String> {
+    let mut values = cookie_values(cookie, &["DedeUserID"]);
+    let first = normalize_identity_id(&values.pop()?)?;
+    values
+        .iter()
+        .all(|value| normalize_identity_id(value).as_deref() == Some(&first))
+        .then_some(first)
+}
+
 fn normalize_identity_id(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && value != "0" && value.chars().count() <= MAX_ACCOUNT_ID_CHARS)

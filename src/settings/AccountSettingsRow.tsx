@@ -15,6 +15,7 @@ export function AccountSettingsRow(props: {
   title: string;
   hint?: string;
   status: AccountRowStatus;
+  appStatus?: AccountRowStatus;
   metadata?: string | null;
   level?: number | null;
   last?: boolean;
@@ -42,6 +43,13 @@ export function AccountSettingsRow(props: {
                 label={props.status.label}
               />
             </View>
+            <If when={props.appStatus}>
+              {(status) => (
+                <View class="shrink-0" accessibilityLiveRegion="polite">
+                  <Badge pill testID={`${props.id}-app-status`} tone={status().tone} label={status().label} />
+                </View>
+              )}
+            </If>
             <If when={props.metadata}>
               {(metadata) => (
                 <Text class="min-w-0 shrink truncate whitespace-nowrap text-sm leading-5 text-muted-foreground">

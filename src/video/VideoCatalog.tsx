@@ -180,6 +180,9 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
   }
 
   return {
+    invalidateBilibili() {
+      if (site() === "bilibili" && section() === "recommend") discovery.invalidate();
+    },
     view,
     site,
     section,

@@ -33,7 +33,7 @@ export function SettingsPage(props: {
   saveProxySettings: ProxySettingsApi["save"];
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
-  onBilibiliTvAuthorizationChanged?: () => void;
+  onBilibiliChange?: (appChanged: boolean) => void;
   onOpenHistory?: () => void;
   onPlayDirect?: (url: string) => void;
   isActive?: () => boolean;
@@ -144,7 +144,7 @@ export function SettingsPage(props: {
             <If when={section() === "account"}>
               <AccountSettingsSection
                 onDialogOpenChange={dialogOpen.set}
-                onBilibiliTvAuthorizationChanged={props.onBilibiliTvAuthorizationChanged}
+              onBilibiliChange={props.onBilibiliChange}
               />
             </If>
 

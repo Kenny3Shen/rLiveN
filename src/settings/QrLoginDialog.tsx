@@ -18,6 +18,8 @@ function qrError(failure: unknown, fallback: string) {
     return "请先在「观看记录」中创建本机数据库。";
   }
   if (/_qr_expired:/.test(text)) return "二维码已过期，请换一张二维码。";
+  if (text.includes("bilibili_app_qr_web_account_mismatch")) return "平台仅授权了 App，无法确认与本机 Web 账号一致。请先退出原账号再扫码。";
+  if (/bilibili_app_qr_(cookie_invalid|mismatch)/.test(text)) return "平台返回的登录信息不完整或账号不一致，未保存。请换一张二维码。";
   return fallback;
 }
 
@@ -139,10 +141,10 @@ export function QrLoginDialog(props: {
       }
       phase.set(status === "scanned" ? "scanned" : "pending");
       nextPoll(current);
-    } catch {
+    } catch (failure) {
       if (current !== generation) return;
       phase.set("poll_error");
-      error.set("暂时无法检查扫码状态，请检查网络后重试。");
+      error.set(qrError(failure, "暂时无法检查扫码状态，请检查网络后重试。"));
     }
   }
 
@@ -180,7 +182,7 @@ export function QrLoginDialog(props: {
       role="dialog"
       accessibilityLabel={props.title}
       backdropClass="bg-overlay backdrop-blur-xs"
-      class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+      class="m-auto w-[416px] max-w-full overflow-hidden rounded-[16.8px]"
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {

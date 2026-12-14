@@ -85,7 +85,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-account",
     tileClass: "bg-settings-account/12",
     searchText:
-      "账号 平台账号 bilibili 哔哩哔哩 B站 Bilibili TV TV 直播推荐 App 个性化 推荐 douyu 斗鱼 自动签到 huya 虎牙 douyin 抖音 cookie 登录 扫码 授权",
+      "账号 平台账号 bilibili 哔哩哔哩 B站 Bilibili TV 直播推荐 短视频 App Web 个性化 推荐 douyu 斗鱼 自动签到 huya 虎牙 douyin 抖音 cookie 登录 扫码 授权",
   },
   data: {
     key: "data",

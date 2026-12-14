@@ -1,9 +1,8 @@
 import { cleanup, effect, resource, signal, Text } from "nsh";
-import { Accounts, DouyuCheckin, type WebAccountProfile } from "rlive-native";
+import { Accounts, BilibiliTv, DouyuCheckin, type BilibiliTvProfile, type WebAccountProfile } from "rlive-native";
 import { SITE_LABELS } from "../shared/siteId";
 import { AccountDialog, type AccountEditor } from "./AccountDialog";
 import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
-import { BilibiliTvAccountRow } from "./BilibiliTvAccountRow";
 import { SettingsSectionFrame } from "./SettingsSectionFrame";
 
 const accountSites = ["bilibili", "douyu", "huya", "douyin"] as const;
@@ -28,6 +27,25 @@ function shortDate(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
   return `${Number(match[2])} 月 ${Number(match[3])} 日`;
+}
+
+function appDetails(profile?: BilibiliTvProfile): string | null {
+  if (!profile?.hasToken) return null;
+  const details = profile.mid ? [`App UID ${profile.mid}`] : [];
+  if (profile.expiresAt && profile.status === "valid") {
+    const date = new Date(profile.expiresAt * 1000);
+    details.push(`${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日到期`);
+  }
+  return details.join("，") || null;
+}
+
+function apiStatus(api: string, state: string, loading: boolean, failed: boolean): AccountRowStatus {
+  if (loading) return { label: `${api} 检查中`, tone: "outline" };
+  if (failed) return { label: `${api} 读取失败`, tone: "outline" };
+  if (state === "valid") return { label: `${api} 已登录`, tone: "secondary" };
+  if (state === "expired") return { label: `${api} 已失效`, tone: "danger" };
+  if (state === "unknown") return { label: `${api} 待验证`, tone: "outline" };
+  return { label: `${api} 未登录`, tone: "outline" };
 }
 
 function createDouyuCheckinControls(source: () => number | false) {
@@ -124,7 +142,10 @@ function AccountSiteRow(props: {
   site: AccountSite;
   last: boolean;
   onOpen: (editor: AccountEditor) => void;
+  onBilibiliChange?: (appChanged: boolean) => void;
 }) {
+  const bilibili = props.site === "bilibili";
+  const appProfile = resource(() => bilibili ? "bilibili" : false, () => BilibiliTv.getProfile());
   const profile = resource(
     () => props.site,
     (site) => Accounts.getProfile(site),
@@ -137,8 +158,9 @@ function AccountSiteRow(props: {
       : false,
   );
   const name = () => SITE_LABELS[props.site]!;
-  const status = (): AccountRowStatus =>
-    profile.loading()
+  const status = (): AccountRowStatus => bilibili
+    ? apiStatus("Web", profile()?.status ?? "none", profile.loading(), profile.state() === "errored")
+    : profile.loading()
       ? { label: lastChange() ?? "正在检查登录状态", tone: "outline" }
       : profile.state() === "errored"
         ? { label: "无法读取本机账号", tone: "outline" }
@@ -150,6 +172,10 @@ function AccountSiteRow(props: {
       mode,
       onSaved: (message) => {
         lastChange.set(message);
+        if (bilibili) {
+          if (mode !== "manual") appProfile.refetch();
+          props.onBilibiliChange?.(mode !== "manual");
+        }
         profile.refetch();
         accountRevision.update((revision) => revision + 1);
       },
@@ -162,6 +188,7 @@ function AccountSiteRow(props: {
       siteId={props.site}
       title={name()}
       status={status()}
+      appStatus={bilibili ? apiStatus("App", appProfile()?.status ?? "none", appProfile.loading(), appProfile.state() === "errored") : undefined}
       metadata={profile()?.status !== "expired" ? profile()?.username : null}
       level={profile()?.status === "valid" ? profile()?.level : null}
       last={props.last}
@@ -176,12 +203,13 @@ function AccountSiteRow(props: {
             />
           </If>
           <AccountSettingsAction
-            label="手动输入"
+            label={bilibili ? "手动输入 Web" : "手动输入"}
             accessibilityLabel={`${name()}手动输入 Cookie`}
             testID={`account-${props.site}-manual`}
             onPress={() => open("manual")}
           />
-          <If when={!profile.loading() && (profile.state() === "errored" || profile()?.status === "unknown")}>
+          <If when={!profile.loading() && (profile.state() === "errored" || profile()?.status === "unknown" ||
+            (bilibili && (appProfile.state() === "errored" || appProfile()?.status === "unknown")))}>
             <AccountSettingsAction
               label="重试检查"
               accessibilityLabel={`重试检查${name()}账号`}
@@ -189,10 +217,11 @@ function AccountSiteRow(props: {
               onPress={() => {
                 lastChange.set(null);
                 profile.refetch();
+                if (bilibili) appProfile.refetch();
               }}
             />
           </If>
-          <If when={profile()?.hasCookie}>
+          <If when={profile()?.hasCookie || appProfile()?.hasToken}>
             <AccountSettingsAction
               label="退出登录"
               variant="danger"
@@ -220,6 +249,14 @@ function AccountSiteRow(props: {
         </>
       }
     >
+      <If when={bilibili && appDetails(appProfile())}>
+        {(details) => <Text class="text-sm leading-5 text-muted-foreground">{details()}</Text>}
+      </If>
+      <If when={bilibili && lastChange()}>
+        {(message) => (
+          <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-muted-foreground">{message()}</Text>
+        )}
+      </If>
       <If when={douyuCheckin.resultText()}>
         {(text) => (
           <Text
@@ -249,23 +286,13 @@ function AccountSiteRow(props: {
 
 export function AccountSettingsSection(props: {
   onDialogOpenChange: (open: boolean) => void;
-  onBilibiliTvAuthorizationChanged?: () => void;
+  onBilibiliChange?: (appChanged: boolean) => void;
 }) {
   const editor = signal<AccountEditor | null>(null);
-  const tvDialogOpen = signal(false);
-
-  function reportDialogOpen() {
-    props.onDialogOpenChange(editor() !== null || tvDialogOpen());
-  }
 
   function setEditor(next: AccountEditor | null) {
     editor.set(next);
-    reportDialogOpen();
-  }
-
-  function setTvDialogOpen(open: boolean) {
-    tvDialogOpen.set(open);
-    reportDialogOpen();
+    props.onDialogOpenChange(next !== null);
   }
 
   cleanup(() => props.onDialogOpenChange(false));
@@ -274,19 +301,16 @@ export function AccountSettingsSection(props: {
     <>
       <SettingsSectionFrame
         title="平台账号"
-        hint="Cookie 仅保存在本机，用于受支持平台的直播观看和弹幕发送。"
+        hint="登录信息仅保存在本机，用于推荐、观看和弹幕发送。"
         testID="account-settings"
       >
-        <BilibiliTvAccountRow
-          onDialogOpenChange={setTvDialogOpen}
-          onAuthorizationChanged={props.onBilibiliTvAuthorizationChanged}
-        />
         <Each of={accountSites} key={(site) => site}>
           {(site, index) => (
             <AccountSiteRow
               site={site()}
               last={index() === accountSites.length - 1}
               onOpen={setEditor}
+              onBilibiliChange={props.onBilibiliChange}
             />
           )}
         </Each>

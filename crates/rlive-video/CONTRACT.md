@@ -371,6 +371,8 @@ Cookie、UA 与 Referer。UGC 与 PGC 都只传 `cid` 加一个有效 `bvid` 或
 
 B 站 `recommend` 按设置的 `video_recommend_api` 选择上游：默认 App API，并发 4 批取得并去重至多 20 条，不回退到 Web；单批空页或失败不会丢弃后续有效批次，全部无可用条目时才失败。显式 Web 时保持原有 WBI 推荐。App 推荐不保证有 `cid` 或日期，未知字段不补造。其他站点和栏目不受该设置影响。
 
+App 推荐与 Story 在存在本机 App 授权时由扩展提供 `AppAuth`，仅允许相应的推荐端点。授权失效或校验失败时报告错误，不自动切到游客请求。未保存 App 授权时仍可使用公开推荐。Web 登录独立用于 Web 接口。
+
 `shorts` 的 `portraitOnly` 为 `true` 时按旋转后的实际宽高只保留竖屏并有限补批，未知画幅不会当作竖屏：首屏首个有效批次有一条即可返回，由前端队列继续预取；续页凑到 3 条早停。省略或 `false` 保持原有混合画幅。带有种子的请求先剔除种子，避免立即重复。
 
 - Bilibili：`recommend`、`popular`、`zone`、`search`、`author`、`bangumi`、

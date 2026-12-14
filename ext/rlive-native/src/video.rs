@@ -320,6 +320,16 @@ impl Video {
             };
             let (settings, cookie) = configured_site_session(account_site).await?;
             let route = settings.proxy_route();
+            let app_auth = if site_id == source::SITE_BILIBILI
+                && section == "recommend"
+                && matches!(
+                    settings.video_recommend_api,
+                    rlive_settings::model::VideoRecommendApi::App
+                ) {
+                crate::bilibili_tv::video_authorization().await?
+            } else {
+                None
+            };
             let filters = filters.map(|filters| source::VideoSearchFilters {
                 order: filters.order,
                 duration: filters.duration,
@@ -336,6 +346,7 @@ impl Video {
                 settings.video_recommend_api,
                 &route,
                 cookie.as_deref(),
+                app_auth.as_ref(),
             )
             .await
             .map(page_view)
@@ -353,6 +364,11 @@ impl Video {
     ) -> Result<VideoPage, String> {
         run_network(async move {
             let (route, cookie) = session(&site_id).await?;
+            let app_auth = if site_id == source::SITE_BILIBILI {
+                crate::bilibili_tv::video_authorization().await?
+            } else {
+                None
+            };
             source::shorts_filtered(
                 &site_id,
                 seed.as_deref(),
@@ -360,10 +376,11 @@ impl Video {
                 portrait_only.unwrap_or(false),
                 &route,
                 cookie.as_deref(),
+                app_auth.as_ref(),
             )
-                .await
-                .map(page_view)
-                .map_err(error)
+            .await
+            .map(page_view)
+            .map_err(error)
         })
         .await
     }

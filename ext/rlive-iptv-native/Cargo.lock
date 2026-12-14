@@ -2097,6 +2097,7 @@ dependencies = [
  "chrono",
  "regex",
  "reqwest",
+ "rlive-account",
  "rlive-danmaku",
  "rlive-live",
  "rlive-settings",

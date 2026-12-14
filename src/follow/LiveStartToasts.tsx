@@ -65,8 +65,8 @@ export function createLiveStartToasts() {
         {
           kind: "bilibili-tv-expired",
           id: BILIBILI_TV_EXPIRED_ID,
-          title: "Bilibili TV 授权已失效",
-          description: "个性化直播推荐已不可用。请前往「设置 → 账号与权限 → 平台账号」重新扫码。",
+          title: "哔哩哔哩 App 授权已失效",
+          description: "请到「设置 → 账号与权限」重新扫码，恢复直播、视频和短视频推荐授权。",
         } satisfies BilibiliTvExpiredNotice,
         { timeout: BILIBILI_TV_EXPIRED_TIMEOUT_MS },
       );

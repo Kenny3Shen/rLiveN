@@ -615,7 +615,7 @@ test("320 宽直播侧栏可访问全部字幕设置，热词样式与设置页�
   }
 }, 15_000);
 
-test("TV 和 Web 账号用标准行、同排状态徽章及紧凑操作按钮", async () => {
+test("哔哩哔哩共用一个扫码入口，同排展示两端登录状态", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",
     width: 960,
@@ -629,20 +629,70 @@ test("TV 和 Web 账号用标准行、同排状态徽章及紧凑操作按钮", 
   });
 
   await app.press("id:settings-open-account");
-  await app.waitFor("text:已授权");
-  await app.waitFor("text:已登录");
-  expect(app.shows("text:UID 12345")).toBe(true);
+  await app.waitFor("text:App 已登录");
+  await app.waitFor("text:Web 已登录");
+  expect(app.shows("text:App UID 12345")).toBe(true);
   expect(app.shows("text:等级 6")).toBe(true);
+  expect(app.shows("id:account-bilibili-tv-row")).toBe(false);
 
-  for (const account of ["account-bilibili-tv", "account-bilibili"]) {
-    const row = app.layout(`id:${account}-row`);
-    const badge = app.layout(`id:${account}-status`);
-    const scan = app.layout(`id:${account}-scan`);
-    expect(row?.height).toBe(56);
+  const scan = app.layout("id:account-bilibili-scan");
+  expect(scan?.height).toBe(28);
+  for (const id of ["account-bilibili-app-status", "account-bilibili-status"]) {
+    const badge = app.layout(`id:${id}`);
     expect(badge?.height).toBe(20);
-    expect(scan?.height).toBe(28);
     expect(badge!.y + badge!.height / 2).toBe(scan!.y + scan!.height / 2);
   }
+}, 15_000);
+
+test("B 站只发起一次扫码，确认后刷新双端状态，退出同时清除两端", async () => {
+  const events: string[] = [];
+  let signedIn = false;
+  let web = true;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "BilibiliTv.getProfile": async () => ({ hasToken: signedIn, status: signedIn ? "valid" : "none" }),
+      "Accounts.getProfile": async (site: string) => site === "bilibili" && signedIn && web
+        ? { status: "valid", hasCookie: true }
+        : { status: "none", hasCookie: false },
+      "BilibiliTv.startQr": async () => {
+        events.push("start");
+        return { handle: "local", imageSrc: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+      },
+      "BilibiliTv.pollQr": async (handle: string) => { events.push(`poll:${handle}`); return "confirmed"; },
+      "BilibiliTv.commitQr": async (handle: string) => { events.push(`save:${handle}`); signedIn = true; return web; },
+      "BilibiliTv.cancelQr": async (handle: string) => { events.push(`cancel:${handle}`); },
+      "BilibiliTv.clear": async () => { events.push("clear"); signedIn = false; },
+    }),
+  });
+  await app.press("id:settings-open-account");
+  await app.waitFor("text:App 未登录");
+  await app.press("id:account-bilibili-scan");
+  await app.waitFor("id:account-bilibili-qr-image");
+  const qr = app.layout("id:account-bilibili-qr-image")!;
+  expect(qr.x + qr.width / 2).toBe(480);
+  expect(qr.clipped).toBe(false);
+  await app.waitFor("id:account-dialog-cancel");
+  await app.press("id:account-dialog-cancel");
+  await app.waitUntil(() => events.length === 2);
+  expect(events).toEqual(["start", "cancel:local"]);
+  await app.press("id:account-bilibili-scan");
+  await app.waitFor("text:Web 和 App 登录已保存。", { timeout: 5000 });
+  await app.waitFor("text:Web 已登录");
+  await app.waitFor("text:App 已登录");
+  expect(events.slice(2)).toEqual(["start", "poll:local", "save:local"]);
+  await app.press("id:account-bilibili-clear");
+  await app.press("id:account-dialog-submit");
+  await app.waitFor("text:Web 未登录");
+  await app.waitFor("text:App 未登录");
+  expect(events[5]).toBe("clear");
+  web = false;
+  await app.press("id:account-bilibili-scan");
+  await app.waitFor("text:平台仅授权了 App，Web 登录未变更。可手动输入 Web Cookie。", { timeout: 5000 });
+  await app.waitFor("text:App 已登录");
+  expect(app.shows("text:Web 未登录")).toBe(true);
 }, 15_000);
 
 test("飘屏不透明度读取、拖动和保存回读均显示整数百分比", async () => {

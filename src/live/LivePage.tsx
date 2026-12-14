@@ -293,6 +293,12 @@ export function createLiveBrowseSession(api: LiveApi) {
   }
 
   return {
+    invalidateBilibili() {
+      const key = "browse:bilibili";
+      requestIds.set(key, (requestIds.get(key) ?? 0) + 1);
+      scrollOffsets.delete(key);
+      results.browse.update((current) => ({ ...current, bilibili: initialBrowseBySite().bilibili }));
+    },
     siteId, view, search, results, directories, selections, selectedCategory, resultKind, currentResults,
     failedCovers, defaultSaveFailed, disabledSiteIds, settingsLoaded, settingsLoading, settingsErrorText,
     enabledSites, scrollOffsets, ensureLoaded, selectSite, loadBrowse, loadCategories, reloadSites: sitePreferences.refetch,

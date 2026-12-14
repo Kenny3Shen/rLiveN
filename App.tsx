@@ -149,7 +149,11 @@ function App(props: { recording: RecordingController }) {
               loadProxySettings={proxySettingsApi.load}
               saveProxySettings={proxySettingsApi.save}
               liveStartNotifications={liveStartNotifications}
-              onBilibiliTvAuthorizationChanged={bilibiliTvExpiryNotice.authorizationChanged}
+              onBilibiliChange={(appChanged) => {
+                if (appChanged) bilibiliTvExpiryNotice.authorizationChanged();
+                videoCatalog.invalidateBilibili();
+                liveBrowse.invalidateBilibili();
+              }}
               onOpenHistory={openHistory}
               onPlayDirect={onPlayDirect}
               isActive={isActive}

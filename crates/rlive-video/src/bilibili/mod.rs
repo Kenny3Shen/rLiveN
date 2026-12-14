@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use reqwest::{Client, Url, header};
+use rlive_account::bilibili_app::AppAuth;
 use rlive_settings::proxy::ProxyRoute;
 use serde_json::Value;
 
-use crate::VideoResult;
 use crate::http::{
-    BiliHttp, VIDEO_REFERER, avatar, json_i64, json_i64_opt, json_string, remote_image_url,
-    strip_tags, video_cover,
+    BiliHttp, VIDEO_REFERER, avatar, json_i64, json_i64_opt, json_string, parse_json,
+    remote_image_url, strip_tags, video_cover,
 };
 use crate::model::{
     BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
@@ -23,6 +23,7 @@ use crate::model::{
     VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
     visual_dimension,
 };
+use crate::{VideoError, VideoResult};
 
 const TIMELINE_PREVIEW_URL: &str = "https://api.bilibili.com/x/player/videoshot";
 const TIMELINE_NO_THUMBNAILS: i64 = 10008;
@@ -129,6 +130,42 @@ impl BilibiliClient {
         }
     }
 
+    async fn app_feed_json(
+        &self,
+        path: &str,
+        query: &[(String, String)],
+        app_auth: Option<&AppAuth>,
+    ) -> VideoResult<Value> {
+        let Some(auth) = app_auth else {
+            let url = match path {
+                "" => APP_FEED_URL,
+                "/story" => "https://app.bilibili.com/x/v2/feed/index/story",
+                _ => {
+                    return Err(media_error(
+                        "bilibili_app_feed_path",
+                        "不支持的 APP 推荐路径",
+                    ));
+                }
+            };
+            return self.http.json_with_buvid(url, query).await;
+        };
+        let (buvid, _) = self.http.ensure_buvid().await;
+        let params = query
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect::<Vec<_>>();
+        let body = auth
+            .feed(path, &params, &buvid)
+            .await
+            .map_err(|error| VideoError {
+                code: error.code,
+                message: error.message,
+                site: error.site,
+                retryable: error.retryable,
+            })?;
+        parse_json(&body, "Bilibili")
+    }
+
     pub async fn browse(
         &self,
         section: &str,
@@ -187,10 +224,14 @@ impl BilibiliClient {
         parse_web_recommend(&root)
     }
 
-    pub async fn app_recommend(&self, _page: u32) -> VideoResult<VideoPage> {
-        let params = app_feed_params();
+    pub async fn app_recommend(
+        &self,
+        _page: u32,
+        app_auth: Option<&AppAuth>,
+    ) -> VideoResult<VideoPage> {
+        let query = app_feed_params();
         let _ = self.http.ensure_buvid().await;
-        let fetch = || self.http.json_with_buvid(APP_FEED_URL, &params);
+        let fetch = || self.app_feed_json("", &query, app_auth);
         // 4 批并发对应 APP_RECOMMEND_LIMIT 的满页目标与上游窗口重叠之间的折中。
         let (first, second, third, fourth) = tokio::join!(fetch(), fetch(), fetch(), fetch());
         let results = [first, second, third, fourth]
@@ -293,7 +334,7 @@ impl BilibiliClient {
     }
 
     pub async fn shorts(&self, seed: Option<&str>, more: bool) -> VideoResult<VideoPage> {
-        self.shorts_filtered(seed, more, false).await
+        self.shorts_filtered(seed, more, false, None).await
     }
 
     pub async fn shorts_filtered(
@@ -301,6 +342,7 @@ impl BilibiliClient {
         seed: Option<&str>,
         more: bool,
         portrait_only: bool,
+        app_auth: Option<&AppAuth>,
     ) -> VideoResult<VideoPage> {
         let batches = if portrait_only {
             if more { 7 } else { 5 }
@@ -323,8 +365,7 @@ impl BilibiliClient {
                 query.push(("display_id".into(), "1".into()));
             }
             let result = self
-                .http
-                .json_with_buvid("https://app.bilibili.com/x/v2/feed/index/story", &query)
+                .app_feed_json("/story", &query, app_auth)
                 .await
                 .and_then(|root| parse_story(&root));
             match result {

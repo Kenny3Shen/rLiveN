@@ -19,6 +19,7 @@ pub use model::{
 pub use rlive_live::error::AppError as VideoError;
 pub type VideoResult<T> = Result<T, VideoError>;
 
+use rlive_account::bilibili_app::AppAuth;
 use rlive_settings::proxy::ProxyRoute;
 
 use crate::acfun::AcfunClient;
@@ -82,6 +83,7 @@ pub async fn browse(
         rlive_settings::model::VideoRecommendApi::Web,
         route,
         cookie,
+        None,
     )
     .await
 }
@@ -97,6 +99,7 @@ pub async fn browse_with_recommend_api(
     recommend_api: rlive_settings::model::VideoRecommendApi,
     route: &ProxyRoute,
     cookie: Option<&str>,
+    app_auth: Option<&AppAuth>,
 ) -> VideoResult<VideoPage> {
     match site_id {
         SITE_BILIBILI => {
@@ -108,7 +111,7 @@ pub async fn browse_with_recommend_api(
             if section == "recommend" {
                 match recommend_api {
                     rlive_settings::model::VideoRecommendApi::App => {
-                        client.app_recommend(page).await
+                        client.app_recommend(page, app_auth).await
                     }
                     rlive_settings::model::VideoRecommendApi::Web => {
                         client.browse(section, query, page, filters).await
@@ -134,7 +137,7 @@ pub async fn shorts(
     route: &ProxyRoute,
     cookie: Option<&str>,
 ) -> VideoResult<VideoPage> {
-    shorts_filtered(site_id, seed, more, false, route, cookie).await
+    shorts_filtered(site_id, seed, more, false, route, cookie, None).await
 }
 
 /// 获取短视频；`portrait_only` 按旋转后的实际画幅筛选，未知画幅不会当作竖屏。
@@ -145,6 +148,7 @@ pub async fn shorts_filtered(
     portrait_only: bool,
     route: &ProxyRoute,
     cookie: Option<&str>,
+    app_auth: Option<&AppAuth>,
 ) -> VideoResult<VideoPage> {
     match site_id {
         SITE_BILIBILI => {
@@ -153,7 +157,7 @@ pub async fn shorts_filtered(
                 cookie.unwrap_or_default(),
                 route,
             )
-            .shorts_filtered(seed, more, portrait_only)
+            .shorts_filtered(seed, more, portrait_only, app_auth)
             .await
         }
         _ => Err(VideoError::new(

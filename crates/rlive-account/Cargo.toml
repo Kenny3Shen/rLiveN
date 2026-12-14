@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = []
-# APP 推荐与短视频推荐属于视频点播能力，应用不启用。
+# APP 推荐与短视频推荐由视频点播模块启用。
 bilibili-video = []
 
 [dependencies]

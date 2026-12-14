@@ -1,5 +1,5 @@
 import { cleanup, signal, Text, View } from "nsh";
-import { Accounts } from "rlive-native";
+import { Accounts, BilibiliTv } from "rlive-native";
 import { SITE_LABELS } from "../shared/siteId";
 import { Button, Dialog, Input } from "../ui";
 import { QrLoginDialog } from "./QrLoginDialog";
@@ -21,6 +21,7 @@ function accountError(failure: unknown, fallback: string) {
 
 export function AccountDialog(props: { editor: AccountEditor; onClose: () => void }) {
   const site = props.editor.site;
+  const bilibili = site === "bilibili";
   const mode = props.editor.mode;
   const siteName = SITE_LABELS[site]!;
   const title = `${siteName}${mode === "manual" ? " Cookie" : "账号"}`;
@@ -47,11 +48,13 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
       if (mode === "manual") {
         await Accounts.saveCookie(site, draft());
         draft.set("");
+      } else if (bilibili) {
+        await BilibiliTv.clear();
       } else {
         await Accounts.clearCookie(site);
       }
       if (current === generation)
-        complete(mode === "manual" ? "Cookie 已保存" : "已移除本机 Cookie");
+        complete(mode === "manual" ? "Cookie 已保存" : "已退出本机登录");
     } catch (failure) {
       if (current === generation)
         error.set(accountError(failure, "账号修改未保存，请检查本机数据库后重试。"));
@@ -67,20 +70,27 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
   }
 
   if (mode === "qr") {
+    let saved = "扫码登录已保存";
     return (
       <QrLoginDialog
         title={`${siteName}扫码登录`}
         description={`请使用${siteName} App 扫描二维码，并在手机上确认登录。`}
+        note={bilibili ? "一次扫码请求 Web 和 App 登录，用于观看、发送弹幕及直播和视频推荐。" : undefined}
         appName={siteName}
         actionName="登录"
         dialogTestID={`account-${site}-qr-dialog`}
         imageTestID={`account-${site}-qr-image`}
         statusTestID={`account-${site}-qr-status`}
-        start={() => Accounts.startQr(site)}
-        poll={(handle) => Accounts.pollQr(site, handle)}
-        commit={(handle) => Accounts.commitQr(site, handle)}
-        cancel={(handle) => Accounts.cancelQr(site, handle)}
-        onSaved={() => props.editor.onSaved("扫码登录已保存")}
+        start={() => bilibili ? BilibiliTv.startQr() : Accounts.startQr(site)}
+        poll={(handle) => bilibili ? BilibiliTv.pollQr(handle) : Accounts.pollQr(site, handle)}
+        commit={async (handle) => {
+          if (!bilibili) return Accounts.commitQr(site, handle);
+          saved = await BilibiliTv.commitQr(handle)
+            ? "Web 和 App 登录已保存。"
+            : "平台仅授权了 App，Web 登录未变更。可手动输入 Web Cookie。";
+        }}
+        cancel={(handle) => bilibili ? BilibiliTv.cancelQr(handle) : Accounts.cancelQr(site, handle)}
+        onSaved={() => props.editor.onSaved(saved)}
         onClose={props.onClose}
       />
     );
@@ -93,7 +103,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
       role={mode === "clear" ? "alertdialog" : "dialog"}
       accessibilityLabel={title}
       backdropClass="bg-overlay backdrop-blur-xs"
-      class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+      class="m-auto w-[416px] max-w-full overflow-hidden rounded-[16.8px]"
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {
@@ -110,7 +120,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
         </Text>
         <If when={mode === "manual"}>
           <Text class="text-sm leading-5 text-muted-foreground">
-            请粘贴网页端的完整 Cookie。保存后将替换原有 Cookie。
+            {bilibili ? "请粘贴网页端的完整 Cookie。仅更新 Web 登录，App 授权保持不变。" : "请粘贴网页端的完整 Cookie。保存后将替换原有 Cookie。"}
           </Text>
           <Input
             testID={`account-${site}-cookie-input`}
@@ -129,7 +139,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
         </If>
         <If when={mode === "clear"}>
           <Text class="text-sm leading-5 text-muted-foreground">
-            只删除本机保存的 Cookie，不退出浏览器或手机上的账号。
+            {bilibili ? "将同时移除本机的 Web 和 App 登录，不影响浏览器或手机上的账号。" : "只删除本机保存的 Cookie，不退出浏览器或手机上的账号。"}
           </Text>
         </If>
         <If when={error()}>
