@@ -6,7 +6,6 @@ import type {
 } from "../features/iptv/availability";
 
 export type { IptvChannel } from "../features/iptv/types";
-export type { PlaybackProtocol } from "../shared/types/live";
 export type {
   IptvChannelAvailability,
   IptvChannelCheck,

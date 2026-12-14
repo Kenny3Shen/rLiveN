@@ -1,13 +1,4 @@
-import type { SiteId } from "./types/live";
-
-export const DEFAULT_SITE_ID: SiteId = "bilibili";
-
-/**
- * 随应用打包平台的稳定展示与兜底顺序。
- *
- * 保持这份列表与 `SiteId` union 并列。平台可见性存储为停用列表，
- * 使新分发的平台默认启用。
- */
+/** 随应用打包平台的稳定展示与兜底顺序。 */
 export const LIVE_SITE_IDS = [
   "bilibili",
   "douyu",
@@ -16,7 +7,10 @@ export const LIVE_SITE_IDS = [
   "twitch",
   "youtube",
   "acfun",
-] as const satisfies readonly SiteId[];
+] as const;
+
+export type SiteId = (typeof LIVE_SITE_IDS)[number];
+export const DEFAULT_SITE_ID: SiteId = "bilibili";
 
 export const SITE_LABELS: Record<string, string> = {
   bilibili: "哔哩哔哩",
@@ -28,14 +22,24 @@ export const SITE_LABELS: Record<string, string> = {
   acfun: "AcFun",
 };
 
-const SITE_IDS = new Set<SiteId>(LIVE_SITE_IDS);
+export const LIVE_SITE_LABELS: Record<SiteId, string> = {
+  twitch: "Twitch",
+  youtube: "YouTube",
+  douyu: "斗鱼",
+  huya: "虎牙",
+  douyin: "抖音",
+  acfun: "AcFun",
+  bilibili: "B站",
+};
+
+const SITE_IDS = new Set<string>(LIVE_SITE_IDS);
 
 export function isSiteId(value: unknown): value is SiteId {
-  return typeof value === "string" && SITE_IDS.has(value as SiteId);
+  return typeof value === "string" && SITE_IDS.has(value);
 }
 
-function normalizeSiteId(value: unknown): SiteId {
-  return isSiteId(value) ? value : DEFAULT_SITE_ID;
+export function siteLabel(siteId: string): string {
+  return isSiteId(siteId) ? LIVE_SITE_LABELS[siteId] : siteId;
 }
 
 /**
@@ -70,8 +74,7 @@ export function isSiteEnabled(siteId: unknown, disabledSiteIds: unknown): siteId
  */
 export function resolveEnabledSiteId(value: unknown, disabledSiteIds: unknown): SiteId {
   const enabled = enabledSiteIds(disabledSiteIds);
-  const requested = normalizeSiteId(value);
-  return enabled.includes(requested) ? requested : enabled[0]!;
+  return isSiteId(value) && enabled.includes(value) ? value : enabled[0]!;
 }
 
 /** 切换单个平台开关，同时保持至少一个平台启用的不变量。 */

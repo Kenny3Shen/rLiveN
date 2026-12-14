@@ -23,14 +23,14 @@ function fromNative({ userAgent, referer, ...channel }: NativeChannel): IptvChan
 export const mediaPreview: IptvPageProps["mediaPreview"] = {
   open: ({ url, headers, protocol }) =>
     diagnose("iptv-source", Iptv.openPreview({ url, ...playbackHeaders(headers) }, protocol)),
-  close: (url) => Iptv.closePreview(url),
+  close: Iptv.closePreview,
 };
 
 export const favorites: NonNullable<IptvPageProps["favorites"]> = {
   list: async (sourceId) => (await Iptv.listFavorites(sourceId)).map(fromNative),
   add: (sourceId, { headers, ...channel }) =>
     Iptv.addFavorite(sourceId, { ...channel, ...playbackHeaders(headers) }),
-  remove: (sourceId, url) => Iptv.removeFavorite(sourceId, url),
+  remove: Iptv.removeFavorite,
 };
 
 export const favoriteLibrary: IptvFollowLibraryApi = {
@@ -46,9 +46,9 @@ export const favoriteLibrary: IptvFollowLibraryApi = {
       groups,
     };
   },
-  saveGroup: (name, id) => Iptv.saveFavoriteGroup(name, id),
-  removeGroup: (id) => Iptv.removeFavoriteGroup(id),
-  move: (sourceId, url, groupId) => Iptv.setFavoriteGroup(sourceId, url, groupId),
+  saveGroup: Iptv.saveFavoriteGroup,
+  removeGroup: Iptv.removeFavoriteGroup,
+  move: Iptv.setFavoriteGroup,
   remove: favorites.remove,
 };
 

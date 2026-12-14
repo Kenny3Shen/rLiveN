@@ -1,9 +1,16 @@
-import { cleanup, effect, signal } from "nsh";
-import * as rliveNative from "rlive-native";
-import type { AnchorFollowLiveStarted, LiveRoomItem as NativeRoomItem } from "rlive-native";
+import {
+  DanmakuFavorites,
+  History,
+  Live,
+  LiveCast,
+  LiveChat,
+  LiveDanmakuSend,
+  Settings,
+  type LivePreparedRoom as NativePreparedRoom,
+  type LiveRoomItem as NativeRoomItem,
+  type LiveRoomSession as NativeRoomSession,
+} from "rlive-native";
 import { diagnose } from "./diagnostics";
-import { isNativeAnchorSite } from "./follow/anchorFollowModel";
-import type { AnchorFollowApi, AnchorFollowStatusRefresh } from "./follow/types";
 import type {
   LiveApi,
   LiveCategory,
@@ -15,19 +22,7 @@ import type {
 import { normalizePublicRoomUrl } from "./live/liveModel";
 import { readLivePlaybackLine, rememberLivePlaybackLine } from "./live/playbackLinePreference";
 
-const {
-  AnchorFollows,
-  DanmakuFavorites,
-  History,
-  Live,
-  LiveCast,
-  LiveChat,
-  LiveDanmakuSend,
-  Settings,
-} = rliveNative;
-
 const CATEGORY_ALL_ID = "0";
-const FOLLOW_REFRESH_INTERVAL_MS = 120_000;
 
 /** 共享站点客户端支持用 id "0" + parentId 聚合父分区的平台。 */
 const CATEGORY_ALL_SITES: ReadonlySet<LiveSiteId> = new Set([
@@ -37,10 +32,6 @@ const CATEGORY_ALL_SITES: ReadonlySet<LiveSiteId> = new Set([
   "bilibili",
 ]);
 
-export function isNativeLiveSite(siteId: string): siteId is LiveSiteId {
-  return isNativeAnchorSite(siteId);
-}
-
 function toRoomItem(item: NativeRoomItem): LiveRoomItem {
   return {
     ...item,
@@ -49,10 +40,13 @@ function toRoomItem(item: NativeRoomItem): LiveRoomItem {
   };
 }
 
-function normalizeChatRoomId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim();
-  return normalized.length > 0 ? normalized : null;
+function roomDetails(result: NativePreparedRoom | NativeRoomSession) {
+  return {
+    room: toRoomItem(result.room),
+    roomUrl: normalizePublicRoomUrl(result.roomUrl),
+    chatRoomId: result.chatRoomId?.trim() || null,
+    liveStartedAt: result.liveStartedAt ?? null,
+  };
 }
 
 function normalizeLiveChatState(value: string): LiveChatState {
@@ -67,18 +61,13 @@ function normalizeLiveChatState(value: string): LiveChatState {
   }
 }
 
-function toRoomSession(result: Awaited<ReturnType<typeof Live.openRoom>>): LiveRoomSession {
+function toRoomSession(result: NativeRoomSession): LiveRoomSession {
   return {
-    room: toRoomItem(result.room),
-    roomUrl: "roomUrl" in result ? normalizePublicRoomUrl(result.roomUrl) : null,
-    chatRoomId: normalizeChatRoomId((result as { chatRoomId?: unknown }).chatRoomId),
-    liveStartedAt: result.liveStartedAt ?? null,
-    qualities: result.qualities,
+    ...result,
+    ...roomDetails(result),
     selectedQuality: result.selectedQuality ?? null,
-    sources: result.sources,
     selectedSourceId: result.selectedSourceId ?? null,
     playbackUrl: result.playbackUrl ?? null,
-    canCopyPlaybackUrl: result.canCopyPlaybackUrl,
   };
 }
 
@@ -125,13 +114,7 @@ export const liveApi: LiveApi = {
     async prepare(target, speculative) {
       const operation = Live.prepareRoom(target.siteId, target.roomId);
       const result = await (speculative ? operation : diagnose("live-room", operation));
-      return {
-        room: toRoomItem(result.room),
-        roomUrl: normalizePublicRoomUrl(result.roomUrl),
-        chatRoomId: normalizeChatRoomId(result.chatRoomId),
-        liveStartedAt: result.liveStartedAt ?? null,
-        playbackToken: result.playbackToken ?? null,
-      };
+      return { ...roomDetails(result), playbackToken: result.playbackToken ?? null };
     },
     async play(playbackToken, target) {
       const preference = await readLivePlaybackLine(target);
@@ -141,16 +124,16 @@ export const liveApi: LiveApi = {
         preference ? Math.min(preference.index, 0xffff_ffff) : null,
       )));
     },
-    discard: (playbackToken) => Live.discardPreparedRoom(playbackToken),
+    discard: Live.discardPreparedRoom,
   },
-  closeRoom: (playbackUrl) => Live.closeRoom(playbackUrl),
-  playbackLink: (playbackUrl) => Live.playbackLink(playbackUrl),
-  closeRoomsForExit: () => Live.closeRoomsForExit(),
-  waitForRoomEnd: (playbackUrl) => Live.waitForRoomEnd(playbackUrl),
+  closeRoom: Live.closeRoom,
+  playbackLink: Live.playbackLink,
+  closeRoomsForExit: Live.closeRoomsForExit,
+  waitForRoomEnd: Live.waitForRoomEnd,
   roomPreview: {
-    enabled: () => Settings.getRoomCardPreviewEnabled(),
+    enabled: Settings.getRoomCardPreviewEnabled,
     open: (siteId, roomId) => diagnose("live-source", Live.openRoomPreview(siteId, roomId)),
-    close: (url) => Live.closeRoom(url),
+    close: Live.closeRoom,
   },
   recordWatch: (siteId, room) =>
     History.historyAdd({
@@ -163,24 +146,20 @@ export const liveApi: LiveApi = {
     }),
   rememberSource: rememberLivePlaybackLine,
   cast: {
-    searchDevices: () => LiveCast.searchDevices(),
+    searchDevices: LiveCast.searchDevices,
     cast: (location, target) =>
       LiveCast.cast(location, target.siteId, target.roomId, target.quality, target.sourceId),
-    status: () => LiveCast.status(),
-    stop: () => LiveCast.stop(),
+    status: LiveCast.status,
+    stop: LiveCast.stop,
   },
   danmakuFavorites: DanmakuFavorites,
   danmakuSendHistory: {
-    list: (siteId) => History.danmakuSendHistoryList(siteId),
-    clear: (siteId) => History.danmakuSendHistoryClear(siteId),
+    list: History.danmakuSendHistoryList,
+    clear: History.danmakuSendHistoryClear,
   },
-  danmakuSend: {
-    status: (siteId) => LiveDanmakuSend.status(siteId),
-    send: (siteId, roomId, message, roomTitle, roomUserName) =>
-      LiveDanmakuSend.send(siteId, roomId, message, roomTitle, roomUserName),
-  },
+  danmakuSend: LiveDanmakuSend,
   chat: {
-    start: (siteId, roomId, publicRoomId) => LiveChat.start(siteId, roomId, publicRoomId),
+    start: LiveChat.start,
     poll: (sessionId, after) => {
       const batch = LiveChat.poll(sessionId, after);
       return {
@@ -189,58 +168,6 @@ export const liveApi: LiveApi = {
         messages: batch.messages,
       };
     },
-    stop: (sessionId) => LiveChat.stop(sessionId),
+    stop: LiveChat.stop,
   },
 };
-
-export function createAnchorFollowsApi(notifications: {
-  publish: (started: readonly AnchorFollowLiveStarted[]) => void;
-}): AnchorFollowApi {
-  const statusRevision = signal(0);
-  let pending: Promise<AnchorFollowStatusRefresh> | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let disposed = false;
-
-  function poll() {
-    void refreshStatuses().catch(() => {});
-  }
-
-  function refreshStatuses() {
-    if (pending) return pending;
-    clearTimeout(timer);
-    pending = AnchorFollows.refreshStatuses().then((result) => {
-      if (!disposed) {
-        if (result.refreshed > 0) statusRevision.update((revision) => revision + 1);
-        notifications.publish(result.started);
-      }
-      return result;
-    }).finally(() => {
-      pending = null;
-      if (!disposed) timer = setTimeout(poll, FOLLOW_REFRESH_INTERVAL_MS);
-    });
-    return pending;
-  }
-
-  effect(poll);
-  cleanup(() => {
-    disposed = true;
-    clearTimeout(timer);
-  });
-
-  return {
-    list: async () =>
-      (await AnchorFollows.list()).map((item) => ({
-        ...item,
-        liveStatus: item.liveStatus ?? null,
-      })),
-    add: (siteId, roomId, userName, face, groupId) =>
-      AnchorFollows.add(siteId, roomId, userName, face, groupId),
-    remove: (siteId, roomId) => AnchorFollows.remove(siteId, roomId),
-    listTags: () => AnchorFollows.listTags(),
-    saveTag: (name, id) => AnchorFollows.saveTag(name, id),
-    removeTag: (id) => AnchorFollows.removeTag(id),
-    setTags: (siteId, roomId, tagIds) => AnchorFollows.setTags(siteId, roomId, tagIds),
-    refreshStatuses,
-    statusRevision,
-  };
-}

@@ -3,7 +3,7 @@ import { AnchorFollows, Recording, type NativeRecordingItem } from "rlive-native
 import type { AnchorFollowItem } from "../follow/types";
 import type { IptvChannel } from "../iptv/types";
 import { playbackHeaders } from "../iptvNative";
-import { isNativeLiveSite } from "../liveNative";
+import { isSiteId } from "../shared/siteId";
 import { readLivePlaybackLine } from "../live/playbackLinePreference";
 import type { LiveRoomTarget } from "../live/types";
 
@@ -197,7 +197,7 @@ export function createRecordingController() {
   }
 
   function targetForFollow(item: Pick<AnchorFollowItem, "siteId" | "roomId">): RecordingTarget | null {
-    if (!isNativeLiveSite(item.siteId)) return null;
+    if (!isSiteId(item.siteId)) return null;
     return { kind: "live", room: { siteId: item.siteId, roomId: item.roomId } };
   }
 

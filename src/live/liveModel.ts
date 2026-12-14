@@ -10,30 +10,18 @@ import type { SearchScope } from "../shared/liveSearch";
 import {
   DEFAULT_SITE_ID,
   enabledSiteIds,
-  LIVE_SITE_IDS,
+  isSiteId,
+  LIVE_SITE_LABELS,
+  resolveEnabledSiteId,
 } from "../shared/siteId";
+
+export { LIVE_SITE_LABELS, isSiteEnabled as isLiveSiteEnabled } from "../shared/siteId";
 
 export type LiveSiteOption = { id: LiveSiteId; label: string };
 
-export const LIVE_SITE_OPTIONS: ReadonlyArray<LiveSiteOption> = [
-  { id: "twitch", label: "Twitch" },
-  { id: "youtube", label: "YouTube" },
-  { id: "douyu", label: "斗鱼" },
-  { id: "huya", label: "虎牙" },
-  { id: "douyin", label: "抖音" },
-  { id: "acfun", label: "AcFun" },
-  { id: "bilibili", label: "B站" },
-];
-
-export const LIVE_SITE_LABELS: Record<LiveSiteId, string> = {
-  twitch: "Twitch",
-  youtube: "YouTube",
-  douyu: "斗鱼",
-  huya: "虎牙",
-  douyin: "抖音",
-  acfun: "AcFun",
-  bilibili: "B站",
-};
+export const LIVE_SITE_OPTIONS: ReadonlyArray<LiveSiteOption> = Object.keys(LIVE_SITE_LABELS)
+  .filter(isSiteId)
+  .map((id) => ({ id, label: LIVE_SITE_LABELS[id] }));
 
 export const DEFAULT_LIVE_SITE_PREFERENCES: LiveSitePreferences = {
   defaultSite: DEFAULT_SITE_ID,
@@ -71,19 +59,11 @@ export function liveSiteCapabilities(siteId: LiveSiteId): LiveSiteCapabilities {
   return { keywordSearch: true, categories: true, pagination: true };
 }
 
-const NATIVE_LIVE_SITE_IDS = new Set<string>(
-  LIVE_SITE_OPTIONS.map((option) => option.id),
-);
-
-function isNativeLiveSiteId(siteId: unknown): siteId is LiveSiteId {
-  return typeof siteId === "string" && NATIVE_LIVE_SITE_IDS.has(siteId);
-}
-
 /** 只保留原生支持的平台，并按大厅既有顺序返回启用项。 */
 export function enabledLiveSiteOptions(
   disabledSiteIds: unknown,
 ): LiveSiteOption[] {
-  const enabled = new Set<string>(enabledSiteIds(disabledSiteIds));
+  const enabled = new Set(enabledSiteIds(disabledSiteIds));
   return LIVE_SITE_OPTIONS.filter((option) => enabled.has(option.id));
 }
 
@@ -91,34 +71,14 @@ export function enabledLiveSiteOptions(
 export function firstEnabledLiveSiteId(
   disabledSiteIds: unknown,
 ): LiveSiteId | null {
-  const enabled = new Set<string>(enabledSiteIds(disabledSiteIds));
-  for (const siteId of LIVE_SITE_IDS) {
-    if (enabled.has(siteId) && isNativeLiveSiteId(siteId)) return siteId;
-  }
-  return null;
+  return enabledSiteIds(disabledSiteIds)[0] ?? null;
 }
 
 /** 优先使用已启用且原生支持的默认平台，否则按共享顺序兜底。 */
 export function resolveInitialLiveSiteId(
   preferences: LiveSitePreferences,
 ): LiveSiteId | null {
-  const enabled = new Set<string>(enabledSiteIds(preferences.disabledSiteIds));
-  if (
-    isNativeLiveSiteId(preferences.defaultSite) &&
-    enabled.has(preferences.defaultSite)
-  ) {
-    return preferences.defaultSite;
-  }
-  return firstEnabledLiveSiteId(preferences.disabledSiteIds);
-}
-
-export function isLiveSiteEnabled(
-  siteId: LiveSiteId,
-  disabledSiteIds: unknown,
-): boolean {
-  return enabledLiveSiteOptions(disabledSiteIds).some(
-    (option) => option.id === siteId,
-  );
+  return resolveEnabledSiteId(preferences.defaultSite, preferences.disabledSiteIds);
 }
 
 export type BrowseStatus = "idle" | "loading" | "ready" | "error";

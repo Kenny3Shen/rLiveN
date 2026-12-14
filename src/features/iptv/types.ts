@@ -1,14 +1,10 @@
-import type { PlaybackProtocol } from "../../shared/types/live";
+import type { IptvChannel as NativeIptvChannel } from "rlive-iptv-native";
 
-/** 镜像 Rust 从 M3U 播放列表解析出的 IPTV 频道记录。 */
-export type IptvChannel = {
-  id: string;
-  name: string;
-  group: string;
+export type { IptvFavoriteGroup } from "rlive-iptv-native";
+
+/** 页面使用的 IPTV 频道记录：logo 归一为 null，请求头归一为 headers 映射。 */
+export type IptvChannel = Omit<NativeIptvChannel, "logo" | "userAgent" | "referer"> & {
   logo: string | null;
-  url: string;
-  /** 显式的原生解析结果；`unknown` 表示来源元数据不可识别。 */
-  protocol: PlaybackProtocol;
   headers: Record<string, string>;
 };
 
@@ -16,9 +12,4 @@ export type IptvFavorite = IptvChannel & {
   source_id: string;
   favorite_group_id: string | null;
   updated_at: number;
-};
-
-export type IptvFavoriteGroup = {
-  id: string;
-  name: string;
 };

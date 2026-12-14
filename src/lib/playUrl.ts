@@ -1,14 +1,13 @@
-import type { PlaybackProtocol, PlayUrl } from "../shared/types/live";
+import type { PlaybackProtocol } from "rlive-iptv-native";
 
-type PlaybackSourceLike = Pick<PlayUrl, "url" | "protocol" | "label" | "priority">;
 type InferredPlaybackProtocol = Exclude<PlaybackProtocol, "unknown">;
 
-export type PlaybackProtocolInferenceOptions = {
+type PlaybackProtocolInferenceOptions = {
   /** 无协议后缀时的业务默认值：直播通常按 FLV，IPTV 通常按 HLS。 */
   fallback?: "flv" | "hls";
 };
 
-/** 从 URL 推断传输协议；显式的 PlayUrl.protocol 应由调用方优先处理。 */
+/** 从 URL 推断传输协议；显式的协议字段应由调用方优先处理。 */
 export function inferPlaybackProtocol(
   url: string,
   { fallback = "flv" }: PlaybackProtocolInferenceOptions = {},
@@ -19,31 +18,4 @@ export function inferPlaybackProtocol(
     return "mpeg_ts";
   if (/\.(?:mp4|m4v|webm|mov)(?:[?#]|$)/i.test(url)) return "native";
   return fallback;
-}
-
-export function playbackProtocol(
-  source: string | Pick<PlayUrl, "url" | "protocol">,
-): PlaybackProtocol {
-  const url = typeof source === "string" ? source : source.url;
-  const explicit = typeof source === "string" ? undefined : source.protocol;
-  if (explicit && explicit !== "unknown") return explicit;
-  return inferPlaybackProtocol(url);
-}
-
-export function playbackSourcePriority(source: PlaybackSourceLike): number {
-  return Math.max(0, source.priority);
-}
-
-/** 使用稳定、人类可读的名称，而不是暴露 CDN 主机名。 */
-export function lineName(source: string | PlaybackSourceLike, index: number): string {
-  const suppliedLabel = typeof source === "string" ? "" : source.label.trim();
-  const displayLabel = suppliedLabel
-    .replace(/\s*(?:[（(]\s*)?(?:flv|hls)(?:\s*[）)])?\s*$/i, "")
-    .trim();
-  return displayLabel || `线路${index + 1}`;
-}
-
-export function clampIndex(i: number, len: number): number {
-  if (len <= 0) return 0;
-  return Math.max(0, Math.min(i, len - 1));
 }

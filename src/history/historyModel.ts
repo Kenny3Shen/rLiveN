@@ -1,12 +1,13 @@
 import type { DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem } from "rlive-native";
 import type { ResourceState } from "nsh";
-import { isSiteId, LIVE_SITE_IDS } from "../shared/siteId";
+import { isSiteId, LIVE_SITE_IDS, siteLabel } from "../shared/siteId";
 
 export type { DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem } from "rlive-native";
 export {
   enabledSiteIds,
   LIVE_SITE_IDS,
   normalizeDisabledSiteIds,
+  siteLabel,
 } from "../shared/siteId";
 
 export type HistoryView = "watch" | "video" | "danmaku";
@@ -62,23 +63,9 @@ export const DATE_OPTIONS: { value: HistoryDatePreset; title: string }[] = [
   { value: "30d", title: "近 30 天" },
 ];
 
-export const SITE_LABELS: Record<string, string> = {
-  acfun: "AcFun",
-  bilibili: "B站",
-  douyin: "抖音",
-  douyu: "斗鱼",
-  huya: "虎牙",
-  twitch: "Twitch",
-  youtube: "YouTube",
-};
-
 const DAY_MS = 86_400_000;
 
 export const DANMAKU_CARD_ESTIMATE = 170;
-
-export function siteLabel(siteId: string): string {
-  return SITE_LABELS[siteId] ?? siteId;
-}
 
 export function platformOptionsForSites(siteIds: readonly string[]): SiteOption[] {
   return [

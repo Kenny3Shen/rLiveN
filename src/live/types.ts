@@ -1,4 +1,17 @@
-export type LiveSiteId = "twitch" | "youtube" | "douyu" | "huya" | "acfun" | "bilibili" | "douyin";
+import type * as Native from "rlive-native";
+import type { SiteId } from "../shared/siteId";
+
+export type {
+  LiveCastDevice,
+  LiveCastStatus,
+  LiveCategory,
+  LiveChatMessage,
+  LiveDanmakuSendStatus,
+  LiveRoomSource,
+  LiveSubCategory,
+} from "rlive-native";
+
+export type LiveSiteId = SiteId;
 
 export type LiveRoomTarget = {
   siteId: LiveSiteId;
@@ -10,79 +23,22 @@ export type LiveCastTarget = LiveRoomTarget & {
   sourceId: string;
 };
 
-export type LiveCastDevice = {
-  usn: string;
-  name: string;
-  location: string;
+export type LiveCastApi = Pick<Native.LiveCastModule, "searchDevices" | "status" | "stop"> & {
+  cast: (location: string, target: LiveCastTarget) => Promise<Native.LiveCastStatus>;
 };
 
-export type LiveCastStatus = {
-  deviceName: string;
-  title: string;
-};
+export type LiveRoomItem = Native.LiveRoomItem & { liveStatus: boolean | null };
 
-export type LiveCastApi = {
-  searchDevices: () => Promise<LiveCastDevice[]>;
-  cast: (location: string, target: LiveCastTarget) => Promise<LiveCastStatus>;
-  status: () => Promise<LiveCastStatus | null>;
-  stop: () => Promise<void>;
-};
-
-export type LiveRoomItem = {
-  roomId: string;
-  roomUrl?: string | null;
-  title: string;
-  userName: string;
-  userAvatar?: string | null;
-  cover: string;
-  online: number;
-  liveStatus: boolean | null;
-};
-
-export type LiveRoomPage = {
+export type LiveRoomPage = Omit<Native.LiveRoomPage, "items"> & {
   items: LiveRoomItem[];
-  hasMore: boolean;
-};
-
-/**
- * 平台二级分类。
- *
- * 与旧版一致，`liveNative` 适配层会为共享客户端支持聚合的多父分区平台补上
- * 「全部X」条目：`id` 固定为 "0"，`parentId` 指向父分区。UI 只消费返回的
- * `children`，不重复合成。
- */
-export type LiveSubCategory = {
-  id: string;
-  name: string;
-  parentId: string;
-  pic?: string | null;
-};
-
-export type LiveCategory = {
-  id: string;
-  name: string;
-  children: LiveSubCategory[];
-};
-
-export type LiveRoomSource = {
-  id: string;
-  label: string;
 };
 
 export type LiveChatState = "connecting" | "connected" | "reconnecting" | "closed";
 
-export type LiveChatMessage = import("rlive-native").LiveChatMessage;
+export type LiveChatSnapshot = Native.LiveChatBatch & { state: LiveChatState };
 
-export type LiveChatSnapshot = {
-  state: LiveChatState;
-  error?: string | null;
-  messages: LiveChatMessage[];
-};
-
-export type LiveChatApi = {
-  start: (siteId: string, roomId: string, publicRoomId?: string) => Promise<string>;
+export type LiveChatApi = Pick<Native.LiveChatModule, "start" | "stop"> & {
   poll: (sessionId: string, after: number) => LiveChatSnapshot;
-  stop: (sessionId: string) => void;
 };
 
 export type DanmakuFavoritesApi = {
@@ -91,13 +47,8 @@ export type DanmakuFavoritesApi = {
   remove: (siteId: LiveSiteId, content: string) => Promise<void>;
 };
 
-export type LiveDanmakuSendStatus = {
-  available: boolean;
-  message: string;
-};
-
 export type LiveDanmakuSendApi = {
-  status: (siteId: LiveSiteId) => Promise<LiveDanmakuSendStatus>;
+  status: (siteId: LiveSiteId) => Promise<Native.LiveDanmakuSendStatus>;
   send: (
     siteId: LiveSiteId,
     roomId: string,
@@ -108,33 +59,20 @@ export type LiveDanmakuSendApi = {
 };
 
 export type LiveDanmakuSendHistoryApi = {
-  list: (
-    siteId: LiveSiteId,
-  ) => Promise<import("rlive-native").DanmakuSendHistoryItem[]>;
+  list: (siteId: LiveSiteId) => Promise<Native.DanmakuSendHistoryItem[]>;
   clear: (siteId: LiveSiteId) => Promise<void>;
 };
 
-export type LiveRoomSession = {
+export type LiveRoomSession = Omit<Native.LiveRoomSession, "canCopyPlaybackUrl"> & {
   room: LiveRoomItem;
-  roomUrl?: string | null;
-  /** 平台专用弹幕房间号；Twitch 为 login，YouTube 为当前直播视频 ID。 */
-  chatRoomId?: string | null;
-  /** 当前直播场次开始的 Unix 毫秒时间戳；未开播或平台未提供时为 null。 */
-  liveStartedAt?: number | null;
-  qualities: string[];
   selectedQuality: string | null;
-  sources: LiveRoomSource[];
   selectedSourceId: string | null;
   playbackUrl: string | null;
   canCopyPlaybackUrl?: boolean;
 };
 
-export type LivePreparedRoom = {
+export type LivePreparedRoom = Native.LivePreparedRoom & {
   room: LiveRoomItem;
-  roomUrl?: string | null;
-  chatRoomId?: string | null;
-  /** 当前直播场次开始的 Unix 毫秒时间戳；未开播或平台未提供时为 null。 */
-  liveStartedAt?: number | null;
   playbackToken: string | null;
 };
 
@@ -147,10 +85,10 @@ export type LiveRoomPreviewApi = {
 export type LiveApi = {
   browse: (siteId: LiveSiteId, keyword: string | null, page: number) => Promise<LiveRoomPage>;
   lookupRoom?: (target: LiveRoomTarget) => Promise<LiveRoomItem>;
-  categories: (siteId: LiveSiteId) => Promise<LiveCategory[]>;
+  categories: (siteId: LiveSiteId) => Promise<Native.LiveCategory[]>;
   categoryRooms: (
     siteId: LiveSiteId,
-    category: LiveSubCategory,
+    category: Native.LiveSubCategory,
     page: number,
   ) => Promise<LiveRoomPage>;
   openRoom: (

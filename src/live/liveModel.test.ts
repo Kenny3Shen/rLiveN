@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import { isNativeAnchorSite } from "../follow/anchorFollowModel";
+import { LIVE_SITE_IDS } from "../shared/siteId";
 import {
   LIVE_SITE_OPTIONS,
   enabledLiveSiteOptions,
@@ -11,6 +12,7 @@ import {
   livePlayerAccessibilityLabel,
   nextLiveMediaPosition,
   parseDirectTarget,
+  resolveInitialLiveSiteId,
   searchInputPlaceholder,
 } from "./liveModel";
 
@@ -56,6 +58,17 @@ test("原生直播平台出现在大厅选项与独立状态中", () => {
   expect(isNativeAnchorSite("acfun")).toBe(true);
   expect(isNativeAnchorSite("bilibili")).toBe(true);
   expect(isNativeAnchorSite("douyin")).toBe(true);
+});
+
+test("大厅与关注支持同一组平台，失效默认值按共享顺序而非大厅顺序兜底", () => {
+  expect(LIVE_SITE_OPTIONS.map(({ id }) => id).sort()).toEqual([...LIVE_SITE_IDS].sort());
+  expect(LIVE_SITE_IDS.every(isNativeAnchorSite)).toBe(true);
+  expect(isNativeAnchorSite("unknown")).toBe(false);
+  const disabledSiteIds = ["bilibili"];
+  expect(enabledLiveSiteOptions(disabledSiteIds)[0].id).toBe("twitch");
+  expect(resolveInitialLiveSiteId({ defaultSite: "unknown", disabledSiteIds })).toBe("douyu");
+  expect(resolveInitialLiveSiteId({ defaultSite: "bilibili", disabledSiteIds })).toBe("douyu");
+  expect(resolveInitialLiveSiteId({ defaultSite: "huya", disabledSiteIds })).toBe("huya");
 });
 
 test("分类横栏显示聚合项并保留从目录选中的子分类", () => {

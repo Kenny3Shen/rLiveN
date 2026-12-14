@@ -1,36 +1,11 @@
-import type { LiveSiteId } from "../live/types";
-import {
-  followBelongsToGroup,
-  followGroupId,
-  type FollowGroup,
-} from "../features/follow/followGroups";
-import { isSiteEnabled } from "../shared/siteId";
+import { isSiteEnabled, siteLabel } from "../shared/siteId";
 import type { AnchorFollowItem } from "./types";
 
-const SITE_LABELS: Record<string, string> = {
-  acfun: "AcFun",
-  bilibili: "B站",
-  douyin: "抖音",
-  douyu: "斗鱼",
-  huya: "虎牙",
-  twitch: "Twitch",
-  youtube: "YouTube",
-};
-
-const NATIVE_ANCHOR_SITE_IDS = [
-  "twitch",
-  "youtube",
-  "douyu",
-  "huya",
-  "douyin",
-  "acfun",
-  "bilibili",
-] as const;
-const NATIVE_ANCHOR_SITE_SET = new Set<string>(NATIVE_ANCHOR_SITE_IDS);
-
-export function isNativeAnchorSite(siteId: string): siteId is LiveSiteId {
-  return NATIVE_ANCHOR_SITE_SET.has(siteId);
-}
+export { isSiteId as isNativeAnchorSite, siteLabel as anchorFollowSiteLabel } from "../shared/siteId";
+export {
+  followBelongsToGroup as anchorFollowBelongsToGroup,
+  followGroupId as anchorFollowGroupId,
+} from "../features/follow/followGroups";
 
 /** 与旧版关注页一致：未知平台和已停用平台都不显示在主播列表。 */
 export function visibleAnchorFollows(
@@ -46,10 +21,6 @@ export function anchorFollowKey(
   return `${item.siteId}\u0000${item.roomId}`;
 }
 
-export function anchorFollowSiteLabel(siteId: string): string {
-  return SITE_LABELS[siteId] ?? siteId;
-}
-
 export function anchorDisplayName(userName: string, roomId: string): string {
   const name = userName.trim();
   if (name) return name;
@@ -59,22 +30,6 @@ export function anchorDisplayName(userName: string, roomId: string): string {
 
 export function anchorFollowDisplayName(item: AnchorFollowItem): string {
   return anchorDisplayName(item.userName, item.roomId);
-}
-
-/** 关注侧栏与关注页共用 tagIds 到分组 id 的换算。 */
-export function anchorFollowGroupId(
-  item: Pick<AnchorFollowItem, "tagIds">,
-  groups: readonly FollowGroup[],
-): string {
-  return followGroupId({ tag_ids: item.tagIds }, groups);
-}
-
-export function anchorFollowBelongsToGroup(
-  item: Pick<AnchorFollowItem, "tagIds">,
-  groupID: string,
-  groups: readonly FollowGroup[],
-): boolean {
-  return followBelongsToGroup({ tag_ids: item.tagIds }, groupID, groups);
 }
 
 export type AnchorFollowStatusFilter = "all" | "live" | "offline";
@@ -127,7 +82,7 @@ export function anchorFollowPlatformOptions(
     seen.add(item.siteId);
     options.push({
       value: item.siteId,
-      title: anchorFollowSiteLabel(item.siteId),
+      title: siteLabel(item.siteId),
     });
   }
   return options;

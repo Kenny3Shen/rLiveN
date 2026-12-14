@@ -1,3 +1,4 @@
+import type { IptvChannelAvailability as NativeAvailability } from "rlive-iptv-native";
 import type { IptvChannel } from "./types";
 
 export const IPTV_AVAILABILITY_CHECK_LIMIT = 120;
@@ -7,13 +8,7 @@ export type IptvAvailabilityFilter = "all" | "available" | "unavailable" | "unch
 
 export type IptvChannelCheck = Pick<IptvChannel, "url" | "headers">;
 
-export type IptvChannelAvailability = {
-  url: string;
-  available: boolean;
-  latencyMs: number;
-  httpStatus: number | null;
-  message: string | null;
-};
+export type IptvChannelAvailability = Required<NativeAvailability>;
 
 /**
  * 结果按**完整播放配置**索引，而不是只看 URL。
@@ -22,7 +17,7 @@ export type IptvChannelAvailability = {
  * 条目显示前一个的结论。身份串必须与后端 `channel_check_identity` 一致：
  * URL + 会实际发送的白名单头（user-agent / referer），小写归一、排序。
  */
-export function iptvCheckIdentity(channel: Pick<IptvChannel, "url" | "headers">): string {
+export function iptvCheckIdentity(channel: IptvChannelCheck): string {
   const headers: [string, string][] = [];
   for (const [name, value] of Object.entries(channel.headers ?? {})) {
     const normalized = name.trim().toLowerCase();
