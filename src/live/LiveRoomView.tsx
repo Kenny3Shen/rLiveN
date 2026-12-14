@@ -1453,6 +1453,7 @@ export function LiveRoomView(props: {
                     accessibilityLabel={liveVideoAccessibilityLabel()}
                     accessibilityElementsHidden={audioOnly()}
                     src={url()}
+                    progressUpdateInterval={playbackConfirmed() ? 250 : 50}
                     poster={coverSource() ?? undefined}
                     controls={false}
                     paused={paused()}

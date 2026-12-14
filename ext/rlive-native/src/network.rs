@@ -46,7 +46,7 @@ pub async fn open_media(
     headers: HeaderMap,
 ) -> Result<String, String> {
     RELAY
-        .open(media_client(route, headers)?, upstream, format)
+        .open_playback(media_client(route, headers)?, upstream, format, false)
         .await
 }
 

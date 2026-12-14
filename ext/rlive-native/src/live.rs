@@ -985,7 +985,7 @@ impl Provider {
         let client = media_client(route, headers)?;
         if source.protocol == PlaybackProtocol::Hls {
             return RELAY
-                .open_with_shareable_source(client, upstream, MediaFormat::Hls, share_source)
+                .open_playback(client, upstream, MediaFormat::Hls, share_source)
                 .await;
         }
         let refresh = match self {

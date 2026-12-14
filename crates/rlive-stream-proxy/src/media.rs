@@ -4,6 +4,7 @@ use std::time::Duration;
 use reqwest::{Client, Response, Url, header};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::hls::{
@@ -22,6 +23,12 @@ pub use self::dash::DashTrack;
 pub use self::flv::ffmpeg_path;
 
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
+const MANIFEST_CLAIM_WINDOW: Duration = Duration::from_secs(1);
+
+enum RelayUse {
+    OnDemand,
+    Playback { share_source: bool },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaFormat {
@@ -91,6 +98,7 @@ fn shareable_url(url: &Url) -> bool {
 }
 
 struct HlsState {
+    first_manifest: Mutex<Option<oneshot::Receiver<reqwest::Result<Response>>>>,
     resources: HlsResources,
     pin: ManifestPin,
     diagnostic: Option<Arc<HlsDiagnostic>>,
@@ -113,16 +121,32 @@ impl MediaRelay {
         upstream: Url,
         format: MediaFormat,
     ) -> Result<String, String> {
-        self.open_with_shareable_source(client, upstream, format, false)
+        self.start(client, upstream, format, RelayUse::OnDemand)
             .await
     }
 
-    pub async fn open_with_shareable_source(
+    pub async fn open_playback(
         &self,
         client: Client,
         upstream: Url,
         format: MediaFormat,
         share_source: bool,
+    ) -> Result<String, String> {
+        self.start(
+            client,
+            upstream,
+            format,
+            RelayUse::Playback { share_source },
+        )
+        .await
+    }
+
+    async fn start(
+        &self,
+        client: Client,
+        upstream: Url,
+        format: MediaFormat,
+        usage: RelayUse,
     ) -> Result<String, String> {
         if !matches!(upstream.scheme(), "https" | "http")
             || (format == MediaFormat::Mp4
@@ -136,6 +160,13 @@ impl MediaRelay {
             .bind(&prefix)
             .await
             .map_err(|_| "本机媒体端口无法打开")?;
+        let (sender, receiver) =
+            if format == MediaFormat::Hls && matches!(usage, RelayUse::Playback { .. }) {
+                let (sender, receiver) = oneshot::channel();
+                (Some(sender), Some(receiver))
+            } else {
+                (None, None)
+            };
         let (entry, content_type, hls) = match format {
             MediaFormat::Mp4 => ("/preview.mp4", "video/mp4", None),
             MediaFormat::Raw => ("/recording-media", "application/octet-stream", None),
@@ -143,6 +174,7 @@ impl MediaRelay {
                 "/index.m3u8",
                 "application/octet-stream",
                 Some(HlsState {
+                    first_manifest: Mutex::new(receiver),
                     resources: HlsResources::default(),
                     pin: ManifestPin::default(),
                     diagnostic: HlsDiagnostic::open(),
@@ -151,7 +183,10 @@ impl MediaRelay {
         };
         let local_base = format!("{}{prefix}", pending.origin());
         let local_url = format!("{local_base}{entry}");
-        let source = ShareableSource::new(&upstream, share_source);
+        let source = ShareableSource::new(
+            &upstream,
+            matches!(usage, RelayUse::Playback { share_source: true }),
+        );
         let preview = Arc::new(Preview {
             client,
             upstream,
@@ -168,6 +203,9 @@ impl MediaRelay {
         pending
             .install(metadata, move |listener, mut shutdown| async move {
                 let mut handlers = JoinSet::new();
+                if let Some(sender) = sender {
+                    handlers.spawn(preview.clone().prefetch_manifest(sender));
+                }
                 loop {
                     tokio::select! {
                         _ = shutdown.changed() => break,
@@ -274,6 +312,30 @@ fn live_hls_prefix(local_url: &str) -> Option<String> {
 }
 
 impl Preview {
+    async fn prefetch_manifest(
+        self: Arc<Self>,
+        mut sender: oneshot::Sender<reqwest::Result<Response>>,
+    ) -> Result<(), String> {
+        let fetch = async {
+            let request = self
+                .client
+                .get(self.upstream.clone())
+                .header(header::ACCEPT_ENCODING, "identity");
+            tokio::select! {
+                _ = sender.closed() => {}
+                response = request.send() => { let _ = sender.send(response); }
+            }
+        };
+        let expire = async {
+            tokio::time::sleep(MANIFEST_CLAIM_WINDOW).await;
+            if let Some(hls) = &self.hls {
+                hls.first_manifest.lock().unwrap().take();
+            }
+        };
+        tokio::join!(fetch, expire);
+        Ok(())
+    }
+
     async fn serve(self: Arc<Self>, mut socket: TcpStream) -> Result<(), String> {
         let mut diagnostic = HlsRequestLog::new(
             self.hls.as_ref().and_then(|hls| hls.diagnostic.clone()),
@@ -347,7 +409,17 @@ impl Preview {
             request
         };
         let response = match self.hls.as_ref().filter(|_| primary) {
-            Some(hls) => hls.pin.send(url.into(), build).await,
+            Some(hls) => {
+                let first = if method == "GET" {
+                    hls.first_manifest.lock().unwrap().take()
+                } else {
+                    None
+                };
+                match first {
+                    Some(receiver) => receiver.await.map_err(|_| "清单请求已取消")?,
+                    None => hls.pin.send(url.into(), build).await,
+                }
+            }
             None => build(url.into()).send().await,
         };
         let Ok(mut response) = response else {
@@ -496,7 +568,104 @@ fn response_header(response: &Response, name: header::HeaderName) -> Option<&str
 
 #[cfg(test)]
 mod tests {
-    use super::{ShareableSource, Url, live_hls_prefix, shareable_url};
+    use super::{
+        Client, MediaFormat, MediaRelay, ShareableSource, Url, hls, live_hls_prefix, local_http,
+        shareable_url,
+    };
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::timeout;
+
+    async fn playback() -> (MediaRelay, Client, TcpListener, String) {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/index.m3u8",
+            origin.local_addr().unwrap()
+        ))
+        .unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(4))
+            .build()
+            .unwrap();
+        let relay = MediaRelay::default();
+        let local = relay
+            .open_playback(client.clone(), url, MediaFormat::Hls, false)
+            .await
+            .unwrap();
+        (relay, client, origin, local)
+    }
+
+    async fn accept_manifest(origin: &TcpListener) -> TcpStream {
+        timeout(Duration::from_secs(3), async {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let request = local_http::read_request_head(&mut socket, 8192)
+                .await
+                .unwrap()
+                .unwrap();
+            let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("get /index.m3u8 "));
+            assert!(request.contains("accept-encoding: identity"));
+            socket
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn playback_consumes_first_manifest_once_then_refreshes() {
+        let (relay, client, origin, local) = playback().await;
+        let mut first = accept_manifest(&origin).await;
+        let body = "#EXTM3U\n#EXTINF:4,\nsecret.ts\n";
+        hls::write_manifest_response(&mut first, 200, "OK", body, || {})
+            .await
+            .unwrap();
+        drop(first);
+        let result = client
+            .get(&local)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(result.starts_with("#EXTM3U"));
+        assert!(!result.contains("secret.ts"));
+        let refresh = async {
+            let mut next = accept_manifest(&origin).await;
+            hls::write_manifest_response(&mut next, 200, "OK", "#EXTM3U\n#EXT-X-ENDLIST\n", || {})
+                .await
+                .unwrap();
+        };
+        let (response, ()) = tokio::join!(client.get(&local).send(), refresh);
+        assert!(
+            response
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+                .contains("#EXT-X-ENDLIST")
+        );
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn closing_playback_or_missing_claim_cancels_pending_manifest() {
+        for close in [true, false] {
+            let (relay, _client, origin, local) = playback().await;
+            let mut request = accept_manifest(&origin).await;
+            if close {
+                relay.close(&local);
+            }
+            let mut byte = [0];
+            let read = timeout(Duration::from_secs(3), request.read(&mut byte))
+                .await
+                .unwrap();
+            assert!(matches!(read, Ok(0) | Err(_)));
+            assert!(relay.close_all_and_wait().await);
+        }
+    }
 
     #[test]
     fn live_hls_prefix_accepts_only_loopback_session_urls() {

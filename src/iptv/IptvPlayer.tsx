@@ -412,6 +412,7 @@ export function IptvPlayer(props: {
                   accessibilityLabel={mediaLabel()}
                   accessibilityElementsHidden={audioOnly()}
                   src={current.url}
+                  progressUpdateInterval={started() ? 250 : 50}
                   controls={false}
                   paused={paused()}
                   muted={playerAudioMuted()}
