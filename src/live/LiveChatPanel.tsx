@@ -16,6 +16,18 @@ import type { LiveChatSession } from "./liveChatSession";
 import { isHistoryDatabaseMissingError } from "./liveModel";
 import type { LiveChatMessage } from "./types";
 
+function countUnreadMessages(
+  messages: readonly LiveChatMessage[],
+  afterId: number,
+) {
+  let count = 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]!.id <= afterId) break;
+    count += 1;
+  }
+  return count;
+}
+
 export function LiveChatPanel(props: {
   connection: LiveChatSession;
   visible: boolean;
@@ -33,8 +45,8 @@ export function LiveChatPanel(props: {
   const favoritePending = signal(false);
   const repeatPending = signal(false);
   const feedback = signal<{ text: string; failed: boolean } | null>(null);
-  const unreadIds = new Set<number>();
-  let lastSeenMessageId = 0;
+  let lastMessageId = 0;
+  let unreadAfterId = 0;
   let lastScrollOffset: number | null = null;
   let lastDistanceToBottom: number | null = null;
   let listRef: ListRef | undefined;
@@ -61,16 +73,16 @@ export function LiveChatPanel(props: {
   }
 
   function clearUnread() {
-    unreadIds.clear();
+    unreadAfterId = lastMessageId;
     unreadCount.set(0);
   }
 
   function resetReadingState() {
     selection.set(null);
     following.set(true);
+    lastMessageId = 0;
     clearUnread();
     resetRepeatState();
-    lastSeenMessageId = 0;
     lastScrollOffset = null;
     lastDistanceToBottom = null;
   }
@@ -229,26 +241,18 @@ export function LiveChatPanel(props: {
       return;
     }
 
-    const latestId = current.at(-1)?.id ?? 0;
+    const latestId = current[current.length - 1]!.id;
     // 换房或重连会从新的消息序号开始；空列表之外再兜底一次。
-    if (latestId < lastSeenMessageId) resetReadingState();
+    if (latestId < lastMessageId) resetReadingState();
 
     const followingNow = untracked(following);
-    if (!followingNow) {
-      for (const message of current) {
-        if (message.id > lastSeenMessageId) unreadIds.add(message.id);
-      }
+    if (followingNow) {
+      unreadAfterId = latestId;
+      unreadCount.set(0);
+    } else {
+      unreadCount.set(countUnreadMessages(current, unreadAfterId));
     }
-    lastSeenMessageId = latestId;
-
-    // 只保留仍在 200 条显示窗口内的未读 ID，避免窗口淘汰后计数虚高；
-    // 不能用数组长度差，列表满 200 条后长度不再变化。
-    const displayedIds = new Set(current.map((message) => message.id));
-    for (const id of unreadIds) {
-      if (!displayedIds.has(id)) unreadIds.delete(id);
-    }
-    if (followingNow) unreadIds.clear();
-    unreadCount.set(unreadIds.size);
+    lastMessageId = latestId;
   });
 
   effect(() => {

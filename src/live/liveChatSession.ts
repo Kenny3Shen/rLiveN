@@ -19,6 +19,18 @@ import type {
 
 const CHAT_POLL_INTERVAL_MS = 1_000;
 const MAX_CHAT_MESSAGES = 200;
+const NO_MESSAGES: readonly LiveChatMessage[] = [];
+
+function appendMessageWindow(
+  previous: readonly LiveChatMessage[],
+  incoming: readonly LiveChatMessage[],
+) {
+  if (incoming.length > MAX_CHAT_MESSAGES) return incoming.slice(-MAX_CHAT_MESSAGES);
+  if (previous.length === 0 || incoming.length === MAX_CHAT_MESSAGES) return incoming;
+  const next = previous.slice(incoming.length - MAX_CHAT_MESSAGES);
+  next.push(...incoming);
+  return next;
+}
 
 function createMessageFilter(filter: DanmakuFilter) {
   const blocked = createBlockedUserMatcher(filter.blockedUsers);
@@ -49,11 +61,11 @@ export function createLiveChatSession(props: {
   publicRoomId: () => string | undefined;
   enabled: () => boolean;
   loadFilter: () => Promise<DanmakuFilter>;
-  onMessages?: (messages: readonly LiveChatMessage[]) => void;
+  onDanmaku?: (messages: readonly LiveChatMessage[]) => void;
   onSuperChats?: (messages: readonly LiveChatMessage[]) => void;
 }): LiveChatSession {
   const state = signal<LiveChatState>("connecting");
-  const messages = signal<LiveChatMessage[]>([]);
+  const messages = signal<readonly LiveChatMessage[]>(NO_MESSAGES);
   const error = signal<string | null>(null);
   const starting = signal(true);
   const mergeWindowSeconds = signal(DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT);
@@ -142,23 +154,27 @@ export function createLiveChatSession(props: {
     }
 
     cursor = snapshot.messages.at(-1)?.id ?? cursor;
-    const newMessages = snapshot.messages.filter(accept);
-    const newSuperChats =
-      superChatEnabled && supportsLiveSuperChat(props.siteId())
-        ? newMessages.filter((message) => message.kind === "super_chat")
-        : [];
+    const newMessages = snapshot.messages.length ? snapshot.messages.filter(accept) : NO_MESSAGES;
+    let danmaku = newMessages;
+    let superChats: readonly LiveChatMessage[] = NO_MESSAGES;
+    if (newMessages.some((message) => message.kind === "super_chat")) {
+      danmaku = newMessages.filter((message) => message.kind !== "super_chat");
+      if (superChatEnabled && supportsLiveSuperChat(props.siteId())) {
+        superChats = newMessages.filter((message) => message.kind === "super_chat");
+      }
+    }
     batch(() => {
       state.set(snapshot.state);
       if (snapshot.state === "connected") error.set(null);
       else if (snapshot.state === "closed" && snapshot.error) error.set(snapshot.error);
       if (newMessages.length > 0) {
-        messages.update((previous) => [...previous, ...newMessages].slice(-MAX_CHAT_MESSAGES));
+        messages.update((previous) => appendMessageWindow(previous, newMessages));
       }
     });
     if (current() && newMessages.length > 0) {
       untracked(() => {
-        props.onMessages?.(newMessages);
-        if (newSuperChats.length > 0) props.onSuperChats?.(newSuperChats);
+        if (danmaku.length > 0) props.onDanmaku?.(danmaku);
+        if (superChats.length > 0) props.onSuperChats?.(superChats);
       });
     }
     if (!current()) return;
@@ -194,7 +210,7 @@ export function createLiveChatSession(props: {
     sessionKey = key;
     cursor = 0;
     batch(() => {
-      messages.set([]);
+      messages.set(NO_MESSAGES);
       error.set(null);
       state.set("connecting");
       starting.set(true);

@@ -202,11 +202,14 @@ export function LiveDanmakuOverlay(props: {
       times[item.track] = Math.max(times[item.track]!, readyAt);
     }
     const now = performance.now();
-    const list = current.slice();
+    let list: DanmakuItem[] | null = null;
     for (const message of batch) {
       const text = normalizeText(message.text);
-      const parts = danmakuContentParts(message);
-      if (text.length === 0 && !parts) continue;
+      let parts: readonly DanmakuContentPart[] | null = null;
+      if (text.length === 0) {
+        parts = danmakuContentParts(message);
+        if (!parts) continue;
+      }
       const { key, count } =
         message.kind === "chat"
           ? aggregator.aggregate({ kind: "chat", content: message.text, is_self: message.isSelf, ts: message.ts })
@@ -223,6 +226,7 @@ export function LiveDanmakuOverlay(props: {
         if (key) forgetTarget(key);
         continue;
       }
+      if (text.length > 0) parts = danmakuContentParts(message);
       const item: DanmakuItem = {
         id: nextKey++,
         text,
@@ -241,13 +245,13 @@ export function LiveDanmakuOverlay(props: {
         removed: false,
       };
       if (key) targets.set(key, item);
-      list.push(item);
+      (list ??= current.slice()).push(item);
       if (pinned) continue;
       scrolling++;
       nextTrack = (track + 1) % trackCount;
       times[track] = Number.POSITIVE_INFINITY;
     }
-    if (list.length > current.length) items.set(list);
+    if (list !== null) items.set(list);
   }
 
   function handleLayout(bounds: { size: { width: number; height: number } }) {

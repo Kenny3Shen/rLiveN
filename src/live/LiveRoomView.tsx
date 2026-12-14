@@ -103,6 +103,7 @@ const PLAYER_VOLUME_KEY_STEP = 5;
 const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
 const COPY_TOAST_ID = "copy-link";
 const COPY_TOAST_TIMEOUT_MS = 3200;
+const EMPTY_CHAT_MESSAGES: readonly LiveChatMessage[] = [];
 
 function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback {
   switch (result) {
@@ -333,9 +334,9 @@ export function LiveRoomView(props: {
   });
   const immersive = () => fullScreen() || windowFill();
   const danmakuOpen = signal(true);
-  const danmakuMessages = signal<readonly LiveChatMessage[]>([]);
+  const danmakuMessages = signal<readonly LiveChatMessage[]>(EMPTY_CHAT_MESSAGES);
   const fixedTracks = new Set<number>();
-  const superChatMessages = signal<readonly LiveChatMessage[]>([]);
+  const superChatMessages = signal<readonly LiveChatMessage[]>(EMPTY_CHAT_MESSAGES);
   const danmakuAppearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
 
   let disposed = false;
@@ -382,7 +383,7 @@ export function LiveRoomView(props: {
     publicRoomId: () => currentRoom()?.roomId,
     enabled: () => !exiting() && chatAvailable() && (sidebarOpen() || danmakuOpen()),
     loadFilter: () => Settings.getDanmakuFilter(),
-    onMessages: receiveDanmakuMessages,
+    onDanmaku: receiveDanmakuMessages,
     onSuperChats: receiveSuperChatMessages,
   });
   const danmakuSend = createLiveDanmakuSendSession({
@@ -409,7 +410,7 @@ export function LiveRoomView(props: {
 
   effect(() => {
     playbackEpoch();
-    if (!danmakuRenderable()) danmakuMessages.set([]);
+    if (!danmakuRenderable()) clearDanmakuMessages();
   });
 
   effect(() => {
@@ -553,25 +554,25 @@ export function LiveRoomView(props: {
   }
 
   function clearDanmakuMessages() {
-    danmakuMessages.set([]);
+    danmakuMessages.set(EMPTY_CHAT_MESSAGES);
   }
 
   function clearSuperChatMessages() {
-    superChatMessages.set([]);
+    superChatMessages.set(EMPTY_CHAT_MESSAGES);
     superChatMenuOpen.set(false);
   }
 
   function receiveDanmakuMessages(messages: readonly LiveChatMessage[]) {
     if (!danmakuRenderable()) {
-      danmakuMessages.set([]);
+      clearDanmakuMessages();
       return;
     }
-    danmakuMessages.set(messages.filter((message) => message.kind !== "super_chat"));
+    danmakuMessages.set(messages);
   }
 
   function receiveSuperChatMessages(messages: readonly LiveChatMessage[]) {
     if (!superChatOverlayAvailable()) {
-      superChatMessages.set([]);
+      clearSuperChatMessages();
       return;
     }
     superChatMessages.set(messages);

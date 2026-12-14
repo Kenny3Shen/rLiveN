@@ -86,7 +86,8 @@ export function LiveSuperChatOverlay(props: {
   const textStyle = computed(() => danmakuTextStyle(appearance().fontSize));
 
   let disposed = false;
-  let lastTickAt = performance.now();
+  let timer: number | undefined;
+  let lastTickAt = 0;
   let wasPlaying = props.playing();
   let assignedLaneCount = -1;
 
@@ -174,6 +175,11 @@ export function LiveSuperChatOverlay(props: {
       trimPending();
     }
     if (admitPending()) items.set([...active]);
+    if (timer === undefined && (active.length > 0 || pending.length > 0)) {
+      lastTickAt = now;
+      wasPlaying = props.playing();
+      timer = setInterval(tick, TIMER_INTERVAL_MS);
+    }
   }
 
   function setMenu(key: string | null) {
@@ -232,9 +238,11 @@ export function LiveSuperChatOverlay(props: {
     if (removed || admitted || changed) {
       items.set([...active]);
     }
+    if (timer !== undefined && active.length === 0 && pending.length === 0) {
+      clearInterval(timer);
+      timer = undefined;
+    }
   }
-
-  const timer = setInterval(tick, TIMER_INTERVAL_MS);
 
   effect(() => {
     const batch = props.messages();
@@ -251,7 +259,7 @@ export function LiveSuperChatOverlay(props: {
 
   cleanup(() => {
     disposed = true;
-    clearInterval(timer);
+    if (timer !== undefined) clearInterval(timer);
     if (openKey() !== null) props.onMenuOpenChange?.(false);
     for (const item of active) {
       if (item.lane !== null) props.fixedTracks.delete(item.lane);

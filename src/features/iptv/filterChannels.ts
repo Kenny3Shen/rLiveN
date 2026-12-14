@@ -70,9 +70,15 @@ export function getIptvGroupOptions(channels: readonly IptvChannel[]): IptvGroup
 export function filterIptvChannels(
   channels: readonly IptvChannel[],
   { group, query }: IptvChannelFilter,
-): IptvChannel[] {
+): readonly IptvChannel[] {
   const terms = searchTerms(query);
+  if (group === "all" && terms.length === 0) return channels;
   const normalizedGroup = normalize(group);
+  if (terms.length === 0) {
+    return channels.filter((channel) =>
+      channelGroups(channel.group).some((label) => normalize(label) === normalizedGroup),
+    );
+  }
   const matches: { channel: IptvChannel; score: number; index: number }[] = [];
 
   channels.forEach((channel, index) => {
@@ -89,8 +95,6 @@ export function filterIptvChannels(
     matches.push({ channel, score, index });
   });
 
-  if (terms.length > 0) {
-    matches.sort((a, b) => a.score - b.score || a.index - b.index);
-  }
+  matches.sort((a, b) => a.score - b.score || a.index - b.index);
   return matches.map(({ channel }) => channel);
 }

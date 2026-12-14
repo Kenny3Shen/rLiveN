@@ -1,4 +1,5 @@
 import {
+  batch,
   cleanup,
   computed,
   List,
@@ -317,9 +318,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const matchingChannels = computed(() =>
     filterIptvChannels(channels(), { group: effectiveGroup(), query: query() }),
   );
-  const filteredChannels = computed(() =>
-    filterIptvChannelsByAvailability(matchingChannels(), availability(), availabilityFilter()),
-  );
+  const filteredChannels = computed(() => {
+    const filter = availabilityFilter();
+    const matches = matchingChannels();
+    return filter === "all" ? matches : filterIptvChannelsByAvailability(matches, availability(), filter);
+  });
   const hasFilters = computed(
     () => query().trim().length > 0 || effectiveGroup() !== "all" || availabilityFilter() !== "all",
   );
@@ -357,18 +360,20 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function selectSource(next: PlaylistSource) {
     if (next.id === source().id && next.url === source().url) return;
-    cancelCheck();
     resetBrowseScroll(true);
-    sourceRevision.update((value) => value + 1);
-    browseMode.set("all");
-    favoritePending.set(new Set());
-    source.set(next);
-    query.set("");
-    group.set("all");
-    availabilityFilter.set("all");
-    availability.set(EMPTY_AVAILABILITY);
-    activeChannel.set(null);
-    notice.set(null);
+    batch(() => {
+      cancelCheck();
+      sourceRevision.update((value) => value + 1);
+      browseMode.set("all");
+      favoritePending.set(new Set());
+      source.set(next);
+      query.set("");
+      group.set("all");
+      availabilityFilter.set("all");
+      availability.set(EMPTY_AVAILABILITY);
+      activeChannel.set(null);
+      notice.set(null);
+    });
   }
 
   function selectBrowseMode(next: BrowseMode) {
@@ -415,9 +420,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   }
 
   function clearFilters() {
-    query.set("");
-    group.set("all");
-    availabilityFilter.set("all");
+    batch(() => {
+      query.set("");
+      group.set("all");
+      availabilityFilter.set("all");
+    });
     resetBrowseScroll(true);
     searchInput?.focus();
   }
@@ -934,9 +941,9 @@ function IptvChannelRow(props: {
   favoriteState?: (channel: IptvChannel) => FavoriteRowState | null;
   onToggleFavorite?: (channel: IptvChannel) => void;
 }) {
-  const identity = () => iptvCheckIdentity(props.channel());
-  const support = () => iptvPlaybackSupport(props.channel());
-  const availabilityState = () => props.availability().get(identity());
+  const identity = computed(() => iptvCheckIdentity(props.channel()));
+  const support = computed(() => iptvPlaybackSupport(props.channel()));
+  const availabilityState = computed(() => props.availability().get(identity()));
   const name = () => props.channel().name || "未命名频道";
   const group = () => props.channel().group || "未分组";
   const favorite = () => props.favoriteState?.(props.channel()) ?? null;
