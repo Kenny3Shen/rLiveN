@@ -867,7 +867,7 @@ fn nonnegative(value: i64) -> u64 {
     value.max(0) as u64
 }
 
-fn safe_media_url(raw: &str) -> Option<String> {
+pub(super) fn safe_media_url(raw: &str) -> Option<String> {
     let raw = decode_html_entities(raw.trim());
     let raw = if raw.starts_with("//") {
         format!("https:{raw}")
@@ -1078,12 +1078,9 @@ fn clean_comment_content(raw: &str) -> String {
     let without_images = regex::Regex::new(r"(?is)\[img(?:=[^\]]*)?\].*?\[/img\]")
         .expect("valid AcFun UBB image")
         .replace_all(raw, "");
-    let emotes = regex::Regex::new(r"(?i)\[emot=[^\]]+\]")
-        .expect("valid AcFun emote")
-        .replace_all(&without_images, "[表情]");
     let breaks = regex::Regex::new(r"(?i)\[br\s*/?\]")
         .expect("valid AcFun line break")
-        .replace_all(&emotes, "\n");
+        .replace_all(&without_images, "\n");
     let formatting = regex::Regex::new(
         r"(?i)\[/?(?:b|i|u|s|center|left|right|quote|code|color(?:=[^\]]*)?|size(?:=[^\]]*)?|font(?:=[^\]]*)?|url(?:=[^\]]*)?)\]",
     )
@@ -2500,6 +2497,7 @@ mod tests {
         let page = parse_comment_page(&value, AcfunCommentSort::Time).unwrap();
         assert_eq!(page.total, 4);
         assert_eq!(page.items[0].id, "807512012");
+        assert_eq!(page.items[0].content, "[emot=acfun,1680/]这是如何做到的");
         assert_eq!(page.items[0].replies[0].id, "807512017");
         assert_eq!(
             page.items[0].replies[0].parent_id.as_deref(),
@@ -2735,7 +2733,7 @@ mod tests {
             vec!["12", "11"]
         );
         let root = &hot.items[1];
-        assert_eq!(root.content, "正文[表情]");
+        assert_eq!(root.content, "正文[emot=acfun,1/]");
         assert_eq!(
             root.pictures,
             vec!["https://imgs.aixifan.com/a.png".to_string()]

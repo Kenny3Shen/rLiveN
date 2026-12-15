@@ -141,11 +141,15 @@ test("评论、回复预览和楼层各自显示 UP 主点赞，区分 UP 主身
   expect(badges()).toHaveLength(2);
 });
 
-test("评论与预览共用表情请求，进入楼层仍显示图片并保留链接与时间跳转", async () => {
-  const url = "https://i0.hdslb.com/emote.png";
-  const emotes = [{ text: "[赞]", url }];
-  const reply = { ...PAGE.items[0].replies[0], content: "[赞]", emotes };
-  const content = "[赞][赞] 01:06\nhttps://example.com/?q=[赞]";
+test("评论与回复预览共用 B 站和 AcFun 表情请求，进入楼层仍显示图片并保留链接与时间跳转", async () => {
+  const bilibili = { text: "[赞]", url: "https://i0.hdslb.com/emote.png" };
+  const acfun = {
+    text: "[emot=acfun,2791/]",
+    url: "https://tx-free-imgs2.acfun.cn/bs2/zt-image-host/08c99887e9081099f48cec02",
+  };
+  const emotes = [bilibili, acfun];
+  const reply = { ...PAGE.items[0].replies[0], content: `${bilibili.text}${acfun.text}`, emotes };
+  const content = `[赞][赞]${acfun.text} 01:06\nhttps://example.com/?q=[赞]`;
   const comment = { ...PAGE.items[0], content, emotes, replies: [reply] };
   const requests: string[] = [];
   const app = await openComments({ ...PAGE, items: [comment] }, undefined, async (source) => {
@@ -154,16 +158,21 @@ test("评论与预览共用表情请求，进入楼层仍显示图片并保留�
   });
   await app.waitFor("id:video-comment-content-comment-1:emote:0");
   await app.waitFor("id:video-comment-content-comment-1:emote:1");
+  await app.waitFor("id:video-comment-content-comment-1:emote:2");
   await app.waitFor("id:video-comment-reply-preview-reply-1:emote:0");
-  expect(requests).toEqual([url]);
-  expect(app.accessibility("id:video-comment-content-comment-1:emote:0")?.name).toBe("[赞]");
+  await app.waitFor("id:video-comment-reply-preview-reply-1:emote:1");
+  expect(requests).toEqual([bilibili.url, acfun.url]);
+  expect(app.accessibility("id:video-comment-content-comment-1:emote:0")?.name).toBe(bilibili.text);
+  expect(app.accessibility("id:video-comment-content-comment-1:emote:2")?.name).toBe(acfun.text);
   await app.press("label:跳到 01:06");
   await app.press("text:https://example.com/?q=[赞]");
   expect(app.openedUrls()).toEqual(["https://example.com/?q=[赞]"]);
   expect(app.accessibility("id:comment-targets")?.name).toBe("66");
   await app.press("label:查看全部 1 条回复");
   await app.waitFor("id:video-comment-parent-content:emote:0");
+  await app.waitFor("id:video-comment-parent-content:emote:2");
   await app.waitFor("id:video-comment-content-reply-1:emote:0");
+  await app.waitFor("id:video-comment-content-reply-1:emote:1");
 });
 
 test("表情缓存返回空或请求失败时保留原文，不请求未知表情", async () => {

@@ -1,5 +1,6 @@
 mod content;
 mod danmaku;
+mod emotes;
 
 use std::collections::BTreeMap;
 
@@ -218,7 +219,7 @@ impl AcfunClient {
             "acfun-article" => self.content.article_comments(id, page, sort).await?,
             _ => return Err(media_error("acfun_kind_invalid", "不支持的 AcFun 类型")),
         };
-        Ok(comment_page(page))
+        Ok(self.content.with_emotes(comment_page(page)).await)
     }
 
     pub async fn comment_replies(
@@ -242,7 +243,7 @@ impl AcfunClient {
             }
             _ => return Err(media_error("acfun_kind_invalid", "不支持的 AcFun 类型")),
         };
-        Ok(comment_reply_page(page))
+        Ok(self.content.with_emotes(comment_reply_page(page)).await)
     }
 
     pub async fn danmaku(&self, id: &str, part_id: Option<&str>) -> VideoResult<VideoDanmakuPage> {
