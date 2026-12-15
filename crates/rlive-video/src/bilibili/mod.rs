@@ -2824,6 +2824,11 @@ fn comment_from_item(item: &Value, upper_mid: &str) -> VideoComment {
         created_at: item.get("ctime").map(json_i64).unwrap_or(0),
         like_count: item.get("like").map(json_i64).unwrap_or(0),
         is_uploader: !upper_mid.is_empty() && mid == upper_mid,
+        liked_by_up: item
+            .get("up_action")
+            .and_then(|action| action.get("like"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         pictures: content
             .and_then(|content| content.get("pictures"))
             .and_then(Value::as_array)
@@ -3255,6 +3260,42 @@ mod tests {
         assert_eq!(reply.content, "[赞]");
         assert_eq!(reply.emotes[0].text, "[赞]");
         assert_eq!(reply.emotes[0].url, "https://i0.hdslb.com/like.png");
+    }
+
+    #[test]
+    fn comments_keep_up_likes_for_roots_and_replies() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "upper": { "mid": "7" },
+                "cursor": { "all_count": 3, "next": 0, "is_end": true },
+                "replies": [{
+                    "rpid": 1,
+                    "member": { "mid": "8", "uname": "观众" },
+                    "content": { "message": "主评论" },
+                    "up_action": { "like": true, "reply": false },
+                    "replies": [
+                        {
+                            "rpid": 2,
+                            "member": { "mid": "9", "uname": "回复者" },
+                            "content": { "message": "被点赞的回复" },
+                            "up_action": { "like": true, "reply": true }
+                        },
+                        {
+                            "rpid": 3,
+                            "member": { "mid": "10", "uname": "回复者" },
+                            "content": { "message": "未被点赞的回复" },
+                            "up_action": { "like": false, "reply": true }
+                        }
+                    ]
+                }]
+            }
+        });
+        let page = parse_comments(&root).unwrap();
+        let comment = &page.items[0];
+        assert!(comment.liked_by_up);
+        assert!(comment.replies[0].liked_by_up);
+        assert!(!comment.replies[1].liked_by_up);
     }
 
     #[test]

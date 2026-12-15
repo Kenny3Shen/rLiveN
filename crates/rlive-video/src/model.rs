@@ -196,6 +196,7 @@ pub struct VideoComment {
     pub created_at: i64,
     pub like_count: i64,
     pub is_uploader: bool,
+    pub liked_by_up: bool,
     pub pictures: Vec<String>,
     pub replies: Vec<VideoComment>,
     pub reply_count: i64,

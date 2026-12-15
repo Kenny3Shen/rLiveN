@@ -199,6 +199,8 @@ export interface VideoComment {
   createdAt: number;
   likeCount: number;
   isUploader: boolean;
+  /** 平台公开标记了 UP 主点赞；未提供该信息时为 false。 */
+  likedByUp: boolean;
   pictures: string[];
   replies: VideoComment[];
   replyCount: number;

@@ -239,6 +239,10 @@ function CommentPictures(props: { urls: string[]; onOpen: (urls: string[], index
   );
 }
 
+function UpLikeBadge() {
+  return <Badge label="up主觉得很赞" tone="primary" pill class="self-start" />;
+}
+
 function CommentRow(props: {
   comment: VideoComment;
   mode: "root" | "parent" | "reply";
@@ -278,24 +282,32 @@ function CommentRow(props: {
           />
         </If>
         <CommentPictures urls={pictures()} onOpen={props.onOpenImage} />
-        <If when={props.comment.likeCount > 0}>
-          <View accessible role="text" accessibilityLabel={`${props.comment.likeCount} 次点赞`} class="flex-row items-center gap-1 pt-0.5">
-            <Icon name="heart-filled" size={12} tone="muted" />
-            <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground">{formatOnline(props.comment.likeCount)}</Text>
+        <If when={props.comment.likeCount > 0 || props.comment.likedByUp}>
+          <View class="flex-row items-center gap-1.5 pt-0.5">
+            <If when={props.comment.likeCount > 0}>
+              <View accessible role="text" accessibilityLabel={`${props.comment.likeCount} 次点赞`} class="flex-row items-center gap-1">
+                <Icon name="heart-filled" size={12} tone="muted" />
+                <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground">{formatOnline(props.comment.likeCount)}</Text>
+              </View>
+            </If>
+            <If when={props.comment.likedByUp}><UpLikeBadge /></If>
           </View>
         </If>
         <If when={props.mode === "root" && replyTotal() > 0}>
           <View class="mt-0.5 gap-1.5 rounded-xl border border-border-subtle/80 bg-muted/45 px-2.5 py-2">
             <Each of={props.comment.replies.slice(0, 2)} key={(reply) => reply.id}>
               {(reply) => (
-                <CommentLinkedText
-                  content={reply().content}
-                  emotes={reply().emotes}
-                  onSeek={props.onSeek}
-                  author={reply().author || "评论用户"}
-                  size="preview"
-                  testID={`video-comment-reply-preview-${reply().id}`}
-                />
+                <View class="gap-1">
+                  <CommentLinkedText
+                    content={reply().content}
+                    emotes={reply().emotes}
+                    onSeek={props.onSeek}
+                    author={reply().author || "评论用户"}
+                    size="preview"
+                    testID={`video-comment-reply-preview-${reply().id}`}
+                  />
+                  <If when={reply().likedByUp}><UpLikeBadge /></If>
+                </View>
               )}
             </Each>
             <BaseButton

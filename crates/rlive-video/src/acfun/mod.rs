@@ -506,6 +506,7 @@ fn comment(item: AcfunVideoComment) -> VideoComment {
         created_at: item.created_at as i64,
         like_count: item.like_count as i64,
         is_uploader: item.is_uploader,
+        liked_by_up: false,
         pictures: item.pictures,
         replies: item.replies.into_iter().map(comment).collect(),
         reply_count: item.reply_count as i64,

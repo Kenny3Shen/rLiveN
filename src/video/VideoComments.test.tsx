@@ -8,6 +8,7 @@ const PAGE = {
     createdAt: 0,
     likeCount: 0,
     isUploader: false,
+    likedByUp: false,
     pictures: [],
     replies: [{
       id: "reply-1",
@@ -16,6 +17,7 @@ const PAGE = {
       createdAt: 0,
       likeCount: 0,
       isUploader: false,
+      likedByUp: false,
       pictures: [],
       replies: [],
       replyCount: 0,
@@ -45,6 +47,23 @@ function openComments(
     },
   });
 }
+
+test("评论、回复预览和楼层各自显示 UP 主点赞，区分 UP 主身份和普通点赞", async () => {
+  const root = PAGE.items[0];
+  const liked = { ...root.replies[0], likedByUp: true };
+  const other = { ...root.replies[0], id: "reply-2", isUploader: true, likeCount: 9 };
+  const comment = { ...root, likeCount: 5, likedByUp: true, replies: [liked, other], replyCount: 2 };
+  const app = await openComments({ ...PAGE, items: [comment] });
+  const badges = () => app.texts().filter((text) => text === "up主觉得很赞");
+  await app.waitFor("id:video-comment-reply-preview-reply-2");
+  expect(app.shows("label:5 次点赞")).toBe(true);
+  expect(badges()).toHaveLength(2);
+  await app.press("label:查看全部 2 条回复");
+  await app.waitFor("id:video-comment-content-reply-2");
+  expect(app.shows("label:9 次点赞")).toBe(true);
+  expect(app.shows("text:UP")).toBe(true);
+  expect(badges()).toHaveLength(2);
+});
 
 test("评论与预览共用表情请求，进入楼层仍显示图片并保留链接与时间跳转", async () => {
   const url = "https://i0.hdslb.com/emote.png";

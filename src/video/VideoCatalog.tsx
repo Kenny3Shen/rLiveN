@@ -515,6 +515,7 @@ export function VideoCatalog(props: {
               {(identity) => (
                 <VideoCardGrid
                   items={items()}
+                  showPortraitTag={view() === "browse"}
                   onOpen={props.onOpen}
                   reveal={reveal}
                   label={view() === "search" ? "搜索结果" : "视频列表"}
@@ -592,6 +593,7 @@ export function VideoFeedFooter(props: {
 
 export function VideoCardGrid(props: {
   items: readonly VideoCard[];
+  showPortraitTag?: boolean;
   onOpen: (route: VideoRoute) => void;
   reveal?: CollectionMotion;
   label?: string;
@@ -620,7 +622,7 @@ export function VideoCardGrid(props: {
     >
       {(item, index) => (
         <CollectionRevealItem reveal={reveal} index={index}>
-          <CatalogCard item={item()} onOpen={props.onOpen} />
+          <CatalogCard item={item()} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />
         </CollectionRevealItem>
       )}
     </List>
@@ -651,8 +653,9 @@ function VideoCardSkeletonGrid() {
   );
 }
 
-function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => void }) {
+function CatalogCard(props: { item: VideoCard; showPortraitTag?: boolean; onOpen: (route: VideoRoute) => void }) {
   const cover = () => videoCover(props.item.cover);
+  const portrait = () => props.showPortraitTag && props.item.orientation === "portrait";
   const title = () => props.item.title.trim() || "未命名视频";
   const owner = () => props.item.author || props.item.badge || props.item.channelName || " ";
   return (
@@ -660,7 +663,7 @@ function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => vo
       variant="card"
       size="md"
       class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
-      accessibilityLabel={`打开 ${title()}`}
+      accessibilityLabel={`打开 ${title()}${portrait() ? "，竖屏" : ""}`}
       onPress={() => {
         const route = workRoute(props.item.kind, props.item.id);
         if (route) props.onOpen(route);
@@ -676,6 +679,9 @@ function CatalogCard(props: { item: VideoCard; onOpen: (route: VideoRoute) => vo
           }
         >
           {(src) => <Image src={src()} accessible={false} accessibilityElementsHidden class={`size-full object-cover ${coverMotion}`} />}
+        </If>
+        <If when={portrait()}>
+          <Text class="absolute left-2 top-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 text-xs font-medium leading-4 text-media-controls-foreground">竖屏</Text>
         </If>
         <If when={props.item.duration > 0}>
           <Text class="absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-media-controls-foreground">

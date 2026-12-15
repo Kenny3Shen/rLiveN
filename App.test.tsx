@@ -1188,6 +1188,24 @@ test("视频搜索按平台和文章入口请求，原生失败可重试", async
   ]);
 });
 
+test("视频首页仅标记竖屏卡片并保留时长", async () => {
+  const items = ["portrait", "landscape", "square", "unknown"].map((orientation, index) => ({
+    id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `视频 ${index}`,
+    cover: "", author: "作者", duration: 61, orientation,
+  }));
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.browse": async () => ({ items, hasMore: false }),
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.waitFor("label:打开 视频 0，竖屏");
+  expect(app.texts().filter((text) => text === "竖屏")).toHaveLength(1);
+  expect(app.texts().filter((text) => text === "1:01")).toHaveLength(4);
+});
+
 test("视频发现浮动刷新失败保留位置，成功回到首屏", async () => {
   let requests = 0;
   const items = Array.from({ length: 60 }, (_, index) => ({
