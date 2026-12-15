@@ -3,7 +3,6 @@ import {
   computed,
   effect,
   Image,
-  List,
   signal,
   Text,
   untracked,
@@ -34,7 +33,7 @@ import {
   visibleAnchorFollows,
 } from "../follow/anchorFollowModel";
 import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
-import { Button, EmptyState, Icon, TooltipHint } from "../ui";
+import { Button, EmptyState, Icon, RefreshEmpty, RefreshList } from "../ui";
 import { iconToneColor } from "../ui/tokens";
 import banIcon from "../ui/icons/ban.svg";
 import folderOpenIcon from "../ui/icons/folder-open.svg";
@@ -361,35 +360,49 @@ export function LiveRoomFollowPanel(props: {
 
       <If when={loadError() !== null}>
         {() => (
-          <View class="min-h-0 flex-1 flex-col p-2 pb-14">
-            <EmptyState
-              testID="live-room-follow-error"
-              title="关注列表加载失败"
-              description={loadError() ?? LOAD_FAILURE}
-              icon="follow"
-              action={
-                <Button
-                  label="重试"
-                  size="sm"
-                  accessibilityLabel="重试读取主播关注列表"
-                  testID="live-room-follow-retry"
-                  onPress={() => void load("initial")}
-                />
-              }
-            />
-          </View>
+          <RefreshEmpty
+            testID="live-room-follow-error-refresh"
+            refreshing={refreshing() || checking()}
+            refreshDisabled={refreshing() || checking() || busy()}
+            onRefresh={() => void checkStatuses()}
+          >
+            <View class="min-h-0 flex-1 flex-col p-2">
+              <EmptyState
+                testID="live-room-follow-error"
+                title="关注列表加载失败"
+                description={loadError() ?? LOAD_FAILURE}
+                icon="follow"
+                action={
+                  <Button
+                    label="重试"
+                    size="sm"
+                    accessibilityLabel="重试读取主播关注列表"
+                    testID="live-room-follow-retry"
+                    onPress={() => void load("initial")}
+                  />
+                }
+              />
+            </View>
+          </RefreshEmpty>
         )}
       </If>
 
       <If when={!loading() && loadError() === null && follows().length === 0}>
-        <View class="min-h-0 flex-1 flex-col p-2 pb-14">
-          <FollowEmpty
-            testID="live-room-follow-empty"
-            title="还没有关注主播"
-            description="在直播间点击“关注”后会显示在这里。"
-            onBrowse={props.onBrowse}
-          />
-        </View>
+        <RefreshEmpty
+          testID="live-room-follow-empty-refresh"
+          refreshing={refreshing() || checking()}
+          refreshDisabled={refreshing() || checking() || busy()}
+          onRefresh={() => void checkStatuses()}
+        >
+          <View class="min-h-0 flex-1 flex-col p-2">
+            <FollowEmpty
+              testID="live-room-follow-empty"
+              title="还没有关注主播"
+              description="在直播间点击“关注”后会显示在这里。"
+              onBrowse={props.onBrowse}
+            />
+          </View>
+        </RefreshEmpty>
       </If>
 
       <If
@@ -400,25 +413,35 @@ export function LiveRoomFollowPanel(props: {
           visibleFollows().length === 0
         }
       >
-        <View class="min-h-0 flex-1 flex-col p-2 pb-14">
-          <FollowEmpty
-            testID="live-room-follow-hidden-empty"
-            title="当前没有可显示的主播"
-            description="这些关注来自已停用平台，可在设置中启用后重新查看。"
-          />
-        </View>
+        <RefreshEmpty
+          testID="live-room-follow-hidden-empty-refresh"
+          refreshing={refreshing() || checking()}
+          refreshDisabled={refreshing() || checking() || busy()}
+          onRefresh={() => void checkStatuses()}
+        >
+          <View class="min-h-0 flex-1 flex-col p-2">
+            <FollowEmpty
+              testID="live-room-follow-hidden-empty"
+              title="当前没有可显示的主播"
+              description="这些关注来自已停用平台，可在设置中启用后重新查看。"
+            />
+          </View>
+        </RefreshEmpty>
       </If>
 
       <If when={visibleFollows().length > 0}>
-        <List
+        <RefreshList
           testID="live-room-follow-list"
           accessibilityLabel="关注直播间"
           each={visibleFollows()}
           keyExtractor={anchorFollowKey}
           estimatedItemSize={56}
           class="min-h-0 flex-1"
-          contentClass="gap-1 p-2 pb-14"
+          contentClass="gap-1 p-2"
           onScroll={() => props.prefetch?.cancel()}
+          refreshing={refreshing() || checking()}
+          refreshDisabled={refreshing() || checking() || busy()}
+          onRefresh={() => void checkStatuses()}
         >
           {(item) => (
             <LiveRoomFollowRow
@@ -436,26 +459,8 @@ export function LiveRoomFollowPanel(props: {
               onMove={(entry, groupID) => void move(entry, groupID)}
             />
           )}
-        </List>
+        </RefreshList>
       </If>
-
-      <View class="absolute bottom-3 right-3">
-        <Button
-          variant="primary"
-          size="icon"
-          class="size-9 rounded-full shadow-sm"
-          disabled={refreshing() || checking() || busy()}
-          loading={checking()}
-          accessibilityLabel={
-            checking() || refreshing() ? "正在刷新关注状态" : "刷新关注状态"
-          }
-          tooltip={<TooltipHint label="刷新关注状态" placement="left" />}
-          testID="live-room-follow-refresh"
-          onPress={() => void checkStatuses()}
-        >
-          <Icon name="refresh-cw" size={16} tone="primary-foreground" />
-        </Button>
-      </View>
     </View>
   );
 }

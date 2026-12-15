@@ -47,8 +47,9 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
   expect(cardPrecedes("douyin:123456", "twitch:alpha")).toBe(true);
   expect(app.texts().join("\n")).not.toContain("refreshStatuses:");
   expect(app.shows("id:anchor-follow-refresh-statuses")).toBe(false);
+  expect(app.shows("id:anchor-follow-reload")).toBe(false);
 
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
   const duration = "id:anchor-follow-live-duration:twitch:alpha";
   await app.waitFor(duration);
@@ -66,10 +67,25 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
   expect(cardPrecedes("huya:beta", "acfun:23682490")).toBe(true);
   expect(app.texts().join("\n")).toContain("refreshStatuses:1 || list:6");
 
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.waitFor("text:刷新开播状态失败：模拟网络失败");
   expect(app.accessibility(status)?.name).toBe("直播中");
   expect(app.shows("id:anchor-follow-open:huya:beta")).toBe(true);
+}, 15_000);
+
+test("主播关注空态保留 F5 刷新入口", async () => {
+  const app = await openPage(async () => ["huya"], {
+    host: { params: { checkLiveStatus: true } },
+  });
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-list");
+  await app.press("id:anchor-follow-group-filter-option:game");
+  await app.waitFor("id:anchor-follow-filter-empty");
+  expect(app.shows("id:anchor-follow-reload")).toBe(false);
+
+  await app.keyboard.press("f5");
+  await app.waitUntil(() => app.texts().join("\n").includes("refreshStatuses:1"));
+  expect(app.shows("id:anchor-follow-filter-empty")).toBe(true);
 }, 15_000);
 
 test("从 IPTV 切到主播页时列出旧版已知平台，并只允许支持平台进房", async () => {
@@ -363,7 +379,7 @@ test("移动主播写回单个分组，失败保留原分组并可刷新", async
   expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
 
   await app.press("id:follow-test-fail-list-tags");
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.waitFor("text:刷新失败：模拟分组读取失败");
   expect(app.accessibility("id:anchor-follow-group-badge:twitch:alpha")?.name).toBe("音乐");
 }, 15_000);
@@ -427,7 +443,7 @@ test("取消关注期间返回的旧列表不会覆盖新状态", async () => {
   await app.waitFor("id:anchor-follow-open:bilibili:legacy");
 
   await app.press("id:follow-test-hold-next-list");
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.press("id:anchor-follow-remove:bilibili:legacy");
   await app.waitFor("text:已取消关注 旧版主播");
   expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
@@ -449,7 +465,7 @@ test("取消关注失败会解除已被打断的刷新状态", async () => {
   );
 
   await app.press("id:follow-test-hold-next-list");
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("lists=2"),
   );
@@ -458,7 +474,7 @@ test("取消关注失败会解除已被打断的刷新状态", async () => {
   await app.press("id:anchor-follow-remove:bilibili:legacy");
   await app.waitFor("text:取消关注失败：模拟取消失败");
 
-  await app.press("id:anchor-follow-reload");
+  await app.keyboard.press("f5");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("lists=3"),
   );

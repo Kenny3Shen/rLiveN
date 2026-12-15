@@ -350,7 +350,7 @@ test("切回旧源和手动刷新都会等待该源未完成的关注写入", as
   await app.press("id:iptv-browse-favorites");
   await app.waitFor("id:iptv-channel-sports");
 
-  await app.press("id:iptv-reload");
+  await app.keyboard.press("f5");
   expect(app.shows("id:iptv-channel-sports")).toBe(true);
 
   await app.press("id:iptv-favorites-test-release-add");

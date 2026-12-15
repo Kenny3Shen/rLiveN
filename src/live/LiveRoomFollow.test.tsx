@@ -46,6 +46,19 @@ async function openFollowTab(app: TestApp) {
   await app.waitFor("id:live-room-follow-open:twitch:200");
 }
 
+test("直播间关注列表使用 F5 刷新，不再占用浮动刷新按钮", async () => {
+  const app = await openPage();
+  await app.waitFor("label:取消关注 主播甲");
+  await app.press("id:live-room-tab-follow");
+  await app.waitFor("id:live-room-follow-open:twitch:100");
+  expect(app.shows("id:live-room-follow-refresh")).toBe(false);
+  const listsBefore = countCall(callLog(app), "list:100");
+
+  await app.keyboard.press("f5");
+  await app.waitUntil(() => countCall(callLog(app), "list:100") === listsBefore + 1);
+  expect(app.shows("id:live-room-follow-open:twitch:100")).toBe(true);
+}, 15_000);
+
 test("房间关注查询、新增与取消使用 openRoom 返回的正式房间号", async () => {
   const app = await openPage();
 

@@ -234,6 +234,46 @@ for (const view of ["watch", "video", "danmaku"] as const) {
   }, 45_000);
 }
 
+test("历史仅在顶部下拉足够距离并松开鼠标后刷新一次", async () => {
+  let reads = 0;
+  const { modules } = standIns({
+    historyList: async () => {
+      reads += 1;
+      return Array.from({ length: 30 }, (_, index) => liveItem(String(index), `记录 ${reads}-${index}`));
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules, platform: "windows", width: 960, height: 600, reducedMotion: true,
+  });
+  const list = "id:history-list-watch";
+  await app.waitFor(list);
+  await app.scroll(list, 400);
+  await app.drag(list, { y: 100 });
+  await app.scroll(list, -400);
+  await app.drag(list, { y: 30 });
+  await app.drag(list, { x: 120, y: 80 });
+  expect(reads).toBe(1);
+  await app.dragAndHold(list, { y: 100 });
+  expect(app.shows("text:松开刷新")).toBe(true);
+  expect(reads).toBe(1);
+  await app.drop();
+  await app.waitFor("text:记录 2-0");
+  expect(reads).toBe(2);
+  expect(app.shows("text:松开刷新")).toBe(false);
+});
+
+test("历史触屏下拉由原生列表触发一次刷新", async () => {
+  let reads = 0;
+  const { modules } = standIns({
+    historyList: async () => [liveItem("100", `触摸读取 ${++reads}`)],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", { modules, width: 960, height: 720 });
+  await app.waitFor("text:触摸读取 1");
+  await app.drag("id:history-list-watch", { y: 200 });
+  await app.waitFor("text:触摸读取 2");
+  expect(reads).toBe(2);
+});
+
 test("历史读取成功时不查询建库位置", async () => {
   const { calls, modules } = standIns();
   const app = await open("./HistoryPage.test-entry.tsx", {
@@ -716,7 +756,7 @@ test("视频按平台筛选并支持 oid 搜索，筛选与刷新不改动记录
   await app.press("id:history-platform-filter");
   await app.press("id:history-platform-filter-option:acfun");
   await app.waitUntil(() => !app.shows("text:B站视频"));
-  await app.press("id:history-refresh");
+  await app.keyboard.press("f5");
   await app.waitFor("text:AcFun 视频");
   await app.waitUntil(() => !app.shows("text:B站视频"));
 
@@ -754,7 +794,7 @@ test("平台筛选跨视图保留，刷新后仍只显示所选平台", async ()
   await app.waitFor("text:B站视频");
   expect(app.shows("text:AcFun 视频")).toBe(false);
 
-  await app.press("id:history-refresh");
+  await app.keyboard.press("f5");
   await app.waitFor("text:B站视频");
   expect(app.shows("text:AcFun 视频")).toBe(false);
 

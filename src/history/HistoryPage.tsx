@@ -3,7 +3,6 @@ import {
   computed,
   effect,
   Image,
-  List,
   resource,
   signal,
   Text,
@@ -14,7 +13,7 @@ import {
 import { Database, History, Settings } from "rlive-native";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
-import { Button, EmptyState, FloatingAction, PageHeader, PageTab, PageTabs } from "../ui";
+import { Button, EmptyState, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
 import { createEntrance, skeletonMotion } from "../ui/motion";
@@ -250,8 +249,6 @@ export function HistoryPage(props: HistoryPageProps) {
   const liveLoading = viewLoading(liveHistory);
   const videoLoading = viewLoading(videoHistory);
   const danmakuLoading = viewLoading(danmakuHistory);
-  const activeRefreshing = computed(() => activeHistory().state() === "refreshing");
-
   function selectView(next: HistoryView) {
     if (next === activeView()) return;
     if (next === "video") videoRequested.set(true);
@@ -478,26 +475,32 @@ export function HistoryPage(props: HistoryPageProps) {
             />
           </If>
           <If when={!liveLoading() && liveHistory.state() !== "errored" && liveRows().length === 0}>
-            <If
-              when={hasFilters()}
-              else={
-                <EmptyState
-                  collection
-                  class="w-full"
-                  icon="clock-3"
-                  title="暂无观看记录"
-                  description="打开直播间后会自动记录在这里。"
-                  action={props.onOpenLive ? (
-                    <HistoryButton label="去直播看看" onPress={props.onOpenLive} />
-                  ) : undefined}
-                />
-              }
+            <RefreshEmpty
+              refreshing={liveHistory.state() === "refreshing"}
+              refreshDisabled={activeView() !== "watch" || liveLoading() || liveHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
             >
-              <FilteredEmpty onReset={resetFilters} />
-            </If>
+              <If
+                when={hasFilters()}
+                else={
+                  <EmptyState
+                    collection
+                    class="w-full"
+                    icon="clock-3"
+                    title="暂无观看记录"
+                    description="打开直播间后会自动记录在这里。"
+                    action={props.onOpenLive ? (
+                      <HistoryButton label="去直播看看" onPress={props.onOpenLive} />
+                    ) : undefined}
+                  />
+                }
+              >
+                <FilteredEmpty onReset={resetFilters} />
+              </If>
+            </RefreshEmpty>
           </If>
           <If when={!liveLoading() && liveHistory.state() !== "errored" && liveRows().length > 0}>
-            <List
+            <RefreshList
               testID="history-list-watch"
               each={liveRows()}
               keyExtractor={(row) => row.key}
@@ -505,7 +508,8 @@ export function HistoryPage(props: HistoryPageProps) {
               class="min-h-0 flex-1"
               contentClass="gap-2.5 pb-4"
               refreshing={liveHistory.state() === "refreshing"}
-              onRefresh={() => void liveHistory.refetch()}
+              refreshDisabled={activeView() !== "watch" || liveLoading() || liveHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
               onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
@@ -520,7 +524,7 @@ export function HistoryPage(props: HistoryPageProps) {
                   />
                 </CollectionRevealItem>
               )}
-            </List>
+            </RefreshList>
           </If>
         </View>
 
@@ -547,31 +551,37 @@ export function HistoryPage(props: HistoryPageProps) {
           <If
             when={!videoLoading() && videoHistory.state() !== "errored" && videoRows().length === 0}
           >
-            <If
-              when={hasFilters()}
-              else={
-                <EmptyState
-                  collection
-                  class="w-full"
-                  icon="monitor-play"
-                  title="暂无视频观看记录"
-                  description="播放视频后，观看进度会保存在这里。"
-                  action={props.onOpenVideoLibrary ? (
-                    <HistoryButton label="去看视频" onPress={() => {
-                      props.onRememberState?.(currentState());
-                      props.onOpenVideoLibrary?.();
-                    }} />
-                  ) : undefined}
-                />
-              }
+            <RefreshEmpty
+              refreshing={videoHistory.state() === "refreshing"}
+              refreshDisabled={activeView() !== "video" || videoLoading() || videoHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
             >
-              <FilteredEmpty onReset={resetFilters} />
-            </If>
+              <If
+                when={hasFilters()}
+                else={
+                  <EmptyState
+                    collection
+                    class="w-full"
+                    icon="monitor-play"
+                    title="暂无视频观看记录"
+                    description="播放视频后，观看进度会保存在这里。"
+                    action={props.onOpenVideoLibrary ? (
+                      <HistoryButton label="去看视频" onPress={() => {
+                        props.onRememberState?.(currentState());
+                        props.onOpenVideoLibrary?.();
+                      }} />
+                    ) : undefined}
+                  />
+                }
+              >
+                <FilteredEmpty onReset={resetFilters} />
+              </If>
+            </RefreshEmpty>
           </If>
           <If
             when={!videoLoading() && videoHistory.state() !== "errored" && videoRows().length > 0}
           >
-            <List
+            <RefreshList
               testID="history-list-video"
               each={videoRows()}
               keyExtractor={(row) => row.key}
@@ -579,7 +589,8 @@ export function HistoryPage(props: HistoryPageProps) {
               class="min-h-0 flex-1"
               contentClass="gap-2.5 pb-4"
               refreshing={videoHistory.state() === "refreshing"}
-              onRefresh={() => void videoHistory.refetch()}
+              refreshDisabled={activeView() !== "video" || videoLoading() || videoHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={videoReveal} index={index}>
@@ -591,7 +602,7 @@ export function HistoryPage(props: HistoryPageProps) {
                   />
                 </CollectionRevealItem>
               )}
-            </List>
+            </RefreshList>
           </If>
         </View>
 
@@ -622,27 +633,33 @@ export function HistoryPage(props: HistoryPageProps) {
               danmakuRows().length === 0
             }
           >
-            <If
-              when={hasFilters()}
-              else={
-                <EmptyState
-                  collection
-                  class="w-full"
-                  icon="message-square-text"
-                  title="暂无弹幕历史"
-                  description="成功发送的弹幕会保存在这里。"
-                />
-              }
+            <RefreshEmpty
+              refreshing={danmakuHistory.state() === "refreshing"}
+              refreshDisabled={activeView() !== "danmaku" || danmakuLoading() || danmakuHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
             >
-              <FilteredEmpty onReset={resetFilters} />
-            </If>
+              <If
+                when={hasFilters()}
+                else={
+                  <EmptyState
+                    collection
+                    class="w-full"
+                    icon="message-square-text"
+                    title="暂无弹幕历史"
+                    description="成功发送的弹幕会保存在这里。"
+                  />
+                }
+              >
+                <FilteredEmpty onReset={resetFilters} />
+              </If>
+            </RefreshEmpty>
           </If>
           <If
             when={
               !danmakuLoading() && danmakuHistory.state() !== "errored" && danmakuRows().length > 0
             }
           >
-            <List
+            <RefreshList
               testID="history-list-danmaku"
               each={danmakuRows()}
               keyExtractor={(row) => row.key}
@@ -650,7 +667,8 @@ export function HistoryPage(props: HistoryPageProps) {
               class="min-h-0 flex-1"
               contentClass="gap-2.5 pb-4"
               refreshing={danmakuHistory.state() === "refreshing"}
-              onRefresh={() => void danmakuHistory.refetch()}
+              refreshDisabled={activeView() !== "danmaku" || danmakuLoading() || danmakuHistory.state() === "refreshing"}
+              onRefresh={refreshActive}
               onScroll={() => props.prefetch?.cancel()}
             >
               {(row, index) => (
@@ -663,18 +681,9 @@ export function HistoryPage(props: HistoryPageProps) {
                   />
                 </CollectionRevealItem>
               )}
-            </List>
+            </RefreshList>
           </If>
         </View>
-      </View>
-      <View class="absolute bottom-5 right-5 z-10">
-        <FloatingAction
-          icon="refresh-cw"
-          label={`刷新${activeViewLabel()}`}
-          testID="history-refresh"
-          loading={activeRefreshing()}
-          onPress={refreshActive}
-        />
       </View>
     </View>
   );

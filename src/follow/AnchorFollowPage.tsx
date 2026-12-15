@@ -2,7 +2,6 @@ import {
   cleanup,
   computed,
   effect,
-  List,
   resource,
   signal,
   Text,
@@ -24,7 +23,7 @@ import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
-import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import {
   anchorFollowBelongsToGroup,
@@ -598,33 +597,47 @@ export function AnchorFollowPage(props: {
 
         <If when={status() === "error"}>
           {() => (
-            <EmptyState
-              testID="anchor-follow-error"
-              title="关注列表加载失败"
-              description={loadError() ?? LOAD_FAILURE}
-              icon="follow"
-              action={
-                <Button
-                  label="重试"
-                  size="sm"
-                  accessibilityLabel="重试读取主播关注列表"
-                  testID="anchor-follow-retry"
-                  onPress={refresh}
-                />
-              }
-            />
+            <RefreshEmpty
+              testID="anchor-follow-error-refresh"
+              refreshing={refreshing()}
+              refreshDisabled={interactionBlocked() || refreshing()}
+              onRefresh={refresh}
+            >
+              <EmptyState
+                testID="anchor-follow-error"
+                title="关注列表加载失败"
+                description={loadError() ?? LOAD_FAILURE}
+                icon="follow"
+                action={
+                  <Button
+                    label="重试"
+                    size="sm"
+                    accessibilityLabel="重试读取主播关注列表"
+                    testID="anchor-follow-retry"
+                    onPress={refresh}
+                  />
+                }
+              />
+            </RefreshEmpty>
           )}
         </If>
 
         <If when={contentReady() && follows().length === 0}>
-          <EmptyState
-            testID="anchor-follow-empty"
-            title="还没有关注任何主播"
-            description="打开直播间后即可添加关注。"
-            icon="star"
-            collection
-            action={props.onBrowse ? <Button label="去直播看看" size="compact" onPress={props.onBrowse} /> : undefined}
-          />
+          <RefreshEmpty
+            testID="anchor-follow-empty-refresh"
+            refreshing={refreshing()}
+            refreshDisabled={interactionBlocked() || refreshing()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="anchor-follow-empty"
+              title="还没有关注任何主播"
+              description="打开直播间后即可添加关注。"
+              icon="star"
+              collection
+              action={props.onBrowse ? <Button label="去直播看看" size="compact" onPress={props.onBrowse} /> : undefined}
+            />
+          </RefreshEmpty>
         </If>
 
         <If
@@ -634,12 +647,19 @@ export function AnchorFollowPage(props: {
             visibleFollows().length === 0
           }
         >
-          <EmptyState
-            testID="anchor-follow-hidden-empty"
-            title="当前没有可显示的主播"
-            description="这些关注来自已停用或未知平台，可在设置中启用平台后重新查看。"
-            icon="follow"
-          />
+          <RefreshEmpty
+            testID="anchor-follow-hidden-empty-refresh"
+            refreshing={refreshing()}
+            refreshDisabled={interactionBlocked() || refreshing()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="anchor-follow-hidden-empty"
+              title="当前没有可显示的主播"
+              description="这些关注来自已停用或未知平台，可在设置中启用平台后重新查看。"
+              icon="follow"
+            />
+          </RefreshEmpty>
         </If>
 
         <If
@@ -649,25 +669,32 @@ export function AnchorFollowPage(props: {
             filteredFollows().length === 0
           }
         >
-          <EmptyState
-            testID="anchor-follow-filter-empty"
-            title="当前筛选下还没有主播"
-            description="调整平台、直播状态或分组筛选后再试。"
-            icon="follow"
-            action={
-              <Button
-                label="重置筛选"
-                size="sm"
-                accessibilityLabel="重置主播关注筛选"
-                testID="anchor-follow-filter-empty-reset"
-                onPress={resetFilters}
-              />
-            }
-          />
+          <RefreshEmpty
+            testID="anchor-follow-filter-empty-refresh"
+            refreshing={refreshing()}
+            refreshDisabled={interactionBlocked() || refreshing()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="anchor-follow-filter-empty"
+              title="当前筛选下还没有主播"
+              description="调整平台、直播状态或分组筛选后再试。"
+              icon="follow"
+              action={
+                <Button
+                  label="重置筛选"
+                  size="sm"
+                  accessibilityLabel="重置主播关注筛选"
+                  testID="anchor-follow-filter-empty-reset"
+                  onPress={resetFilters}
+                />
+              }
+            />
+          </RefreshEmpty>
         </If>
 
         <If when={contentReady() && filteredFollows().length > 0}>
-          <List
+          <RefreshList
             testID="anchor-follow-list"
             accessibilityLabel="主播关注列表"
             each={filteredFollows()}
@@ -675,8 +702,11 @@ export function AnchorFollowPage(props: {
             numColumns={collectionColumns()}
             estimatedItemSize={followCardHeight}
             class={followCardListClass}
-            contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
+            contentStyle={{ gap: 10, padding: 1 }}
             onScroll={() => props.prefetch?.cancel()}
+            refreshing={refreshing()}
+            refreshDisabled={interactionBlocked() || refreshing()}
+            onRefresh={refresh}
           >
             {(item, index) => (
               <CollectionRevealItem reveal={reveal} index={index}>
@@ -696,20 +726,9 @@ export function AnchorFollowPage(props: {
                 />
               </CollectionRevealItem>
             )}
-          </List>
+          </RefreshList>
         </If>
       </CollectionLayout>
-
-      <View class="absolute bottom-5 right-5 z-10">
-        <FloatingAction
-          icon="refresh-cw"
-          label="刷新直播关注"
-          disabled={interactionBlocked()}
-          loading={refreshing() || contentLoading()}
-          testID="anchor-follow-reload"
-          onPress={refresh}
-        />
-      </View>
 
       <If when={managerOpen()}>
         <FollowGroupManagerDialog

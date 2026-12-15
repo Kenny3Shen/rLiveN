@@ -3,7 +3,6 @@ import {
   computed,
   effect,
   Image,
-  List,
   reduceMotion,
   resource,
   signal,
@@ -17,8 +16,9 @@ import {
   Button,
   CollectionLayout,
   EmptyState,
-  FloatingAction,
   Icon,
+  RefreshEmpty,
+  RefreshList,
   Separator,
 } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
@@ -305,35 +305,44 @@ export function DownloadsPage(props: {
                   saved() !== undefined
                 }
               >
-                <EmptyState
-                  collection
-                  testID="downloads-empty"
-                  class="rounded-[16.8px] border border-dashed border-border"
-                  title={
-                    scope() === "completed"
-                      ? "还没有完成的下载"
-                      : scope() === "active"
-                        ? "没有未完成的下载"
-                        : "还没有下载任务"
-                  }
-                  description={
-                    scope() === "completed"
-                      ? "下载完成后可在这里离线播放或定位文件。"
-                      : "在视频关注或播放页选择当前集与清晰度后加入队列。"
-                  }
-                  icon="download"
-                />
+                <RefreshEmpty
+                  refreshing={saved.loading()}
+                  refreshDisabled={saved.loading()}
+                  onRefresh={() => void saved.refetch()}
+                >
+                  <EmptyState
+                    collection
+                    testID="downloads-empty"
+                    class="rounded-[16.8px] border border-dashed border-border"
+                    title={
+                      scope() === "completed"
+                        ? "还没有完成的下载"
+                        : scope() === "active"
+                          ? "没有未完成的下载"
+                          : "还没有下载任务"
+                    }
+                    description={
+                      scope() === "completed"
+                        ? "下载完成后可在这里离线播放或定位文件。"
+                        : "在视频关注或播放页选择当前集与清晰度后加入队列。"
+                    }
+                    icon="download"
+                  />
+                </RefreshEmpty>
               </If>
 
               <If when={scopedItems().length > 0}>
-                <List
+                <RefreshList
                   testID="downloads-list"
                   accessibilityLabel="下载任务列表"
                   class="min-h-0 flex-1"
-                  contentClass="gap-3 px-px pt-px pb-14"
+                  contentClass="gap-3 px-px pt-px pb-px"
                   each={scopedItems()}
                   keyExtractor={(item) => item.id}
                   estimatedItemSize={104}
+                  refreshing={saved.loading()}
+                  refreshDisabled={saved.loading()}
+                  onRefresh={() => void saved.refetch()}
                 >
                   {(read, index) => (
                     <CollectionRevealItem reveal={reveal} index={index}>
@@ -503,19 +512,10 @@ export function DownloadsPage(props: {
                       </View>
                     </CollectionRevealItem>
                   )}
-                </List>
+                </RefreshList>
               </If>
             </CollectionLayout>
 
-            <View class="absolute bottom-5 right-5 z-10">
-              <FloatingAction
-                icon="refresh-cw"
-                label="刷新下载"
-                loading={saved.loading()}
-                testID="downloads-reload"
-                onPress={() => void saved.refetch()}
-              />
-            </View>
           </View>
         }
       >

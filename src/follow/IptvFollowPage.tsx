@@ -1,4 +1,4 @@
-import { cleanup, computed, List, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, resource, signal, Text, View } from "nsh";
 import { Select } from "nsh/base";
 import {
   IPTV_FOLLOW_UNGROUPED_ID,
@@ -16,7 +16,7 @@ import { IptvPlayer } from "../iptv/IptvPlayer";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
-import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, Separator } from "../ui";
+import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
@@ -425,51 +425,58 @@ export function IptvFollowPage(props: {
 
               <If when={emptyState()}>
                 {(state) => (
-                  <EmptyState
-                    testID={state().testID}
-                    title={state().title}
-                    description={state().description}
-                    icon={state().icon}
-                    collection
-                    action={
-                      <Button
-                        label={
-                          state().kind === "error"
-                            ? "重试"
-                            : state().kind === "filter"
-                              ? "清除筛选"
-                              : "浏览频道源"
-                        }
-                        size="compact"
-                        accessibilityLabel={
-                          state().kind === "error"
-                            ? "重试读取 IPTV 关注列表"
-                            : state().kind === "filter"
-                              ? "清除 IPTV 关注筛选"
-                              : "浏览 IPTV 频道源以关注频道"
-                        }
-                        testID={
-                          state().kind === "error"
-                            ? "iptv-follow-retry"
-                            : state().kind === "filter"
-                              ? "iptv-follow-filter-empty-clear"
-                              : "iptv-follow-empty-browse"
-                        }
-                        onPress={
-                          state().kind === "error"
-                            ? refresh
-                            : state().kind === "filter"
-                              ? clearFilters
-                              : props.onBrowse
-                        }
-                      />
-                    }
-                  />
+                  <RefreshEmpty
+                    testID="iptv-follow-empty-refresh"
+                    refreshing={loaded.loading()}
+                    refreshDisabled={busy()}
+                    onRefresh={refresh}
+                  >
+                    <EmptyState
+                      testID={state().testID}
+                      title={state().title}
+                      description={state().description}
+                      icon={state().icon}
+                      collection
+                      action={
+                        <Button
+                          label={
+                            state().kind === "error"
+                              ? "重试"
+                              : state().kind === "filter"
+                                ? "清除筛选"
+                                : "浏览频道源"
+                          }
+                          size="compact"
+                          accessibilityLabel={
+                            state().kind === "error"
+                              ? "重试读取 IPTV 关注列表"
+                              : state().kind === "filter"
+                                ? "清除 IPTV 关注筛选"
+                                : "浏览 IPTV 频道源以关注频道"
+                          }
+                          testID={
+                            state().kind === "error"
+                              ? "iptv-follow-retry"
+                              : state().kind === "filter"
+                                ? "iptv-follow-filter-empty-clear"
+                                : "iptv-follow-empty-browse"
+                          }
+                          onPress={
+                            state().kind === "error"
+                              ? refresh
+                              : state().kind === "filter"
+                                ? clearFilters
+                                : props.onBrowse
+                          }
+                        />
+                      }
+                    />
+                  </RefreshEmpty>
                 )}
               </If>
 
               <If when={!loading() && snapshot() !== undefined && filteredFavorites().length > 0}>
-                <List
+                <RefreshList
                   testID="iptv-follow-list"
                   accessibilityLabel="IPTV 关注频道列表"
                   each={filteredFavorites()}
@@ -477,7 +484,10 @@ export function IptvFollowPage(props: {
                   numColumns={collectionColumns()}
                   estimatedItemSize={followCardHeight}
                   class={followCardListClass}
-                  contentStyle={{ gap: 10, padding: 1, paddingBottom: 56 }}
+                  contentStyle={{ gap: 10, padding: 1 }}
+                  refreshing={loaded.loading()}
+                  refreshDisabled={busy()}
+                  onRefresh={refresh}
                 >
                   {(favorite, index) => (
                     <CollectionRevealItem reveal={reveal} index={index}>
@@ -492,12 +502,9 @@ export function IptvFollowPage(props: {
                       />
                     </CollectionRevealItem>
                   )}
-                </List>
+                </RefreshList>
               </If>
           </CollectionLayout>
-          <View class="absolute bottom-5 right-5 z-10">
-            <FloatingAction icon="refresh-cw" label="刷新 IPTV 关注列表" loading={loaded.loading()} disabled={busy()} testID="iptv-follow-reload" onPress={refresh} />
-          </View>
 
           <If when={groupDialogOpen()}>
             <IptvFollowGroupDialog

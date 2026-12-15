@@ -345,7 +345,8 @@ test("推荐滚到末尾自动追加，切分类后续载失败可重试，刷�
   await app.waitFor("id:live-room-card-bilibili-bilibili-61");
   expect(calls().match(/category:bilibili:0:2/g)).toHaveLength(2);
 
-  await app.press("id:live-refresh");
+  expect(app.shows("id:live-refresh")).toBe(false);
+  await app.keyboard.press("f5");
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   expect(calls().match(/category:bilibili:0:1/g)).toHaveLength(2);
 }, 20_000);

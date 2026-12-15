@@ -1,8 +1,8 @@
-import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, signal, Text, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { AppDiagnostics, type LogSnapshot } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Button, Dialog, Icon } from "../ui";
+import { Button, Dialog, Icon, RefreshList } from "../ui";
 import { SettingsActionButton } from "./SettingsActionButton";
 
 const tabLabels = { current: "当前日志", previous: "上一份日志" } as const;
@@ -32,9 +32,9 @@ export function AppLogDrawer(props: { onClose: () => void }) {
 
   const active = () => snapshot()?.[tab()];
   const text = computed(() => active()?.text.trimEnd() ?? "");
-  const lines = computed(() => text().split("\n"));
+  const lines = computed(() => text() ? text().split("\n") : []);
   const emptyText = () => {
-    if (!snapshot()) return pending() ? "正在读取日志…" : "点击「刷新」重试。";
+    if (!snapshot()) return pending() ? "正在读取日志…" : "下拉或按 F5 重试。";
     return active()?.exists
       ? "日志文件为空，说明运行期间没有记录到警告或错误。"
       : "还没有日志文件，说明运行期间没有记录到警告或错误。";
@@ -124,13 +124,15 @@ export function AppLogDrawer(props: { onClose: () => void }) {
           accessibilityLabel="日志内容"
           class="min-h-0 flex-1 overflow-hidden rounded-[9.6px] border border-border bg-muted/40"
         >
-          <If when={text()} else={
-            <Text testID="app-log-empty" class="m-3 text-sm leading-5 text-muted-foreground">{emptyText()}</Text>
-          }>
-            <List each={lines()} estimatedItemSize={19.5} class="min-h-0 flex-1" contentClass="p-3">
-              {(line) => <Text class="font-mono text-xs leading-[19.5px] text-popover-foreground">{line()}</Text>}
-            </List>
-          </If>
+          <RefreshList
+            each={lines()} estimatedItemSize={19.5} class="min-h-0 flex-1" contentClass="p-3"
+            refreshDisabled={pending() !== null}
+            refreshing={pending() === "refresh" && !!snapshot()}
+            onRefresh={() => void run("refresh")}
+            empty={<Text testID="app-log-empty" class="text-sm leading-5 text-muted-foreground">{emptyText()}</Text>}
+          >
+            {(line) => <Text class="font-mono text-xs leading-[19.5px] text-popover-foreground">{line()}</Text>}
+          </RefreshList>
         </View>
         <If when={active()?.truncated ? active() : null}>
           {(file) => (
@@ -152,10 +154,6 @@ export function AppLogDrawer(props: { onClose: () => void }) {
           )}
         </If>
         <View class="shrink-0 flex-row gap-2">
-          <SettingsActionButton
-            testID="app-log-refresh" label="刷新" icon="refresh-cw" appearance="compact" class="w-[61.6px]"
-            disabled={pending() !== null} onPress={() => void run("refresh")}
-          />
           <SettingsActionButton
             testID="app-log-copy" label={copied() ? "已复制" : "复制"} icon={copied() ? "clipboard-check" : "clipboard-copy"}
             appearance="compact" class={copied() ? "w-[74.4px]" : "w-[61.6px]"}

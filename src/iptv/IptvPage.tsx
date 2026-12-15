@@ -12,7 +12,7 @@ import {
   type ListRef,
 } from "nsh";
 import { Input, Select, type ScrollbarTheme } from "nsh/base";
-import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs } from "../ui";
+import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { skeletonMotion } from "../ui/motion";
 import {
@@ -504,6 +504,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               <View class="my-1 h-px shrink-0 bg-border-subtle" />
               <Text role="header" accessibilityLevel={2} class="shrink-0 px-2 text-xs font-medium text-muted-foreground">频道分组</Text>
               <List
+                smoothWheel
                 testID="iptv-group-list"
                 ref={(node) => { groupList = node; }}
                 accessibilityLabel="IPTV 频道分组"
@@ -553,25 +554,31 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 />
               </If>
               <If when={!browseLoading() && browseHasError()}>
-                <EmptyState
-                  testID={isFavoritesMode() ? "iptv-favorites-error" : "iptv-load-error"}
-                  title={browseErrorTitle()}
-                  description={browseErrorDescription()}
-                  icon="iptv"
-                  action={
-                    <Button
-                      label="重试"
-                      size="sm"
-                      accessibilityLabel={
-                        isFavoritesMode()
-                          ? "重试读取当前来源的已关注频道"
-                          : "重试载入 IPTV 频道列表"
-                      }
-                      testID={isFavoritesMode() ? "iptv-favorites-retry" : undefined}
-                      onPress={refreshBrowse}
-                    />
-                  }
-                />
+                <RefreshEmpty
+                  refreshing={browseRefreshing()}
+                  refreshDisabled={browseLoading() || browseRefreshing()}
+                  onRefresh={refreshBrowse}
+                >
+                  <EmptyState
+                    testID={isFavoritesMode() ? "iptv-favorites-error" : "iptv-load-error"}
+                    title={browseErrorTitle()}
+                    description={browseErrorDescription()}
+                    icon="iptv"
+                    action={
+                      <Button
+                        label="重试"
+                        size="sm"
+                        accessibilityLabel={
+                          isFavoritesMode()
+                            ? "重试读取当前来源的已关注频道"
+                            : "重试载入 IPTV 频道列表"
+                        }
+                        testID={isFavoritesMode() ? "iptv-favorites-retry" : undefined}
+                        onPress={refreshBrowse}
+                      />
+                    }
+                  />
+                </RefreshEmpty>
               </If>
               <If
                 when={
@@ -587,76 +594,83 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 />
               </If>
               <If when={!browseLoading() && !browseHasError() && filteredChannels().length === 0}>
-                <EmptyState
-                  testID={isFavoritesMode() ? "iptv-favorites-empty" : "iptv-empty"}
-                  title={
-                    isFavoritesMode()
-                      ? channels().length === 0
-                        ? "还没有关注频道"
-                        : "没有符合条件的关注频道"
-                      : channels().length === 0
-                        ? "频道列表为空"
-                        : "没有符合条件的频道"
-                  }
-                  description={
-                    isFavoritesMode()
-                      ? channels().length === 0
-                        ? "在全部频道中关注频道后，会保存在当前频道源下。"
-                        : "调整搜索、分组或可用状态后再试。"
-                      : channels().length === 0
-                        ? "当前来源没有返回可浏览的 HTTP(S) 频道。"
-                        : "调整搜索、分组或可用状态后再试。"
-                  }
-                  icon="iptv"
-                  action={
-                    hasFilters() ? (
-                      <Button
-                        label="清除筛选"
-                        size="sm"
-                        accessibilityLabel="清除 IPTV 频道筛选"
-                        onPress={clearFilters}
-                      />
-                    ) : isFavoritesMode() ? (
-                      <Button
-                        label="浏览全部频道"
-                        size="sm"
-                        accessibilityLabel="浏览当前来源全部频道"
-                        testID="iptv-favorites-browse-all"
-                        onPress={() => selectBrowseMode("all")}
-                      />
-                    ) : undefined
-                  }
-                />
+                <RefreshEmpty
+                  refreshing={browseRefreshing()}
+                  refreshDisabled={browseLoading() || browseRefreshing()}
+                  onRefresh={refreshBrowse}
+                >
+                  <EmptyState
+                    testID={isFavoritesMode() ? "iptv-favorites-empty" : "iptv-empty"}
+                    title={
+                      isFavoritesMode()
+                        ? channels().length === 0
+                          ? "还没有关注频道"
+                          : "没有符合条件的关注频道"
+                        : channels().length === 0
+                          ? "频道列表为空"
+                          : "没有符合条件的频道"
+                    }
+                    description={
+                      isFavoritesMode()
+                        ? channels().length === 0
+                          ? "在全部频道中关注频道后，会保存在当前频道源下。"
+                          : "调整搜索、分组或可用状态后再试。"
+                        : channels().length === 0
+                          ? "当前来源没有返回可浏览的 HTTP(S) 频道。"
+                          : "调整搜索、分组或可用状态后再试。"
+                    }
+                    icon="iptv"
+                    action={
+                      hasFilters() ? (
+                        <Button
+                          label="清除筛选"
+                          size="sm"
+                          accessibilityLabel="清除 IPTV 频道筛选"
+                          onPress={clearFilters}
+                        />
+                      ) : isFavoritesMode() ? (
+                        <Button
+                          label="浏览全部频道"
+                          size="sm"
+                          accessibilityLabel="浏览当前来源全部频道"
+                          testID="iptv-favorites-browse-all"
+                          onPress={() => selectBrowseMode("all")}
+                        />
+                      ) : undefined
+                    }
+                  />
+                </RefreshEmpty>
               </If>
               <If when={!browseLoading() && !browseHasError() && filteredChannels().length > 0}>
-                <View class="-mr-5 min-h-0 flex-1">
-                  <List
-                    testID="iptv-channel-list"
-                    ref={(node) => { channelList = node; }}
-                    accessibilityLabel="IPTV 频道列表"
-                    each={filteredChannels()}
-                    keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
-                    numColumns={collectionColumns()}
-                    estimatedItemSize={68}
-                    class="min-h-0 flex-1"
-                    contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: 20, paddingTop: 1, paddingBottom: 56 }}
-                    contentOffset={{ y: session.channelOffset }}
-                    scrollbar={iptvChannelScrollbar}
-                    onScroll={({ offset }) => { session.channelOffset = offset.y; }}
-                  >
-                    {(channel, index) => (
-                      <CollectionRevealItem reveal={channelReveal} index={index}>
-                        <IptvChannelCard
-                          channel={channel}
-                          availability={availability}
-                          onOpen={openChannel}
-                          favoriteState={favorites.rowState}
-                          onToggleFavorite={(channel) => void favorites.toggle(channel)}
-                        />
-                      </CollectionRevealItem>
-                    )}
-                  </List>
-                </View>
+                <RefreshList
+                  testID="iptv-channel-list"
+                  ref={(node) => { channelList = node; }}
+                  accessibilityLabel="IPTV 频道列表"
+                  each={filteredChannels()}
+                  keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
+                  numColumns={collectionColumns()}
+                  estimatedItemSize={68}
+                  class="-mr-5 min-h-0 flex-1"
+                  contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: 20, paddingTop: 1, paddingBottom: 56 }}
+                  contentOffset={{ y: session.channelOffset }}
+                  scrollbar={iptvChannelScrollbar}
+                  refreshing={browseRefreshing()}
+                  refreshDisabled={browseLoading() || browseRefreshing()}
+                  onRefresh={refreshBrowse}
+                  onScroll={({ offset }) => { session.channelOffset = Math.max(0, offset.y); }}
+                >
+                  {(channel, index) => (
+                    <CollectionRevealItem reveal={channelReveal} index={index}>
+                      <IptvChannelCard
+                        channel={channel}
+                        availability={availability}
+                        onOpen={openChannel}
+                        favoriteState={favorites.rowState}
+                        onToggleFavorite={(channel) => void favorites.toggle(channel)}
+                      />
+                    </CollectionRevealItem>
+                  )}
+                </RefreshList>
               </If>
             </View>
           </View>
@@ -668,13 +682,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               loading={progress() !== null}
               disabled={matchingChannels().length === 0}
               onPress={() => void checkChannels()}
-            />
-            <FloatingAction
-              icon="refresh-cw"
-              label={isFavoritesMode() ? "重新载入当前来源的已关注频道" : "重新载入 IPTV 频道列表"}
-              testID="iptv-reload"
-              loading={browseLoading() || browseRefreshing()}
-              onPress={refreshBrowse}
             />
           </View>
         </View>

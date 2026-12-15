@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, List, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { cleanup, effect, Image, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
 import type { ContextMenuEvent, InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import type { SearchScope } from "../shared/liveSearch";
@@ -18,7 +18,7 @@ import {
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Button, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader } from "../ui";
+import { Button, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
@@ -84,11 +84,11 @@ function browseEmptyState(snapshot: BrowseSnapshot, category: LiveSubCategory | 
     };
   }
   if (category) {
-    return { title: "该分类暂无直播", description: "换一个分类，或稍后再刷新。", action: "refresh" };
+    return { title: "该分类暂无直播", description: "换一个分类，或下拉刷新后再试。", action: "refresh" };
   }
   return {
     title: "暂时没有推荐直播",
-    description: "刷新列表或稍后再看看。",
+    description: "下拉刷新列表，或稍后再看看。",
     action: "refresh",
   };
 }
@@ -132,6 +132,9 @@ function LiveRoomResults(props: {
   scrollTop?: number;
   onScroll?: (offset: number) => void;
   onLoadMore?: () => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  refreshDisabled: boolean;
   footer?: JSX.Element;
 }) {
   let lastScrollOffset = props.scrollTop ?? 0;
@@ -227,7 +230,7 @@ function LiveRoomResults(props: {
       class="relative -mr-[30px] min-h-0 flex-1 overflow-hidden"
       onLayout={() => { if (previewHandle) stopPreview(); }}
     >
-      <List
+      <RefreshList
         testID="live-room-list"
         accessibilityLabel={props.label}
         each={props.rooms}
@@ -239,6 +242,9 @@ function LiveRoomResults(props: {
         contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
         loadMoreThreshold={0.25}
         onLoadMore={props.onLoadMore}
+        refreshing={props.refreshing}
+        onRefresh={props.onRefresh}
+        refreshDisabled={props.refreshDisabled}
         footer={props.footer}
         scrollbar={liveBrowseScrollbar}
         onScroll={(event) => {
@@ -271,7 +277,7 @@ function LiveRoomResults(props: {
             />
           </CollectionRevealItem>
         )}
-      </List>
+      </RefreshList>
       <If when={previewLayer()}>
         {(layer) => (
           <View
@@ -638,27 +644,27 @@ export function LiveBrowse(props: {
             {() => {
               const empty = () => browseEmptyState(snapshot(), props.selectedCategory());
               return (
-                <EmptyState
-                  testID="live-browse-empty"
-                  title={empty().title}
-                  description={empty().description}
-                  icon="live"
-                  action={
-                    <Button
-                      label={empty().action === "clear" ? "清除搜索" : "刷新"}
-                      size="sm"
-                      accessibilityLabel={
-                        empty().action === "clear" ? "清除搜索结果" : `刷新${resultTitle()}`
-                      }
-                      testID={
-                        empty().action === "clear"
-                          ? "live-browse-empty-clear"
-                          : "live-browse-empty-refresh"
-                      }
-                      onPress={empty().action === "clear" ? clearResults : props.onRefresh}
-                    />
-                  }
-                />
+                <RefreshEmpty
+                  refreshing={loading()}
+                  onRefresh={props.onRefresh}
+                  refreshDisabled={snapshot().status === "loading-more"}
+                >
+                  <EmptyState
+                    testID="live-browse-empty"
+                    title={empty().title}
+                    description={empty().description}
+                    icon="live"
+                    action={empty().action === "clear" ? (
+                      <Button
+                        label="清除搜索"
+                        size="sm"
+                        accessibilityLabel="清除搜索结果"
+                        testID="live-browse-empty-clear"
+                        onPress={clearResults}
+                      />
+                    ) : undefined}
+                  />
+                </RefreshEmpty>
               );
             }}
           </If>
@@ -683,6 +689,9 @@ export function LiveBrowse(props: {
                     scrollTop={props.scrollTop(site, kind)}
                     onScroll={(offset) => props.onScroll(site, kind, revision, offset)}
                     onLoadMore={kind === "search" ? undefined : () => props.onLoadMore(site, kind, revision, false)}
+                    refreshing={loading()}
+                    onRefresh={props.onRefresh}
+                    refreshDisabled={snapshot().status === "loading-more"}
                     footer={kind === "search" ? undefined : (
                       <LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />
                     )}
@@ -759,18 +768,6 @@ export function LiveBrowse(props: {
           />
         </If>
       </View>
-      <If when={hasBrowsableSites() && showingResults()}>
-        <View class="absolute bottom-5 right-5 z-10">
-          <FloatingAction
-            icon="refresh-cw"
-            label={`刷新${resultTitle()}`}
-            testID="live-refresh"
-            loading={loading()}
-            disabled={snapshot().status === "loading-more"}
-            onPress={props.onRefresh}
-          />
-        </View>
-      </If>
     </View>
   );
 }

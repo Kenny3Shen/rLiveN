@@ -1,7 +1,6 @@
 import {
   cleanup,
   computed,
-  List,
   reduceMotion,
   resource,
   Scroll,
@@ -31,9 +30,10 @@ import {
   CollectionLayout,
   CollectionOption,
   EmptyState,
-  FloatingAction,
   Icon,
   IconButton,
+  RefreshEmpty,
+  RefreshList,
   Separator,
 } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
@@ -135,7 +135,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   }
 
   function refresh() {
-    if (interactionBlocked()) return;
+    if (interactionBlocked() || loaded.loading()) return;
     feedback.set(null);
     loaded.refetch();
   }
@@ -412,40 +412,54 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
         </If>
 
         <If when={loaded() === undefined && loadError() !== null}>
-          <EmptyState
-            testID="video-follow-error"
-            title="视频关注加载失败"
-            description={failureText(loadError(), LOAD_FAILURE)}
-            icon="follow"
-            action={
-              <Button
-                label="重试"
-                size="sm"
-                accessibilityLabel="重试读取视频关注列表"
-                testID="video-follow-retry"
-                onPress={refresh}
-              />
-            }
-          />
+          <RefreshEmpty
+            testID="video-follow-error-refresh"
+            refreshing={loaded.loading()}
+            refreshDisabled={interactionBlocked() || loaded.loading()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="video-follow-error"
+              title="视频关注加载失败"
+              description={failureText(loadError(), LOAD_FAILURE)}
+              icon="follow"
+              action={
+                <Button
+                  label="重试"
+                  size="sm"
+                  accessibilityLabel="重试读取视频关注列表"
+                  testID="video-follow-retry"
+                  onPress={refresh}
+                />
+              }
+            />
+          </RefreshEmpty>
         </If>
 
         <If when={loaded() !== undefined && follows().length === 0}>
-          <EmptyState
-            testID="video-follow-empty"
-            title="还没有关注 UP 主"
-            description="在视频播放页关注 UP 主后，会显示在这里。"
-            icon="follow"
-            collection
-            action={
-              <Button
-                label="浏览视频"
-                size="compact"
-                accessibilityLabel="浏览视频并关注 UP 主"
-                testID="video-follow-empty-browse"
-                onPress={props.onBrowseVideos}
-              />
-            }
-          />
+          <RefreshEmpty
+            testID="video-follow-empty-refresh"
+            refreshing={loaded.loading()}
+            refreshDisabled={interactionBlocked() || loaded.loading()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="video-follow-empty"
+              title="还没有关注 UP 主"
+              description="在视频播放页关注 UP 主后，会显示在这里。"
+              icon="follow"
+              collection
+              action={
+                <Button
+                  label="浏览视频"
+                  size="compact"
+                  accessibilityLabel="浏览视频并关注 UP 主"
+                  testID="video-follow-empty-browse"
+                  onPress={props.onBrowseVideos}
+                />
+              }
+            />
+          </RefreshEmpty>
         </If>
 
         <If
@@ -455,26 +469,33 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
             filteredFollows().length === 0
           }
         >
-          <EmptyState
-            testID="video-follow-filter-empty"
-            title="当前分组没有 UP 主"
-            description="从其他分组或全部 UP 主中调整归属。"
-            icon="inbox"
-            collection
-            action={
-              <Button
-                label="查看全部 UP 主"
-                size="compact"
-                accessibilityLabel="查看全部视频关注 UP 主"
-                testID="video-follow-filter-empty-all"
-                onPress={() => selectGroup(null)}
-              />
-            }
-          />
+          <RefreshEmpty
+            testID="video-follow-filter-empty-refresh"
+            refreshing={loaded.loading()}
+            refreshDisabled={interactionBlocked() || loaded.loading()}
+            onRefresh={refresh}
+          >
+            <EmptyState
+              testID="video-follow-filter-empty"
+              title="当前分组没有 UP 主"
+              description="从其他分组或全部 UP 主中调整归属。"
+              icon="inbox"
+              collection
+              action={
+                <Button
+                  label="查看全部 UP 主"
+                  size="compact"
+                  accessibilityLabel="查看全部视频关注 UP 主"
+                  testID="video-follow-filter-empty-all"
+                  onPress={() => selectGroup(null)}
+                />
+              }
+            />
+          </RefreshEmpty>
         </If>
 
         <If when={filteredFollows().length > 0}>
-          <List
+          <RefreshList
             testID="video-follow-list"
             accessibilityLabel="视频关注 UP 主列表"
             each={filteredFollows()}
@@ -482,7 +503,10 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
             numColumns={collectionColumns()}
             estimatedItemSize={followCardHeight}
             class={followCardListClass}
-            contentStyle={{ gap: 10, padding: 1, paddingBottom: 100 }}
+            contentStyle={{ gap: 10, padding: 1 }}
+            refreshing={loaded.loading()}
+            refreshDisabled={interactionBlocked() || loaded.loading()}
+            onRefresh={refresh}
           >
             {(follow, index) => (
               <CollectionRevealItem reveal={reveal} index={index}>
@@ -499,20 +523,9 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
                 />
               </CollectionRevealItem>
             )}
-          </List>
+          </RefreshList>
         </If>
       </CollectionLayout>
-
-      <View class="absolute bottom-5 right-5 z-10">
-        <FloatingAction
-          icon="refresh-cw"
-          label="刷新视频关注列表"
-          loading={loaded.loading()}
-          disabled={interactionBlocked()}
-          testID="video-follow-reload"
-          onPress={refresh}
-        />
-      </View>
 
       <If when={managerOpen()}>
         <VideoFollowGroupManagerDialog

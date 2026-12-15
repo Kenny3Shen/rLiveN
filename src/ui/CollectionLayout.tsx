@@ -17,6 +17,7 @@ export function CollectionLayout(props: {
   return (
     <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-row gap-4 px-5 pb-5 pt-5">
       <Scroll
+        smoothWheel
         class="mt-3 min-h-0 w-52 shrink-0"
         contentClass="gap-1 border-r border-border pr-3"
         role="navigation"

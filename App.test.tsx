@@ -239,7 +239,7 @@ test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新�
   expect(requests).toEqual({ live: 1, categories: 1, video: 1, iptv: 1 });
   expect(app.shows("id:iptv-clear-filters")).toBe(true);
   expect(app.layout(visibleCard)).toEqual(position);
-  await app.press("id:iptv-reload");
+  await app.keyboard.press("f5");
   await app.waitUntil(() => requests.iptv === 2);
 }, 15_000);
 
@@ -1206,7 +1206,7 @@ test("视频首页仅标记竖屏卡片并保留时长", async () => {
   expect(app.texts().filter((text) => text === "1:01")).toHaveLength(4);
 });
 
-test("视频发现浮动刷新失败保留位置，成功回到首屏", async () => {
+test("视频发现按 F5 刷新失败保留位置，成功回到首屏", async () => {
   let requests = 0;
   const items = Array.from({ length: 60 }, (_, index) => ({
     id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `发现视频 ${index}`,
@@ -1240,19 +1240,19 @@ test("视频发现浮动刷新失败保留位置，成功回到首屏", async ()
   expect(Math.abs(list.x + list.width - (catalog.x + catalog.width))).toBeLessThanOrEqual(1);
   expect(Math.abs(scrollbar.x + scrollbar.width - (list.x + list.width))).toBeLessThanOrEqual(1);
   expect(rightmost.x + rightmost.width).toBeLessThanOrEqual(scrollbar.x);
-  expect(app.layout("id:video-refresh")).toMatchObject({ width: 44, height: 44 });
+  expect(app.shows("id:video-refresh")).toBe(false);
   expect(app.shows("id:video-catalog-footer")).toBe(false);
   await app.scroll("id:video-cards", 2000);
   await app.waitUntil(() => !app.shows(first));
 
-  await app.press("id:video-refresh");
+  await app.keyboard.press("f5");
   await app.waitFor("id:video-refresh-warning");
   await app.press("id:video-search-open");
   await app.press("id:video-search-back");
   await app.waitFor("id:video-cards");
   expect(app.shows(first)).toBe(false);
 
-  await app.press("id:video-refresh");
+  await app.keyboard.press("f5");
   await app.waitFor("label:打开 刷新后的首屏");
   expect(requests).toBe(3);
 });

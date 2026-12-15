@@ -4,7 +4,6 @@ import {
   effect,
   Image,
   keymap,
-  List,
   signal,
   Text,
   token,
@@ -18,7 +17,7 @@ import {
 import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, FloatingAction, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, skeletonMotion } from "../ui/motion";
@@ -459,34 +458,29 @@ export function VideoCatalog(props: {
             />
           </If>
 
-          <If when={searchEmpty()}>
-            <EmptyState
-              testID="video-search-empty"
-              title={`没有找到相关${searchNoun()}`}
-              description={catalog.site() === "bilibili"
-                ? "试试其他关键词，或调整筛选条件。"
-                : `试试更短的关键词，或换一个${searchArticle() ? "频道" : "平台"}。`}
-              icon="search-x"
-              class="min-h-0"
-              action={<Button label="清除搜索" size="sm" onPress={clearSearch} />}
-            />
-          </If>
-
-          <If when={browseEmpty()}>
-            <EmptyState
-              testID="video-browse-empty"
-              title="这里暂时没有视频"
-              description="换个分类或稍后刷新。"
-              icon="video"
-              class="min-h-0"
-              action={
-                <Button
-                  label="刷新"
-                  size="sm"
-                  onPress={() => catalog.refresh()}
+          <If when={searchEmpty() || browseEmpty()}>
+            <RefreshEmpty refreshing={loading()} onRefresh={catalog.refresh}>
+              <If when={searchEmpty()} else={
+                <EmptyState
+                  testID="video-browse-empty"
+                  title="这里暂时没有视频"
+                  description="换个分类或稍后下拉刷新。"
+                  icon="video"
+                  class="min-h-0"
                 />
-              }
-            />
+              }>
+                <EmptyState
+                  testID="video-search-empty"
+                  title={`没有找到相关${searchNoun()}`}
+                  description={catalog.site() === "bilibili"
+                    ? "试试其他关键词，或调整筛选条件。"
+                    : `试试更短的关键词，或换一个${searchArticle() ? "频道" : "平台"}。`}
+                  icon="search-x"
+                  class="min-h-0"
+                  action={<Button label="清除搜索" size="sm" onPress={clearSearch} />}
+                />
+              </If>
+            </RefreshEmpty>
           </If>
 
           <If when={state().status === "refresh-error" && hasItems() ? state().error : false}>
@@ -522,6 +516,9 @@ export function VideoCatalog(props: {
                   scrollTop={catalog.scrollTop()}
                   onScroll={(offset) => { if (identity() === resultIdentity()) catalog.rememberScroll(offset); }}
                   onLoadMore={() => { if (identity() === resultIdentity()) feed().loadMore(); }}
+                  refreshing={state().status === "refreshing"}
+                  onRefresh={catalog.refresh}
+                  refreshDisabled={state().status === "more-loading" || state().status === "loading"}
                   footer={
                     <VideoFeedFooter
                       state={state}
@@ -536,18 +533,6 @@ export function VideoCatalog(props: {
         </View>
 
       </View>
-      <If when={!searchHint()}>
-        <View class="absolute bottom-5 right-5 z-10">
-          <FloatingAction
-            icon="refresh-cw"
-            label={view() === "search" ? "刷新搜索结果" : "刷新视频列表"}
-            testID="video-refresh"
-            loading={loading()}
-            disabled={state().status === "more-loading"}
-            onPress={catalog.refresh}
-          />
-        </View>
-      </If>
     </View>
   );
 }
@@ -600,11 +585,14 @@ export function VideoCardGrid(props: {
   scrollTop?: number;
   onScroll?: (offset: number) => void;
   onLoadMore?: () => void;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  refreshDisabled?: boolean;
   footer?: JSX.Element;
 }) {
   const reveal = props.reveal ?? createCollectionMotion(videoGridColumns);
   return (
-    <List
+    <RefreshList
       testID="video-cards"
       accessibilityLabel={props.label ?? "视频列表"}
       class="min-h-0 flex-1"
@@ -616,6 +604,9 @@ export function VideoCardGrid(props: {
       contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
       loadMoreThreshold={0.25}
       onLoadMore={props.onLoadMore}
+      refreshing={props.refreshing}
+      onRefresh={props.onRefresh}
+      refreshDisabled={props.refreshDisabled ?? props.onRefresh === undefined}
       footer={props.footer}
       onScroll={(event) => props.onScroll?.(event.offset.y)}
       scrollbar={catalogScrollbar}
@@ -625,7 +616,7 @@ export function VideoCardGrid(props: {
           <CatalogCard item={item()} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />
         </CollectionRevealItem>
       )}
-    </List>
+    </RefreshList>
   );
 }
 
@@ -709,7 +700,7 @@ export function VideoAuthorRoute(props: { active: boolean; mid: string; title: s
   effect(() => { if (props.active) feed.loadFirst(); });
   return (
     <If when={props.active}>
-      <VideoAuthorPage feed={feed} title={props.title} scrollTop={scrollTop} onScroll={(offset) => { if (props.active) scrollTop = offset; }} onBack={props.onBack} onOpen={props.onOpen} />
+      <VideoAuthorPage feed={feed} title={props.title} scrollTop={scrollTop} onScroll={(offset) => { if (props.active) scrollTop = Math.max(0, offset); }} onBack={props.onBack} onOpen={props.onOpen} />
     </If>
   );
 }
@@ -760,6 +751,9 @@ function VideoAuthorPage(props: {
             scrollTop={props.scrollTop}
             onScroll={props.onScroll}
             onLoadMore={() => feed.loadMore()}
+            refreshing={state().status === "refreshing"}
+            onRefresh={() => feed.refresh()}
+            refreshDisabled={state().status === "more-loading" || state().status === "loading"}
             footer={<VideoFeedFooter state={state} label="投稿" onRetry={() => feed.retry()} />}
           />
         </If>

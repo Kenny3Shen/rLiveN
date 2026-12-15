@@ -1,9 +1,9 @@
-import { cleanup, computed, List, reduceMotion, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, reduceMotion, resource, signal, Text, View } from "nsh";
 import { Dialog, Select, Tab, Tabs } from "nsh/base";
 import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { LIVE_SITE_IDS, SITE_LABELS } from "../shared/siteId";
-import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, FloatingAction, Icon, Separator } from "../ui";
+import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, Icon, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
 import { AssExportDialog } from "./AssExportDialog";
@@ -145,16 +145,27 @@ export function RecordingsPage(props: {
           <Button label="重试" size="sm" onPress={() => void saved.refetch()} />
         </View>
       </If>
-      <If when={!items().length && (scope() === "active" || saved.state() === "ready")}>
-        <EmptyState
-          collection
-          class="rounded-[16.8px] border border-dashed border-border"
-          title={platform() !== "all" ? "没有符合条件的录制" : scope() === "active" ? "当前没有录制中的任务" : "还没有本地录制"}
-          description={platform() !== "all" ? "试试切换平台或录制范围。" : "在直播间或 IPTV 播放页点击录制按钮开始。"}
-          icon="cassette-tape"
-        />
-      </If>
-      <List class="min-h-0 flex-1" contentClass="gap-3 px-px pt-px pb-14" each={items()} keyExtractor={(item) => item.id} estimatedItemSize={92}>
+      <RefreshList
+        class="min-h-0 flex-1"
+        contentClass="gap-3 px-px pt-px pb-px"
+        each={items()}
+        keyExtractor={(item) => item.id}
+        estimatedItemSize={92}
+        refreshing={saved.state() === "refreshing"}
+        refreshDisabled={saved.loading()}
+        onRefresh={() => void saved.refetch()}
+        empty={() => (
+          <If when={scope() === "active" || saved.state() === "ready" || saved.state() === "refreshing"}>
+            <EmptyState
+              collection
+              class="rounded-[16.8px] border border-dashed border-border"
+              title={platform() !== "all" ? "没有符合条件的录制" : scope() === "active" ? "当前没有录制中的任务" : "还没有本地录制"}
+              description={platform() !== "all" ? "试试切换平台或录制范围。" : "在直播间或 IPTV 播放页点击录制按钮开始。"}
+              icon="cassette-tape"
+            />
+          </If>
+        )}
+      >
           {(read, index) => (
             <CollectionRevealItem reveal={reveal} index={index}>
             <View testID="recording-row" class="min-h-[92px] flex-row items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle">
@@ -192,11 +203,8 @@ export function RecordingsPage(props: {
             </View>
             </CollectionRevealItem>
           )}
-      </List>
+      </RefreshList>
       </CollectionLayout>
-      <View class="absolute bottom-5 right-5 z-10">
-        <FloatingAction icon="refresh-cw" label="刷新录制库" loading={saved.loading()} onPress={() => void saved.refetch()} />
-      </View>
       <Dialog
         open={deleting() !== null}
         role="alertdialog"
