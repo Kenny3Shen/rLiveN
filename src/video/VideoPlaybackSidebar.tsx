@@ -344,7 +344,14 @@ export function VideoRelatedPanel(props: VideoRelatedPanelProps) {
         />}
       </If>
       <If when={props.work.related.length > 0}>
-        <List each={props.work.related} keyExtractor={(item) => `${item.kind}:${item.id}`} viewport="parent" estimatedItemSize={mediaSidebarCoverCardHeight} contentClass="gap-2">
+        <List
+          each={props.work.related}
+          keyExtractor={(item) => `${item.kind}:${item.id}`}
+          viewport="parent"
+          estimatedItemSize={mediaSidebarCoverCardHeight}
+          class="-mx-3 -my-2"
+          contentClass="gap-2 px-3 py-2"
+        >
           {(item) => <RelatedVideoCard item={item()} onOpen={props.onOpen} />}
         </List>
       </If>
