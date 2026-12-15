@@ -17,6 +17,8 @@ export interface ShortsFeedOptions {
 
 export interface ShortsFeed {
   current: () => VideoCard | undefined;
+  previousItem: () => VideoCard | undefined;
+  nextItem: () => VideoCard | undefined;
   next: () => void;
   previous: () => void;
   hasPrevious: () => boolean;
@@ -233,6 +235,14 @@ export function createShortsFeed(
     current: () => {
       const current = state();
       return current.items[current.index];
+    },
+    previousItem: () => {
+      const current = state();
+      return current.index > 0 ? current.items[current.index - 1] : undefined;
+    },
+    nextItem: () => {
+      const current = state();
+      return current.items[current.index + 1];
     },
     next,
     previous,

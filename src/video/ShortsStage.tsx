@@ -1,0 +1,744 @@
+import {
+  batch,
+  cleanup,
+  computed,
+  createAnimatedValue,
+  Easing,
+  effect,
+  Image,
+  keymap,
+  reduceMotion,
+  signal,
+  Text,
+  Video,
+  View,
+  type JSX,
+  type VideoRef,
+  type ViewRef,
+} from "nsh";
+import { Slider } from "nsh/base";
+import type { VideoCard } from "rlive-native";
+import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
+import { MediaHoverPopover } from "../ui/MediaPopup";
+import { formatMediaTime } from "../ui/MediaTimeline";
+import { fadeMotion, motionDuration } from "../ui/motion";
+import { holdDisplayAwake } from "../player/displayAwake";
+import { createPlayerFullscreen } from "../player/fullscreen";
+import { PlayerAudioControls } from "../player/PlayerAudioControls";
+import { PlayerFailureCard } from "../player/PlayerFailureCard";
+import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
+import type { PlaybackClock } from "../player/SeekablePlayer";
+import { videoCover } from "./VideoCatalog";
+
+const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
+const START_TIMEOUT = 30_000;
+const STEP_DURATION = 280;
+const SNAP_SPRING = { stiffness: 360, damping: 34, mass: 1 } as const;
+const RETURN_SPRING = { stiffness: 460, damping: 38, mass: 1 } as const;
+
+export function ShortsStage(props: {
+  active: boolean;
+  currentItem?: VideoCard;
+  previousItem?: VideoCard;
+  nextItem?: VideoCard;
+  hasPrevious: boolean;
+  src?: string;
+  resume?: number;
+  error?: string | null;
+  loadingLabel?: string;
+  clean: boolean;
+  onToggleClean: () => void;
+  fullscreen: ReturnType<typeof createPlayerFullscreen>;
+  dialogOpen?: boolean;
+  onDialogOpenChange?: (open: boolean) => void;
+  onBack: () => void;
+  onRetry: (position: number) => void;
+  onStep: (direction: -1 | 1) => void;
+  onStepReady?: (trigger: (direction: -1 | 1) => void) => void;
+  onClock?: (clock: PlaybackClock) => void;
+  onSeekReady?: (seek: (position: number) => void) => void;
+  hudActions?: JSX.Element;
+  mediaInfo?: JSX.Element;
+  actionRail?: JSX.Element;
+  stepControls?: JSX.Element;
+  statusBanner?: JSX.Element;
+  centerAction?: JSX.Element;
+  renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
+}) {
+  const position = signal(0);
+  const length = signal(0);
+  const preview = signal<number | null>(null);
+  const paused = signal(false);
+  const advanced = signal(false);
+  const loaded = signal(false);
+  const buffering = signal(false);
+  const nativeFailure = signal<string | null>(null);
+  const rate = signal(1);
+  const accelerated = signal(false);
+  const autoNext = signal(false);
+  const audioOpen = signal(false);
+  const rateOpen = signal(false);
+  const seekPending = signal(false);
+  const focused = signal(false);
+  const stageHeight = signal(640);
+
+  const drag = createAnimatedValue(0);
+  const dampedDown = drag.interpolate({
+    inputRange: [-4000, 0, 200, 600],
+    outputRange: [-4000, 0, 64, 110],
+    extrapolate: "clamp",
+  });
+  const pauseBadgeProgress = createAnimatedValue(0);
+  const pauseBadgeScale = pauseBadgeProgress.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] });
+
+  const isActive = () => props.active;
+  const effectivePaused = () => paused() || !isActive();
+  const duration = () => length() || props.currentItem?.duration || 0;
+  const failure = () => props.error || nativeFailure();
+  const available = () => Boolean(props.src && !failure());
+  const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
+  const playbackRate = () => accelerated() ? 3 : rate();
+  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
+  const clock = computed((): PlaybackClock => ({
+    position: position(),
+    duration: duration(),
+    rate: playbackRate(),
+    advanced: advanced(),
+    seeking: seekPending(),
+    running: running(),
+  }));
+
+  const { fullScreen, toggleFullScreen, restoreWindowMode } = props.fullscreen;
+  holdDisplayAwake(running);
+
+  let video: VideoRef | undefined;
+  let stage: ViewRef | undefined;
+  let rateTrigger: ViewRef | null = null;
+  let lastClock: number | null = null;
+  let seeking: number | null = null;
+  let pendingSeek: number | null = null;
+  let seekUntil = 0;
+  let transitioning = false;
+  let transitionToken = 0;
+  let disposed = false;
+
+  const sources = () => props.src && !failure() ? [props.src] : [];
+
+  function toggleNativeFullScreen() {
+    if (fullScreen() || available()) toggleFullScreen();
+  }
+
+  function back() {
+    if (fullScreen()) restoreWindowMode(true);
+    else props.onBack();
+  }
+
+  function seek(seconds: number) {
+    if (!Number.isFinite(seconds) || failure()) return;
+    const target = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
+    if (!video || !loaded()) {
+      pendingSeek = target;
+      return;
+    }
+    seeking = target;
+    seekUntil = Date.now() + 2000;
+    lastClock = null;
+    seekPending.set(true);
+    video.seek(target);
+  }
+
+  function togglePause() {
+    if (!available()) return;
+    paused.update((value) => !value);
+  }
+
+  function startSource() {
+    lastClock = null;
+    seeking = null;
+    batch(() => {
+      loaded.set(false);
+      advanced.set(false);
+      seekPending.set(false);
+      nativeFailure.set(null);
+      buffering.set(false);
+      length.set(0);
+      position.set(0);
+      preview.set(null);
+    });
+  }
+
+  function updateLength(seconds: number) {
+    if (Number.isFinite(seconds) && seconds > 0) length.set(seconds);
+  }
+
+  function updateClock(seconds: number, total: number) {
+    if (!loaded() || !Number.isFinite(seconds) || seconds < 0) return;
+    updateLength(total);
+    if (seeking !== null && Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+    batch(() => {
+      seeking = null;
+      if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
+      lastClock = seconds;
+      position.set(seconds);
+      seekPending.set(false);
+    });
+  }
+
+  function springBack() {
+    if (reduceMotion()) drag.set(0);
+    else void drag.spring(0, RETURN_SPRING);
+  }
+
+  function animateStep(direction: -1 | 1, velocityY?: number) {
+    if (!isActive() || popupOpen() || transitioning) return;
+    if (direction === -1 && !props.hasPrevious) {
+      springBack();
+      return;
+    }
+    if (direction === 1 && !props.nextItem) {
+      springBack();
+      props.onStep(1);
+      return;
+    }
+    if (reduceMotion()) {
+      batch(() => {
+        props.onStep(direction);
+        drag.set(0);
+      });
+      return;
+    }
+
+    transitioning = true;
+    const token = ++transitionToken;
+    const target = direction === 1 ? -stageHeight() : stageHeight();
+    const anim = velocityY !== undefined
+      ? drag.spring(target, { ...SNAP_SPRING, velocity: velocityY })
+      : drag.timing(target, { duration: STEP_DURATION, easing: Easing.out(Easing.cubic) });
+
+    void anim.then(({ finished }) => {
+      if (disposed || token !== transitionToken) return;
+      transitioning = false;
+      if (finished) {
+        batch(() => {
+          props.onStep(direction);
+          drag.set(0);
+        });
+      } else {
+        drag.set(0);
+      }
+    });
+  }
+
+  function pressStage(clickCount: number) {
+    if (!clickCount || popupOpen()) return;
+    stage?.focus();
+    if (clickCount === 1) togglePause();
+  }
+
+  effect(() => {
+    props.currentItem?.id;
+    pendingSeek = null;
+    paused.set(false);
+    accelerated.set(false);
+    if (isActive()) stage?.focus();
+  });
+
+  effect(() => {
+    if (!running()) accelerated.set(false);
+  });
+
+  effect(() => {
+    const show = paused() && available() && !failure();
+    if (reduceMotion()) pauseBadgeProgress.set(show ? 1 : 0);
+    else void pauseBadgeProgress.timing(show ? 1 : 0, { duration: motionDuration.fast, easing: "easeOut" });
+  });
+
+  effect(() => {
+    props.src;
+    startSource();
+  });
+
+  effect(() => {
+    if (!isActive() || !available() || advanced() || paused()) return;
+    const timer = setTimeout(() => nativeFailure.set("媒体时钟未推进，请重试。"), START_TIMEOUT);
+    return () => clearTimeout(timer);
+  });
+
+  effect(() => { props.onClock?.(clock()); });
+  effect(() => { props.onSeekReady?.(seek); });
+  effect(() => { props.onStepReady?.((dir) => animateStep(dir)); });
+  effect(() => { props.onDialogOpenChange?.(popupOpen()); });
+
+  effect(() => {
+    if (!isActive() || !focused() || popupOpen()) return;
+    const buttons = keymap.bind({
+      space: togglePause,
+      k: togglePause,
+      m: togglePlayerAudioMute,
+      f: toggleNativeFullScreen,
+    }, { when: "notEditing" });
+    const arrows = keymap.bind({
+      left: () => seek((seeking ?? position()) - 5),
+      right: () => seek((seeking ?? position()) + 5),
+      up: () => animateStep(-1),
+      down: () => animateStep(1),
+    }, { when: "notEditing", repeat: true });
+    return () => {
+      buttons();
+      arrows();
+    };
+  });
+
+  cleanup(() => {
+    disposed = true;
+    transitionToken += 1;
+    video = undefined;
+    stage = undefined;
+    rateTrigger = null;
+  });
+
+  const displayPosition = () => preview() ?? position();
+
+  return (
+    <View
+      testID="seekable-player"
+      ref={(node) => { stage = node; }}
+      focusable
+      accessibilityLabel="短视频播放画面"
+      accessibilityHint="上下方向键或滚轮换片，空格或 K 暂停，长按画面临时三倍速，M 静音，F 全屏"
+      class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
+      onLayout={({ bounds }) => {
+        if (bounds.size.height > 0) stageHeight.set(bounds.size.height);
+      }}
+    >
+      {/* 三槽位垂直滑动轨道：上一条 / 当前 / 下一条 */}
+      <View
+        class="absolute inset-0"
+        style={{ translate: [0, props.hasPrevious ? drag : dampedDown] }}
+      >
+        <If when={props.previousItem}>
+          {(item) => (
+            <View
+              testID="shorts-slot-prev"
+              class="absolute inset-x-0 overflow-hidden bg-media-stage"
+              style={{ top: -stageHeight(), height: stageHeight() }}
+              accessibilityElementsHidden
+            >
+              <ShortsCoverFrame item={item()} />
+            </View>
+          )}
+        </If>
+
+        <View
+          testID="shorts-slot-current"
+          class="absolute inset-x-0 top-0 overflow-hidden bg-media-stage"
+          style={{ height: stageHeight() }}
+        >
+          <If when={props.currentItem}>
+            {(item) => <ShortsCoverFrame item={item()} hideSharp={advanced()} />}
+          </If>
+
+          <Each of={sources()} key={(url) => url}>
+            {(url) => {
+              const src = url();
+              let didLoad = false;
+              let currentVideo: VideoRef | undefined;
+              const current = () => props.src === src && !failure();
+              cleanup(() => {
+                if (video === currentVideo) video = undefined;
+                currentVideo = undefined;
+              });
+              return (
+                <Video
+                  ref={(ref) => {
+                    currentVideo = ref;
+                    if (ref || props.src === src) video = ref;
+                  }}
+                  testID="seekable-video"
+                  class={`absolute inset-0 size-full object-contain ${advanced() ? "opacity-100" : "opacity-0"}`}
+                  src={src}
+                  controls={false}
+                  focusable={false}
+                  paused={effectivePaused()}
+                  muted={playerAudioMuted() || !isActive()}
+                  volume={playerAudioVolume()}
+                  rate={playbackRate()}
+                  onLoad={({ duration: seconds }) => {
+                    if (!current()) return;
+                    updateLength(seconds);
+                    loaded.set(true);
+                    const requestedSeek = pendingSeek;
+                    pendingSeek = null;
+                    if (requestedSeek !== null) seek(requestedSeek);
+                    else if (!didLoad && props.resume && props.resume > 0 && (duration() <= 0 || props.resume < duration() - 1)) seek(props.resume);
+                    didLoad = true;
+                  }}
+                  onProgress={({ currentTime, duration: seconds }) => { if (current()) updateClock(currentTime, seconds); }}
+                  onBuffer={({ isBuffering }) => { if (current()) buffering.set(isBuffering); }}
+                  onEnd={() => {
+                    if (!current() || !advanced()) return;
+                    if (autoNext()) {
+                      animateStep(1);
+                      return;
+                    }
+                    seek(0);
+                  }}
+                  onError={() => { if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。"); }}
+                />
+              );
+            }}
+          </Each>
+
+          {props.renderOverlay?.(clock)}
+        </View>
+
+        <If when={props.nextItem}>
+          {(item) => (
+            <View
+              testID="shorts-slot-next"
+              class="absolute inset-x-0 overflow-hidden bg-media-stage"
+              style={{ top: stageHeight(), height: stageHeight() }}
+              accessibilityElementsHidden
+            >
+              <ShortsCoverFrame item={item()} />
+            </View>
+          )}
+        </If>
+      </View>
+
+      {/* 顶部与底部柔和可读性渐变遮罩 */}
+      <View
+        accessible={false}
+        class="absolute inset-x-0 top-0 h-24 bg-linear-to-b from-media-stage/65 via-media-stage/20 to-transparent"
+        style={{ pointerEvents: "none" }}
+      />
+      <View
+        accessible={false}
+        class={`absolute inset-x-0 bottom-0 bg-linear-to-t from-media-stage/85 via-media-stage/40 via-45% to-transparent ${props.clean ? "h-24" : "h-60"}`}
+        style={{ pointerEvents: "none" }}
+      />
+
+      {/* 舞台手势层：单击暂停、长按 3x、滚轮切条、跟手上下拖拽 */}
+      <ShortsGestures
+        drag={drag}
+        disabled={() => !isActive() || popupOpen()}
+        onPress={pressStage}
+        onStep={(dir, velocityY) => animateStep(dir, velocityY)}
+        onCancelDrag={springBack}
+        onHold={(held) => accelerated.set(held && running() && !popupOpen())}
+      />
+
+      {/* 暂停居中半透明播放图标 */}
+      <View
+        testID="shorts-pause-indicator"
+        class="absolute inset-0 items-center justify-center"
+        style={{ pointerEvents: "none", opacity: pauseBadgeProgress, scale: pauseBadgeScale }}
+        accessibilityElementsHidden
+      >
+        <View class="size-16 items-center justify-center rounded-full bg-media-stage/55 pl-1">
+          <Icon name="play" size={32.4} tone="media" />
+        </View>
+      </View>
+
+      {/* 长按 3 倍速提示 */}
+      <If when={accelerated()}>
+        <View class="absolute inset-x-0 top-14 items-center" style={{ pointerEvents: "none" }}>
+          <View class="flex-row items-center gap-1.5 rounded-full bg-media-stage/70 px-3.5 py-1.5">
+            <Text class="text-xs font-medium text-media-controls-foreground">3 倍速播放中</Text>
+          </View>
+        </View>
+      </If>
+
+      {/* 加载与缓冲指示 */}
+      <If when={!failure() && (!props.src || buffering() || (!effectivePaused() && !advanced()))}>
+        <LoadingIndicator
+          label={buffering() ? "正在缓冲" : props.loadingLabel ?? "正在加载短视频"}
+          class="absolute inset-0"
+          tone="media"
+          size={24}
+        />
+      </If>
+
+      {/* 播放失败卡片 */}
+      <If when={failure()}>
+        {(message) => <PlayerFailureCard title="视频播放失败" message={message()} onClose={back} onRetry={() => props.onRetry(position())} />}
+      </If>
+
+      {/* 顶部通知/等待横幅 */}
+      {props.statusBanner}
+
+      {/* 顶部 HUD：左侧返回，右侧竖屏/混合页签 */}
+      <View
+        testID="seekable-player-hud"
+        class="absolute inset-x-0 top-0 z-20 flex-row items-center justify-between gap-2 px-3 pb-2 pt-2"
+        style={{ pointerEvents: "box-none" }}
+      >
+        <IconButton
+          icon="chevron-left"
+          label={fullScreen() ? "退出全屏" : "返回"}
+          placement="bottom"
+          size="media"
+          tone="media"
+          class="bg-media-stage/40"
+          onPress={back}
+        />
+        <View class="flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
+          {props.hudActions}
+        </View>
+      </View>
+
+      {/* 右侧竖排互动栏（清屏时淡出） */}
+      <View
+        class={`absolute bottom-20 right-16 z-20 items-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+        accessibilityElementsHidden={props.clean}
+      >
+        {props.actionRail}
+      </View>
+
+      {/* 最右侧垂直居中的上下切换胶囊（清屏时淡出） */}
+      <View
+        class={`absolute inset-y-0 right-4 z-20 justify-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+        accessibilityElementsHidden={props.clean}
+      >
+        {props.stepControls}
+      </View>
+
+      {/* 左下悬浮信息区（清屏时淡出） */}
+      <View
+        class={`absolute bottom-16 left-5 right-36 z-20 ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+        accessibilityElementsHidden={props.clean}
+      >
+        {props.mediaInfo}
+      </View>
+
+      {/* 底部极细进度条 + 紧凑控制栏 */}
+      <View
+        testID="shorts-bottom-bar"
+        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
+        style={{ pointerEvents: "box-none" }}
+      >
+        <Slider
+          testID="media-timeline"
+          accessibilityLabel="播放进度"
+          class="group w-full"
+          trackClass="h-4 w-full justify-center"
+          indicatorClass="h-[3px] rounded-full bg-media-controls-foreground/25 group-hover:h-[5px]"
+          rangeClass="rounded-full bg-media-controls-foreground/90"
+          thumbClass={`size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${fadeMotion}`}
+          min={0}
+          max={Math.max(0.1, duration())}
+          value={displayPosition()}
+          step={0.1}
+          disabled={!loaded() || !available() || duration() <= 0}
+          onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
+          onChangeEnd={({ value }) => {
+            preview.set(null);
+            if (typeof value === "number") seek(value);
+          }}
+        />
+
+        <View class="min-w-0 flex-row items-center justify-between gap-2 pt-0.5" testID="seekable-player-controls">
+          <View class="shrink-0 flex-row items-center gap-1">
+            <IconButton
+              icon={paused() ? "play" : "pause"}
+              label={paused() ? "播放" : "暂停"}
+              size="media"
+              tone="media"
+              disabled={!available()}
+              onPress={togglePause}
+            />
+            <Text class="px-1 text-xs tabular-nums text-media-controls-foreground/85">
+              {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
+            </Text>
+            <IconButton
+              icon="refresh-cw"
+              label="刷新播放"
+              size="media"
+              tone="media"
+              disabled={!props.src && !failure()}
+              onPress={() => props.onRetry(position())}
+            />
+            <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+          </View>
+
+          <If when={props.centerAction}>
+            <View class="min-w-0 flex-1 items-center px-2">
+              <View class="w-full max-w-72 min-w-0">{props.centerAction}</View>
+            </View>
+          </If>
+
+          <View class="shrink-0 flex-row items-center gap-1">
+            <MediaHoverPopover
+              open={rateOpen()}
+              disabled={() => !available()}
+              onCancel={() => rateTrigger?.focus()}
+              onOpenChange={({ open }) => rateOpen.set(open)}
+              placement="top"
+              radiusClass="rounded-xl"
+              popupClass="w-28 gap-0.5 p-1.5"
+              trigger={(events) => (
+                <Button
+                  {...events}
+                  variant="media"
+                  size="compact"
+                  testID="shorts-rate-toggle"
+                  label={rate() === 1 ? "倍速" : `${rate()}x`}
+                  accessibilityLabel={`播放倍速 ${rate()} 倍`}
+                  disabled={!available()}
+                  viewRef={(node) => { rateTrigger = node; }}
+                />
+              )}
+            >
+              <View class="gap-0.5">
+                <Each of={RATES} key={(value) => value}>
+                  {(value) => (
+                    <Button
+                      variant="media"
+                      size="compact"
+                      label={`${value()}x`}
+                      selected={rate() === value()}
+                      onPress={() => {
+                        rate.set(value());
+                        rateOpen.set(false);
+                      }}
+                    />
+                  )}
+                </Each>
+              </View>
+            </MediaHoverPopover>
+
+            <Button
+              variant="media"
+              size="compact"
+              testID="shorts-autonext-toggle"
+              label={autoNext() ? "连播" : "循环"}
+              accessibilityLabel={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
+              selected={autoNext()}
+              onPress={() => autoNext.update((value) => !value)}
+            />
+
+            <Button
+              variant="media"
+              size="compact"
+              testID="shorts-clean-toggle"
+              label={props.clean ? "显示界面" : "清屏"}
+              accessibilityLabel={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
+              selected={props.clean}
+              onPress={props.onToggleClean}
+            />
+
+            <IconButton
+              icon={fullScreen() ? "minimize-2" : "expand"}
+              label={fullScreen() ? "退出全屏" : "全屏"}
+              size="media"
+              tone="media"
+              disabled={!available() && !fullScreen()}
+              onPress={toggleNativeFullScreen}
+            />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function ShortsCoverFrame(props: { item: VideoCard; hideSharp?: boolean }) {
+  const cover = () => videoCover(props.item.cover);
+  return (
+    <View class="absolute inset-0 overflow-hidden bg-media-stage" accessibilityElementsHidden>
+      <If when={cover()}>
+        {(src) => (
+          <>
+            <Image
+              src={src()}
+              accessible={false}
+              class="absolute inset-0 size-full object-cover"
+              style={{
+                filter: "blur(36px) brightness(0.42) saturate(1.15)",
+                scale: 1.14,
+              }}
+            />
+            <If when={!props.hideSharp}>
+              <Image
+                src={src()}
+                accessible={false}
+                class="absolute inset-0 size-full object-contain"
+              />
+            </If>
+          </>
+        )}
+      </If>
+    </View>
+  );
+}
+
+function ShortsGestures(props: {
+  drag: ReturnType<typeof createAnimatedValue>;
+  disabled: () => boolean;
+  onPress: (count: number) => void;
+  onStep: (direction: -1 | 1, velocityY?: number) => void;
+  onCancelDrag: () => void;
+  onHold: (held: boolean) => void;
+}) {
+  let lastWheel = 0;
+  let deltaY = 0;
+  let switched = false;
+  let held = false;
+
+  return (
+    <View
+      class="absolute inset-0"
+      testID="shorts-gestures"
+      accessible={false}
+      focusable={false}
+      onPressDown={() => { held = false; }}
+      onLongPress={() => {
+        if (props.disabled()) return;
+        held = true;
+        props.onHold(true);
+      }}
+      onPressUp={() => props.onHold(false)}
+      onPress={({ clickCount }) => {
+        if (!held && !props.disabled()) props.onPress(clickCount);
+      }}
+      onWheel={({ delta, deltaMode, modifiers }) => {
+        if (props.disabled()) return;
+        if (modifiers.control || modifiers.shift || Math.abs(delta.y) <= Math.abs(delta.x)) return;
+        const now = Date.now();
+        if (now - lastWheel > (deltaMode === "points" ? 160 : 120) || deltaY * delta.y < 0) {
+          deltaY = 0;
+          switched = false;
+        }
+        lastWheel = now;
+        deltaY += delta.y;
+        if (switched || (deltaMode === "points" && Math.abs(deltaY) < 40)) return;
+        switched = true;
+        props.onStep(deltaY > 0 ? 1 : -1);
+      }}
+      pan={{ y: props.drag }}
+      onPanStart={() => props.onHold(false)}
+      onPanEnd={({ cancelled, translation, velocity }) => {
+        props.onHold(false);
+        if (props.disabled()) {
+          props.onCancelDrag();
+          return;
+        }
+        const distance = Math.abs(translation.y);
+        if (cancelled || distance <= Math.abs(translation.x)) {
+          props.onCancelDrag();
+          return;
+        }
+        if (distance >= 60 || (distance >= 18 && Math.abs(velocity.y) >= 550)) {
+          props.onStep(translation.y < 0 ? 1 : -1, velocity.y);
+        } else {
+          props.onCancelDrag();
+        }
+      }}
+    />
+  );
+}

@@ -320,3 +320,30 @@ test("失活不换片，销毁后在途结果和后续操作均失效", async ()
   feed.next();
   expect(feed.current()?.id).toBe("c");
 });
+
+test("previousItem 与 nextItem 始终与当前位置同步", async () => {
+  const feed = createShortsFeed("seed", () => true, {
+    prefetchDistance: 0,
+    fetcher: async () => ({ items: [card("a"), card("b"), card("c")], hasMore: false }),
+  });
+  feed.start();
+  await flush();
+  expect(feed.previousItem()).toBeUndefined();
+  expect(feed.current()?.id).toBe("a");
+  expect(feed.nextItem()?.id).toBe("b");
+
+  feed.next();
+  expect(feed.previousItem()?.id).toBe("a");
+  expect(feed.current()?.id).toBe("b");
+  expect(feed.nextItem()?.id).toBe("c");
+
+  feed.next();
+  expect(feed.previousItem()?.id).toBe("b");
+  expect(feed.current()?.id).toBe("c");
+  expect(feed.nextItem()).toBeUndefined();
+
+  feed.previous();
+  expect(feed.previousItem()?.id).toBe("a");
+  expect(feed.current()?.id).toBe("b");
+  expect(feed.nextItem()?.id).toBe("c");
+});

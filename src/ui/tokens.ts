@@ -19,6 +19,7 @@ const iconToneTokens = {
   accent: "accent",
   "primary-foreground": "primary-foreground",
   destructive: "destructive",
+  success: "success",
   media: "media-controls-foreground",
   "media-inverse": "media-stage",
   "media-heat": "media-heat",
