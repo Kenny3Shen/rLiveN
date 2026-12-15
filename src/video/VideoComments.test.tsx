@@ -9,7 +9,7 @@ const PAGE = {
     likeCount: 0,
     isUploader: false,
     likedByUp: false,
-    pictures: [],
+    pictures: [] as string[],
     replies: [{
       id: "reply-1",
       author: "回复用户",
@@ -18,7 +18,7 @@ const PAGE = {
       likeCount: 0,
       isUploader: false,
       likedByUp: false,
-      pictures: [],
+      pictures: [] as string[],
       replies: [],
       replyCount: 0,
     }],
@@ -47,6 +47,82 @@ function openComments(
     },
   });
 }
+
+test("评论配图可用箭头、方向键和缩略图切换，边界不越界，并可打开原图和关闭", async () => {
+  const pictures = [
+    "https://i0.hdslb.com/first.jpg?sign=one",
+    "https://i0.hdslb.com/second.jpg?sign=two",
+    "https://i0.hdslb.com/third.jpg?sign=three",
+  ];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.waitFor("id:comment-image-0");
+  await app.press("id:comment-image-1");
+  await app.waitFor("id:comment-image-viewer");
+  expect(app.shows("label:评论图片 2 / 3")).toBe(true);
+  await app.press("id:comment-image-next");
+  await app.waitFor("label:评论图片 3 / 3");
+  expect(app.accessibility("id:comment-image-thumb-2")?.selected).toBe(true);
+  await app.press("id:comment-image-prev");
+  await app.waitFor("label:评论图片 2 / 3");
+  await app.keyboard.press("right");
+  await app.waitFor("label:评论图片 3 / 3");
+  await app.keyboard.press("right");
+  expect(app.shows("label:评论图片 3 / 3")).toBe(true);
+  await app.keyboard.press("left");
+  await app.press("id:comment-image-thumb-0");
+  await app.waitFor("label:评论图片 1 / 3");
+  await app.keyboard.press("left");
+  expect(app.shows("label:评论图片 1 / 3")).toBe(true);
+  await app.press("id:comment-image-thumb-1");
+  await app.press("id:comment-image-open-external");
+  expect(app.openedUrls()).toEqual([pictures[1]]);
+  await app.press("id:comment-image-close");
+  expect(app.shows("id:comment-image-viewer")).toBe(false);
+});
+
+test("评论图片横拖切图，短拖、垂直拖动和边界处不切换", async () => {
+  const pictures = [
+    "https://i0.hdslb.com/first.jpg?sign=one",
+    "https://i0.hdslb.com/second.jpg?sign=two",
+    "https://i0.hdslb.com/third.jpg?sign=three",
+  ];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("id:comment-image-1");
+  await app.waitFor("label:评论图片 2 / 3");
+  await app.drag("id:comment-image-preview", { x: -30, y: 0 });
+  expect(app.shows("label:评论图片 2 / 3")).toBe(true);
+  await app.drag("id:comment-image-preview", { x: 0, y: 90 });
+  expect(app.shows("label:评论图片 2 / 3")).toBe(true);
+  await app.drag("id:comment-image-preview", { x: -90, y: 0 });
+  await app.waitFor("label:评论图片 3 / 3");
+  await app.drag("id:comment-image-preview", { x: -90, y: 0 });
+  expect(app.shows("label:评论图片 3 / 3")).toBe(true);
+  await app.drag("id:comment-image-preview", { x: 90, y: 0 });
+  await app.drag("id:comment-image-preview", { x: 90, y: 0 });
+  await app.waitFor("label:评论图片 1 / 3");
+  await app.drag("id:comment-image-preview", { x: 90, y: 0 });
+  expect(app.shows("label:评论图片 1 / 3")).toBe(true);
+});
+
+test("评论图片加载失败时可切图，点击重试重新加载，并可打开原图和关闭", async () => {
+  const pictures = ["https://i0.hdslb.com/broken.jpg?sign=one", "https://i0.hdslb.com/ok.jpg?sign=two"];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.failImages(pictures[0]);
+  await app.press("id:comment-image-0");
+  await app.waitFor("text:图片加载失败");
+  await app.keyboard.press("right");
+  await app.waitFor("label:评论图片 2 / 2");
+  expect(app.shows("label:正在加载评论图片")).toBe(true);
+  await app.press("id:comment-image-prev");
+  await app.waitFor("text:图片加载失败");
+  await app.press("id:comment-image-retry");
+  await app.waitFor("label:正在加载评论图片");
+  expect(app.shows("text:图片加载失败")).toBe(false);
+  await app.press("id:comment-image-open-external");
+  expect(app.openedUrls()).toEqual([pictures[0]]);
+  await app.keyboard.press("escape");
+  expect(app.shows("id:comment-image-viewer")).toBe(false);
+});
 
 test("评论、回复预览和楼层各自显示 UP 主点赞，区分 UP 主身份和普通点赞", async () => {
   const root = PAGE.items[0];

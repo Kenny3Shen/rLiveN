@@ -1,4 +1,4 @@
-import { batch, effect, Image, keymap, List, openUrl, signal, Text, View } from "nsh";
+import { batch, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Text, View, type ScrollRef, type WheelEvent } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
@@ -78,6 +78,23 @@ function commentPictureUrls(comment: VideoComment): string[] {
     if (resolved) urls.push(resolved);
   }
   return urls;
+}
+
+function imageWithRetry(url: string, attempt: number): string {
+  if (!url || attempt <= 0) return url;
+  const marker = `rlive-image-retry=${attempt}`;
+  return `${url}${url.includes("#") ? "&" : "#"}${marker}`;
+}
+
+function commentImageErrorText(code?: string): string {
+  switch (code) {
+    case "ERR_ACCESS_DENIED":
+      return "网络访问被拒绝，请检查应用权限。";
+    case "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM":
+      return "当前平台无法显示这张图片。";
+    default:
+      return "请检查网络连接，或稍后重试。";
+  }
 }
 
 function authorInitial(author: string): string {
@@ -212,7 +229,7 @@ function CommentPictures(props: { urls: string[]; onOpen: (urls: string[], index
     <If when={count() > 0}>
       <If when={count() === 1} else={
         <View class="grid grid-cols-3 gap-1.5 pt-0.5">
-          <Each of={props.urls.slice(0, 9)} key={(url) => url}>
+          <Each of={props.urls.slice(0, 9)} key="index">
             {(url, index) => (
               <BaseButton
                 testID={`comment-image-${index()}`}
@@ -337,6 +354,9 @@ function CommentImageViewer(props: {
   const total = () => urls().length;
   const hasPrev = () => index() > 0;
   const hasNext = () => index() + 1 < total();
+  let lastHorizontal = 0;
+  let horizontalDistance = 0;
+  let switched = false;
 
   function prev() {
     if (hasPrev()) props.onChange(index() - 1);
@@ -346,9 +366,23 @@ function CommentImageViewer(props: {
     if (hasNext()) props.onChange(index() + 1);
   }
 
+  function horizontalWheel(distance: number, precise: boolean) {
+    const now = Date.now();
+    if (!precise || now - lastHorizontal > 180 || distance * horizontalDistance < 0) {
+      horizontalDistance = 0;
+      switched = false;
+    }
+    lastHorizontal = now;
+    horizontalDistance += distance;
+    if (switched || (precise && Math.abs(horizontalDistance) < 48)) return;
+    switched = true;
+    if (distance > 0) next();
+    else prev();
+  }
+
   effect(() => {
     if (!open() || total() <= 1) return;
-    return keymap.bind({ left: prev, right: next }, { when: "notEditing", scope: "window" });
+    return keymap.bind({ left: prev, right: next }, { when: "notEditing" });
   });
 
   return (
@@ -359,7 +393,7 @@ function CommentImageViewer(props: {
       closeOnBackdropPress
       closeOnEscape
       backdropClass="bg-media-stage/80"
-      class="absolute left-1/2 top-1/2 h-[82%] max-h-[760px] w-[88%] max-w-[960px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
+      class="m-auto h-[760px] max-h-[82%] w-[88%] max-w-[960px] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
       onOpenChange={({ open: nextOpen }) => { if (!nextOpen) props.onClose(); }}
     >
       <View class="h-12 shrink-0 flex-row items-center justify-between gap-2 border-b border-border-subtle px-4">
@@ -391,44 +425,46 @@ function CommentImageViewer(props: {
         </View>
       </View>
       <View class="relative min-h-0 flex-1 items-center justify-center bg-media-stage p-4">
-        <If when={currentUrl()}>
-          {(url) => (
-            <Image
-              testID="comment-image-preview"
-              src={url()}
-              class="size-full object-contain"
-              accessibilityLabel={`评论图片 ${index() + 1} / ${total()}`}
+        <Each of={open() ? [index()] : []}>
+          {(itemIndex) => (
+            <CommentImageCanvas
+              url={urls()[itemIndex()]}
+              label={`评论图片 ${itemIndex() + 1} / ${total()}`}
+              onHorizontalWheel={horizontalWheel}
+              onPrevious={prev}
+              onNext={next}
             />
           )}
-        </If>
-        <If when={total() > 1}>
+        </Each>
+        <If when={hasPrev()}>
           <IconButton
             icon="chevron-left"
             label="上一张"
             size="media"
             tone="media"
-            disabled={!hasPrev()}
             testID="comment-image-prev"
-            class="absolute left-3 top-1/2 -translate-y-1/2 bg-media-popover/85"
+            class="absolute left-3 top-1/2 z-20 -translate-y-1/2 bg-media-popover/85"
             onPress={prev}
           />
+        </If>
+        <If when={hasNext()}>
           <IconButton
             icon="chevron-right"
             label="下一张"
             size="media"
             tone="media"
-            disabled={!hasNext()}
             testID="comment-image-next"
-            class="absolute right-3 top-1/2 -translate-y-1/2 bg-media-popover/85"
+            class="absolute right-3 top-1/2 z-20 -translate-y-1/2 bg-media-popover/85"
             onPress={next}
           />
         </If>
       </View>
       <If when={total() > 1}>
         <View class="shrink-0 flex-row items-center justify-center gap-2 border-t border-border-subtle bg-popover px-4 py-2.5">
-          <Each of={urls()} key={(url) => url}>
+          <Each of={urls()} key="index">
             {(url, itemIndex) => (
               <BaseButton
+                testID={`comment-image-thumb-${itemIndex()}`}
                 accessibilityLabel={`切换到第 ${itemIndex() + 1} 张图片`}
                 selected={itemIndex() === index()}
                 class={`size-11 overflow-hidden rounded-lg border-2 bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring ${itemIndex() === index() ? "border-primary opacity-100" : "border-transparent opacity-60 hover:opacity-100"} ${controlMotion}`}
@@ -441,5 +477,146 @@ function CommentImageViewer(props: {
         </View>
       </If>
     </Dialog>
+  );
+}
+
+function CommentImageCanvas(props: {
+  url: string;
+  label: string;
+  onHorizontalWheel: (distance: number, precise: boolean) => void;
+  onPrevious: () => void;
+  onNext: () => void;
+}) {
+  const imageStatus = signal<"loading" | "ready" | "error">("loading");
+  const imageError = signal("");
+  const retry = signal(0);
+  const zoom = signal(1);
+  let canvas: ScrollRef | undefined;
+  let viewport = { width: 0, height: 0 };
+  let offset = { x: 0, y: 0 };
+  let drag: { x: number; y: number; left: number; top: number; scale: number } | undefined;
+
+  function retryImage() {
+    imageStatus.set("loading");
+    retry.update((value) => value + 1);
+  }
+
+  function zoomBy(delta: number) {
+    const scale = Math.max(1, Math.min(4, zoom() + delta));
+    canvas?.zoomTo({ scale, animated: !reduceMotion() });
+  }
+
+  function wheel({ delta, deltaMode, position, modifiers }: WheelEvent) {
+    const precise = deltaMode === "points";
+    const horizontal = modifiers.shift && !delta.x ? delta.y : delta.x;
+    if (horizontal && (modifiers.shift || Math.abs(horizontal) > Math.abs(delta.y))) {
+      if (zoom() === 1) props.onHorizontalWheel(horizontal, precise);
+      else canvas?.scrollTo({ x: offset.x + horizontal * (precise ? 1 : 16), animated: false });
+      return;
+    }
+    if (!delta.y || imageStatus() !== "ready") return;
+    const current = zoom();
+    const steps = precise ? -delta.y / 48 : -Math.sign(delta.y);
+    const scale = Math.max(1, Math.min(4, current + steps * 0.25));
+    if (scale === current) return;
+    const factor = scale - current;
+    canvas?.zoomTo({
+      scale,
+      x: (offset.x + viewport.width / 2 + position.x * factor) / scale,
+      y: (offset.y + viewport.height / 2 + position.y * factor) / scale,
+      animated: false,
+    });
+  }
+
+  return (
+    <View class="relative size-full">
+      <Scroll
+        ref={canvas}
+        class="size-full"
+        minimumZoomScale={1}
+        maximumZoomScale={4}
+        centerContent
+        accessibilityLabel="评论图片画布，可缩放"
+        onLayout={({ bounds }) => { viewport = bounds.size; }}
+        onScroll={(event) => {
+          offset = event.offset;
+          zoom.set(event.zoomScale);
+        }}
+      >
+        <View
+          class="size-full items-center justify-center"
+          onWheel={wheel}
+          onTouchStart={(event) => {
+            drag = event.touches.length === 1
+              ? { x: event.pageX, y: event.pageY, left: offset.x, top: offset.y, scale: zoom() }
+              : undefined;
+          }}
+          onTouchMove={(event) => {
+            if (!drag || drag.scale <= 1 || event.pointerType !== "mouse") return;
+            canvas?.scrollTo({ x: drag.left + drag.x - event.pageX, y: drag.top + drag.y - event.pageY, animated: false });
+          }}
+          onTouchCancel={() => { drag = undefined; }}
+          onTouchEnd={(event) => {
+            const start = drag;
+            drag = undefined;
+            if (!start || start.scale !== 1 || zoom() !== 1) return;
+            const distance = event.pageX - start.x;
+            if (Math.abs(distance) < 60 || Math.abs(distance) <= Math.abs(event.pageY - start.y)) return;
+            if (distance < 0) props.onNext();
+            else props.onPrevious();
+          }}
+        >
+          <Image
+            testID="comment-image-preview"
+            src={imageWithRetry(props.url, retry())}
+            class="size-full object-contain"
+            fadeDuration={0}
+            accessibilityLabel={props.label}
+            onLoad={() => imageStatus.set("ready")}
+            onError={(error) => {
+              imageError.set(commentImageErrorText(error.code));
+              imageStatus.set("error");
+            }}
+          />
+        </View>
+      </Scroll>
+      <If when={imageStatus() === "loading"}>
+        <View class="pointer-events-none absolute inset-0 items-center justify-center">
+          <LoadingIndicator label="正在加载评论图片" tone="media" />
+        </View>
+      </If>
+      <If when={imageStatus() === "error"}>
+        <View class="absolute inset-0 z-20 items-center justify-center px-5" style={{ pointerEvents: "box-none" }}>
+          <View testID="comment-image-error" class="w-[260px] max-w-full gap-3 rounded-2xl border border-media-controls-foreground/10 bg-media-popover p-3 shadow-lg">
+            <Text role="alert" class="text-sm text-media-controls-foreground">图片加载失败</Text>
+            <Text class="text-sm leading-5 text-media-controls-foreground/80">{imageError()}</Text>
+            <View class="flex-row justify-end">
+              <Button variant="primary" size="sm" class="rounded-full" label="重试" testID="comment-image-retry" onPress={retryImage} />
+            </View>
+          </View>
+        </View>
+      </If>
+      <If when={imageStatus() === "ready"}>
+        <View class="absolute bottom-0 right-0 flex-row items-center gap-1 rounded-full bg-media-popover/85 p-1">
+          <IconButton
+            icon="minus"
+            label="缩小图片"
+            size="mediaCompact"
+            disabled={zoom() <= 1}
+            testID="comment-image-zoom-out"
+            onPress={() => zoomBy(-0.5)}
+          />
+          <Text class="w-10 text-center text-xs tabular-nums text-media-controls-foreground">{Math.round(zoom() * 100)}%</Text>
+          <IconButton
+            icon="plus"
+            label="放大图片"
+            size="mediaCompact"
+            disabled={zoom() >= 4}
+            testID="comment-image-zoom-in"
+            onPress={() => zoomBy(0.5)}
+          />
+        </View>
+      </If>
+    </View>
   );
 }
