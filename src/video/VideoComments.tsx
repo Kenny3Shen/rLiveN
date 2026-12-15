@@ -6,8 +6,9 @@ import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator }
 import { InlineAction, InlineLink } from "../ui/InlineLink";
 import { colorMotion, controlMotion, createEntrance } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
+import { CommentEmote } from "./CommentEmote";
 import { createVideoFeed } from "./videoFeed";
-import { videoTextLinks } from "./videoTextLinks";
+import { videoCommentRuns } from "./videoCommentContent";
 
 type Sort = "hot" | "time";
 type ImageViewerState = { urls: string[]; index: number };
@@ -17,11 +18,13 @@ const replyCount = (comment: VideoComment) => Math.max(comment.replyCount, comme
 
 function CommentLinkedText(props: {
   content: string;
+  emotes?: VideoComment["emotes"];
   author?: string;
   onSeek?: (seconds: number) => void;
   size: "comment" | "preview" | "parent";
   testID?: string;
 }) {
+  const emoteSize = () => props.size === "parent" ? 20 : props.size === "comment" ? 19 : 18;
   const textClass = () => props.size === "comment"
     ? "text-[13px] leading-[19.5px] text-foreground"
     : props.size === "parent"
@@ -31,7 +34,17 @@ function CommentLinkedText(props: {
     <View selectable testID={props.testID} class="min-w-0">
       <Text class={textClass()}>
         {props.author ? <Text class="font-medium text-foreground">{props.author}：</Text> : null}
-        {videoTextLinks(props.content, Boolean(props.onSeek)).map((run) => {
+        {videoCommentRuns(props.content, props.emotes, Boolean(props.onSeek)).map((run, index) => {
+          if (run.emoteUrl) {
+            return (
+              <CommentEmote
+                url={run.emoteUrl}
+                text={run.text}
+                size={emoteSize()}
+                testID={props.testID ? `${props.testID}:emote:${index}` : undefined}
+              />
+            );
+          }
           if (run.url) return <InlineLink url={run.url} label={run.text} />;
           const seconds = run.seconds;
           if (seconds === undefined) return run.text;
@@ -258,6 +271,7 @@ function CommentRow(props: {
         <If when={props.comment.content}>
           <CommentLinkedText
             content={props.comment.content}
+            emotes={props.comment.emotes}
             onSeek={props.onSeek}
             size={parent() ? "parent" : "comment"}
             testID={parent() ? "video-comment-parent-content" : `video-comment-content-${props.comment.id}`}
@@ -276,6 +290,7 @@ function CommentRow(props: {
               {(reply) => (
                 <CommentLinkedText
                   content={reply().content}
+                  emotes={reply().emotes}
                   onSeek={props.onSeek}
                   author={reply().author || "评论用户"}
                   size="preview"

@@ -199,6 +199,12 @@ pub struct VideoPlayback {
 }
 
 #[derive(JsObject)]
+pub struct VideoCommentEmote {
+    pub text: String,
+    pub url: String,
+}
+
+#[derive(JsObject)]
 pub struct VideoComment {
     pub id: String,
     pub parent_id: Option<String>,
@@ -206,6 +212,7 @@ pub struct VideoComment {
     pub author_id: Option<String>,
     pub avatar: Option<String>,
     pub content: String,
+    pub emotes: Vec<VideoCommentEmote>,
     pub created_at: i64,
     pub like_count: i64,
     pub is_uploader: bool,
@@ -878,6 +885,14 @@ fn comment(value: source::VideoComment) -> VideoComment {
         author_id: value.author_id,
         avatar: value.avatar,
         content: value.content,
+        emotes: value
+            .emotes
+            .into_iter()
+            .map(|emote| VideoCommentEmote {
+                text: emote.text,
+                url: emote.url,
+            })
+            .collect(),
         created_at: value.created_at,
         like_count: value.like_count,
         is_uploader: value.is_uploader,

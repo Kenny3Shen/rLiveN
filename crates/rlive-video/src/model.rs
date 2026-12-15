@@ -179,6 +179,12 @@ pub struct VideoPlayback {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct VideoCommentEmote {
+    pub text: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoComment {
     pub id: String,
     pub parent_id: Option<String>,
@@ -186,6 +192,7 @@ pub struct VideoComment {
     pub author_id: Option<String>,
     pub avatar: Option<String>,
     pub content: String,
+    pub emotes: Vec<VideoCommentEmote>,
     pub created_at: i64,
     pub like_count: i64,
     pub is_uploader: bool,

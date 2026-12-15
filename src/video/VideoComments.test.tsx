@@ -27,7 +27,11 @@ const PAGE = {
   nextPage: null,
 };
 
-function openComments(page = PAGE, loadReplies = async () => ({ ...page, items: page.items[0].replies })) {
+function openComments(
+  page = PAGE,
+  loadReplies = async () => ({ ...page, items: page.items[0].replies }),
+  imageSource: (url: string) => Promise<string | null> = async () => null,
+) {
   return open("./VideoComments.test-entry.tsx", {
     platform: "windows",
     width: 340,
@@ -36,10 +40,55 @@ function openComments(page = PAGE, loadReplies = async () => ({ ...page, items: 
       "rlive-native": {
         "Video.comments": async () => page,
         "Video.commentReplies": loadReplies,
+        "ImageCache.source": imageSource,
       },
     },
   });
 }
+
+test("评论与预览共用表情请求，进入楼层仍显示图片并保留链接与时间跳转", async () => {
+  const url = "https://i0.hdslb.com/emote.png";
+  const emotes = [{ text: "[赞]", url }];
+  const reply = { ...PAGE.items[0].replies[0], content: "[赞]", emotes };
+  const content = "[赞][赞] 01:06\nhttps://example.com/?q=[赞]";
+  const comment = { ...PAGE.items[0], content, emotes, replies: [reply] };
+  const requests: string[] = [];
+  const app = await openComments({ ...PAGE, items: [comment] }, undefined, async (source) => {
+    requests.push(source);
+    return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  });
+  await app.waitFor("id:video-comment-content-comment-1:emote:0");
+  await app.waitFor("id:video-comment-content-comment-1:emote:1");
+  await app.waitFor("id:video-comment-reply-preview-reply-1:emote:0");
+  expect(requests).toEqual([url]);
+  expect(app.accessibility("id:video-comment-content-comment-1:emote:0")?.name).toBe("[赞]");
+  await app.press("label:跳到 01:06");
+  await app.press("text:https://example.com/?q=[赞]");
+  expect(app.openedUrls()).toEqual(["https://example.com/?q=[赞]"]);
+  expect(app.accessibility("id:comment-targets")?.name).toBe("66");
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-parent-content:emote:0");
+  await app.waitFor("id:video-comment-content-reply-1:emote:0");
+});
+
+test("表情缓存返回空或请求失败时保留原文，不请求未知表情", async () => {
+  const emotes = [
+    { text: "[赞]", url: "https://i0.hdslb.com/like.png" },
+    { text: "[笑]", url: "https://i0.hdslb.com/laugh.png" },
+    { text: "[未使用]", url: "https://i0.hdslb.com/unused.png" },
+  ];
+  const content = "看[赞][笑][未知]";
+  const comment = { ...PAGE.items[0], content, emotes };
+  const requests: string[] = [];
+  const app = await openComments({ ...PAGE, items: [comment] }, undefined, async (url) => {
+    requests.push(url);
+    if (url === emotes[0].url) throw new Error("网络不可用");
+    return null;
+  });
+  await app.waitUntil(() => requests.length >= 2);
+  await app.waitFor(content);
+  expect(requests).toEqual([emotes[0].url, emotes[1].url]);
+});
 
 test("评论正文与回复预览中的 HTTP(S) 链接可点击打开", async () => {
   const app = await openComments();

@@ -1,5 +1,5 @@
-import { cleanup, effect, Image, signal, Text, View } from "nsh";
-import { ImageCache } from "rlive-native";
+import { Image, Text, View } from "nsh";
+import { createEmoteSource } from "../shared/emoteImage";
 import type { LiveChatMessage } from "./types";
 
 /** 协议图片表情以聊天字号的 1.35 倍渲染。 */
@@ -8,9 +8,6 @@ export const DANMAKU_IMAGE_SCALE = 1.35;
 export const DANMAKU_IMAGE_HORIZONTAL_GAP = 2;
 /** URL 被拒绝或请求失败的表情的替代显示。 */
 export const DANMAKU_IMAGE_FALLBACK_TEXT = "[表情]";
-
-const MAX_PENDING_DANMAKU_IMAGES = 64;
-const pendingImages = new Map<string, Promise<string | null>>();
 
 type LiveChatSpanLike = NonNullable<LiveChatMessage["spans"]>[number];
 
@@ -66,27 +63,6 @@ export function danmakuContentParts(
   return imageCount > 0 ? parts : null;
 }
 
-function loadDanmakuImage(url: string): Promise<string | null> {
-  const pending = pendingImages.get(url);
-  if (pending) return pending;
-
-  let request: Promise<string | null>;
-  request = Promise.resolve()
-    .then(() => ImageCache.source(url))
-    .then(
-      (value) => {
-        if (pendingImages.get(url) === request) pendingImages.delete(url);
-        return value?.trim() ? value : null;
-      },
-      () => {
-        if (pendingImages.get(url) === request) pendingImages.delete(url);
-        return null;
-      },
-    );
-  if (pendingImages.size < MAX_PENDING_DANMAKU_IMAGES) pendingImages.set(url, request);
-  return request;
-}
-
 /** 固定尺寸的内联图片槽；加载中或失败时在原位显示可读替代文本。 */
 export function DanmakuImageAttachment(props: {
   url: string;
@@ -95,25 +71,8 @@ export function DanmakuImageAttachment(props: {
   fallbackTextShadow?: string;
   testID?: string;
 }) {
-  const source = signal<string | null | undefined>(undefined);
-  let disposed = false;
-  let sequence = 0;
+  const source = createEmoteSource(() => props.url);
   const slotWidth = () => props.size + DANMAKU_IMAGE_HORIZONTAL_GAP;
-
-  cleanup(() => {
-    disposed = true;
-    sequence++;
-  });
-
-  effect(() => {
-    const url = props.url;
-    const request = ++sequence;
-    source.set(undefined);
-    void loadDanmakuImage(url).then((value) => {
-      if (disposed || request !== sequence) return;
-      source.set(value);
-    });
-  });
 
   return (
     <View

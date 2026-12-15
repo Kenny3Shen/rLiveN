@@ -10,10 +10,11 @@ mod model;
 
 pub use model::{
     DownloadRequest, DownloadSource, MediaProtocol, MediaTrack, VideoArticleBlock,
-    VideoArticleInline, VideoCard, VideoChapter, VideoComment, VideoCommentPage, VideoDanmakuItem,
-    VideoDanmakuPage, VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart,
-    VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSearchFilters,
-    VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle, VideoTimelinePreview,
+    VideoArticleInline, VideoCard, VideoChapter, VideoComment, VideoCommentEmote, VideoCommentPage,
+    VideoDanmakuItem, VideoDanmakuPage, VideoDescriptionSpan, VideoDetail, VideoDimension,
+    VideoPage, VideoPart, VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality,
+    VideoSearchFilters, VideoSection, VideoSidebarStats, VideoSite, VideoSubtitle,
+    VideoTimelinePreview,
 };
 
 pub use rlive_live::error::AppError as VideoError;

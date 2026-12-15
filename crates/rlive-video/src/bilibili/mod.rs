@@ -17,10 +17,10 @@ use crate::http::{
 use crate::model::{
     BiliArchive, BiliEpisode, BiliPage, BiliPlayRequest, BiliPlaySelection, BiliSeason,
     BiliSeasonEpisode, BiliUgcSeason, DownloadRequest, DownloadSource, MediaProtocol, MediaTrack,
-    VideoCard, VideoChapter, VideoCollection, VideoComment, VideoCommentPage, VideoDanmakuPage,
-    VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart, VideoPlayback,
-    VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSearchFilters, VideoSection,
-    VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
+    VideoCard, VideoChapter, VideoCollection, VideoComment, VideoCommentEmote, VideoCommentPage,
+    VideoDanmakuPage, VideoDescriptionSpan, VideoDetail, VideoDimension, VideoPage, VideoPart,
+    VideoPlayback, VideoPlaybackTrack, VideoPlayerMeta, VideoQuality, VideoSearchFilters,
+    VideoSection, VideoSidebarStats, VideoSubtitle, VideoTimelinePreview, media_error, orientation,
     visual_dimension,
 };
 use crate::{VideoError, VideoResult};
@@ -2820,6 +2820,7 @@ fn comment_from_item(item: &Value, upper_mid: &str) -> VideoComment {
             .and_then(|content| content.get("message"))
             .map(json_string)
             .unwrap_or_default(),
+        emotes: comment_emotes(content),
         created_at: item.get("ctime").map(json_i64).unwrap_or(0),
         like_count: item.get("like").map(json_i64).unwrap_or(0),
         is_uploader: !upper_mid.is_empty() && mid == upper_mid,
@@ -2847,6 +2848,35 @@ fn comment_from_item(item: &Value, upper_mid: &str) -> VideoComment {
             .unwrap_or_default(),
         reply_count: item.get("rcount").map(json_i64).unwrap_or(0),
     }
+}
+
+fn comment_emotes(content: Option<&Value>) -> Vec<VideoCommentEmote> {
+    let Some(emotes) = content.and_then(|value| value.get("emote")?.as_object()) else {
+        return Vec::new();
+    };
+    emotes
+        .iter()
+        .filter_map(|(key, emote)| {
+            let text = if key.starts_with('[') && key.ends_with(']') {
+                key.as_str()
+            } else {
+                emote.get("text")?.as_str()?
+            };
+            let raw = emote.get("url")?.as_str()?.trim();
+            if text.trim().is_empty()
+                || !(raw.starts_with("https://")
+                    || raw.starts_with("http://")
+                    || raw.starts_with("//"))
+            {
+                return None;
+            }
+            let url = Url::parse(&remote_image_url(raw)).ok()?;
+            Some(VideoCommentEmote {
+                text: text.to_owned(),
+                url: url.into(),
+            })
+        })
+        .collect()
 }
 
 fn subtitle_url<'a>(url: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
@@ -3182,6 +3212,49 @@ mod tests {
         assert_eq!(page.items[1].pictures, ["https://i0.hdslb.com/c.jpg"]);
         assert_eq!(page.next_page, Some(20));
         assert!(page.has_more);
+    }
+
+    #[test]
+    fn comments_preserve_original_text_and_normalize_nested_emotes() {
+        let root = serde_json::json!({
+            "code": 0,
+            "data": {
+                "upper": { "mid": "7" },
+                "cursor": { "all_count": 1, "next": 0, "is_end": true },
+                "replies": [{
+                    "rpid": 1,
+                    "member": { "mid": "8", "uname": "观众" },
+                    "content": {
+                        "message": "看[大笑][无效]",
+                        "emote": {
+                            "laugh": { "text": "[大笑]", "url": "//i0.hdslb.com/emote.png" },
+                            "missing_url": { "text": "[缺少地址]" },
+                            "invalid_url": { "text": "[无效]", "url": "/relative.png" }
+                        }
+                    },
+                    "replies": [{
+                        "rpid": 2,
+                        "member": { "mid": "9", "uname": "回复者" },
+                        "content": {
+                            "message": "[赞]",
+                            "emote": {
+                                "[赞]": { "url": "http://i0.hdslb.com/like.png" }
+                            }
+                        }
+                    }]
+                }]
+            }
+        });
+        let page = parse_comments(&root).unwrap();
+        let comment = &page.items[0];
+        assert_eq!(comment.content, "看[大笑][无效]");
+        assert_eq!(comment.emotes.len(), 1);
+        assert_eq!(comment.emotes[0].text, "[大笑]");
+        assert_eq!(comment.emotes[0].url, "https://i0.hdslb.com/emote.png");
+        let reply = &comment.replies[0];
+        assert_eq!(reply.content, "[赞]");
+        assert_eq!(reply.emotes[0].text, "[赞]");
+        assert_eq!(reply.emotes[0].url, "https://i0.hdslb.com/like.png");
     }
 
     #[test]

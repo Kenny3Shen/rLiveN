@@ -502,6 +502,7 @@ fn comment(item: AcfunVideoComment) -> VideoComment {
         author_id: item.author_id,
         avatar: item.avatar,
         content: item.content,
+        emotes: Vec::new(),
         created_at: item.created_at as i64,
         like_count: item.like_count as i64,
         is_uploader: item.is_uploader,

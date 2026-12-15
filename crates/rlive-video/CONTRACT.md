@@ -194,6 +194,7 @@ export interface VideoComment {
   authorId: string | null;
   avatar: string | null;
   content: string;
+  emotes: VideoCommentEmote[];
   /** Unix 秒。 */
   createdAt: number;
   likeCount: number;
@@ -201,6 +202,12 @@ export interface VideoComment {
   pictures: string[];
   replies: VideoComment[];
   replyCount: number;
+}
+
+export interface VideoCommentEmote {
+  /** 评论原文里对应的占位符。 */
+  text: string;
+  url: string;
 }
 
 export interface VideoCommentPage {
