@@ -262,6 +262,29 @@ test("历史仅在顶部下拉足够距离并松开鼠标后刷新一次", async
   expect(app.shows("text:松开刷新")).toBe(false);
 });
 
+test("历史手动刷新时显示进度，重复按 F5 不重发，完成后收起", async () => {
+  let reads = 0;
+  const { modules } = standIns({
+    historyList: async () => {
+      reads += 1;
+      if (reads === 1) return [liveItem("100", "刷新之前")];
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      return [liveItem("101", "刷新之后")];
+    },
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules, platform: "windows", width: 960, height: 600, reducedMotion: true,
+  });
+  await app.waitFor("text:刷新之前");
+  expect(app.shows("text:正在刷新")).toBe(false);
+  await app.drag("id:history-list-watch", { y: 100 });
+  expect(app.shows("text:正在刷新")).toBe(true);
+  await app.keyboard.press("f5");
+  expect(reads).toBe(2);
+  await app.waitFor("text:刷新之后");
+  expect(app.shows("text:正在刷新")).toBe(false);
+});
+
 test("历史触屏下拉由原生列表触发一次刷新", async () => {
   let reads = 0;
   const { modules } = standIns({

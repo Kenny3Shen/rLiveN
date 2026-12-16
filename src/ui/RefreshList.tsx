@@ -1,24 +1,53 @@
 import {
   effect, keymap, List, Scroll, signal, split, Text, View,
-  type GestureResponderEvent, type JSX, type ListProps, type ScrollEvent,
+  type GestureResponderEvent, type JSX, type ListProps, type ScrollEvent, type WheelEvent,
 } from "nsh";
 import { Icon } from "./Icon";
+import { spinMotion } from "./motion";
 
 type RefreshProps = {
   refreshing?: boolean;
   refreshDisabled?: boolean;
   onRefresh?: () => void;
   onScroll?: (event: ScrollEvent) => void;
+  onWheel?: (event: WheelEvent) => void;
 };
 
 const pullThreshold = 64;
-const refreshHint = "在列表顶部下拉或按 F5 刷新";
+const refreshHint = "在列表顶部向上滚动滚轮或下拉，也可按 F5 刷新";
+const wheelPauseMs = 200;
+const preciseThreshold = 40;
+
+export function createWheelRefresh() {
+  let lastWheel = -Infinity;
+  let distance = 0;
+  let blocked = false;
+
+  return ({ delta, deltaMode, modifiers }: WheelEvent, ready: boolean, now = Date.now()) => {
+    if (now - lastWheel >= wheelPauseMs) {
+      distance = 0;
+      blocked = false;
+    }
+    lastWheel = now;
+    if (!ready || delta.y >= -Math.abs(delta.x) || modifiers.control || modifiers.shift || modifiers.alt || modifiers.platform) {
+      blocked = true;
+    }
+    if (blocked) return false;
+    distance -= delta.y;
+    if (deltaMode === "points" && distance < preciseThreshold) return false;
+    blocked = true;
+    return true;
+  };
+}
 
 function createRefresh(props: RefreshProps, initialOffset = 0) {
   let atTop = initialOffset <= 0;
   let start: GestureResponderEvent | undefined;
   const prompt = signal("");
-  const manual = signal(false);
+  const wheelRefresh = createWheelRefresh();
+  const manual = signal<"desktop" | "native" | undefined>(undefined);
+  let observedRefreshing = false;
+  const showingProgress = () => manual() === "desktop";
   const enabled = () => !!props.onRefresh && !props.refreshDisabled && !props.refreshing;
 
   function cancel() {
@@ -26,17 +55,21 @@ function createRefresh(props: RefreshProps, initialOffset = 0) {
     prompt.set("");
   }
 
-  function refresh() {
+  function refresh(source: "desktop" | "native" = "desktop") {
     cancel();
     if (!enabled()) return;
     props.onRefresh?.();
-    manual.set(!!props.refreshing);
+    manual.set(source);
   }
 
   effect(() => {
-    if (!props.refreshing) manual.set(false);
+    if (props.refreshing) observedRefreshing = true;
+    else if (observedRefreshing) {
+      observedRefreshing = false;
+      manual.set(undefined);
+    }
     if (!enabled()) return cancel();
-    return keymap.bind("f5", refresh);
+    return keymap.bind("f5", () => refresh());
   });
 
   function onScroll(event: ScrollEvent) {
@@ -52,6 +85,10 @@ function createRefresh(props: RefreshProps, initialOffset = 0) {
   }
 
   const mouse = {
+    onWheel(event: WheelEvent) {
+      if (wheelRefresh(event, atTop && !start && enabled())) refresh();
+      props.onWheel?.(event);
+    },
     onTouchStartCapture(event: GestureResponderEvent) {
       if (atTop && enabled() && event.pointerType === "mouse") start = event;
     },
@@ -71,11 +108,13 @@ function createRefresh(props: RefreshProps, initialOffset = 0) {
     return (
       <View class="relative min-h-0 flex-1" {...mouse}>
         {content}
-        <If when={prompt()}>
+        <If when={showingProgress() || !!prompt()}>
           <View class="absolute inset-x-0 top-2 items-center" style={{ pointerEvents: "none" }}>
             <View class="flex-row items-center gap-2 rounded-full border border-border bg-popover px-3 py-1 shadow-sm">
-              <Icon name="refresh-cw" size={14} tone="muted" />
-              <Text accessibilityLiveRegion="polite" class="text-sm text-popover-foreground">{prompt()}</Text>
+              <Icon name="refresh-cw" size={14} tone="muted" class={showingProgress() ? spinMotion : undefined} />
+              <Text accessibilityLiveRegion="polite" class="text-sm text-popover-foreground">
+                {showingProgress() ? "正在刷新" : prompt()}
+              </Text>
             </View>
           </View>
         </If>
@@ -83,16 +122,21 @@ function createRefresh(props: RefreshProps, initialOffset = 0) {
     );
   }
 
-  return { frame, refresh, onScroll, refreshing: () => manual() && !!props.refreshing };
+  return {
+    frame, refresh: () => refresh("native"), onScroll,
+    onWheel: mouse.onWheel,
+    refreshing: () => manual() === "native" && !!props.refreshing,
+  };
 }
 
-export function RefreshList<T>(props: Omit<ListProps<T>, "each"> & RefreshProps & { each: readonly T[] }) {
-  const [own, list] = split(props, ["refreshDisabled", "onRefresh", "onScroll", "refreshing", "children"]);
+export function RefreshList<T>(props: Omit<ListProps<T>, "each" | "onWheel"> & RefreshProps & { each: readonly T[] }) {
+  const [own, list] = split(props, ["refreshDisabled", "onRefresh", "onScroll", "onWheel", "refreshing", "children"]);
   const pull = createRefresh(own, props.contentOffset?.y);
   return pull.frame(
     <List
       {...list}
       smoothWheel
+      onWheel={pull.onWheel}
       accessibilityHint={refreshHint}
       refreshing={pull.refreshing()}
       onRefresh={pull.refresh}
@@ -111,6 +155,7 @@ export function RefreshEmpty(props: RefreshProps & { testID?: string; children?:
       contentClass="grow"
       testID={props.testID}
       smoothWheel
+      onWheel={pull.onWheel}
       accessibilityHint={refreshHint}
       refreshing={pull.refreshing()}
       onRefresh={pull.refresh}
