@@ -1,9 +1,8 @@
 //! rLiveN 的 NSH 关注、直播、历史与设置桥。
 //!
-//! TSX 从 `rlive-native` 导入 `AnchorFollows`、`History` 等模块，读写现有
-//! rLive 数据库中的主播关注、观看历史与设置。读取和写入只打开已经存在的库，
-//! 并在每次请求前校验版本与表结构；新建数据库只在没有固定现有库且所有默认
-//! 候选都为空时开放。
+//! TSX 从 `rlive-native` 导入 `AnchorFollows`、`History` 等模块，读写
+//! rLiveN 数据库中的主播关注、观看历史与设置。默认位置没有新库时，首次访问
+//! 会尝试从唯一的旧版 rLive 库迁移。每次读写前校验版本与表结构。
 //!
 //! 默认查找 NSH 可执行文件目录、`%LOCALAPPDATA%\rLiveN`、
 //! `%LOCALAPPDATA%\Programs\rLiveN`、`%ProgramFiles%\rLiveN` 和
@@ -39,6 +38,8 @@ mod video_library;
 
 use std::path::{Path, PathBuf};
 
+use nsh_core::element::pick_paths;
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 
 pub use chat::{LiveChat, LiveChatBatch, LiveChatMessage, LiveChatSpan, LiveSuperChatInfo};
@@ -445,7 +446,7 @@ impl History {
     }
 }
 
-/// rLive 本机数据库的安全创建入口。
+/// rLive 本机数据库的安全创建与导入入口。
 #[module]
 pub struct Database;
 
@@ -459,6 +460,62 @@ impl Database {
     /// 在重新计算且与 `expectedPath` 一致的位置创建完整数据库；已存在时拒绝。
     pub async fn create(expected_path: String) -> Result<(), String> {
         run(move || store::create_database(Path::new(&expected_path))).await
+    }
+
+    /// 选择旧版 rLive 数据库。已有本机库时先确认覆盖，取消返回 `null`，成功返回记录数。
+    pub async fn import_rlive_database() -> Result<Option<u64>, String> {
+        let picker = OpenDialog::files()
+            .title("导入 rLive 数据库")
+            .filter(FileFilter::new("rLive 数据库", ["db"]));
+        let Some(path) = pick_paths(picker)
+            .await
+            .map_err(|_| "无法打开系统文件对话框。".to_owned())?
+            .and_then(|paths| paths.into_iter().next())
+        else {
+            return Ok(None);
+        };
+        let import = blocking(move || store::import_rlive_database(path))
+            .await
+            .map_err(|_| "数据库导入任务未完成，请重试。".to_owned())?
+            .map_err(|error| error.message().to_owned())?;
+        let replacement = match import {
+            store::DatabaseImport::Created(rows) => return Ok(Some(rows)),
+            store::DatabaseImport::Confirm(replacement) => replacement,
+        };
+        let answer = nsh_core::element::dialog(database_overwrite_dialog()).await;
+        if answer.index != 1 {
+            return Ok(None);
+        }
+        blocking(move || replacement.confirm())
+            .await
+            .map_err(|_| "数据库覆盖任务未完成，请重试。".to_owned())?
+            .map(Some)
+            .map_err(|error| error.message().to_owned())
+    }
+}
+
+fn database_overwrite_dialog() -> AlertDialogRequest {
+    use nsh_core::element::{DialogButton, DialogButtonStyle};
+    AlertDialogRequest {
+        id: 0,
+        title: Some("覆盖现有 rLiveN 数据库？".into()),
+        message: Some(
+            "导入会用所选文件中的数据替换当前的关注、历史、设置和账号授权等记录。此操作无法撤销。"
+                .into(),
+        ),
+        buttons: vec![
+            DialogButton {
+                text: "取消".into(),
+                style: DialogButtonStyle::Cancel,
+            },
+            DialogButton {
+                text: "覆盖".into(),
+                style: DialogButtonStyle::Destructive,
+            },
+        ],
+        cancelable: true,
+        sheet: false,
+        input: None,
     }
 }
 

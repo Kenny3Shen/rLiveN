@@ -6,7 +6,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::locations::{DATA_DIRECTORY, DATABASE_FILE, StorageEnvironment, database_candidates};
+use crate::locations::{
+    DATA_DIRECTORY, DATABASE_FILE, StorageEnvironment, database_candidates, legacy_database,
+    resolve_existing_from,
+};
 use crate::{HistoryError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,67 @@ pub fn confirm_creation_path(expected: &Path) -> Result<PathBuf> {
     confirm_with(&StorageEnvironment::from_process(), expected)
 }
 
+/// 优先解析已有库。仅在默认位置没有新库且旧库唯一时，委托宿主迁移并返回新库路径。
+pub fn resolve_or_migrate_database(
+    migrate: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<PathBuf> {
+    resolve_or_migrate_with(&StorageEnvironment::from_process(), migrate)
+}
+
+/// 把显式选择的旧库迁移到当前环境安全的新库位置，返回目标路径与迁移行数。
+///
+/// 手动选库绕过旧库自动发现，但不覆盖、合并已有数据库，也沿用数据目录和
+/// 残留事务文件的保护。
+pub fn migrate_selected_database(
+    source: &Path,
+    migrate: impl FnOnce(&Path, &Path) -> Result<usize>,
+) -> Result<(PathBuf, usize)> {
+    migrate_selected_with(&StorageEnvironment::from_process(), source, migrate)
+}
+
+fn migrate_selected_with(
+    environment: &StorageEnvironment,
+    source: &Path,
+    migrate: impl FnOnce(&Path, &Path) -> Result<usize>,
+) -> Result<(PathBuf, usize)> {
+    let target = available_target(environment).ok_or_else(|| {
+        HistoryError::new(
+            "database_migration_target_unavailable",
+            "已有 rLiveN 数据库、残留事务文件或目标目录不可写，未导入数据",
+        )
+    })?;
+    let rows = migrate(source, &target)?;
+    Ok((target, rows))
+}
+
+fn resolve_or_migrate_with(
+    environment: &StorageEnvironment,
+    migrate: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let missing = match resolve_existing_from(environment) {
+        Err(error) if error.code() == "history_database_missing" => error,
+        result => return result,
+    };
+    let source = legacy_database(environment)?.ok_or(missing)?;
+    let target = available_target(environment).ok_or_else(|| {
+        HistoryError::new(
+            "database_migration_unavailable",
+            "无法安全创建 rLiveN 数据库，请检查数据目录权限和残留的事务文件",
+        )
+    })?;
+    migrate(&source, &target)?;
+    Ok(target)
+}
+
 pub(crate) fn resolve(environment: &StorageEnvironment) -> Option<PathBuf> {
+    let target = available_target(environment)?;
+    legacy_database(environment)
+        .ok()?
+        .is_none()
+        .then_some(target)
+}
+
+fn available_target(environment: &StorageEnvironment) -> Option<PathBuf> {
     let (target, candidates) = if let Some(db_path) = &environment.db_path {
         let target = match directory_state(db_path) {
             EntryState::Missing => db_path.clone(),
@@ -276,6 +339,93 @@ mod tests {
     }
 
     #[test]
+    fn a_single_legacy_database_is_migrated_only_until_the_new_file_exists() {
+        let directory = TempDir::new();
+        let root = directory.path();
+        let environment =
+            automatic_environment(Some(root.join("roaming")), Some(root.join("local")));
+        let old = root.join("local/Programs/rLive/rlive.db");
+        let new = root.join("roaming/rliven/rlive.db");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, b"legacy").unwrap();
+        assert_eq!(resolve(&environment), None);
+        assert!(confirm_with(&environment, &new).is_err());
+        let failed = resolve_or_migrate_with(&environment, |_, _| {
+            Err(HistoryError::new("migration_failed", "迁移失败"))
+        });
+        assert_eq!(failed.unwrap_err().code(), "migration_failed");
+        assert!(!new.exists());
+
+        let migrated = resolve_or_migrate_with(&environment, |source, target| {
+            assert_eq!(source.canonicalize().unwrap(), old.canonicalize().unwrap());
+            assert_eq!(target, new);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, b"new").unwrap();
+            Ok(())
+        });
+        assert_eq!(migrated.unwrap(), new);
+        assert_eq!(
+            resolve_or_migrate_with(&environment, |_, _| unreachable!()).unwrap(),
+            new
+        );
+    }
+
+    #[test]
+    fn ambiguity_and_transaction_files_block_migration_and_empty_creation() {
+        let directory = TempDir::new();
+        let root = directory.path();
+        let mut environment =
+            automatic_environment(Some(root.to_owned()), Some(root.join("local")));
+        let new = root.join("rliven/rlive.db");
+        let other = root.join("local/rLive/rlive.db");
+        fs::create_dir_all(root.join("rlive")).unwrap();
+        fs::write(root.join("rlive/rlive.db"), []).unwrap();
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, []).unwrap();
+        let attempt = |env: &StorageEnvironment| {
+            resolve_or_migrate_with(env, |_, _| unreachable!()).unwrap_err()
+        };
+        assert_eq!(attempt(&environment).code(), "database_migration_ambiguous");
+        assert_eq!(resolve(&environment), None);
+        fs::remove_file(other).unwrap();
+        fs::create_dir_all(new.parent().unwrap()).unwrap();
+        fs::write(sidecar_path(&new, "-wal"), []).unwrap();
+        assert_eq!(
+            attempt(&environment).code(),
+            "database_migration_unavailable"
+        );
+        assert_eq!(resolve(&environment), None);
+        assert!(!new.exists());
+
+        let isolated = root.join("isolated.db");
+        environment.db_path = Some(isolated.clone());
+        assert_eq!(attempt(&environment).code(), "history_database_missing");
+        assert_eq!(resolve(&environment), Some(isolated));
+    }
+
+    #[test]
+    fn a_portable_database_beside_the_legacy_executable_is_never_pinned_in_place() {
+        let directory = TempDir::new();
+        let root = directory.path();
+        let mut environment = automatic_environment(Some(root.join("roaming")), None);
+        environment.candidates.executable = Some(root.join("rLiveN.exe"));
+        let portable = root.join(DATABASE_FILE);
+        fs::write(&portable, []).unwrap();
+        assert_eq!(resolve_existing_from(&environment).unwrap(), portable);
+        fs::write(root.join("rlive.exe"), []).unwrap();
+        let new = root.join("roaming/rliven/rlive.db");
+        let migrated = resolve_or_migrate_with(&environment, |source, target| {
+            assert_eq!(
+                source.canonicalize().unwrap(),
+                portable.canonicalize().unwrap()
+            );
+            assert_eq!(target, new);
+            Ok(())
+        });
+        assert_eq!(migrated.unwrap(), new);
+    }
+
+    #[test]
     fn automatic_target_uses_roaming_app_data_when_every_candidate_is_missing() {
         let directory = TempDir::new();
         let app_data = directory.path().join("AppData/Roaming");
@@ -285,6 +435,36 @@ mod tests {
             resolve(&environment),
             Some(app_data.join("rliven").join(DATABASE_FILE))
         );
+    }
+
+    #[test]
+    fn selected_database_ignores_legacy_ambiguity_but_not_target_protection() {
+        let directory = TempDir::new();
+        let root = directory.path();
+        let environment = automatic_environment(Some(root.to_owned()), Some(root.join("local")));
+        let target = root.join("rliven/rlive.db");
+        for path in [
+            root.join("rlive/rlive.db"),
+            root.join("local/rLive/rlive.db"),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let selected = root.join("selected.db");
+        let migrated = migrate_selected_with(&environment, &selected, |source, destination| {
+            assert_eq!(source, selected);
+            assert_eq!(destination, target);
+            Ok(3)
+        });
+        assert_eq!(migrated.unwrap(), (target.clone(), 3));
+        assert!(!target.exists());
+
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(sidecar_path(&target, "-wal"), []).unwrap();
+        let error =
+            migrate_selected_with(&environment, &selected, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(error.code(), "database_migration_target_unavailable");
+        assert!(!target.exists());
     }
 
     #[test]

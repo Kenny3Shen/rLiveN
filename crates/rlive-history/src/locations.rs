@@ -168,36 +168,92 @@ impl CandidatePaths {
 }
 
 pub(crate) fn database_candidates(environment: &CandidateEnvironment) -> Vec<PathBuf> {
-    candidate_directories(environment)
-        .into_iter()
-        .map(|directory| directory.join(DATABASE_FILE))
-        .collect()
-}
-
-fn candidate_directories(environment: &CandidateEnvironment) -> Vec<PathBuf> {
-    let mut directories = Vec::new();
-    if let Some(executable) = &environment.executable
-        && let Some(directory) = executable_data_directory(executable)
+    let mut paths = windows_databases(environment, APPLICATION_DIRECTORY, DATA_DIRECTORY);
+    if let Some(directory) = executable_directory(environment)
+        && !is_legacy_directory(&directory, environment)
     {
-        directories.push(directory);
-    }
-    if let Some(local) = &environment.local_app_data {
-        directories.push(local.join(APPLICATION_DIRECTORY));
-        directories.push(local.join("Programs").join(APPLICATION_DIRECTORY));
-    }
-    if let Some(program_files) = &environment.program_files {
-        directories.push(program_files.join(APPLICATION_DIRECTORY));
-    }
-    if let Some(app_data) = &environment.app_data {
-        directories.push(app_data.join(DATA_DIRECTORY));
+        paths.insert(0, directory.join(DATABASE_FILE));
     }
     if let Some(xdg_data_home) = &environment.xdg_data_home {
-        directories.push(xdg_data_home.join(DATA_DIRECTORY));
+        paths.push(xdg_data_home.join(DATA_DIRECTORY).join(DATABASE_FILE));
     }
     if let Some(home) = &environment.home {
-        directories.push(home.join(".local/share").join(DATA_DIRECTORY));
+        paths.push(
+            home.join(".local/share")
+                .join(DATA_DIRECTORY)
+                .join(DATABASE_FILE),
+        );
     }
-    directories
+    paths
+}
+
+fn windows_databases(
+    environment: &CandidateEnvironment,
+    application: &str,
+    data: &str,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(local) = &environment.local_app_data {
+        paths.push(local.join(application).join(DATABASE_FILE));
+        paths.push(local.join("Programs").join(application).join(DATABASE_FILE));
+    }
+    if let Some(program_files) = &environment.program_files {
+        paths.push(program_files.join(application).join(DATABASE_FILE));
+    }
+    if let Some(app_data) = &environment.app_data {
+        paths.push(app_data.join(data).join(DATABASE_FILE));
+    }
+    paths
+}
+
+fn executable_directory(environment: &CandidateEnvironment) -> Option<PathBuf> {
+    executable_data_directory(environment.executable.as_deref()?)
+}
+
+fn is_legacy_directory(directory: &Path, environment: &CandidateEnvironment) -> bool {
+    directory.join("rlive.exe").is_file()
+        || windows_databases(environment, "rLive", "rlive")
+            .iter()
+            .any(|path| path.parent() == Some(directory))
+}
+
+pub(crate) fn legacy_database(environment: &StorageEnvironment) -> Result<Option<PathBuf>> {
+    if environment.db_path.is_some() || environment.data_dir.is_some() {
+        return Ok(None);
+    }
+    let candidates = &environment.candidates;
+    let mut paths = windows_databases(candidates, "rLive", "rlive");
+    if let Some(directory) = executable_directory(candidates)
+        && directory.join("rlive.exe").is_file()
+    {
+        paths.push(directory.join(DATABASE_FILE));
+    }
+    let unavailable = || {
+        HistoryError::new(
+            "database_migration_source",
+            "无法确认旧版 rLive 数据库位置，请检查文件类型和访问权限",
+        )
+    };
+    let mut source = None;
+    for path in paths {
+        if !path.is_absolute() {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(metadata) if metadata.is_file() => {}
+            _ => return Err(unavailable()),
+        }
+        let path = path.canonicalize().map_err(|_| unavailable())?;
+        if source.as_ref().is_some_and(|existing| existing != &path) {
+            return Err(HistoryError::new(
+                "database_migration_ambiguous",
+                "发现多个旧版 rLive 数据库，请按用户指南手动迁移要保留的数据库",
+            ));
+        }
+        source = Some(path);
+    }
+    Ok(source)
 }
 
 fn executable_data_directory(executable: &Path) -> Option<PathBuf> {
@@ -327,7 +383,9 @@ mod tests {
                     .join("Programs")
                     .join("rLiveN")
                     .join(DATABASE_FILE),
-                PathBuf::from("/programs").join("rLiveN").join(DATABASE_FILE),
+                PathBuf::from("/programs")
+                    .join("rLiveN")
+                    .join(DATABASE_FILE),
                 PathBuf::from("/roaming").join("rliven").join(DATABASE_FILE),
             ]
         );

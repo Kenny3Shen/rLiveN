@@ -419,3 +419,117 @@ fn creation_rejects_a_path_that_does_not_match_the_recomputed_target() {
     assert!(!expected.exists());
     assert!(!other.exists());
 }
+
+#[cfg(windows)]
+fn create_legacy_database(path: &Path) {
+    let connection = rlive_db_schema::open(path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO history
+             (site_id, room_id, title, user_name, cover, watched_at)
+             VALUES ('bilibili', 'sample-room', '旧版记录', '旧版主播', '', 1)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+}
+
+#[cfg(windows)]
+fn run_with_legacy_database(directory: &TempDir, configure: impl FnOnce(&mut Command)) -> bool {
+    run_isolated(|command| {
+        let root = directory.path();
+        let app_data = root.join("roaming");
+        std::fs::create_dir_all(app_data.join("rlive")).unwrap();
+        create_legacy_database(&app_data.join("rlive/rlive.db"));
+        command
+            .env("APPDATA", app_data)
+            .env("LOCALAPPDATA", root.join("local"))
+            .env("ProgramFiles", root.join("programs"));
+        configure(command);
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn first_automatic_access_migrates_the_legacy_database_once() {
+    let directory = TempDir::new();
+    if run_with_legacy_database(&directory, |_| {}) {
+        assert_full_schema(&directory.path().join("roaming/rliven/rlive.db"));
+        return;
+    }
+
+    let app_data = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    let legacy = app_data.join("rlive/rlive.db");
+    let target = app_data.join("rliven/rlive.db");
+    assert!(!target.exists());
+    let runtime = runtime();
+    let migrated = runtime.block_on(History::history_list(None)).unwrap();
+    assert_eq!(migrated.len(), 1);
+    assert_eq!(migrated[0].site_id, "bilibili");
+    assert_eq!(migrated[0].room_id, "sample-room");
+    assert_eq!(migrated[0].title, "旧版记录");
+    assert_eq!(migrated[0].user_name, "旧版主播");
+    assert!(target.is_file());
+    assert!(legacy.is_file());
+
+    rlive_history::open_existing_read_write(&target)
+        .unwrap()
+        .execute("UPDATE history SET title = '新版记录'", [])
+        .unwrap();
+    let again = runtime.block_on(History::history_list(None)).unwrap();
+    assert_eq!(again[0].title, "新版记录");
+    let legacy_title: String = rlive_history::open_existing_read_only(&legacy)
+        .unwrap()
+        .query_row("SELECT title FROM history", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(legacy_title, "旧版记录");
+}
+
+#[cfg(windows)]
+#[test]
+fn incompatible_legacy_database_blocks_empty_creation_and_allows_retry() {
+    let directory = TempDir::new();
+    if run_with_legacy_database(&directory, |_| {}) {
+        return;
+    }
+    let app_data = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    let legacy = app_data.join("rlive/rlive.db");
+    let target = app_data.join("rliven/rlive.db");
+    let old = rusqlite::Connection::open(&legacy).unwrap();
+    old.pragma_update(None, "user_version", 8).unwrap();
+    let runtime = runtime();
+    let error = runtime.block_on(History::history_list(None)).unwrap_err();
+    assert!(error.contains("database_migration_failed"));
+    assert!(
+        runtime
+            .block_on(Database::creation_target())
+            .unwrap()
+            .is_none()
+    );
+    assert!(!target.exists());
+    old.pragma_update(None, "user_version", 9).unwrap();
+    let history = runtime.block_on(History::history_list(None)).unwrap();
+    assert_eq!(history[0].room_id, "sample-room");
+    assert!(target.is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_data_directory_does_not_migrate_an_automatic_legacy_database() {
+    let directory = TempDir::new();
+    let isolated = directory.path().join("isolated");
+
+    if run_with_legacy_database(&directory, |command| {
+        command.env("RLIVE_DATA_DIR", &isolated);
+    }) {
+        assert!(!isolated.exists());
+        assert!(!directory.path().join("roaming/rliven").exists());
+        return;
+    }
+
+    let error = runtime().block_on(History::history_list(None)).unwrap_err();
+    assert!(
+        error.contains("history_database_missing"),
+        "unexpected error: {error}"
+    );
+}

@@ -14,7 +14,10 @@ pub mod live;
 mod locations;
 pub mod video;
 
-pub use creation::{confirm_creation_path, resolve_creation_target};
+pub use creation::{
+    confirm_creation_path, migrate_selected_database, resolve_creation_target,
+    resolve_or_migrate_database,
+};
 pub use database::{
     HISTORY_RETENTION_LIMIT, SCHEMA_VERSION, VIDEO_HISTORY_RETENTION_LIMIT,
     open_existing_read_only, open_existing_read_write,

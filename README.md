@@ -67,6 +67,6 @@ rLive 通过 Playwright 读取 WebView2 视频帧统计，rLiveN 通过原生窗
 nsh run --target windows
 ```
 
-发行版只在 GitHub Actions 构建。按[发布流程](docs/zh/发布流程.md)下载 CI 便携包，完整解压后运行 `rLiveN.exe`，不要只移动 EXE。应用不共用旧库，可按[数据库迁移说明](docs/zh/用户指南.md#从-rlive-迁移数据库)将 rLive 的数据导入独立的新库。
+发行版只在 GitHub Actions 构建。按[发布流程](docs/zh/发布流程.md)下载 CI 便携包，完整解压后运行 `rLiveN.exe`，不要只移动 EXE。首次启动时，如果没有 rLiveN 数据库且只找到一个兼容的 rLive 旧库，应用会[自动迁移数据](docs/zh/用户指南.md#从-rlive-迁移数据库)到独立的新库，保留旧库。
 
 开发前阅读 [AGENTS.md](AGENTS.md)、[NSH 官方 Skill](.agents/skills/nsh/SKILL.md) 和[界面契约](DESIGN.md)。

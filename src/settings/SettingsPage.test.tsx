@@ -17,6 +17,47 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
   };
 }
 
+test("数据管理支持选择 rLive 数据库，取消不写入，出错后可重试", async () => {
+  let attempts = 0;
+  let reloads = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "C:\\Temp" }),
+      "Database.importRliveDatabase": async () => {
+        attempts += 1;
+        if (attempts === 1) return null;
+        if (attempts === 2) throw new Error("请选择兼容的 v9 数据库");
+        return 7;
+      },
+      "Settings.getTheme": async () => {
+        reloads += 1;
+        return "light";
+      },
+    }),
+  });
+  await app.type("id:settings-search", "数据库");
+  await app.press("id:settings-open-data");
+  const button = "role:button[导入 rLive 数据库]";
+  await app.waitFor(button);
+  await app.press(button);
+  await app.waitUntil(() => attempts === 1 && app.enabled(button));
+  expect(app.shows("id:profile-feedback")).toBe(false);
+  expect(app.shows("id:profile-error")).toBe(false);
+  await app.press(button);
+  await app.waitFor("id:profile-error");
+  expect(app.accessibility("id:profile-error")?.name).toContain("请选择兼容的 v9 数据库");
+  expect(reloads).toBe(0);
+  await app.press(button);
+  await app.waitFor("id:profile-feedback");
+  expect(app.accessibility("id:profile-feedback")?.name).toContain("已从 rLive 导入 7 条记录");
+  expect(app.shows("id:profile-error")).toBe(false);
+  expect(app.enabled("id:profile-import")).toBe(true);
+  expect(reloads).toBe(1);
+}, 15_000);
+
 test("录制偏好在切换或提交字段后自动保存", async () => {
   let preferences = {
     includeDanmaku: true,

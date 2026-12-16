@@ -154,6 +154,7 @@ export function SettingsPage(props: {
 
             <If when={section() === "data"}>
               <DataManagementSettingsSection
+                onDialogOpenChange={dialogOpen.set}
                 homeEntry={props.homeEntry}
                 liveStartNotifications={props.liveStartNotifications}
               />

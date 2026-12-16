@@ -1,5 +1,6 @@
 import { cleanup, computed, resource, signal, Text, View } from "nsh";
 import {
+  Database,
   ImageCache,
   Profile,
   type ImageCacheUsage,
@@ -18,7 +19,7 @@ import { reloadVideoRecommendApi } from "./VideoRecommendApi";
 
 type Feedback = ProfileImportFeedback;
 
-const busy = signal<"import" | "export" | null>(null);
+const busy = signal<"import" | "export" | "database" | null>(null);
 
 function cacheUsageText(usage: ImageCacheUsage): string {
   return `图片 ${usage.files} 个文件（${formatByteSize(usage.bytes)}）`;
@@ -31,16 +32,15 @@ function errorMessage(cause: unknown): string {
     const message = String((cause as { message: unknown }).message).trim();
     if (message) return message;
   }
-  return "配置档案操作失败，请重试。";
+  return "操作失败，请重试。";
 }
 
 function importSummary(result: ImportedProfileSummary, action: "导入" | "合并"): string {
   return `已${action}：${result.follows} 个主播关注、${result.videoFollows} 个视频关注、${result.videoFollowGroups} 个视频关注分组、${result.iptvFavorites} 个 IPTV 关注、${result.iptvFavoriteGroups} 个 IPTV 分组、${result.tags} 个标签、${result.history} 条历史记录。`;
 }
 
-async function afterProfileImport(
-  result: ImportedProfileSummary,
-  action: "导入" | "合并",
+async function afterImport(
+  summary: string,
   props: {
     homeEntry?: HomeEntryControls;
     liveStartNotifications?: LiveStartNotificationControls;
@@ -51,7 +51,6 @@ async function afterProfileImport(
   props.liveStartNotifications?.reload();
   reloadLiveRoomPrefetchPreference();
   reloadVideoRecommendApi();
-  const summary = importSummary(result, action);
   return themeReloaded
     ? { kind: "success", text: summary }
     : {
@@ -61,6 +60,7 @@ async function afterProfileImport(
 }
 
 export function DataManagementSettingsSection(props: {
+  onDialogOpenChange: (open: boolean) => void;
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
 }) {
@@ -111,10 +111,27 @@ export function DataManagementSettingsSection(props: {
     try {
       const result = await Profile.importArchive();
       if (result === null) return;
-      feedback.set(await afterProfileImport(result, "导入", props));
+      feedback.set(await afterImport(importSummary(result, "导入"), props));
     } catch (cause) {
       feedback.set({ kind: "error", text: `导入失败：${errorMessage(cause)}` });
     } finally {
+      busy.set(null);
+    }
+  }
+
+  async function importDatabase() {
+    if (busy() !== null) return;
+    busy.set("database");
+    feedback.set(null);
+    props.onDialogOpenChange(true);
+    try {
+      const rows = await Database.importRliveDatabase();
+      if (rows === null) return;
+      feedback.set(await afterImport(`已从 rLive 导入 ${rows} 条记录。请重启 rLiveN 以应用全部设置。`, props));
+    } catch (cause) {
+      feedback.set({ kind: "error", text: `数据库导入失败：${errorMessage(cause)}` });
+    } finally {
+      props.onDialogOpenChange(false);
       busy.set(null);
     }
   }
@@ -164,14 +181,13 @@ export function DataManagementSettingsSection(props: {
   return (
     <>
       <LanSyncSettingsSection
-        afterImport={(result) => afterProfileImport(result, "合并", props)}
+        afterImport={(result) => afterImport(importSummary(result, "合并"), props)}
         formatError={errorMessage}
       />
 
       <SettingsSectionFrame title="导入 / 导出" testID="profile-settings">
         <SettingsRow
           title="配置档案"
-          last
           control={
             <View class="flex-row items-center gap-2">
               <SettingsActionButton
@@ -196,6 +212,22 @@ export function DataManagementSettingsSection(props: {
                 onPress={() => void importProfile()}
               />
             </View>
+          }
+        />
+        <SettingsRow
+          title="rLive 数据库"
+          hint="选择旧版 rlive.db（SQLite v9），导入关注、历史、设置和账号授权。已有 rLiveN 数据库时会先询问是否覆盖。"
+          last
+          control={
+            <SettingsActionButton
+              label={busy() === "database" ? "导入中…" : "导入数据库"}
+              icon="folder-open"
+              disabled={busy() !== null}
+              loading={busy() === "database"}
+              accessibilityLabel={busy() === "database" ? "正在导入 rLive 数据库" : "导入 rLive 数据库"}
+              testID="rlive-database-import"
+              onPress={() => void importDatabase()}
+            />
           }
         />
         <If when={feedback()}>

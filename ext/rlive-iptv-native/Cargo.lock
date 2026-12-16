@@ -2019,6 +2019,7 @@ dependencies = [
  "rlive-stream-proxy",
  "rlive-video",
  "rusqlite",
+ "same-file",
  "serde_json",
  "sha2",
  "tempfile",

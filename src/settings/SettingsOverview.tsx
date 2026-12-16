@@ -93,7 +93,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     icon: "database",
     iconTone: "settings-data",
     tileClass: "bg-settings-data/12",
-    searchText: "数据 保存 路径 目录 局域网 同步 导入 导出 配置 档案 缓存 清理 空间",
+    searchText: "数据 保存 路径 目录 局域网 同步 导入 导出 配置 档案 缓存 清理 空间 rLive 数据库 迁移 旧版 rlive.db",
   },
   history: {
     key: "history",
