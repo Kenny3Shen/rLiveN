@@ -70,6 +70,7 @@ export function LiveRoomFollowPanel(props: {
   onOpen: (target: LiveRoomTarget) => void;
   prefetch?: LiveRoomPrefetch;
   onFollowChange?: () => void;
+  onStatusCheckResult?: (feedback: { kind: "success" | "info" | "error"; text: string; icon?: "clipboard-check" | "check" }) => void;
   onBrowse?: () => void;
 }) {
   const items = signal<AnchorFollowItem[] | null>(null);
@@ -144,28 +145,32 @@ export function LiveRoomFollowPanel(props: {
       if (disposed || !reloaded) return;
 
       if (attempted === 0) {
-        notice.set({
+        props.onStatusCheckResult?.({
+          kind: "info",
           text: "没有可检查的主播，请先关注主播并启用其所在平台。",
-          failed: false,
         });
       } else if (refreshed === attempted) {
-        notice.set({ text: `已检查 ${refreshed} 位主播的开播状态`, failed: false });
+        props.onStatusCheckResult?.({
+          kind: "success",
+          icon: "check",
+          text: `已检查 ${refreshed} 位主播的开播状态`,
+        });
       } else if (refreshed === 0) {
-        notice.set({
+        props.onStatusCheckResult?.({
+          kind: "error",
           text: `未能确认 ${attempted} 位主播的开播状态，已保留原有状态`,
-          failed: true,
         });
       } else {
-        notice.set({
+        props.onStatusCheckResult?.({
+          kind: "error",
           text: `已检查 ${refreshed} / ${attempted} 位主播，其余未确认，已保留原有状态`,
-          failed: true,
         });
       }
     } catch (error) {
       if (!disposed) {
-        notice.set({
+        props.onStatusCheckResult?.({
+          kind: "error",
           text: `检查开播失败：${failureText(error, CHECK_STATUSES_FAILURE)}`,
-          failed: true,
         });
       }
     } finally {

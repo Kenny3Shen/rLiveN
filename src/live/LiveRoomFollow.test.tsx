@@ -57,6 +57,11 @@ test("直播间关注列表使用 F5 刷新，不再占用浮动刷新按钮", a
   await app.keyboard.press("f5");
   await app.waitUntil(() => countCall(callLog(app), "list:100") === listsBefore + 1);
   expect(app.shows("id:live-room-follow-open:twitch:100")).toBe(true);
+  await app.waitFor("id:live-copy-room-url-feedback");
+  expect(app.accessibility("id:live-copy-room-url-feedback")?.name).toBe(
+    "已检查 1 位主播的开播状态",
+  );
+  expect(app.shows("id:live-room-follow-notice")).toBe(false);
 }, 15_000);
 
 test("房间关注查询、新增与取消使用 openRoom 返回的正式房间号", async () => {

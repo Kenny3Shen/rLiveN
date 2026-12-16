@@ -206,7 +206,7 @@ function TestEntry() {
     },
     removeTag: async () => {},
     setTags: async () => {},
-    refreshStatuses: async () => ({ attempted: 0, refreshed: 0 }),
+    refreshStatuses: async () => ({ attempted: 1, refreshed: 1 }),
   };
 
   return (

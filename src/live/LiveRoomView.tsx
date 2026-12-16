@@ -93,6 +93,7 @@ type CopyLinkKind = "room" | "playback";
 type CopyFeedback = {
   kind: "success" | "info" | "error";
   text: string;
+  icon?: "clipboard-check" | "check";
 };
 
 const AUTO_RECONNECT_STABLE_SECONDS = 5;
@@ -181,7 +182,7 @@ function CopyLinkToast(props: {
       onDismissRequest={props.onDismiss}
     >
       <Icon
-        name={feedback().kind === "success" ? "clipboard-check" : error() ? "circle-alert" : "info"}
+        name={feedback().icon ?? (feedback().kind === "success" ? "clipboard-check" : error() ? "circle-alert" : "info")}
         size={16}
         tone={error() ? "destructive" : "primary"}
       />
@@ -1823,6 +1824,7 @@ export function LiveRoomView(props: {
                   onOpen={openFollowRoom}
                   prefetch={props.prefetch}
                   onFollowChange={retryFollowRead}
+                  onStatusCheckResult={copyToast.show}
                   onBrowse={props.onBrowse ? () => leaveRoom(props.onBrowse) : undefined}
                 />
               )}
