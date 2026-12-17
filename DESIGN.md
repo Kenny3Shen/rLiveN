@@ -13,6 +13,7 @@
 - `App.tsx` 只装配窗口、全局会话和功能入口；`src/shell/` 拥有桌面导航与路由状态；功能页负责本页状态与领域操作；跨页面共享数据留在 store、会话模块或 Rust 扩展。
 - `src/ui/` 是应用样式层，统一封装 `nsh/base` 的 Button、Input、Select、Switch、Slider、Tabs、Menu、Dialog、Sheet、Radio 等语义组件；这些封装只加 rLiveN 的主题 token、状态样式和合理默认值，NSH 继续负责焦点、键盘、弹层、无障碍和交互行为。
 - 功能模块新增或迁移时优先从 `src/ui/` 导入可视控件；若现有封装无法表达新需求，先在 `src/ui/` 增加语义变体或部件样式，再由页面组合。已有领域页按模块逐步迁移，保留明确的部件样式或复杂交互，不做全仓机械替换；直接使用 `nsh/base` 不得在页面重新实现原生行为。
+- 直播间关注和多画面添加直播间的弹窗使用 `m-auto` 在布局阶段居中。Windows 上原生 `Select` 按布局坐标展开，使用 `translate` 居中会使选项列表偏离选择框。
 - 当前首批已接入设置页的 Button、Input、Select、Switch、Slider、Dialog、Sheet 以及直播弹幕行的 Menu；`Tabs` 与 `Radio` 已在 `src/ui/` 预备，录制、视频、追随等自有样式较多的领域后续逐片迁移并补充交互与视觉验证。
 - 所有响应式值在 JSX 绑定处读取；每个信号由一个最窄的页面、组件或共享会话拥有。`src/liveNative.ts` 对 `rlive-native` 使用生成声明作类型边界，平台状态只在适配处归一化，不通过 `unknown` 断言绕开声明。
 

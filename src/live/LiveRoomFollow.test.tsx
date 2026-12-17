@@ -87,10 +87,27 @@ test("房间关注查询、新增与取消使用 openRoom 返回的正式房间�
   expect(app.texts().join("\n")).toContain("remove:twitch:100");
 
   await app.press("id:live-room-follow-toggle");
-  await app.waitFor("id:live-room-follow-group");
+  const group = "id:live-room-follow-group";
+  await app.waitFor(group);
   await app.type("label:新建分组名称", "常看");
   await app.press("role:button[新建]");
   await app.waitFor("text:常看");
+  await app.press(group);
+  const ungrouped = "role:option[未分组]";
+  await app.waitFor(ungrouped);
+  const dialog = app.layout("id:live-room-follow-dialog");
+  const trigger = app.layout(group);
+  const option = app.layout(ungrouped);
+  if (!dialog || !trigger || !option) throw new Error("未找到关注弹窗、分组选择框或选项");
+  expect(trigger.x + trigger.width / 2).toBe(dialog.x + dialog.width / 2);
+  expect(trigger.y + trigger.height).toBeLessThan(dialog.y + dialog.height / 2);
+  expect(option.x + option.width / 2).toBe(trigger.x + trigger.width / 2);
+  expect(option.y - (trigger.y + trigger.height)).toBe(5);
+  await app.press(ungrouped);
+  await app.waitFor(`${group} >> text:未分组`);
+  await app.press(group);
+  await app.press("role:option[常看]");
+  await app.waitFor(`${group} >> text:常看`);
   await app.press("id:live-room-follow-confirm");
   await app.waitFor("label:取消关注 主播甲");
   expect(app.texts().join("\n")).toContain("add:twitch:100:主播甲:常看");

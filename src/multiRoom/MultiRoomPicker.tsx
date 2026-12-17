@@ -168,7 +168,7 @@ export function MultiRoomPicker(props: {
       animation={reduceMotion() ? "none" : "fade"}
       accessibilityLabel="添加直播间"
       accessibilityDescription="从关注列表选择主播，或输入平台房间号"
-      class="absolute left-1/2 top-1/2 h-[460px] max-h-[84%] w-[720px] min-w-0 max-w-[92%] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
+      class="m-auto h-[460px] max-h-[84%] w-[720px] min-w-0 max-w-[92%] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
       backdropClass="bg-overlay"
       onOpenChange={({ open }) => props.onOpenChange(open)}
     >

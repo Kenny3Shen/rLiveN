@@ -55,7 +55,7 @@ export function LiveRoomFollowDialog(props: {
       testID="live-room-follow-dialog"
       animation={reduceMotion() ? "none" : "fade"}
       backdropClass="bg-overlay"
-      class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+      class="m-auto w-[416px] max-w-full overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
       closeOnEscape={!busy()}
       closeOnBackdropPress={adding() && !busy()}
       onOpenChange={({ open }) => { if (!open && !busy()) props.onCancel(); }}
