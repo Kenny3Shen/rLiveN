@@ -1,4 +1,4 @@
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { effect, keymap, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ViewRef } from "nsh";
 import { Input, Select } from "nsh/base";
 import {
@@ -44,7 +44,10 @@ export function LiveSearchBar(props: {
 
   const anchor = signal<ViewRef | null>(null);
   const anchorWidth = signal(0);
-  const historyOpen = signal(false);
+  const historyOpen = linkedSignal(() => {
+    props.siteId();
+    return false;
+  });
   const inputFocused = signal(false);
   const composing = signal(false);
   const history = () => liveSearchHistoryEntries();
@@ -54,11 +57,6 @@ export function LiveSearchBar(props: {
   const historyItems = new Map<string, ViewRef>();
   let input: InputRef | null = null;
   let suppressHistoryFocus = false;
-
-  effect(() => {
-    props.siteId();
-    historyOpen.set(false);
-  });
 
   effect(() => {
     if (!inputFocused() || composing() || !showHistory()) return;

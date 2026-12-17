@@ -292,7 +292,7 @@ test("短视频默认只看竖屏，混合画幅单独取流，切回保留位�
       "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => {
         filters.push(portrait);
         const items = (portrait ? [1, 2] : [3]).map((cid) => ({
-          id: `BV${cid}`, kind: "ugc", siteId: "bilibili", cid, title: `画幅测试${cid}`, author: "作者", duration: 60,
+          id: `BV${cid}`, kind: "ugc", siteId: "bilibili", cid, title: `画幅测试${cid}`, author: "作者", cover: "", duration: 60,
         }));
         return { items, hasMore: false };
       },
@@ -313,7 +313,7 @@ test("短视频默认只看竖屏，混合画幅单独取流，切回保留位�
   expect(filters).toEqual([true, false]);
 });
 
-test("短视频直接取流，换片释放迟到会话，评论不触发换片", async () => {
+test("短视频换片释放迟到会话，清屏保持舞台尺寸，评论停靠时可滚轮换片", async () => {
   const items = [1, 2, 3].map((index) => ({
     kind: "ugc", siteId: "bilibili", id: `BV${index}`, cid: index, aid: `${index + 10}`,
     title: `短片${index}`, author: "测试作者", cover: "", duration: 30, playCount: 50,
@@ -359,29 +359,32 @@ test("短视频直接取流，换片释放迟到会话，评论不触发换片",
   await app.waitUntil(() => closed.includes("1"));
   expect(opened).toEqual(["BV1:1", "BV2:2"]);
   const media = app.layout("id:seekable-video")!;
-  expect(media.y + media.height).toBeLessThanOrEqual(app.layout("id:shorts-info")!.y);
+  const info = app.layout("id:shorts-info")!;
+  expect(info.y).toBeGreaterThan(media.y);
+  expect(info.y + info.height).toBeLessThanOrEqual(app.layout("id:shorts-bottom-bar")!.y);
   expect(comments).toBe(0);
   expect(details).toBe(0);
-  await app.press("label:隐藏视频信息");
-  expect(app.shows("id:shorts-info")).toBe(false);
-  expect(app.layout("id:seekable-video")!.height).toBeGreaterThan(media.height);
-  await app.press("label:显示视频信息");
+  await app.press("label:清屏，隐藏视频信息与互动栏");
+  expect(app.accessibility("id:shorts-author-name")).toBe(null);
+  expect(app.layout("id:seekable-video")).toEqual(media);
+  await app.press("label:退出清屏，显示视频信息与互动栏");
+  expect(app.accessibility("id:shorts-author-name")?.name).toBe("测试作者");
   await app.press("label:开启飘屏");
   await app.waitFor("label:关闭飘屏");
   await app.press("label:查看评论");
   await app.waitFor("id:shorts-comments");
   await app.waitUntil(() => comments === 1);
-  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
-  expect(app.shows("短片2")).toBe(true);
+  expect(app.layout("id:seekable-video")!.width).toBeLessThan(media.width);
+  await app.wheel("id:shorts-gestures", { y: 80 });
+  await app.waitFor("短片3");
+  expect(app.shows("id:shorts-comments")).toBe(true);
   await app.keyboard.press("escape");
   await app.waitFor("label:下一条短视频");
-  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
-  await app.waitFor("短片3");
   await app.press("label:上一条短视频");
   await app.waitFor("短片2");
-  await app.press("label:下一条短视频");
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
   await app.waitFor("短片3");
-  await app.press("视频详情");
+  await app.press("label:打开视频详情");
   await app.waitUntil(() => app.enabled("label:看短视频"));
   await app.press("label:看短视频");
   await app.waitFor("id:shorts-info");

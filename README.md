@@ -1,6 +1,6 @@
 # rLiveN
 
-rLiveN 是面向 Windows 的原生直播、视频与 IPTV 客户端。应用基于 [Native Shell](https://nsh.dev/) 0.9.0 的 mixed 脚手架：TSX 提供界面与交互，Rust 负责站点接入、本地数据、媒体中继、录制和下载。工程可独立检出和构建，不需要旁边另有 rLive 仓库。
+rLiveN 是面向 Windows 的原生直播、视频与 IPTV 客户端。应用基于 [Native Shell](https://nsh.dev/) 0.10.0 的 mixed 脚手架。TSX 提供界面与交互，Rust 负责站点接入、本地数据、媒体中继、录制和下载。工程可独立检出和构建，不需要旁边另有 rLive 仓库。
 
 ## 已有功能
 
@@ -61,7 +61,7 @@ rLive 通过 Playwright 读取 WebView2 视频帧统计，rLiveN 通过原生窗
 
 ## 在 Windows 调试
 
-按[构建指南](BUILD.md)准备 NSH 0.9.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7、MSYS2 和 LLVM/Clang，编译精简版 FFmpeg SDK 并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主。
+按[构建指南](BUILD.md)准备 NSH 0.10.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7、MSYS2 和 LLVM/Clang，编译精简版 FFmpeg SDK 并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主。
 
 ```powershell
 nsh run --target windows

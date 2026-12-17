@@ -568,8 +568,8 @@ if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
 
 $NshPath = Resolve-NshPath $NshPath
 $nshVersion = Get-NshVersion $NshPath
-if ($nshVersion -notmatch '^nsh 0\.9\.0(?:\s|$)') {
-    throw "需要 NSH 0.9.0，当前为 $nshVersion。请指定 -NshPath 或更新 PATH。"
+if ($nshVersion -notmatch '^nsh 0\.10\.0(?:\s|$)') {
+    throw "需要 NSH 0.10.0，当前为 $nshVersion。请指定 -NshPath 或更新 PATH。"
 }
 $OutDir = if ($OutDir) {
     Resolve-FullPath $OutDir $NativeDir

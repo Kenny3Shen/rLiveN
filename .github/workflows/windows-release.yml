@@ -16,7 +16,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      NSH_VERSION: '0.9.0'
+      NSH_VERSION: '0.10.0'
     steps:
       - uses: actions/checkout@v6
         with:
