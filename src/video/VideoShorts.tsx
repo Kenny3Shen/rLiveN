@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, resource, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, linkedSignal, resource, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoCard } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
@@ -53,7 +53,10 @@ export function VideoShorts(props: {
   const nextCard = computed(() => feed().nextItem());
   const entries = computed(() => card() ? [card()!] : []);
   const clock = signal<PlaybackClock>({ position: 0, duration: 0, advanced: false, running: false, seeking: false, rate: 1 });
-  const resume = signal(props.route.resume ?? 0);
+  const resume = linkedSignal(() => {
+    const item = card();
+    return item === props.route.initial ? props.route.resume ?? 0 : 0;
+  });
 
   let seek: ((position: number) => void) | undefined;
   let commentTrigger: ViewRef | null = null;
@@ -162,7 +165,6 @@ export function VideoShorts(props: {
     lastReport = null;
     watch = undefined;
     savedPosition = -1;
-    resume.set(0);
   });
 
   cleanup(() => {

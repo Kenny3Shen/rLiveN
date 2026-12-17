@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, signal, Text, View } from "nsh";
 import type { Accessor } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import {
@@ -30,12 +30,17 @@ export function createLiveRoomSleepTimer(props: {
   roomKey: () => string;
   onExpire: () => void;
 }): LiveRoomSleepTimer {
-  const deadline = signal<number | null>(null);
-  const durationMinutes = signal(DEFAULT_SLEEP_TIMER_MINUTES);
+  const deadline = linkedSignal<number | null>(() => {
+    props.roomKey();
+    return null;
+  });
+  const durationMinutes = linkedSignal(() => {
+    props.roomKey();
+    return DEFAULT_SLEEP_TIMER_MINUTES;
+  });
   const now = signal(Date.now());
 
   let disposed = false;
-  let currentRoomKey: string | null = null;
 
   const active = computed(() => deadline() !== null);
   const remainingSeconds = computed(() => {
@@ -62,21 +67,6 @@ export function createLiveRoomSleepTimer(props: {
   }
 
   effect(() => {
-    const nextRoomKey = props.roomKey();
-    if (currentRoomKey === null) {
-      currentRoomKey = nextRoomKey;
-      return;
-    }
-    if (nextRoomKey === currentRoomKey) return;
-    currentRoomKey = nextRoomKey;
-    batch(() => {
-      deadline.set(null);
-      durationMinutes.set(DEFAULT_SLEEP_TIMER_MINUTES);
-      now.set(Date.now());
-    });
-  });
-
-  effect(() => {
     const end = deadline();
     if (end === null) return;
 
@@ -93,9 +83,9 @@ export function createLiveRoomSleepTimer(props: {
       }
 
       deadline.set(null);
-      untracked(() => props.onExpire());
+      props.onExpire();
     };
-    tick();
+    timer = setTimeout(tick, Math.max(0, Math.min(TIMER_TICK_MS, end - Date.now())));
 
     return () => {
       if (timer !== undefined) clearTimeout(timer);
@@ -118,12 +108,10 @@ function presetClass(selected: boolean): string {
 }
 
 export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
-  const minutesDraft = signal(String(props.timer.durationMinutes()));
-  const draftError = signal<string | null>(null);
-
-  effect(() => {
-    minutesDraft.set(String(props.timer.durationMinutes()));
-    draftError.set(null);
+  const minutesDraft = linkedSignal(() => String(props.timer.durationMinutes()));
+  const draftError = linkedSignal<string | null>(() => {
+    props.timer.durationMinutes();
+    return null;
   });
 
   function choosePreset(minutes: number) {

@@ -216,7 +216,7 @@ function LiveRoomResults(props: {
     props.prefetch?.cancel();
   });
   effect(() => {
-    if (reduceMotion()) stopPreview();
+    if (reduceMotion()) untracked(stopPreview);
   });
   effect(() => {
     props.siteId;

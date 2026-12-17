@@ -1,4 +1,5 @@
-import { cleanup, effect, signal, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, View, type JSX } from "nsh";
+import { currentWindow } from "nsh/desktop";
 import { chromeMotion } from "../ui/motion";
 
 type ChromeEdge = "top" | "bottom";
@@ -6,16 +7,16 @@ const CHROME_IDLE_MS = 2_000;
 
 export function createPlayerChrome(options: {
   canAutoHide: () => boolean;
-  windowMode: () => string | null;
 }) {
-  const visible = signal(true);
+  const canAutoHide = computed(options.canAutoHide);
+  const visible = linkedSignal(() => { canAutoHide(); return true; });
   const hovered = new Set<ChromeEdge>();
   let focused = false;
   let lastActivity = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function held() {
-    return !options.canAutoHide() || focused || hovered.size > 0;
+    return !canAutoHide() || focused || hovered.size > 0;
   }
 
   function clearTimer() {
@@ -32,11 +33,15 @@ export function createPlayerChrome(options: {
     else visible.set(false);
   }
 
-  function reveal() {
+  function restartIdleTimer() {
     lastActivity = Date.now();
-    visible.set(true);
     if (held()) clearTimer();
     else if (timer === undefined) timer = setTimeout(hideWhenIdle, CHROME_IDLE_MS);
+  }
+
+  function reveal() {
+    visible.set(true);
+    restartIdleTimer();
   }
 
   function leaveStage() {
@@ -56,11 +61,12 @@ export function createPlayerChrome(options: {
     reveal();
   }
 
-  effect(() => {
-    options.windowMode();
-    reveal();
+  effect(restartIdleTimer);
+  const stopModeChange = currentWindow().on("modeChange", reveal);
+  cleanup(() => {
+    stopModeChange();
+    clearTimer();
   });
-  cleanup(clearTimer);
 
   return { visible, reveal, leaveStage, setHovered, setFocused };
 }

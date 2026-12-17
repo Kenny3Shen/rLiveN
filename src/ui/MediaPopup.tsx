@@ -1,4 +1,4 @@
-import { cleanup, effect, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { cleanup, effect, linkedSignal, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Icon } from "./Icon";
@@ -24,8 +24,9 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
   const bounds = signal<Bounds | null>(null);
   const positioned = signal(false);
   const ownOpen = signal(props.defaultOpen ?? false);
-  const glassVisible = signal(false);
   const open = () => props.open ?? ownOpen();
+  const ready = () => open() && positioned();
+  const glassVisible = linkedSignal(() => ready() && reduceMotion());
   const fitsWindow = () => {
     const frame = bounds();
     if (!frame) return false;
@@ -36,14 +37,7 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
   };
 
   effect(() => {
-    if (!open() || !positioned()) {
-      glassVisible.set(false);
-      return;
-    }
-    if (reduceMotion()) {
-      glassVisible.set(true);
-      return;
-    }
+    if (!ready() || reduceMotion()) return;
     const frame = requestAnimationFrame(() => glassVisible.set(true));
     return () => cancelAnimationFrame(frame);
   });
@@ -77,7 +71,6 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
     ownOpen.set(false);
     bounds.set(null);
     positioned.set(false);
-    glassVisible.set(false);
     props.onClose?.();
   };
 
@@ -163,12 +156,13 @@ function hoverDisabled(disabled: HoverDisabled | undefined): boolean {
   return typeof disabled === "function" ? disabled() : disabled === true;
 }
 
-export function MediaHoverMenu(props: Omit<MenuProps, "trigger" | "open"> & MediaPopupProps & {
+export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupProps & {
   trigger: (events: HoverEvents) => JSX.Element;
   disabled?: HoverDisabled;
 }) {
-  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled"]);
-  const open = signal(false);
+  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open"]);
+  const localOpen = signal(false);
+  const open = () => own.open ?? localOpen();
   let timer: ReturnType<typeof setTimeout> | undefined;
   function cancelTimer() {
     if (timer !== undefined) clearTimeout(timer);
@@ -177,7 +171,7 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger" | "open"> & Medi
   function change(next: boolean) {
     cancelTimer();
     if (next && hoverDisabled(own.disabled)) return;
-    open.set(next);
+    if (own.open == null) localOpen.set(next);
     own.onOpenChange?.({ open: next, reason: "hover" });
   }
   function schedule(next: boolean) {
@@ -205,7 +199,7 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger" | "open"> & Medi
           change(false);
           return;
         }
-        open.set(event.open);
+        if (own.open == null) localOpen.set(event.open);
         own.onOpenChange?.(event);
       }}
       trigger={own.trigger({ onMouseEnter: () => schedule(true), onMouseLeave: () => schedule(false) })}
@@ -222,7 +216,8 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
   disabled?: HoverDisabled;
 }) {
   const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open"]);
-  const open = signal(own.open ?? false);
+  const localOpen = signal(false);
+  const open = () => own.open ?? localOpen();
   let timer: ReturnType<typeof setTimeout> | undefined;
   function cancelTimer() {
     if (timer !== undefined) clearTimeout(timer);
@@ -231,7 +226,7 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
   function change(next: boolean) {
     cancelTimer();
     if (next && hoverDisabled(own.disabled)) return;
-    open.set(next);
+    if (own.open == null) localOpen.set(next);
     own.onOpenChange?.({ open: next, reason: "hover" });
   }
   function schedule(next: boolean) {
@@ -240,7 +235,6 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
     timer = setTimeout(() => change(next), next ? 150 : 250);
   }
   effect(() => {
-    if (own.open != null && open() !== own.open) open.set(own.open);
     if (!hoverDisabled(own.disabled)) return;
     cancelTimer();
     if (open()) change(false);
@@ -260,7 +254,7 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
           change(false);
           return;
         }
-        open.set(event.open);
+        if (own.open == null) localOpen.set(event.open);
         own.onOpenChange?.(event);
       }}
       trigger={own.trigger({ onMouseEnter: () => schedule(true), onMouseLeave: () => schedule(false) })}

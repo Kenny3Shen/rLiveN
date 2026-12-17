@@ -237,27 +237,29 @@ export function LiveChatPanel(props: {
   effect(() => {
     const current = messages();
     if (current.length === 0) {
-      resetReadingState();
+      untracked(resetReadingState);
       return;
     }
 
     const latestId = current[current.length - 1]!.id;
     // 换房或重连会从新的消息序号开始；空列表之外再兜底一次。
-    if (latestId < lastMessageId) resetReadingState();
+    if (latestId < lastMessageId) untracked(resetReadingState);
 
     const followingNow = untracked(following);
-    if (followingNow) {
-      unreadAfterId = latestId;
-      unreadCount.set(0);
-    } else {
-      unreadCount.set(countUnreadMessages(current, unreadAfterId));
-    }
-    lastMessageId = latestId;
+    untracked(() => {
+      if (followingNow) {
+        unreadAfterId = latestId;
+        unreadCount.set(0);
+      } else {
+        unreadCount.set(countUnreadMessages(current, unreadAfterId));
+      }
+      lastMessageId = latestId;
+    });
   });
 
   effect(() => {
     if (!props.visible) {
-      selection.set(null);
+      untracked(() => selection.set(null));
       return;
     }
     if (messages().length > 0) followLatestMessages();
@@ -268,9 +270,11 @@ export function LiveChatPanel(props: {
     const nextRoomKey = props.roomKey;
     if (nextRoomKey === currentRoomKey) return;
     currentRoomKey = nextRoomKey;
-    resetRepeatState();
-    clearTimeout(feedbackTimer);
-    feedback.set(null);
+    untracked(() => {
+      resetRepeatState();
+      clearTimeout(feedbackTimer);
+      feedback.set(null);
+    });
   });
 
   cleanup(() => {

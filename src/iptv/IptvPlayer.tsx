@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
+import { cleanup, effect, keymap, linkedSignal, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
 import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
 import { spinMotion } from "../ui/motion";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
@@ -67,12 +67,14 @@ export function IptvPlayer(props: {
   const playerTestIDRoot = () => (direct() ? "direct-player" : "iptv-player");
   const nativeVideoTestID = () => (direct() ? "direct-native-video" : "iptv-native-video");
 
+  let revealChrome = () => {};
   const playback = createIptvPlaybackSession({
     channel,
     preview: () => props.mediaPreview,
     playable,
     autoReconnect: () => !direct(),
     onMediaProgress: (event) => props.onMediaProgress?.(event),
+    onActivity: () => revealChrome(),
   });
   const { status, media, mediaIssue, reconnectAttempt, position, started, paused, canControl, canRetry } = playback;
   const captionsAvailable = () => !direct() && channel().protocol === "hls";
@@ -97,7 +99,6 @@ export function IptvPlayer(props: {
     eligibleKey: () => captionsRunnable() ? captionMedia()?.id ?? null : null,
     reveal: () => chrome.reveal(),
   });
-  let currentCaptionChannel: string | null = null;
   const audioOnly = signal(false);
   const videoGeneration = signal(0);
   let recreateMediaId: number | null = null;
@@ -128,7 +129,11 @@ export function IptvPlayer(props: {
   const captionToolbarActive = signal(false);
   const windowFill = signal(false);
   const stageFocused = signal(false);
-  const failureDismissed = signal(false);
+  const failureDismissed = linkedSignal(() => {
+    captionChannelKey(channel());
+    mediaIssue();
+    return false;
+  });
   let stageRef: ViewRef | undefined;
   const recordingDialogOpen = signal(false);
   const popupOpen = () => audioPopoverOpen() || captionMenuOpen() || captionToolbarActive() || captionConsent.busy() || recordingDialogOpen() ||
@@ -214,22 +219,6 @@ export function IptvPlayer(props: {
     chrome.reveal();
   }
 
-  effect(() => {
-    const channelKey = captionChannelKey(channel());
-    if (currentCaptionChannel === null) {
-      currentCaptionChannel = channelKey;
-      return;
-    }
-    if (currentCaptionChannel === channelKey) return;
-    currentCaptionChannel = channelKey;
-    captionConsent.reset();
-  });
-
-  effect(() => {
-    if (!captionConsent.open()) return;
-    if (captionConsent.key() !== captionMedia()?.id || !captionsRunnable()) captionConsent.dismiss();
-  });
-
   function handleBack() {
     if (fullScreen()) {
       fullscreen.restoreWindowMode(true);
@@ -244,8 +233,13 @@ export function IptvPlayer(props: {
 
   function selectChannel(next: IptvChannel) {
     if (captionChannelKey(next) === captionChannelKey(channel())) return;
-    if (props.recording) props.recording.guardLeave(() => props.onSelect(next));
-    else props.onSelect(next);
+    const change = () => {
+      captionConsent.reset();
+      props.onSelect(next);
+      revealChrome();
+    };
+    if (props.recording) props.recording.guardLeave(change);
+    else change();
   }
 
   const fullscreen = createPlayerFullscreen({
@@ -261,13 +255,8 @@ export function IptvPlayer(props: {
 
   const chrome = createPlayerChrome({
     canAutoHide: () => status() === "playing" && !popupOpen(),
-    windowMode: fullscreen.windowMode,
   });
-
-  effect(() => {
-    status();
-    chrome.reveal();
-  });
+  revealChrome = chrome.reveal;
 
   effect(() => {
     if (!stageFocused() || popupOpen()) return;
@@ -304,12 +293,6 @@ export function IptvPlayer(props: {
       ? "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       : "relative w-full shrink-0 aspect-video max-h-[70%] overflow-hidden bg-media-stage lg:aspect-auto lg:h-full lg:max-h-full lg:min-w-0 lg:flex-1";
   const windowedChrome = () => !immersive();
-
-  effect(() => {
-    channel();
-    mediaIssue();
-    failureDismissed.set(false);
-  });
 
   return (
     <View

@@ -109,11 +109,11 @@ export function createDanmakuFilterState(props: {
   effect(() => {
     const field = focusTarget();
     if (field === null || active() !== null || saving()) return;
-    focusTarget.set(null);
     if (focusTimer !== undefined) clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {
       focusTimer = undefined;
-      if (active() !== null) return;
+      if (active() !== null || saving() || focusTarget() !== field) return;
+      focusTarget.set(null);
       manageRefs[field]?.focus();
     }, 0);
   });

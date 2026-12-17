@@ -697,7 +697,7 @@ export function VideoAuthorRoute(props: { active: boolean; mid: string; title: s
     cardKey,
   );
   let scrollTop = 0;
-  effect(() => { if (props.active) feed.loadFirst(); });
+  effect(() => { if (props.active) untracked(feed.loadFirst); });
   return (
     <If when={props.active}>
       <VideoAuthorPage feed={feed} title={props.title} scrollTop={scrollTop} onScroll={(offset) => { if (props.active) scrollTop = Math.max(0, offset); }} onBack={props.onBack} onOpen={props.onOpen} />

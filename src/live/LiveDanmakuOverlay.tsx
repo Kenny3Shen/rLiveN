@@ -88,8 +88,10 @@ function createScrollingBitmap(item: DanmakuItem, appearance: () => DanmakuAppea
   effect(() => {
     const available = item.textWidth();
     const { fontSize, fontStroke } = appearance();
-    source.set("");
-    loaded.set("");
+    untracked(() => {
+      source.set("");
+      loaded.set("");
+    });
     if (available <= 0 || fontStroke > 0) return;
     const canvas = new OffscreenCanvas(width(), height());
     const context = canvas.getContext("2d");
@@ -274,13 +276,13 @@ export function LiveDanmakuOverlay(props: {
     const initialized = layoutFontSize !== null;
     layoutFontSize = fontSize;
     layoutArea = area;
-    if (initialized) clearAll();
+    if (initialized) untracked(() => clearAll());
   });
 
   effect(() => {
     reduceMotion();
     const window = props.mergeWindowSeconds();
-    clearAll();
+    untracked(() => clearAll());
     aggregator = createDanmakuContentAggregator(window > 0, window * 1_000);
   });
 

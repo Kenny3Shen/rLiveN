@@ -2,7 +2,6 @@ import {
   batch,
   cleanup,
   computed,
-  effect,
   List,
   resource,
   signal,
@@ -71,8 +70,8 @@ type IptvPageIntegrationProps = IptvPageProps & {
   onWindowFillChange?: (filled: boolean) => void;
 };
 
-export function createIptvBrowseSession(loadPlaylist: IptvPageProps["loadPlaylist"]) {
-  const started = signal(false);
+export function createIptvBrowseSession(loadPlaylist: IptvPageProps["loadPlaylist"], startImmediately = false) {
+  const started = signal(startImmediately);
   const source = signal<PlaylistSource>(DEFAULT_PLAYLIST_SOURCE);
   const playlist = resource(
     () => started() ? source().url : undefined,
@@ -92,9 +91,8 @@ export function createIptvBrowseSession(loadPlaylist: IptvPageProps["loadPlaylis
 }
 
 export function IptvPage(props: IptvPageIntegrationProps) {
-  const session = props.session ?? createIptvBrowseSession(props.loadPlaylist);
+  const session = props.session ?? createIptvBrowseSession(props.loadPlaylist, true);
   const { source, playlist, query, group, browseMode, availabilityFilter, availability } = session;
-  effect(session.start);
   const progress = signal<{ completed: number; total: number } | null>(null);
   const notice = signal<string | null>(null);
   const activeChannel = signal<IptvChannel | null>(null);

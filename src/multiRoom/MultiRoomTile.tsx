@@ -1,8 +1,10 @@
 import {
   batch,
   cleanup,
+  computed,
   effect,
   Image,
+  linkedSignal,
   signal,
   Text,
   Video,
@@ -14,7 +16,6 @@ import { errorMessage } from "../live/liveModel";
 import type {
   LiveApi,
   LiveRoomItem,
-  LiveRoomSession,
   LiveSiteId,
 } from "../live/types";
 import { holdDisplayAwake } from "../player/displayAwake";
@@ -80,17 +81,22 @@ function statusLabel(status: TileStatus, clock: number, started: boolean): strin
 
 export function MultiRoomTile(props: MultiRoomTileProps) {
   const testKey = () => props.roomKey.replace("\u0000", ":");
-  const session = signal<LiveRoomSession | null>(null);
-  const mediaUrl = signal<string | null>(null);
-  const playbackKey = signal(0);
-  const status = signal<TileStatus>("loading");
-  const error = signal<string | null>(null);
-  const paused = signal(false);
-  const started = signal(false);
-  const clock = signal(0);
-  const buffering = signal(false);
-  const desiredQuality = signal<string | null>(null);
   const refreshEpoch = signal(0);
+  const lowestQuality = signal<string | null>(null);
+  const desiredQuality = computed(() => props.energySaving() && !props.main() ? lowestQuality() : null);
+  const source = computed(() => ({
+    sync: props.syncEpoch(),
+    refresh: refreshEpoch(),
+    quality: desiredQuality(),
+  }));
+  const mediaUrl = linkedSignal<string | null>(() => { source(); return null; });
+  const playbackKey = signal(0);
+  const status = linkedSignal<TileStatus>(() => { source(); return "loading"; });
+  const error = linkedSignal<string | null>(() => { source(); return null; });
+  const paused = linkedSignal(() => { source(); return false; });
+  const started = linkedSignal(() => { source(); return false; });
+  const clock = linkedSignal(() => { source(); return 0; });
+  const buffering = linkedSignal(() => { source(); return false; });
   const volumeOpen = signal(false);
   const swapOpen = signal(false);
 
@@ -123,10 +129,6 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
 
   function retry() {
     if (disposed) return;
-    batch(() => {
-      error.set(null);
-      status.set("loading");
-    });
     refreshEpoch.update((epoch) => epoch + 1);
   }
 
@@ -154,25 +156,9 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
   }
 
   effect(() => {
-    const sync = props.syncEpoch();
-    const refresh = refreshEpoch();
-    const quality = desiredQuality();
-    void sync;
-    void refresh;
-
+    const { quality } = source();
     const generation = ++request;
-    const previousUrl = activeUrl;
-    activeUrl = null;
-    if (previousUrl) props.api.closeRoom(previousUrl);
-
-    batch(() => {
-      session.set(null);
-      mediaUrl.set(null);
-      error.set(null);
-      paused.set(false);
-      status.set("loading");
-    });
-    resetClock();
+    lastProgress = null;
 
     void (async () => {
       try {
@@ -184,8 +170,15 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
           if (next.playbackUrl) props.api.closeRoom(next.playbackUrl);
           return;
         }
-        session.set(next);
         props.onMetadata(next.room);
+        const lowest = next.qualities.at(-1);
+        if (lowest && lowest !== next.selectedQuality && lowest !== quality) {
+          lowestQuality.set(lowest);
+          if (desiredQuality() !== quality) {
+            if (next.playbackUrl) props.api.closeRoom(next.playbackUrl);
+            return;
+          }
+        }
         if (!next.playbackUrl) {
           error.set("没有可播放的直播流。");
           status.set("error");
@@ -211,25 +204,6 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
       if (url) props.api.closeRoom(url);
       props.onStarted(false);
     };
-  });
-
-  effect(() => {
-    const saving = props.energySaving();
-    const main = props.main();
-    const current = session();
-    if (!saving || main) {
-      if (desiredQuality() !== null) desiredQuality.set(null);
-      return;
-    }
-    if (!current || current.qualities.length === 0) return;
-    const lowest = current.qualities[current.qualities.length - 1] ?? null;
-    if (
-      lowest &&
-      lowest !== current.selectedQuality &&
-      desiredQuality() !== lowest
-    ) {
-      desiredQuality.set(lowest);
-    }
   });
 
   holdDisplayAwake(

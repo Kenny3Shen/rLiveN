@@ -1,4 +1,4 @@
-import { createAnimatedValue, effect, Image, reduceMotion, signal, token, View } from "nsh";
+import { computed, createAnimatedValue, effect, Image, reduceMotion, token, View } from "nsh";
 import { motionDuration, motionScale } from "./motion";
 import activityIcon from "./icons/activity.svg";
 import appWindowIcon from "./icons/app-window.svg";
@@ -238,34 +238,34 @@ export function Icon(props: IconProps) {
 }
 
 export function SwapIcon(props: IconProps) {
-  const first = signal(props.name);
-  const second = signal<IconName | null>(null);
+  type Layers = { first: IconName; second: IconName | null; target: number };
+  const layers = computed<Layers>((previous: Layers | undefined) => {
+    const next = props.name;
+    if (!previous) return { first: next, second: null, target: 0 };
+    if (next === (previous.target ? previous.second : previous.first)) return previous;
+    return previous.target
+      ? { first: next, second: previous.second, target: 0 }
+      : { first: previous.first, second: next, target: 1 };
+  });
   const progress = createAnimatedValue(0);
   const inverse = progress.mul(-1).add(1);
   const firstScale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, motionScale.glyph] });
   const secondScale = progress.interpolate({ inputRange: [0, 1], outputRange: [motionScale.glyph, 1] });
-  let current = props.name;
-  let target = 0;
+  let current = 0;
 
   effect(() => {
-    const next = props.name;
-    const reduced = reduceMotion();
-    if (current !== next) {
-      current = next;
-      target = 1 - target;
-      if (target) second.set(next);
-      else first.set(next);
-      if (!reduced) void progress.timing(target, { duration: motionDuration.base, easing: "easeInOut" });
-    }
-    if (reduced) progress.set(target);
+    const { target } = layers();
+    if (reduceMotion()) progress.set(target);
+    else if (current !== target) void progress.timing(target, { duration: motionDuration.base, easing: "easeInOut" });
+    current = target;
   });
 
   return (
     <View class="relative shrink-0" accessibilityElementsHidden style={{ pointerEvents: "none" }}>
       <View style={{ opacity: inverse, scale: firstScale }}>
-        <Icon name={first()} size={props.size} tone={props.tone} class={props.class} />
+        <Icon name={layers().first} size={props.size} tone={props.tone} class={props.class} />
       </View>
-      <If when={second()}>
+      <If when={layers().second}>
         {(name) => (
           <View class="absolute inset-0" style={{ opacity: progress, scale: secondScale }}>
             <Icon name={name()} size={props.size} tone={props.tone} class={props.class} />

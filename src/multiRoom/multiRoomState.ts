@@ -104,14 +104,10 @@ export function createMultiRoomState(
   });
 
   effect(() => {
-    onWindowFillChange?.(filled());
-  });
-
-  effect(() => {
     if (!filled() || pickerOpen() || clearOpen()) return;
     return keymap.bind(
       "escape",
-      () => filledKey.set(null),
+      () => setFill(null),
       { when: "notEditing" },
     );
   });
@@ -159,7 +155,7 @@ export function createMultiRoomState(
         copy.delete(key);
         return copy;
       });
-      if (filledKey() === key) filledKey.set(null);
+      if (filledKey() === key) setFill(null);
     });
   }
 
@@ -253,18 +249,20 @@ export function createMultiRoomState(
       const main = slots()[0];
       if (!main || main.key !== key) return;
     }
+    const wasFilled = filled();
     filledKey.set(key);
+    if (wasFilled !== filled()) onWindowFillChange?.(filled());
   }
 
   function toggleFill(key: string) {
-    filledKey.set(filledKey() === key ? null : key);
+    setFill(filledKey() === key ? null : key);
   }
 
   function clear() {
     batch(() => {
       slots.set(emptyMultiRoomSlots());
       startedKeys.set(new Set());
-      filledKey.set(null);
+      setFill(null);
     });
   }
 

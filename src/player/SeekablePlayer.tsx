@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, keymap, signal, Text, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
@@ -53,37 +53,41 @@ export function SeekablePlayer(props: {
   repeat?: boolean;
   active?: boolean;
 }) {
-  const position = signal(0);
-  const length = signal(0);
-  const preview = signal<number | null>(null);
-  const paused = signal(false);
-  const ended = signal(false);
-  const advanced = signal(false);
-  const loaded = signal(false);
-  const buffering = signal(false);
-  const nativeFailure = signal<string | null>(null);
+  const position = linkedSignal(() => { props.src; return 0; });
+  const length = linkedSignal(() => { props.src; return 0; });
+  const preview = linkedSignal<number | null>(() => { props.src; return null; });
+  const paused = linkedSignal(() => { if (props.controls === "shorts") props.itemKey; return false; });
+  const ended = linkedSignal(() => { props.src; return false; });
+  const advanced = linkedSignal(() => { props.src; return false; });
+  const loaded = linkedSignal(() => { props.src; return false; });
+  const buffering = linkedSignal(() => { props.src; return false; });
+  const nativeFailure = linkedSignal<string | null>(() => { props.src; return null; });
   const rate = signal(1);
   const shorts = props.controls === "shorts";
-  const accelerated = signal(false);
-  const playbackRate = () => accelerated() ? 3 : rate();
   const audioOpen = signal(false);
-  const rateOpen = signal(false);
   const chaptersOpen = signal(false);
-  const seekPending = signal(false);
+  const seekPending = linkedSignal(() => { props.src; return false; });
   const focused = signal(false);
   const isActive = () => props.active !== false;
   const effectivePaused = () => paused() || !isActive();
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
+  const rateOpen = linkedSignal(() => { available(); return false; });
   const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
+  const accelerated = linkedSignal(() => {
+    if (shorts) props.itemKey;
+    running();
+    return false;
+  });
+  const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
     position: position(), duration: duration(), rate: playbackRate(), advanced: advanced(), seeking: seekPending(),
     running: running(),
   }));
-  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
+  const { fullScreen, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
     canEnter: () => isActive() && available(),
     popupOpen: () => !isActive() || popupOpen(),
     onEscape: () => props.onBack(),
@@ -98,7 +102,6 @@ export function SeekablePlayer(props: {
     else props.onBack();
   }
   const chrome = createPlayerChrome({
-    windowMode,
     canAutoHide: () => !shorts && running() && !popupOpen() && preview() === null,
   });
   holdDisplayAwake(running);
@@ -137,20 +140,9 @@ export function SeekablePlayer(props: {
     chrome.reveal();
   }
 
-  function startSource() {
+  function resetSourcePlayback() {
     lastClock = null;
     seeking = null;
-    batch(() => {
-      loaded.set(false);
-      advanced.set(false);
-      seekPending.set(false);
-      nativeFailure.set(null);
-      ended.set(false);
-      buffering.set(false);
-      length.set(0);
-      position.set(0);
-      preview.set(null);
-    });
   }
 
   function updateLength(seconds: number) {
@@ -201,28 +193,28 @@ export function SeekablePlayer(props: {
     effect(() => {
       props.itemKey;
       pendingSeek = null;
-      paused.set(false);
-      accelerated.set(false);
-    });
-    effect(() => {
-      props.itemKey;
       if (isActive()) stage?.focus();
     });
-    effect(() => { if (!running()) accelerated.set(false); });
   }
 
   effect(() => {
     props.src;
-    startSource();
+    resetSourcePlayback();
   });
   effect(() => {
     if (!isActive() || !available() || advanced() || paused()) return;
     const timer = setTimeout(() => nativeFailure.set("媒体时钟未推进，请重试。"), START_TIMEOUT);
     return () => clearTimeout(timer);
   });
-  effect(() => { props.onClock?.(clock()); });
+  effect(() => {
+    const current = clock();
+    untracked(() => props.onClock?.(current));
+  });
   effect(() => { props.onSeekReady?.(seek); });
-  effect(() => { props.onDialogOpenChange?.(popupOpen()); });
+  effect(() => {
+    const open = popupOpen();
+    untracked(() => props.onDialogOpenChange?.(open));
+  });
   effect(() => {
     if (!isActive() || !focused() || popupOpen()) return;
     const wake = (action: () => void) => () => { chrome.reveal(); action(); };
@@ -397,6 +389,7 @@ export function SeekablePlayer(props: {
                 </MediaHoverPopover>
               }>
                 <MediaHoverMenu
+                  open={rateOpen()}
                   disabled={() => !available()}
                   presentation="popover"
                   placement="top"

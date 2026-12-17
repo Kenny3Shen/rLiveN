@@ -1,6 +1,7 @@
 import {
   cleanup,
   effect,
+  linkedSignal,
   resource,
   reduceMotion,
   signal,
@@ -82,9 +83,9 @@ export function MultiRoomPicker(props: {
 }) {
   const siteId = signal<LiveSiteId>("bilibili");
   const roomId = signal("");
-  const manualPending = signal(false);
-  const manualError = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const manualPending = linkedSignal(() => { props.open(); return false; });
+  const manualError = linkedSignal<string | null>(() => { props.open(); return null; });
+  const notice = linkedSignal<string | null>(() => { props.open(); return null; });
   const revision = signal(0);
   let disposed = false;
   let request = 0;
@@ -109,9 +110,6 @@ export function MultiRoomPicker(props: {
   effect(() => {
     if (props.open()) return;
     request += 1;
-    manualError.set(null);
-    notice.set(null);
-    manualPending.set(false);
   });
 
   function add(candidate: MultiRoomCandidate) {

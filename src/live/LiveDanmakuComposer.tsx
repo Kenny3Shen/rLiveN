@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, signal, Text, untracked, View } from "nsh";
 import type { InputRef } from "nsh/types";
 import { Input } from "nsh/base";
 import { Button, SwapIcon, TooltipHint } from "../ui";
@@ -41,13 +41,22 @@ export function LiveDanmakuComposer(props: {
   onFocusChange?: (focused: boolean) => void;
   onActivity?: () => void;
 }) {
-  const draft = signal("");
-  const feedback = signal<Feedback | null>(null);
-  const focused = signal(false);
+  const targetKey = computed(() => `${props.siteId()}\u0000${props.roomKey()}`);
+  const draft = linkedSignal(() => {
+    targetKey();
+    return "";
+  });
+  const feedback = linkedSignal<Feedback | null>(() => {
+    targetKey();
+    return null;
+  });
+  const focused = linkedSignal(() => {
+    targetKey();
+    return false;
+  });
   const submitting = signal(false);
 
   let disposed = false;
-  let currentRoomKey: string | null = null;
   let inputRef: InputRef | null = null;
 
   function canEdit(): boolean {
@@ -70,18 +79,8 @@ export function LiveDanmakuComposer(props: {
   const inputStatus = () => unavailableReason() ?? feedback()?.text;
 
   effect(() => {
-    const key = `${props.siteId()}\u0000${props.roomKey()}`;
-    if (key === currentRoomKey) return;
-    currentRoomKey = key;
-    batch(() => {
-      draft.set("");
-      feedback.set(null);
-      focused.set(false);
-    });
-  });
-
-  effect(() => {
-    props.onFocusChange?.(focused() || submitting());
+    const active = focused() || submitting();
+    untracked(() => props.onFocusChange?.(active));
   });
 
   cleanup(() => {
@@ -97,9 +96,9 @@ export function LiveDanmakuComposer(props: {
       draft.set(next);
       feedback.set(null);
     });
-    const key = currentRoomKey;
+    const key = targetKey();
     setTimeout(() => {
-      if (disposed || key !== currentRoomKey) return;
+      if (disposed || key !== targetKey()) return;
       inputRef?.focus();
       inputRef?.setSelection(next.length, next.length);
     }, 0);

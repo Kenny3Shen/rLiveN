@@ -1,4 +1,4 @@
-import { effect, Image, signal, Text, View } from "nsh";
+import { Image, linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Icon, Select } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
 import type { DownloadItem, DownloadTarget } from "./types";
@@ -15,9 +15,9 @@ export function DownloadDialog(props: {
   onOpenChange: (open: boolean) => void;
   onStarted?: (item: DownloadItem) => void;
 }) {
-  const selected = signal<string | null>(null);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const activeTarget = () => props.open ? props.target : null;
+  const error = linkedSignal<string | null>(() => { activeTarget(); return null; });
   const qualities = () => props.target?.qualities ?? [];
   const availableQualities = () =>
     qualities().filter((quality) => quality.available !== false);
@@ -36,23 +36,12 @@ export function DownloadDialog(props: {
     );
   };
 
-  effect(() => {
-    const target = props.target;
-    if (!props.open || !target) return;
-    const available = target.qualities.filter(
-      (quality) => quality.available !== false,
-    );
-    const preferred = available.find(
-      (quality) => quality.quality === target.defaultQuality,
-    );
-    selected.set(
-      preferred
-        ? String(preferred.quality)
-        : available[0]
-          ? String(available[0].quality)
-          : null,
-    );
-    error.set(null);
+  const selected = linkedSignal(() => {
+    const target = activeTarget();
+    if (!target) return null;
+    const available = availableQualities();
+    const preferred = available.find((quality) => quality.quality === target.defaultQuality) ?? available[0];
+    return preferred ? String(preferred.quality) : null;
   });
 
   async function submit() {

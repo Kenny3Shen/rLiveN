@@ -11,6 +11,7 @@ import {
   signal,
   Text,
   token,
+  untracked,
   Video,
   View,
 } from "nsh";
@@ -342,10 +343,13 @@ export function LiveRoomView(props: {
   let stageFocusRef: ViewRef | undefined;
 
   const roomKey = () => targetKey(props.target());
+  const offline = () => currentRoom()?.liveStatus === false;
+  const playbackUrl = () => session()?.playbackUrl ?? null;
+  const playableUrl = () => status() === "ready" && !offline() ? playbackUrl() : null;
   const liveCaptions = createLiveCaptionSession({
     sourceKey: roomKey,
     sourceTitle: () => currentRoom()?.title || currentRoom()?.userName || "直播字幕",
-    playbackUrl: () => session()?.playbackUrl ?? null,
+    playbackUrl,
     canRun: () =>
       !exiting() &&
       status() === "ready" &&
@@ -357,14 +361,14 @@ export function LiveRoomView(props: {
   });
   const captionConsent = createLiveCaptionConsent({
     session: liveCaptions,
-    eligibleKey: () => exiting() || playableUrl() === null || offline() || playerError() !== null ? null : roomKey(),
+    eligibleKey: () => exiting() || playableUrl() === null || playerError() !== null ? null : roomKey(),
     reveal: () => chrome.reveal(),
   });
   const popupOpen = () =>
     volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
     || superChatMenuOpen() || pickerOpen() || captionConsent.busy() || recordingDialogOpen() || followDialog() !== null
     || Boolean(props.recording?.leaveRequest());
-  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+  const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => !!playableUrl(),
     popupOpen,
     canEscapeWindowed: windowFill,
@@ -409,11 +413,11 @@ export function LiveRoomView(props: {
 
   effect(() => {
     playbackEpoch();
-    if (!danmakuRenderable()) clearDanmakuMessages();
+    if (!danmakuRenderable()) untracked(clearDanmakuMessages);
   });
 
   effect(() => {
-    if (!superChatOverlayAvailable()) clearSuperChatMessages();
+    if (!superChatOverlayAvailable()) untracked(clearSuperChatMessages);
   });
 
   function releaseActiveUrl() {
@@ -867,47 +871,49 @@ export function LiveRoomView(props: {
     const key = targetKey(next);
     if (key === currentTargetKey) return;
 
-    currentTarget = next;
-    requestSequence++;
-    const chosenTab = followSwitchKey === key ? "follow" : "chat";
-    followSwitchKey = null;
-    selectSideTab(chosenTab);
-    setWindowFill(false);
-    followDialog.set(null);
-    danmakuOpen.set(true);
-    captionConsent.reset();
-    clearDanmakuMessages();
-    clearSuperChatMessages();
-    restoreWindowMode();
-    releaseActiveUrl();
-    batch(() => {
-      session.set(null);
-      prepared.set(null);
-      currentTargetKey = key;
-      status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
+    untracked(() => {
+      currentTarget = next;
+      requestSequence++;
+      const chosenTab = followSwitchKey === key ? "follow" : "chat";
+      followSwitchKey = null;
+      selectSideTab(chosenTab);
+      setWindowFill(false);
+      followDialog.set(null);
+      danmakuOpen.set(true);
+      captionConsent.reset();
+      clearDanmakuMessages();
+      clearSuperChatMessages();
+      restoreWindowMode();
+      releaseActiveUrl();
+      batch(() => {
+        session.set(null);
+        prepared.set(null);
+        currentTargetKey = key;
+        status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
+      });
+      sidebarOpen.set(true);
+      requestError.set(null);
+      switchError.set(null);
+      failedQuality.set(null);
+      sourceError.set(null);
+      failedSourceId.set(null);
+      pendingKind.set(null);
+      paused.set(false);
+      audioOnly.set(false);
+      watchRecorded = false;
+      resetPlaybackConfirmation();
+      followRoom = null;
+      followReadSequence++;
+      followWriteSequence++;
+      followPending.set(false);
+      followChecking.set(false);
+      followed.set(null);
+      followError.set(null);
+      copySequence++;
+      copyPending.set(false);
+      copyToast.clear();
+      requestStream("open", null);
     });
-    sidebarOpen.set(true);
-    requestError.set(null);
-    switchError.set(null);
-    failedQuality.set(null);
-    sourceError.set(null);
-    failedSourceId.set(null);
-    pendingKind.set(null);
-    paused.set(false);
-    audioOnly.set(false);
-    watchRecorded = false;
-    resetPlaybackConfirmation();
-    followRoom = null;
-    followReadSequence++;
-    followWriteSequence++;
-    followPending.set(false);
-    followChecking.set(false);
-    followed.set(null);
-    followError.set(null);
-    copySequence++;
-    copyPending.set(false);
-    copyToast.clear();
-    requestStream("open", null);
   });
 
   cleanup(() => {
@@ -1127,14 +1133,8 @@ export function LiveRoomView(props: {
   }
 
   const siteLabel = () => LIVE_SITE_LABELS[props.target().siteId];
-  const offline = () => currentRoom()?.liveStatus === false;
   const coverSource = createLiveCoverSource(() => props.target().siteId, () => currentRoom()?.cover || "");
   const offlineCover = () => offline() ? coverSource() : null;
-  const playbackUrl = () => session()?.playbackUrl ?? null;
-  const playableUrl = () => {
-    if (status() !== "ready" || offline()) return null;
-    return playbackUrl();
-  };
   const nativeVideoGeneration = signal(0);
   holdDisplayAwake(
     () =>
@@ -1224,8 +1224,13 @@ export function LiveRoomView(props: {
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
 
   effect(() => {
-    if (!sidebarVisible()) sidebarOverlay.set(null);
-    if (!sidebarVisible() || sideTab() !== "follow" || exiting()) props.prefetch?.cancel();
+    const visible = sidebarVisible();
+    const tab = sideTab();
+    const leaving = exiting();
+    untracked(() => {
+      if (!visible) sidebarOverlay.set(null);
+      if (!visible || tab !== "follow" || leaving) props.prefetch?.cancel();
+    });
   });
 
   function lookupPlaybackLink(url: string): string | null {
@@ -1269,13 +1274,12 @@ export function LiveRoomView(props: {
   const copyPlaybackUrl = () => void copyLink("playback");
 
   const chrome = createPlayerChrome({
-    windowMode,
     canAutoHide: () =>
       !!playableUrl() && playbackConfirmed() &&
       !paused() && !buffering() && !playerError() && pendingKind() === null && !popupOpen(),
   });
   effect(() => {
-    if (immersive()) closeSidebarOverlays();
+    if (immersive()) untracked(closeSidebarOverlays);
   });
 
   const playbackUnavailable = () => !playableUrl() || playerError() !== null;

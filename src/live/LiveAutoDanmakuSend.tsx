@@ -1,5 +1,5 @@
 import type { Accessor } from "nsh";
-import { batch, cleanup, computed, effect, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, signal, Text, untracked, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import {
   AUTO_DANMAKU_SEND_DEFAULT_INTERVAL_SECONDS,
@@ -230,13 +230,15 @@ export function createLiveAutoDanmakuSend(props: {
       currentRoomKey = roomKey;
       invalidate();
       lastSendStartedAt = null;
-      batch(() => {
-        text.set("");
-        intervalSeconds.set(AUTO_DANMAKU_SEND_DEFAULT_INTERVAL_SECONDS);
-        enabled.set(false);
-        phase.set("paused");
-        currentSegmentIndex.set(null);
-        status.set("已暂停：已切换直播间。");
+      untracked(() => {
+        batch(() => {
+          text.set("");
+          intervalSeconds.set(AUTO_DANMAKU_SEND_DEFAULT_INTERVAL_SECONDS);
+          enabled.set(false);
+          phase.set("paused");
+          currentSegmentIndex.set(null);
+          status.set("已暂停：已切换直播间。");
+        });
       });
       return;
     }
@@ -254,11 +256,12 @@ export function createLiveAutoDanmakuSend(props: {
     const scheduledIndex = currentSegmentIndex() ?? 0;
 
     if (!ready) {
-      halt("paused", `已暂停：${availabilityMessage().trim() || "当前暂时无法自动发送弹幕。"}`);
+      const reason = availabilityMessage().trim() || "当前暂时无法自动发送弹幕。";
+      untracked(() => halt("paused", `已暂停：${reason}`));
       return;
     }
     if (result.error !== null || result.segments.length === 0) {
-      halt("paused", `已暂停：${result.error ?? "请输入要自动发送的弹幕内容。"}`);
+      untracked(() => halt("paused", `已暂停：${result.error ?? "请输入要自动发送的弹幕内容。"}`));
       return;
     }
 
@@ -268,24 +271,28 @@ export function createLiveAutoDanmakuSend(props: {
     if (busy || inFlight) {
       clearTimer();
       if (!inFlight) {
-        batch(() => {
-          phase.set("waiting");
-          currentSegmentIndex.set(index);
-          status.set("正在等待上一条弹幕发送完成。");
+        untracked(() => {
+          batch(() => {
+            phase.set("waiting");
+            currentSegmentIndex.set(index);
+            status.set("正在等待上一条弹幕发送完成。");
+          });
         });
       }
       return;
     }
 
     const delay = remainingAutoDanmakuSendDelay(lastSendStartedAt, performance.now(), intervalMs);
-    batch(() => {
-      phase.set("waiting");
-      currentSegmentIndex.set(index);
-      status.set(
-        delay === 0
-          ? immediateSendMessage(index, segments.length)
-          : waitingMessage(index, segments.length, intervalMs),
-      );
+    untracked(() => {
+      batch(() => {
+        phase.set("waiting");
+        currentSegmentIndex.set(index);
+        status.set(
+          delay === 0
+            ? immediateSendMessage(index, segments.length)
+            : waitingMessage(index, segments.length, intervalMs),
+        );
+      });
     });
 
     clearTimer();
@@ -333,10 +340,8 @@ const SWITCH_STYLE = {
 };
 
 export function LiveAutoDanmakuSendPanel(props: { autoSend: LiveAutoDanmakuSend }) {
-  const intervalDraft = signal(String(props.autoSend.intervalSeconds()));
-
-  effect(() => {
-    intervalDraft.set(String(props.autoSend.intervalSeconds()));
+  const intervalDraft = linkedSignal(() => {
+    return String(props.autoSend.intervalSeconds());
   });
 
   function commitInterval() {

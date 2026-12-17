@@ -265,18 +265,21 @@ export function createLiveChatSession(props: {
   effect(() => {
     const siteId = props.siteId();
     const roomId = props.chatRoomId();
-    if (!props.enabled()) {
-      sequence++;
-      stopSession();
-      sessionKey = null;
-      return;
-    }
-    if (roomId === null) {
-      begin();
-      return;
-    }
-    const key = `${siteId}:${roomId}`;
-    if (key !== sessionKey) begin();
+    const enabled = props.enabled();
+    untracked(() => {
+      if (!enabled) {
+        sequence++;
+        stopSession();
+        sessionKey = null;
+        return;
+      }
+      if (roomId === null) {
+        begin();
+        return;
+      }
+      const key = `${siteId}:${roomId}`;
+      if (key !== sessionKey) begin();
+    });
   });
 
   cleanup(() => {

@@ -1,4 +1,4 @@
-import { cleanup, effect, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { cleanup, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup, Switch } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
@@ -34,14 +34,12 @@ export function AssExportDialog(props: {
   notify: (message: string, error?: boolean) => void;
   onClose: () => void;
 }) {
-  const loaded = signal<NativeAssPreferences | null>(null);
   const loadError = signal<string | null>(null);
   const draft = signal<NativeAssPreferences | null>(null);
   const shieldDraft = signal("");
   const busy = signal<"save" | "export" | null>(null);
   const loading = signal(false);
   const error = signal<string | null>(null);
-  let initialized = false;
   let disposed = false;
 
   cleanup(() => {
@@ -64,11 +62,7 @@ export function AssExportDialog(props: {
     try {
       const value = await Recording.assPreferences();
       if (disposed) return;
-      loaded.set(value);
-      if (!initialized) {
-        initialized = true;
-        applyPreferences(value);
-      }
+      applyPreferences(value);
     } catch (reason) {
       if (disposed) return;
       loadError.set(recordingMessage(reason));
@@ -78,14 +72,6 @@ export function AssExportDialog(props: {
   }
 
   void load();
-
-  effect(() => {
-    const current = loaded();
-    if (current && !draft()) {
-      initialized = true;
-      applyPreferences(current);
-    }
-  });
 
   function update(patch: Partial<NativeAssPreferences>) {
     draft.update((current) => (current ? { ...current, ...patch } : current));
@@ -479,11 +465,7 @@ function AssNumberField(props: {
 }) {
   const text = signal(String(props.value()));
   const focused = signal(false);
-
-  effect(() => {
-    const value = props.value();
-    if (!focused()) text.set(String(value));
-  });
+  const displayedText = () => focused() ? text() : String(props.value());
 
   function normalize(value: number): number {
     const fallback = props.value();
@@ -495,7 +477,7 @@ function AssNumberField(props: {
   }
 
   function commit() {
-    const next = normalize(Number(text().replace(",", ".")));
+    const next = normalize(Number(displayedText().replace(",", ".")));
     text.set(String(next));
     props.onChange(next);
   }
@@ -505,13 +487,16 @@ function AssNumberField(props: {
       <Text class="text-sm font-medium text-foreground">{props.label}</Text>
       <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring">
         <Input
-          value={text()}
+          value={displayedText()}
           accessibilityLabel={`ASS ${props.label}`}
           accessibilityHint={`${props.min} 至 ${props.max} ${props.unit}${props.step ? `，步进 ${props.step}` : ""}`}
-          onFocus={() => focused.set(true)}
+          onFocus={() => {
+            text.set(String(props.value()));
+            focused.set(true);
+          }}
           onBlur={() => {
-            focused.set(false);
             commit();
+            focused.set(false);
           }}
           onSubmit={commit}
           onChange={({ value }) => text.set(value)}

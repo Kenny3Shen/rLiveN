@@ -25,6 +25,7 @@ function RouteEnter(props: { children?: JSX.Element }) {
 
 export function AppShell(props: {
   guardNavigation?: (navigate: () => void) => void;
+  onOpenIptv?: () => void;
   onOpeningRoom?: (target: LiveRoomTarget) => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
@@ -88,6 +89,7 @@ export function AppShell(props: {
 
   function select(next: ShellDestination) {
     navigate(() => {
+      if (next === "iptv") props.onOpenIptv?.();
       playerWindowFilled.set(false);
       roomTarget.set(null);
       historyState.set(null);

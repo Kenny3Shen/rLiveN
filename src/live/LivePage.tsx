@@ -238,7 +238,7 @@ export function createLiveBrowseSession(api: LiveApi) {
       if (!inRoom) {
         const initialSite = resolveInitialLiveSiteId(preferences);
         if (initialSite !== null && initialSite !== currentSite) {
-          siteId.set(initialSite);
+          untracked(() => siteId.set(initialSite));
           return;
         }
       }
@@ -247,7 +247,7 @@ export function createLiveBrowseSession(api: LiveApi) {
     if (!sites.some((option) => option.id === currentSite)) {
       const fallback = firstEnabledLiveSiteId(preferences.disabledSiteIds);
       if (fallback !== null && fallback !== currentSite) {
-        siteId.set(fallback);
+        untracked(() => siteId.set(fallback));
         return;
       }
     }

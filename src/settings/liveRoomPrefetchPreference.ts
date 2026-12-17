@@ -25,8 +25,6 @@ function state(): LiveRoomPrefetchPreferenceState {
 
 async function loadPreference() {
   const generation = ++readGeneration;
-  loading.set(true);
-  loadError.set(null);
   try {
     const saved = await Settings.getLiveRoomPrefetchEnabled();
     if (generation !== readGeneration) return;
@@ -100,6 +98,8 @@ export function liveRoomPrefetchPreferenceSaveError(): string | null {
 export function reloadLiveRoomPrefetchPreference() {
   if (loading()) return;
   initialized = true;
+  loading.set(true);
+  loadError.set(null);
   void loadPreference();
 }
 

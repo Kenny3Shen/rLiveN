@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, Image, signal, List, resource, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, Image, signal, List, resource, Text, untracked, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import smileImage from "../../assets/danmaku-emoji/smile.svg";
 import laughImage from "../../assets/danmaku-emoji/laugh.svg";
@@ -147,11 +147,11 @@ export function LiveDanmakuPicker(props: {
     const next = `${props.siteId()}\u0000${props.roomKey()}`;
     if (next === currentTarget) return;
     currentTarget = next;
-    resetForTarget();
+    untracked(resetForTarget);
   });
 
   effect(() => {
-    if (props.disabled && open()) setOpen(false);
+    if (props.disabled && open()) untracked(() => setOpen(false));
   });
 
   effect(() => {

@@ -1,4 +1,4 @@
-import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceMotion, signal, Text, token, View, type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceMotion, signal, Text, token, untracked, View, type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
 import type { DanmakuAppearance, VideoDanmakuItem } from "rlive-native";
 import { danmakuCanvasFont, fitCanvasText, paintCanvasText } from "../live/danmakuCanvasText";
 import type { PlaybackClock } from "../player/SeekablePlayer";
@@ -72,50 +72,54 @@ export function VideoOverlays(props: {
 
   effect(() => {
     const enabled = props.danmaku.length > 0 && props.appearance.opacity > 0;
-    const update = updateClock(enabled ? props.clock() : undefined, reduceMotion(), performance.now());
-    if (!update) return;
-    const currentGeneration = ++generation;
-    if (update.kind === "clear") {
-      reset(0);
-      window.set(null);
-      return;
-    }
-    if (update.kind === "snap") {
-      if (update.reset) reset(update.positionMs);
-      else playhead.set(update.positionMs);
-      window.set({ positionMs: update.positionMs, throughMs: update.positionMs });
-      return;
-    }
-    if (update.kind === "freeze") {
-      void playhead.stop().then(({ value }) => {
-        if (currentGeneration !== generation) return;
-        targetMs = value;
-        window.set({ positionMs: value, throughMs: value });
-      });
-      return;
-    }
-
-    const follow = (positionMs: number) => {
-      if (currentGeneration !== generation) return;
-      const ramp = planVideoDanmakuRamp(update, positionMs, performance.now());
-      if (ramp) {
-        targetMs = ramp.targetMs;
-        void playhead.timing(targetMs, { duration: ramp.durationMs, easing: "linear" });
+    const currentClock = enabled ? props.clock() : undefined;
+    const reduced = reduceMotion();
+    untracked(() => {
+      const update = updateClock(currentClock, reduced, performance.now());
+      if (!update) return;
+      const currentGeneration = ++generation;
+      if (update.kind === "clear") {
+        reset(0);
+        window.set(null);
+        return;
       }
-      window.set({ positionMs, throughMs: targetMs });
-    };
-    if (update.anchorMs !== undefined) {
-      reset(update.anchorMs);
-      follow(update.anchorMs);
-    } else if (update.retime || Math.min(update.durationLimitMs, update.projectionMs) < targetMs) {
-      void playhead.stop().then(({ value }) => {
+      if (update.kind === "snap") {
+        if (update.reset) reset(update.positionMs);
+        else playhead.set(update.positionMs);
+        window.set({ positionMs: update.positionMs, throughMs: update.positionMs });
+        return;
+      }
+      if (update.kind === "freeze") {
+        void playhead.stop().then(({ value }) => {
+          if (currentGeneration !== generation) return;
+          targetMs = value;
+          window.set({ positionMs: value, throughMs: value });
+        });
+        return;
+      }
+
+      const follow = (positionMs: number) => {
         if (currentGeneration !== generation) return;
-        targetMs = value;
-        follow(value);
-      });
-    } else {
-      void playhead.getValue().then(follow);
-    }
+        const ramp = planVideoDanmakuRamp(update, positionMs, performance.now());
+        if (ramp) {
+          targetMs = ramp.targetMs;
+          void playhead.timing(targetMs, { duration: ramp.durationMs, easing: "linear" });
+        }
+        window.set({ positionMs, throughMs: targetMs });
+      };
+      if (update.anchorMs !== undefined) {
+        reset(update.anchorMs);
+        follow(update.anchorMs);
+      } else if (update.retime || Math.min(update.durationLimitMs, update.projectionMs) < targetMs) {
+        void playhead.stop().then(({ value }) => {
+          if (currentGeneration !== generation) return;
+          targetMs = value;
+          follow(value);
+        });
+      } else {
+        void playhead.getValue().then(follow);
+      }
+    });
   });
 
   function draw(context: CanvasRenderingContext2D, width: number, height: number) {

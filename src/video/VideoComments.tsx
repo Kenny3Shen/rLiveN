@@ -1,4 +1,4 @@
-import { batch, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Text, View, type ScrollRef, type WheelEvent } from "nsh";
+import { batch, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
@@ -127,8 +127,13 @@ export function VideoComments(props: {
   const label = () => threads() ? "回复" : "评论";
   const comments = () => state().items;
 
-  effect(() => { if (root.state().status === "idle") root.loadFirst(); });
-  effect(() => { props.onDialogOpenChange?.(viewer() !== null); });
+  effect(() => {
+    if (root.state().status === "idle") untracked(root.loadFirst);
+  });
+  effect(() => {
+    const open = viewer() !== null;
+    untracked(() => props.onDialogOpenChange?.(open));
+  });
 
   function selectSort(sort: Sort) {
     if (sort === order()) return;

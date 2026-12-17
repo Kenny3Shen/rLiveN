@@ -1,4 +1,4 @@
-import { computed, effect, resource, signal, Text, View } from "nsh";
+import { computed, resource, signal, Text, View } from "nsh";
 import type { QualityLevel } from "../shared/types/player";
 import { Button } from "../ui";
 import { qualitySettingsApi } from "./native";
@@ -13,7 +13,7 @@ type Feedback = {
 
 export function QualitySettingsSection(props: { compact?: boolean } = {}) {
   const loaded = resource(async () => await qualitySettingsApi.load());
-  const selected = signal<QualityLevel>("high");
+  const selected = () => normalizeQualityLevel(loaded() ?? "high");
   const saving = signal(false);
   const feedback = signal<Feedback | null>(null);
   const retryable = signal<QualityLevel | null>(null);
@@ -24,19 +24,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
   );
   const loadError = computed(() => loaded() === undefined && loaded.state() === "errored");
 
-  let synced: QualityLevel | null = null;
   let savingRequest = false;
-
-  effect(() => {
-    const current = loaded();
-    if (current === undefined) return;
-    const next = normalizeQualityLevel(current);
-    if (synced === next) return;
-    synced = next;
-    selected.set(next);
-    retryable.set(null);
-    feedback.set(null);
-  });
 
   async function saveQuality(level: QualityLevel) {
     if (savingRequest || saving() || loading() || loadError()) return;
@@ -48,7 +36,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
     feedback.set(null);
     try {
       const returned = normalizeQualityLevel(await qualitySettingsApi.save(level));
-      selected.set(returned);
+      loaded.mutate(returned);
       if (!props.compact) feedback.set({ kind: "success", text: "优先清晰度已保存" });
     } catch {
       retryable.set(level);

@@ -1,4 +1,4 @@
-import { cleanup, effect, Scroll, View } from "nsh";
+import { cleanup, effect, Scroll, untracked, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import type { DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences } from "rlive-native";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
@@ -42,21 +42,23 @@ export function LiveRoomSettingsPanel(props: {
   effect(() => {
     const field = filter.active();
     if (field === null) {
-      props.onOverlayChange(null);
+      untracked(() => props.onOverlayChange(null));
       return;
     }
-    props.onOverlayChange(() => (
-      <View
-        testID="live-room-danmaku-filter-editor"
-        role="group"
-        accessibilityLabel={field === "shieldWords" ? "管理屏蔽词" : "管理屏蔽用户"}
-        focusable={false}
-        class="absolute inset-0 z-30 bg-popover"
-        onPress={() => undefined}
-      >
-        <DanmakuFilterRuleEditor field={field} state={filter} onClose={closeRuleEditor} />
-      </View>
-    ));
+    untracked(() =>
+      props.onOverlayChange(() => (
+        <View
+          testID="live-room-danmaku-filter-editor"
+          role="group"
+          accessibilityLabel={field === "shieldWords" ? "管理屏蔽词" : "管理屏蔽用户"}
+          focusable={false}
+          class="absolute inset-0 z-30 bg-popover"
+          onPress={() => undefined}
+        >
+          <DanmakuFilterRuleEditor field={field} state={filter} onClose={closeRuleEditor} />
+        </View>
+      )),
+    );
   });
 
   cleanup(() => props.onOverlayChange(null));

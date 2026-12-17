@@ -1,4 +1,4 @@
-import { Canvas, cleanup, createAnimatedValue, effect, reduceMotion, signal, token } from "nsh";
+import { Canvas, cleanup, createAnimatedValue, reduceMotion, signal, token } from "nsh";
 import type { CanvasNumber, CanvasRenderingContext2D } from "nsh";
 import { ImageCache, type DanmakuAppearance } from "rlive-native";
 import { normalizeDanmakuImageUrl } from "../shared/danmakuContent";
@@ -77,7 +77,6 @@ export function RecordedDanmakuOverlay(props: {
   playing: () => boolean;
   playbackRate: () => number;
 }) {
-  const sceneRevision = signal(0);
   const imageRevision = signal(0);
   const images = new Map<string, CachedImage>();
   const segmentCache = new Map<string, readonly RecordedDanmakuSegment[] | null>();
@@ -94,28 +93,6 @@ export function RecordedDanmakuOverlay(props: {
     segmentCache.clear();
     paints.clear();
     layoutCache = null;
-  });
-
-  effect(() => {
-    const update = clock.update({
-      mediaTime: props.mediaTime(),
-      seekRevision: props.seekRevision(),
-      playing: props.playing(),
-      rate: props.playbackRate(),
-      reducedMotion: reduceMotion(),
-    }, performance.now());
-    if (!update) return;
-    if (update.kind === "hold") {
-      playhead.set(update.positionMs);
-    } else {
-      if (update.anchor) playhead.set(update.fromMs);
-      void playhead.timing(update.targetMs, {
-        duration: update.durationMs,
-        easing: "linear",
-        frameRate: PLAYHEAD_FRAME_RATE,
-      });
-    }
-    sceneRevision.update((value) => value + 1);
   });
 
   function imageSource(url: string): CachedImage {
@@ -332,8 +309,27 @@ export function RecordedDanmakuOverlay(props: {
   function draw(context: CanvasRenderingContext2D, size: { width: number; height: number }) {
     const width = size.width;
     const height = size.height;
-    sceneRevision();
     imageRevision();
+    const nowMs = performance.now();
+    const update = clock.update({
+      mediaTime: props.mediaTime(),
+      seekRevision: props.seekRevision(),
+      playing: props.playing(),
+      rate: props.playbackRate(),
+      reducedMotion: reduceMotion(),
+    }, nowMs);
+    if (update) {
+      if (update.kind === "hold") {
+        playhead.set(update.positionMs);
+      } else {
+        if (update.anchor) playhead.set(update.fromMs);
+        void playhead.timing(update.targetMs, {
+          duration: update.durationMs,
+          easing: "linear",
+          frameRate: PLAYHEAD_FRAME_RATE,
+        });
+      }
+    }
     context.clearRect(0, 0, width, height);
     if (width <= 1 || height <= 1) return;
 
@@ -382,7 +378,6 @@ export function RecordedDanmakuOverlay(props: {
     const superChatColor = token("media-heat");
     applyTextStyle(context, appearance.fontSize, appearance.fontStroke);
 
-    const nowMs = performance.now();
     const currentMs = clock.positionAt(nowMs);
     const throughMs = Math.max(currentMs, clock.projectedMs());
     const nextPaints = new Map<RecordedDanmakuPlacement, DanmakuPaint>();

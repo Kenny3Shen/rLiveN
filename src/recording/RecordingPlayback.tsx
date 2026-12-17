@@ -82,7 +82,7 @@ export function RecordingPlayback(props: {
   };
   const canControl = () => currentMedia() !== undefined;
   const canRetry = () => !media.loading() && (canControl() || Boolean(error()));
-  const { fullScreen, windowMode, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
+  const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: canControl,
     popupOpen,
   });
@@ -154,7 +154,6 @@ export function RecordingPlayback(props: {
     ? formatPlaybackTime(duration())
     : `-${formatPlaybackTime(duration() - visiblePosition())}`;
   const chrome = createPlayerChrome({
-    windowMode,
     canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null,
   });
 
@@ -182,12 +181,6 @@ export function RecordingPlayback(props: {
     }
   }
 
-  effect(() => {
-    canControl();
-    advanced();
-    buffering();
-    chrome.reveal();
-  });
   effect(() => {
     if (!viewportFocused() || popupOpen()) return;
     const toggles = keymap.bind({
@@ -260,7 +253,10 @@ export function RecordingPlayback(props: {
                     if (!current() || !loaded) return;
                     setDuration(seconds);
                     if (!Number.isFinite(currentTime) || currentTime < 0) return;
-                    if (!advanced() && !paused() && lastClock !== null && currentTime > lastClock + 0.01) advanced.set(true);
+                    if (!advanced() && !paused() && lastClock !== null && currentTime > lastClock + 0.01) {
+                      advanced.set(true);
+                      chrome.reveal();
+                    }
                     lastClock = currentTime;
                     position.set(currentTime);
                     if (advanced()) played = true;
@@ -269,7 +265,11 @@ export function RecordingPlayback(props: {
                       rememberReplayPosition(id, currentTime, duration());
                     }
                   }}
-                  onBuffer={({ isBuffering }) => { if (current()) buffering.set(isBuffering); }}
+                  onBuffer={({ isBuffering }) => {
+                    if (!current() || buffering() === isBuffering) return;
+                    buffering.set(isBuffering);
+                    chrome.reveal();
+                  }}
                   onEnd={() => {
                     if (!current()) return;
                     ended.set(true);
@@ -277,7 +277,11 @@ export function RecordingPlayback(props: {
                     position.set(duration());
                     rememberReplayPosition(id, duration(), duration());
                   }}
-                  onError={() => { if (current()) failure.set("Windows 播放器无法解码该录制，请尝试外部播放器。"); }}
+                  onError={() => {
+                    if (!current()) return;
+                    failure.set("Windows 播放器无法解码该录制，请尝试外部播放器。");
+                    chrome.reveal();
+                  }}
                 />
               );
             }}

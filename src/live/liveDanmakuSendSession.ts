@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, signal } from "nsh";
+import { batch, cleanup, effect, signal, untracked } from "nsh";
 import { getDanmakuSendConfig } from "../features/room/danmaku/sending";
 import { errorMessage, LIVE_SITE_LABELS } from "./liveModel";
 import type {
@@ -119,53 +119,55 @@ export function createLiveDanmakuSendSession(props: {
     const key = targetKey();
     if (key === currentKey) return;
 
-    currentKey = key;
-    revision++;
-    const request = ++statusSequence;
+    untracked(() => {
+      currentKey = key;
+      revision++;
+      const request = ++statusSequence;
 
-    const api = props.api;
-    if (api === undefined || sendConfig() === null || roomId === null) {
+      const api = props.api;
+      if (api === undefined || sendConfig() === null || roomId === null) {
+        batch(() => {
+          status.set(null);
+          checking.set(false);
+        });
+        return;
+      }
+
       batch(() => {
         status.set(null);
-        checking.set(false);
+        checking.set(true);
       });
-      return;
-    }
 
-    batch(() => {
-      status.set(null);
-      checking.set(true);
+      const isCurrent = () =>
+        !disposed
+        && request === statusSequence
+        && currentKey === key
+        && targetKey() === key;
+
+      void (async () => {
+        try {
+          const next = await api.status(siteId);
+          if (!isCurrent()) return;
+          batch(() => {
+            status.set(next);
+            checking.set(false);
+          });
+        } catch (error) {
+          if (!isCurrent()) return;
+          const next: LiveDanmakuSendStatus = {
+            available: false,
+            message: `无法确认${LIVE_SITE_LABELS[siteId]}登录状态：${errorMessage(
+              error,
+              "请稍后重新进入房间后再试。",
+            )}`,
+          };
+          batch(() => {
+            status.set(next);
+            checking.set(false);
+          });
+        }
+      })();
     });
-
-    const isCurrent = () =>
-      !disposed
-      && request === statusSequence
-      && currentKey === key
-      && targetKey() === key;
-
-    void (async () => {
-      try {
-        const next = await api.status(siteId);
-        if (!isCurrent()) return;
-        batch(() => {
-          status.set(next);
-          checking.set(false);
-        });
-      } catch (error) {
-        if (!isCurrent()) return;
-        const next: LiveDanmakuSendStatus = {
-          available: false,
-          message: `无法确认${LIVE_SITE_LABELS[siteId]}登录状态：${errorMessage(
-            error,
-            "请稍后重新进入房间后再试。",
-          )}`,
-        };
-        batch(() => {
-          status.set(next);
-          checking.set(false);
-        });
-      }
-    })();
   });
 
   cleanup(() => {

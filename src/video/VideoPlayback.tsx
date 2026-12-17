@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, effect, openUrl, resource, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, openUrl, resource, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -300,9 +300,11 @@ function VideoPartPlayback(props: {
   const selectedCaption = signal<string | null>(null);
   effect(() => {
     if (props.active) return;
-    afterActionsClose = undefined;
-    actionsOpen.set(false);
-    captionOpen.set(false);
+    untracked(() => {
+      afterActionsClose = undefined;
+      actionsOpen.set(false);
+      captionOpen.set(false);
+    });
   });
   const lease = resource(() => ({ quality: props.selectedQuality, request: request() }), async ({ quality }, { signal: abort }) => {
     if (sessionId) NativeVideo.close(sessionId);

@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, signal, Text, View } from "nsh";
+import { Image, linkedSignal, resource, Text, View } from "nsh";
 import { ImageCache } from "rlive-native";
 
 /**
@@ -16,30 +16,12 @@ export function AnchorAvatar(props: {
   imageTestID?: string;
   accessibilityLabel?: string;
 }) {
-  const source = signal<string | null>(null);
-  let disposed = false;
-  let sequence = 0;
-
-  cleanup(() => {
-    disposed = true;
-    sequence++;
+  const face = () => props.face()?.trim() || undefined;
+  const image = resource(face, async (url) => {
+    const value = await ImageCache.source(url).catch(() => null);
+    return value?.trim() ? value : null;
   });
-
-  effect(() => {
-    const face = (props.face() ?? "").trim();
-    const request = ++sequence;
-    source.set(null);
-    if (!face) return;
-    void ImageCache.source(face).then(
-      (value) => {
-        if (disposed || request !== sequence) return;
-        source.set(value?.trim() ? value : null);
-      },
-      () => {
-        if (!disposed && request === sequence) source.set(null);
-      },
-    );
-  });
+  const source = linkedSignal(() => image.state() === "ready" ? image() : null);
 
   const initial = () => {
     const name = props.name().trim();

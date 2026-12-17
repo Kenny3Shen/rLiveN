@@ -1,4 +1,4 @@
-import { batch, computed, effect, signal } from "nsh";
+import { batch, computed, effect, linkedSignal, signal } from "nsh";
 import { createIptvReconnect } from "../features/iptv/reconnect";
 import { reportFailure } from "../diagnostics";
 import type { IptvChannel, IptvPageProps } from "./types";
@@ -22,16 +22,24 @@ export function createIptvPlaybackSession(options: {
   playable: () => boolean;
   autoReconnect: () => boolean;
   onMediaProgress: (event: MediaProgress) => void;
+  onActivity?: () => void;
 }) {
   const reload = signal(0);
-  const media = signal<MediaSession | null>(null);
-  const mediaIssue = signal<MediaIssue | null>(null);
-  const position = signal<number | null>(null);
-  const reconnectAttempt = signal(0);
-  const ready = signal(false);
-  const started = signal(false);
-  const paused = signal(false);
-  const buffering = signal(false);
+  const lifecycle = () => {
+    options.channel();
+    options.preview();
+    options.playable();
+    options.autoReconnect();
+    reload();
+  };
+  const media = linkedSignal<MediaSession | null>(() => { lifecycle(); return null; });
+  const mediaIssue = linkedSignal<MediaIssue | null>(() => { lifecycle(); return null; });
+  const position = linkedSignal<number | null>(() => { lifecycle(); return null; });
+  const reconnectAttempt = linkedSignal(() => { lifecycle(); return 0; });
+  const ready = linkedSignal(() => { lifecycle(); return false; });
+  const started = linkedSignal(() => { lifecycle(); return false; });
+  const paused = linkedSignal(() => { lifecycle(); return false; });
+  const buffering = linkedSignal(() => { lifecycle(); return false; });
   let nextMediaId = 0;
 
   const status = computed(() => {
@@ -54,16 +62,6 @@ export function createIptvPlaybackSession(options: {
     const automatically = options.autoReconnect();
     reload();
 
-    batch(() => {
-      media.set(null);
-      mediaIssue.set(null);
-      position.set(null);
-      reconnectAttempt.set(0);
-      ready.set(false);
-      started.set(false);
-      paused.set(false);
-      buffering.set(false);
-    });
     if (!options.playable()) return;
 
     const recovery = createIptvReconnect();
@@ -90,6 +88,7 @@ export function createIptvPlaybackSession(options: {
         reconnectAttempt.set(attempt);
       });
       release();
+      options.onActivity?.();
     }
 
     async function connect() {
@@ -116,22 +115,27 @@ export function createIptvPlaybackSession(options: {
             ready.set(true);
             reconnectAttempt.set(0);
           });
+          options.onActivity?.();
         },
         onProgress(event) {
           if (!isCurrent()) return;
           const seconds = event.currentTime;
           if (Number.isFinite(seconds) && seconds >= 0) {
+            const wasPlaying = (position() ?? 0) > 0;
             if (seconds > (position() ?? 0)) {
               recovery.reset();
               reconnectAttempt.set(0);
             }
             position.set(seconds);
             if (seconds > 0 && !started()) started.set(true);
+            if (!wasPlaying && seconds > 0) options.onActivity?.();
           }
           options.onMediaProgress(event);
         },
         onBuffer({ isBuffering }) {
-          if (isCurrent()) buffering.set(isBuffering);
+          if (!isCurrent() || buffering() === isBuffering) return;
+          buffering.set(isBuffering);
+          options.onActivity?.();
         },
         onEnd() {
           if (isCurrent()) stop("ended");
@@ -143,6 +147,7 @@ export function createIptvPlaybackSession(options: {
         },
       };
       media.set(current);
+      options.onActivity?.();
     }
 
     void connect();
@@ -164,10 +169,14 @@ export function createIptvPlaybackSession(options: {
     canControl,
     canRetry,
     retry() {
-      if (canRetry()) reload.update((value) => value + 1);
+      if (!canRetry()) return;
+      reload.update((value) => value + 1);
+      options.onActivity?.();
     },
     togglePause() {
-      if (canControl()) paused.update((value) => !value);
+      if (!canControl()) return;
+      paused.update((value) => !value);
+      options.onActivity?.();
     },
   };
 }

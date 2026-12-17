@@ -1,4 +1,4 @@
-import { effect, resource, signal, Text, View } from "nsh";
+import { linkedSignal, resource, signal, Text, View } from "nsh";
 import { Recording, type NativeRecordingPreferences } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { Button, Input, Switch } from "../ui";
@@ -18,23 +18,14 @@ const inputClass = "h-9 rounded-lg border border-border bg-background px-3 text-
 export function RecordingSettingsSection() {
   const preferences = resource(() => Recording.preferences());
   const storage = resource(() => Recording.storage());
-  const path = signal("");
-  const draft = signal<Partial<Record<(typeof fields)[number]["key"], string>>>({});
-  const includeDanmaku = signal(true);
+  const path = linkedSignal(() => storage()?.path ?? "");
+  const draft = linkedSignal<Partial<Record<(typeof fields)[number]["key"], string>>>(() => {
+    const loaded = preferences();
+    return loaded ? Object.fromEntries(fields.map((field) => [field.key, String(loaded[field.key])])) : {};
+  });
+  const includeDanmaku = linkedSignal(() => preferences()?.includeDanmaku ?? true);
   const busy = signal(false);
   const feedback = signal<{ error: boolean; text: string; retry?: () => void } | null>(null);
-
-  effect(() => {
-    const loaded = preferences();
-    if (!loaded) return;
-    includeDanmaku.set(loaded.includeDanmaku);
-    draft.set(Object.fromEntries(fields.map((field) => [field.key, String(loaded[field.key])])));
-  });
-
-  effect(() => {
-    const loaded = storage();
-    if (loaded) path.set(loaded.path);
-  });
 
   async function operation(task: () => Promise<unknown>, message: string, retryTask = task) {
     if (busy()) return;

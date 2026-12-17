@@ -7,9 +7,11 @@ import {
   effect,
   Image,
   keymap,
+  linkedSignal,
   reduceMotion,
   signal,
   Text,
+  untracked,
   Video,
   View,
   type JSX,
@@ -65,20 +67,18 @@ export function ShortsStage(props: {
   centerAction?: JSX.Element;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
 }) {
-  const position = signal(0);
-  const length = signal(0);
-  const preview = signal<number | null>(null);
-  const paused = signal(false);
-  const advanced = signal(false);
-  const loaded = signal(false);
-  const buffering = signal(false);
-  const nativeFailure = signal<string | null>(null);
+  const position = linkedSignal(() => { props.src; return 0; });
+  const length = linkedSignal(() => { props.src; return 0; });
+  const preview = linkedSignal<number | null>(() => { props.src; return null; });
+  const paused = linkedSignal(() => { props.currentItem?.id; return false; });
+  const advanced = linkedSignal(() => { props.src; return false; });
+  const loaded = linkedSignal(() => { props.src; return false; });
+  const buffering = linkedSignal(() => { props.src; return false; });
+  const nativeFailure = linkedSignal<string | null>(() => { props.src; return null; });
   const rate = signal(1);
-  const accelerated = signal(false);
   const autoNext = signal(false);
   const audioOpen = signal(false);
-  const rateOpen = signal(false);
-  const seekPending = signal(false);
+  const seekPending = linkedSignal(() => { props.src; return false; });
   const focused = signal(false);
   const stageHeight = signal(640);
 
@@ -96,9 +96,15 @@ export function ShortsStage(props: {
   const duration = () => length() || props.currentItem?.duration || 0;
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
+  const rateOpen = linkedSignal(() => { available(); return false; });
   const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
-  const playbackRate = () => accelerated() ? 3 : rate();
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
+  const accelerated = linkedSignal(() => {
+    props.currentItem?.id;
+    running();
+    return false;
+  });
+  const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
     position: position(),
     duration: duration(),
@@ -152,19 +158,9 @@ export function ShortsStage(props: {
     paused.update((value) => !value);
   }
 
-  function startSource() {
+  function resetSourcePlayback() {
     lastClock = null;
     seeking = null;
-    batch(() => {
-      loaded.set(false);
-      advanced.set(false);
-      seekPending.set(false);
-      nativeFailure.set(null);
-      buffering.set(false);
-      length.set(0);
-      position.set(0);
-      preview.set(null);
-    });
   }
 
   function updateLength(seconds: number) {
@@ -238,13 +234,7 @@ export function ShortsStage(props: {
   effect(() => {
     props.currentItem?.id;
     pendingSeek = null;
-    paused.set(false);
-    accelerated.set(false);
     if (isActive()) stage?.focus();
-  });
-
-  effect(() => {
-    if (!running()) accelerated.set(false);
   });
 
   effect(() => {
@@ -255,7 +245,7 @@ export function ShortsStage(props: {
 
   effect(() => {
     props.src;
-    startSource();
+    resetSourcePlayback();
   });
 
   effect(() => {
@@ -264,10 +254,16 @@ export function ShortsStage(props: {
     return () => clearTimeout(timer);
   });
 
-  effect(() => { props.onClock?.(clock()); });
+  effect(() => {
+    const current = clock();
+    untracked(() => props.onClock?.(current));
+  });
   effect(() => { props.onSeekReady?.(seek); });
   effect(() => { props.onStepReady?.((dir) => animateStep(dir)); });
-  effect(() => { props.onDialogOpenChange?.(popupOpen()); });
+  effect(() => {
+    const open = popupOpen();
+    untracked(() => props.onDialogOpenChange?.(open));
+  });
 
   effect(() => {
     if (!isActive() || !focused() || popupOpen()) return;

@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, linkedSignal, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Recording } from "rlive-native";
 import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
@@ -20,7 +20,18 @@ export function RecordingButton(props: {
   testID: string;
   onDialogOpenChange: (open: boolean) => void;
 }) {
-  const selection = signal<RecordingTarget | null>(null);
+  const selectionKey = computed(() => {
+    const target = props.target;
+    if (!target) return "";
+    const identity = target.kind === "live"
+      ? `live:${target.room.siteId}:${target.room.roomId}`
+      : `iptv:${target.channel.id}:${target.channel.url}`;
+    return `${identity}:${props.controller.activeFor(target) ? "active" : "idle"}`;
+  });
+  const selection = linkedSignal<RecordingTarget | null>(() => {
+    selectionKey();
+    return null;
+  });
   const includeDanmaku = signal(true);
   const continueOnLeave = signal(true);
   const loading = signal(false);
@@ -31,11 +42,6 @@ export function RecordingButton(props: {
   cleanup(() => {
     disposed = true;
     props.onDialogOpenChange(false);
-  });
-
-  effect(() => {
-    const target = selection();
-    if (target && (active() || !sameTarget(props.target, target))) selection.set(null);
   });
 
   async function press() {

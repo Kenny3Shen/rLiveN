@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text } from "nsh";
+import { computed, effect, linkedSignal, Text } from "nsh";
 import {
   formatLiveDurationClock,
   formatLiveDurationLabel,
@@ -15,7 +15,7 @@ import { TooltipHint } from "../ui";
 export function LiveDurationClock(props: {
   liveStartedAt: number | null | undefined;
 }) {
-  const now = signal(Date.now());
+  const now = linkedSignal(() => { props.liveStartedAt; return Date.now(); });
 
   effect(() => {
     const liveStartedAt = props.liveStartedAt;
@@ -33,7 +33,7 @@ export function LiveDurationClock(props: {
       now.set(current);
       timer = setTimeout(tick, liveDurationTickDelayMs(current));
     };
-    tick();
+    timer = setTimeout(tick, liveDurationTickDelayMs(Date.now()));
 
     return () => {
       if (timer !== undefined) clearTimeout(timer);

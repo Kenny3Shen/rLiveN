@@ -1,5 +1,5 @@
 import {
-  effect, keymap, List, Scroll, signal, split, Text, View,
+  effect, keymap, linkedSignal, List, Scroll, split, Text, View,
   type GestureResponderEvent, type JSX, type ListProps, type ScrollEvent, type WheelEvent,
 } from "nsh";
 import { Icon } from "./Icon";
@@ -43,32 +43,35 @@ export function createWheelRefresh() {
 function createRefresh(props: RefreshProps, initialOffset = 0) {
   let atTop = initialOffset <= 0;
   let start: GestureResponderEvent | undefined;
-  const prompt = signal("");
   const wheelRefresh = createWheelRefresh();
-  const manual = signal<"desktop" | "native" | undefined>(undefined);
-  let observedRefreshing = false;
-  const showingProgress = () => manual() === "desktop";
   const enabled = () => !!props.onRefresh && !props.refreshDisabled && !props.refreshing;
+  const prompt = linkedSignal(() => {
+    enabled();
+    return "";
+  });
+  let source: "desktop" | "native" | undefined;
+  const manual = linkedSignal(() => props.refreshing ? source : undefined);
+  const showingProgress = () => manual() === "desktop";
 
   function cancel() {
     start = undefined;
     prompt.set("");
   }
 
-  function refresh(source: "desktop" | "native" = "desktop") {
+  function refresh(origin: "desktop" | "native" = "desktop") {
     cancel();
     if (!enabled()) return;
+    source = origin;
     props.onRefresh?.();
-    manual.set(source);
+    manual.set(origin);
   }
 
   effect(() => {
-    if (props.refreshing) observedRefreshing = true;
-    else if (observedRefreshing) {
-      observedRefreshing = false;
-      manual.set(undefined);
+    if (!props.refreshing) source = undefined;
+    if (!enabled()) {
+      start = undefined;
+      return;
     }
-    if (!enabled()) return cancel();
     return keymap.bind("f5", () => refresh());
   });
 

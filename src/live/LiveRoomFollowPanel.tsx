@@ -3,6 +3,7 @@ import {
   computed,
   effect,
   Image,
+  linkedSignal,
   signal,
   Text,
   untracked,
@@ -80,7 +81,6 @@ export function LiveRoomFollowPanel(props: {
   const refreshing = signal(false);
   const checking = signal(false);
   const writingKey = signal<string | null>(null);
-  const now = signal(Date.now());
 
   let disposed = false;
   let loadSequence = 0;
@@ -309,12 +309,12 @@ export function LiveRoomFollowPanel(props: {
     ),
   );
 
+  const now = linkedSignal(() => hasLiveDuration() ? Date.now() : 0);
   effect(() => {
     if (!hasLiveDuration()) return;
 
     let interval: ReturnType<typeof setInterval> | undefined;
     const updateClock = () => now.set(Date.now());
-    updateClock();
     const untilNextMinute = 60_000 - (Date.now() % 60_000) + 50;
     const timeout = setTimeout(() => {
       updateClock();

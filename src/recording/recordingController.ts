@@ -1,4 +1,4 @@
-import { cleanup, effect, signal } from "nsh";
+import { cleanup, signal } from "nsh";
 import { AnchorFollows, Recording, type NativeRecordingItem } from "rlive-native";
 import type { AnchorFollowItem } from "../follow/types";
 import type { IptvChannel } from "../iptv/types";
@@ -62,6 +62,8 @@ export function createRecordingController() {
     if (before.length !== next.length || before.some((item, index) => item.id !== next[index]?.id)) {
       revision.update((value) => value + 1);
     }
+    const request = leaveRequest();
+    if (request && !leaveChoice() && !leaveError() && !activeFor(request.target)) finishLeave(request);
     if (next.length) activeTimer = setTimeout(refreshActive, ACTIVE_REFRESH_MS);
   }
 
@@ -107,11 +109,6 @@ export function createRecordingController() {
     const request = leaveRequest();
     return request ? activeFor(request.target) : undefined;
   }
-
-  effect(() => {
-    const request = leaveRequest();
-    if (request && !leaveChoice() && !leaveError() && !activeFor(request.target)) finishLeave(request);
-  });
 
   function notify(text: string, error = false) {
     if (disposed) return;

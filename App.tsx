@@ -57,6 +57,7 @@ function App(props: { recording: RecordingController }) {
   return (
     <AppShell
       guardNavigation={props.recording.guardLeave}
+      onOpenIptv={iptvBrowse.start}
       onOpeningRoom={prefetch.retain}
       overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
       history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState }) => (

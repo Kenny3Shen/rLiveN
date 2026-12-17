@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Notifications, resource, signal } from "nsh";
+import { cleanup, computed, Notifications, resource, signal } from "nsh";
 import type { NotificationPermission } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { Settings, type AnchorFollowLiveStarted } from "rlive-native";
@@ -92,7 +92,9 @@ export function createLiveStartNotifications(options: {
       }
       if (next !== null) {
         await Settings.setLiveStartNotificationsEnabled(next);
-        if (!disposed) setting.mutate(next);
+        if (disposed) return;
+        setting.mutate(next);
+        if (!next) options.dismissAll();
       }
     } catch {
       if (!disposed) failure.set({ kind: "save", message: "开播通知设置保存失败，请重试。" });
@@ -115,10 +117,6 @@ export function createLiveStartNotifications(options: {
       }).catch(() => {});
     }
   }
-
-  effect(() => {
-    if (!enabled()) options.dismissAll();
-  });
 
   return {
     state,

@@ -577,7 +577,7 @@ export function createLiveCaptionSession(options: {
 
   effect(() => {
     if (!enabled()) {
-      releaseCaptionTranscript(transcriptOwner);
+      untracked(() => releaseCaptionTranscript(transcriptOwner));
       return;
     }
     options.sourceKey();
@@ -586,7 +586,8 @@ export function createLiveCaptionSession(options: {
     message();
     translationMessage();
     fontSize();
-    publish([], partial());
+    const partialText = partial();
+    untracked(() => publish([], partialText));
   });
 
   cleanup(() => {

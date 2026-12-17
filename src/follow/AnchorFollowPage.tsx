@@ -2,6 +2,7 @@ import {
   cleanup,
   computed,
   effect,
+  linkedSignal,
   resource,
   signal,
   Text,
@@ -81,7 +82,6 @@ export function AnchorFollowPage(props: {
   const loadError = signal<string | null>(null);
   const notice = signal<Notice | null>(null);
   const writingKey = signal<string | null>(null);
-  const now = signal(Date.now());
   const platformFilter = signal<string>(ALL_PLATFORMS_FILTER);
   const statusFilter = signal<AnchorFollowStatusFilter>("all");
   const filter = signal<string>(ALL_FOLLOW_GROUP_ID);
@@ -367,12 +367,12 @@ export function AnchorFollowPage(props: {
     ),
   );
 
+  const now = linkedSignal(() => hasLiveDuration() ? Date.now() : 0);
   effect(() => {
     if (!hasLiveDuration()) return;
 
     let interval: ReturnType<typeof setInterval> | undefined;
     const updateClock = () => now.set(Date.now());
-    updateClock();
     const untilNextMinute = 60_000 - (Date.now() % 60_000) + 50;
     const timeout = setTimeout(() => {
       updateClock();
