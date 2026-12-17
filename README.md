@@ -61,7 +61,7 @@ rLive 通过 Playwright 读取 WebView2 视频帧统计，rLiveN 通过原生窗
 
 ## 在 Windows 调试
 
-按[构建指南](BUILD.md)准备 NSH 0.9.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7 和 FFmpeg SDK，并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主：
+按[构建指南](BUILD.md)准备 NSH 0.9.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7、MSYS2 和 LLVM/Clang，编译精简版 FFmpeg SDK 并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主。
 
 ```powershell
 nsh run --target windows

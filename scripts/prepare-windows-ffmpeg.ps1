@@ -16,7 +16,8 @@
 
 param(
     [string]$ProjectRoot = (Get-Location).Path,
-    [string]$StageDestination = ""
+    [string]$StageDestination = "",
+    [switch]$UseExternalSdk
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,11 +36,14 @@ $FfmpegArchiveSha256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15
 # 防止 HTTPS/代理录制、尺寸与采样率探测或 MP4 合并在运行时才失败。
 $RequiredComponents = @(
     "HTTPS_PROTOCOL", "TLS_PROTOCOL", "HTTP_PROTOCOL", "FILE_PROTOCOL",
-    "CRYPTO_PROTOCOL", "HTTPPROXY_PROTOCOL", "FLV_DEMUXER", "LIVE_FLV_DEMUXER",
+    "DTLS_PROTOCOL", "UDP_PROTOCOL",
+    "CRYPTO_PROTOCOL", "HTTPPROXY_PROTOCOL", "TCP_PROTOCOL", "FLV_DEMUXER", "LIVE_FLV_DEMUXER",
     "HLS_DEMUXER", "MPEGTS_DEMUXER", "MOV_DEMUXER", "FLV_MUXER", "MPEGTS_MUXER", "MP4_MUXER",
     "H264_PARSER", "HEVC_PARSER", "AV1_PARSER", "MPEGAUDIO_PARSER",
     "AAC_PARSER", "AAC_LATM_PARSER", "AC3_PARSER",
-    "H264_DECODER", "HEVC_DECODER", "AAC_DECODER", "AAC_LATM_DECODER", "EXTRACT_EXTRADATA_BSF", "AAC_ADTSTOASC_BSF"
+    "H264_DECODER", "HEVC_DECODER", "AAC_DECODER", "AAC_LATM_DECODER", "EXTRACT_EXTRADATA_BSF", "AAC_ADTSTOASC_BSF",
+    "AAC_DEMUXER", "AC3_DEMUXER", "EAC3_DEMUXER", "ADTS_MUXER", "LATM_MUXER", "MOV_MUXER",
+    "H264_MP4TOANNEXB_BSF", "HEVC_MP4TOANNEXB_BSF", "VP9_SUPERFRAME_BSF", "VVC_MP4TOANNEXB_BSF"
 )
 
 # `--disable-autodetect` 固定 feature 集合；只恢复 HTTPS 录制所需的原生
@@ -52,7 +56,7 @@ $ConfigureOptions = @(
     "--enable-shared --disable-static",
     "--disable-autodetect --enable-schannel --disable-pthreads --enable-w32threads",
     "--extra-ldflags='-static-libgcc' --extra-libs='-Wl,-Bstatic -lwinpthread -Wl,-Bdynamic'",
-    "--disable-programs --disable-doc --disable-debug",
+    "--disable-programs --disable-doc --disable-debug --enable-small --disable-x86asm",
     "--disable-avdevice --disable-avfilter --disable-swscale --disable-swresample",
     "--disable-everything",
     "--enable-demuxer=flv,live_flv,hls,mpegts,mov",
@@ -204,15 +208,15 @@ function Find-Msys2Root {
     throw @"
 MSYS2 not found. The FFmpeg SDK is built from source and needs MSYS2's shell
 plus the MinGW-w64 toolchain. Install it from https://www.msys2.org, or set
-MSYS2_ROOT to an existing installation. Set FFMPEG_DIR instead to reuse an
-FFmpeg SDK that was prepared elsewhere.
+MSYS2_ROOT to an existing installation. For a separately prepared SDK, pass
+-UseExternalSdk with FFMPEG_DIR.
 "@
 }
 
 # 为下面所有 MSYS2 调用准备 PATH。通常由 /etc/profile 负责拼装，而
 # `--noprofile` 会跳过它，所以在这里启动的 bash 否则只会继承 Windows 的
 # PATH，并因 `pacman: command not found` 失败。/mingw64/bin 放在最前，
-# 让 `configure` 探测到将真正编译这些库的 MinGW-w64 gcc 与 nasm；
+# 让 `configure` 探测到将真正编译这些库的 MinGW-w64 gcc；
 # /usr/bin 提供 pacman、make、tar 和 coreutils。刻意不追加 Windows PATH：
 # 让某个 Windows 工具排在 MSYS2 工具之前，正是本构建要避免的偏差。
 $Msys2PathExport = 'export PATH="/mingw64/bin:/usr/bin:/usr/local/bin"'
@@ -276,17 +280,9 @@ function Invoke-Msys2Bash([string]$Msys2Root, [string]$Script, [string]$FailureM
 }
 
 function Install-Msys2BuildTools([string]$Msys2Root) {
-    # 运行器镜像自带的 MSYS2 只有最小包集：没有 make、nasm、diffutils，
-    # 也没有 MinGW-w64 gcc，而 `configure` 全都需要。其中 nasm 缺失是致命错误
-    # 而非静默降级，因此缺少时会让构建直接失败。
-    # make 与 diffutils 来自 MSYS 环境；编译器、汇编器和 pkg-config 必须是
-    # MINGW64 版本，这样 `configure` 探测到的就是真正编译这些库的工具链。
-    # pkg-config 在这里只是消除一条探测警告 —— `--disable-autodetect` 意味着
-    # 没有外部库需要查找 —— 但若将来新增依赖，缺少它会导致依赖探测不到
-    # 而不是直接报错。
     $packages = @(
         "make", "diffutils",
-        "mingw-w64-x86_64-gcc", "mingw-w64-x86_64-nasm", "mingw-w64-x86_64-pkgconf"
+        "mingw-w64-x86_64-gcc", "mingw-w64-x86_64-pkgconf"
     )
     # 探测使用普通的 `-c` 命令而不是脚本，这样它"工具缺失"时的非零退出
     # 不会被 Invoke-Msys2Bash 当成失败。它必须导出相同的 PATH，
@@ -294,7 +290,7 @@ function Install-Msys2BuildTools([string]$Msys2Root) {
     $probe = "$Msys2PathExport; " +
         'missing=0; command -v make > /dev/null || missing=1; ' +
         'command -v diff > /dev/null || missing=1; ' +
-        'for tool in gcc nasm pkg-config; do test -x "/mingw64/bin/$tool.exe" || missing=1; done; ' +
+        'for tool in gcc pkg-config; do test -x "/mingw64/bin/$tool.exe" || missing=1; done; ' +
         'exit "$missing"'
     $bash = Join-Path $Msys2Root "usr\bin\bash.exe"
     $previousMsystem = $env:MSYSTEM
@@ -382,14 +378,14 @@ echo "Building the trimmed FFmpeg $FfmpegVersion -> $stagePosix"
 $configureArguments
   --prefix="$stagePosix"
 
-for component in $componentList; do
-  if ! grep -qx "#define CONFIG_`${component} 1" config_components.h; then
-    echo "FFmpeg configure did not enable CONFIG_`${component}; recording or downloads would break" >&2
-    grep -E "^#define CONFIG_`${component} " config_components.h >&2 || true
-    grep -iE "WARNING: Disabled" ffbuild/config.log >&2 || true
-    exit 1
-  fi
-done
+printf '%s\n' $componentList | sort > expected-components.txt
+sed -n 's/^#define CONFIG_\([A-Z0-9_]*\) 1`$/\1/p' config_components.h | sort > enabled-components.txt
+diff -u expected-components.txt enabled-components.txt
+
+if ! grep -qx "#define CONFIG_SMALL 1" config.h; then
+  echo "FFmpeg must be configured with --enable-small" >&2
+  exit 1
+fi
 
 # 线程使用 Win32 原生实现；时间函数的 MinGW 支持另行静态链接。
 for entry in "HAVE_W32THREADS 1" "HAVE_PTHREADS 0"; do
@@ -456,20 +452,20 @@ cp /mingw64/share/licenses/winpthreads/COPYING "$buildPosix/winpthreads-COPYING"
         Copy-Item (Join-Path $buildDirectory "ffmpeg-$FfmpegVersion\COPYING.LGPLv2.1") `
             (Join-Path $stageRoot "LICENSE") -Force
         @"
-FFmpeg $FfmpegVersion - built from the official source release for rLive by
+FFmpeg $FfmpegVersion - built from the official source release for rLiveN by
 scripts/prepare-windows-ffmpeg.ps1.
 
 Licensed under the LGPL version 2.1 or later; --enable-gpl is not used. Only the
-demuxers, muxers and protocols rLive's recording and downloads need are enabled, and the
-Windows-native schannel backend provides TLS. Source: $FfmpegDownloadUrl
+demuxers, muxers, protocols and probing decoders rLiveN's recording and downloads need
+are enabled, and the Windows-native schannel backend provides TLS. Source: $FfmpegDownloadUrl
 (SHA-256 $FfmpegArchiveSha256).
 
 Configure options:
 $($ConfigureOptions -join "`n")
 
 These libraries are linked dynamically, so they can be replaced with your own
-build of the same FFmpeg 9.0.2 ABI. The exact source and the options above are
-also recorded in the rLive project at https://github.com/Kenny3Shen/rLive.
+build of the same FFmpeg $FfmpegVersion ABI. The exact source and the options above are
+also recorded in the rLiveN project at https://github.com/Kenny3Shen/rLiveN.
 
 MinGW winpthreads support for clock_gettime/nanosleep is linked statically.
 Its copyright and license notices follow:
@@ -493,13 +489,19 @@ Its copyright and license notices follow:
 
 function Get-ManagedFfmpegSdk {
     $cacheDirectory = Join-Path $env:LOCALAPPDATA "rLiveN\build"
-    # 目录名携带组件集合：旧版 full/MP4 SDK 不得被当作精简版命中结果。
-    $sdkRoot = Join-Path $cacheDirectory "ffmpeg-$FfmpegVersion-rlive-shared-minimal-replay-static-runtime"
+    $configStream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(($ConfigureOptions -join "`n")))
+    try {
+        $configureHash = (Get-FileHash -InputStream $configStream -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
+    } finally {
+        $configStream.Dispose()
+    }
+    $sdkRoot = Join-Path $cacheDirectory "ffmpeg-$FfmpegVersion-rlive-$configureHash"
     New-Item -ItemType Directory -Force -Path $cacheDirectory | Out-Null
 
     if (Test-Path $sdkRoot) {
         try {
             Assert-FfmpegSdk $sdkRoot
+            $null = Get-FfmpegRuntimeFiles $sdkRoot
             return [IO.Path]::GetFullPath($sdkRoot)
         } catch {
             Write-Warning "Removing incomplete managed FFmpeg SDK: $sdkRoot"
@@ -517,22 +519,29 @@ function Get-ManagedFfmpegSdk {
 }
 
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
-$configuredFfmpegDirectory = Get-ConfiguredEnvironmentValue "FFMPEG_DIR"
-if ($configuredFfmpegDirectory) {
+if ($UseExternalSdk) {
+    $configuredFfmpegDirectory = Get-ConfiguredEnvironmentValue "FFMPEG_DIR"
+    if (-not $configuredFfmpegDirectory) {
+        throw "-UseExternalSdk requires FFMPEG_DIR to point to an FFmpeg SDK."
+    }
     $ffmpegRoot = [IO.Path]::GetFullPath($configuredFfmpegDirectory)
-    $env:FFMPEG_DIR = $ffmpegRoot
     Write-Host "Using FFmpeg SDK from FFMPEG_DIR: $ffmpegRoot"
 } else {
     $ffmpegRoot = Get-ManagedFfmpegSdk
-    $env:FFMPEG_DIR = $ffmpegRoot
     Write-Host "Using managed FFmpeg SDK: $ffmpegRoot"
 }
 
 Assert-FfmpegSdk $ffmpegRoot
 $runtimeFiles = @(Get-FfmpegRuntimeFiles $ffmpegRoot)
+$runtimeBytes = ($runtimeFiles | Measure-Object -Property Length -Sum).Sum
+Write-Host ("FFmpeg runtime: {0:N2} MiB" -f ($runtimeBytes / 1MB))
+if (-not $UseExternalSdk -and $runtimeBytes -gt 4MB) {
+    throw "FFmpeg runtime exceeds 4 MiB: $runtimeBytes bytes. Check configure options and dependencies."
+}
 $licenseSource = Join-Path $ffmpegRoot "LICENSE"
 $readmeSource = Join-Path $ffmpegRoot "README.txt"
 
+$env:FFMPEG_DIR = $ffmpegRoot
 $env:LIBCLANG_PATH = Find-LibClangDirectory
 $env:RLIVE_FFMPEG_RUNTIME_DIR = Join-Path $ffmpegRoot "bin"
 # LIBCLANG_PATH 供 ffmpeg-next 的 bindgen 使用；cc-rs 通过 PATH 解析
