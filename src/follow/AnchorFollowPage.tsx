@@ -8,6 +8,7 @@ import {
   Text,
   untracked,
   View,
+  type ListRef,
 } from "nsh";
 import { Select } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
@@ -20,7 +21,7 @@ import {
   type FollowGroup,
 } from "../features/follow/followGroups";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
-import type { RoomImage, RoomSource } from "../live/roomTransition";
+import { RoomTransition, type RoomImage, type RoomSource } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
@@ -46,7 +47,12 @@ import { AnchorAvatar } from "./AnchorAvatar";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
-import type { AnchorFollowApi, AnchorFollowItem, AnchorFollowStatusRefresh } from "./types";
+import type {
+  AnchorFollowApi,
+  AnchorFollowItem,
+  AnchorFollowPageState,
+  AnchorFollowStatusRefresh,
+} from "./types";
 
 const EMPTY_FOLLOWS: AnchorFollowItem[] = [];
 const EMPTY_GROUPS: FollowGroup[] = [];
@@ -68,13 +74,35 @@ const STATUS_FILTERS: { value: AnchorFollowStatusFilter; title: string }[] = [
 type LoadStatus = "loading" | "ready" | "error";
 type Notice = { kind: "success" | "error"; text: string };
 
+function validScrollTop(offset: number): number {
+  return Number.isFinite(offset) ? Math.max(0, offset) : 0;
+}
+
 export function AnchorFollowPage(props: {
   api: AnchorFollowApi;
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
+  onOpenRoom: (
+    target: LiveRoomTarget,
+    image?: RoomImage,
+    state?: AnchorFollowPageState,
+  ) => void;
+  initialState?: () => AnchorFollowPageState | null;
   onBrowse?: () => void;
 }) {
+  const initialState = props.initialState?.() ?? null;
+  const transition = RoomTransition();
+  const initialScrollTop = initialState
+    ? validScrollTop(initialState.scrollTop)
+    : undefined;
+  const initialStatus = initialState &&
+    STATUS_FILTERS.some(({ value }) => value === initialState.status)
+    ? initialState.status
+    : "all";
+  const pendingScrollTop = signal<number | undefined>(initialScrollTop);
+  const restoredFilters = initialState
+    ? [initialState.platform, initialState.status, initialState.group].join("\u0000")
+    : null;
   const items = signal<AnchorFollowItem[] | null>(null);
   const groups = signal<FollowGroup[]>([]);
   const status = signal<LoadStatus>("loading");
@@ -83,9 +111,9 @@ export function AnchorFollowPage(props: {
   const loadError = signal<string | null>(null);
   const notice = signal<Notice | null>(null);
   const writingKey = signal<string | null>(null);
-  const platformFilter = signal<string>(ALL_PLATFORMS_FILTER);
-  const statusFilter = signal<AnchorFollowStatusFilter>("all");
-  const filter = signal<string>(ALL_FOLLOW_GROUP_ID);
+  const platformFilter = signal<string>(initialState?.platform ?? ALL_PLATFORMS_FILTER);
+  const statusFilter = signal<AnchorFollowStatusFilter>(initialStatus);
+  const filter = signal<string>(initialState?.group ?? ALL_FOLLOW_GROUP_ID);
   const managerOpen = signal(false);
   const managerFeedback = signal<Notice | null>(null);
   const disabledSiteIds = resource(async () => await Settings.getDisabledSiteIds());
@@ -99,12 +127,20 @@ export function AnchorFollowPage(props: {
   const preferencesReadFailed = computed(
     () => disabledSiteIds.state() === "errored",
   );
-  const reveal = createCollectionMotion(collectionColumns);
+  const reveal = createCollectionMotion(collectionColumns, initialState === null);
 
   let disposed = false;
   let loadedOnce = false;
   let seenRevision: number | undefined;
   let loadSequence = 0;
+  let listScrollTop = initialScrollTop ?? 0;
+  let listRef: ListRef | null = null;
+
+  function consumePendingScroll(resetOffset: boolean) {
+    if (pendingScrollTop() === undefined) return;
+    if (resetOffset) listScrollTop = 0;
+    pendingScrollTop.set(undefined);
+  }
 
   cleanup(() => {
     disposed = true;
@@ -201,7 +237,16 @@ export function AnchorFollowPage(props: {
 
   function open(item: AnchorFollowItem, image?: RoomImage) {
     if (!isNativeAnchorSite(item.siteId) || writingKey() !== null) return;
-    props.onOpenRoom({ siteId: item.siteId, roomId: item.roomId }, image);
+    props.onOpenRoom(
+      { siteId: item.siteId, roomId: item.roomId },
+      image,
+      {
+        platform: effectivePlatform(),
+        status: statusFilter(),
+        group: effectiveFilter(),
+        scrollTop: validScrollTop(listScrollTop),
+      },
+    );
   }
 
   async function remove(item: AnchorFollowItem) {
@@ -441,6 +486,21 @@ export function AnchorFollowPage(props: {
       anchorFollowBelongsToGroup(item, effectiveFilter(), visibleGroups()),
     )),
   );
+
+  effect(() => {
+    const currentFilters = [platformFilter(), statusFilter(), filter()].join("\u0000");
+    if (currentFilters === restoredFilters) return;
+    consumePendingScroll(true);
+  });
+
+  effect(() => {
+    if (!contentReady()) return;
+    const empty = filteredFollows().length === 0;
+    if (empty) {
+      listScrollTop = 0;
+      consumePendingScroll(false);
+    }
+  });
 
   effect(() => {
     filteredFollows();
@@ -703,8 +763,16 @@ export function AnchorFollowPage(props: {
             numColumns={collectionColumns()}
             estimatedItemSize={followCardHeight}
             class={followCardListClass}
+            ref={(node) => { listRef = node; }}
+            contentOffset={
+              pendingScrollTop() === undefined ? undefined : { y: pendingScrollTop() }
+            }
             contentStyle={{ gap: 10, padding: 1 }}
-            onScroll={() => props.prefetch?.cancel()}
+            onScroll={(event) => {
+              if (Math.abs(listScrollTop - event.offset.y) > 0.5) transition?.cancelOnScroll();
+              listScrollTop = event.offset.y;
+              props.prefetch?.cancel();
+            }}
             refreshing={refreshing()}
             refreshDisabled={interactionBlocked() || refreshing()}
             onRefresh={refresh}
@@ -721,6 +789,7 @@ export function AnchorFollowPage(props: {
                   busy={busy}
                   checking={checkingStatuses}
                   writingKey={writingKey}
+                  transitionClip={() => listRef}
                   onOpen={open}
                   onRemove={(entry) => void remove(entry)}
                   onMove={(entry, groupID) => void move(entry, groupID)}
@@ -758,6 +827,7 @@ function AnchorFollowRow(props: {
   busy: () => boolean;
   checking: () => boolean;
   writingKey: () => string | null;
+  transitionClip?: () => ListRef | null;
   onOpen: (item: AnchorFollowItem, image?: RoomImage) => void;
   onRemove: (item: AnchorFollowItem) => void;
   onMove: (item: AnchorFollowItem, groupID: string) => void;
@@ -828,6 +898,7 @@ function AnchorFollowRow(props: {
             roomTransition={{
               siteId: () => item().siteId,
               roomId: () => item().roomId,
+              clip: props.transitionClip,
               onSource: (source) => {
                 roomSource = source;
               },

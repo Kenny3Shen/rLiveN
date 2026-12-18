@@ -24,6 +24,13 @@ export type HistoryPageState = {
   keyword: string;
   dateFilter: HistoryDateFilter;
   platform: HistoryPlatformFilter;
+  watchScroll?: HistoryWatchScroll | null;
+};
+
+export type HistoryWatchScroll = {
+  key: string;
+  index: number;
+  offset: number;
 };
 
 export type VideoHistoryKind = VideoHistoryItem["kind"];
@@ -37,6 +44,32 @@ export type HistoryDateGroup<T> = {
 export type TimelineRow<T> =
   | { kind: "heading"; key: string; label: string }
   | { kind: "item"; key: string; item: T };
+
+export function historyWatchScroll(
+  rows: readonly { key: string }[],
+  position: { index: number; offset: number } | null | undefined,
+): HistoryWatchScroll | null {
+  if (!position || !Number.isFinite(position.index) || !Number.isFinite(position.offset)) {
+    return null;
+  }
+  const index = Math.max(0, Math.trunc(position.index));
+  const row = rows[index];
+  return row ? { key: row.key, index, offset: position.offset } : null;
+}
+
+export function resolveHistoryWatchScroll(
+  rows: readonly { key: string }[],
+  scroll: HistoryWatchScroll | null | undefined,
+): { index: number; offset: number } | null {
+  if (!scroll || !Number.isFinite(scroll.offset) || rows.length === 0) return null;
+  const keyedIndex = rows.findIndex((row) => row.key === scroll.key);
+  if (keyedIndex >= 0) return { index: keyedIndex, offset: scroll.offset };
+  if (!Number.isFinite(scroll.index)) return null;
+  const fallbackIndex = Math.trunc(scroll.index);
+  return fallbackIndex >= 0 && fallbackIndex < rows.length
+    ? { index: fallbackIndex, offset: scroll.offset }
+    : null;
+}
 
 export type SiteOption = {
   value: string;

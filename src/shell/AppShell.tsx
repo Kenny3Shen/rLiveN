@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
-import { signal, View } from "nsh";
+import { batch, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
-import type { FollowView } from "../follow/types";
+import type { AnchorFollowPageState, FollowView } from "../follow/types";
 import type { HistoryPageState } from "../history/historyModel";
 import type { LiveRoomTarget } from "../live/types";
 import { createRoomTransition, RoomReturnImage, RoomTransition, type RoomImage } from "../live/roomTransition";
@@ -43,7 +43,12 @@ export function AppShell(props: {
     selectView: (view: FollowView) => void;
     openIptv: () => void;
     openLive: () => void;
-    openRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
+    openRoom: (
+      target: LiveRoomTarget,
+      image?: RoomImage,
+      state?: AnchorFollowPageState,
+    ) => void;
+    initialState: () => AnchorFollowPageState | null;
     openVideo: (target: VideoRoute) => void;
     openVideoBrowse: () => void;
     onWindowFillChange: (filled: boolean) => void;
@@ -75,6 +80,7 @@ export function AppShell(props: {
   const followView = signal<FollowView>("anchors");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
   const historyState = signal<HistoryPageState | null>(null);
+  let followState: AnchorFollowPageState | null = null;
   const videoEntry = signal<VideoRoute | null>(null);
   const videoOrigin = signal<"history" | "follow" | "video">("video");
   const playerWindowFilled = signal(false);
@@ -85,8 +91,9 @@ export function AppShell(props: {
   }
 
   function navigate(action: () => void) {
-    if (props.guardNavigation) props.guardNavigation(action);
-    else action();
+    const update = () => batch(action);
+    if (props.guardNavigation) props.guardNavigation(update);
+    else update();
   }
 
   function select(next: ShellDestination) {
@@ -96,13 +103,19 @@ export function AppShell(props: {
       playerWindowFilled.set(false);
       roomTarget.set(null);
       historyState.set(null);
+      followState = null;
       videoEntry.set(null);
       videoOrigin.set("video");
       destination.set(next);
     });
   }
 
-  function openRoom(target: LiveRoomTarget, origin: "live" | "history" | "follow", image?: RoomImage) {
+  function openRoom(
+    target: LiveRoomTarget,
+    origin: "live" | "history" | "follow",
+    image?: RoomImage,
+    state?: AnchorFollowPageState,
+  ) {
     const current = roomTarget();
     if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
     navigate(() => {
@@ -110,6 +123,8 @@ export function AppShell(props: {
       transition.reset(image);
       playerWindowFilled.set(false);
       if (origin !== "history") historyState.set(null);
+      if (origin === "follow" && state) followState = state;
+      else if (origin !== "follow") followState = null;
       roomOrigin.set(origin);
       roomTarget.set(target);
       destination.set("live");
@@ -120,7 +135,7 @@ export function AppShell(props: {
     navigate(() => {
       playerWindowFilled.set(false);
       const origin = roomOrigin();
-      transition.back();
+      transition.back(roomTarget());
       roomTarget.set(null);
       if (origin !== "history") historyState.set(null);
       destination.set(origin);
@@ -183,10 +198,20 @@ export function AppShell(props: {
             <RouteEnter>
               {props.follow({
                 activeView: followView,
-                selectView: (view) => { if (view !== followView()) navigate(() => followView.set(view)); },
+                selectView: (view) => {
+                  if (view !== followView()) navigate(() => {
+                    followState = null;
+                    followView.set(view);
+                  });
+                },
                 openIptv: () => select("iptv"),
                 openLive: () => select("live"),
-                openRoom: (target, image) => openRoom(target, "follow", image),
+                openRoom: (target, image, state) => openRoom(target, "follow", image, state),
+                initialState: () => {
+                  const state = followState;
+                  followState = null;
+                  return state;
+                },
                 openVideo: (target) => openVideo(target, "follow"),
                 openVideoBrowse: () => openVideo(null, "follow"),
                 onWindowFillChange: playerWindowFilled.set,

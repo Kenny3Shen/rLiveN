@@ -104,6 +104,7 @@ function App(props: { recording: RecordingController }) {
           onViewChange={actions.selectView}
           follows={follows}
           onOpenRoom={actions.openRoom}
+          initialState={actions.initialState}
           onBrowseLive={actions.openLive}
           video={() => (
             <VideoFollowsPage

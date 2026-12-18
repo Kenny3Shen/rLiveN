@@ -7,7 +7,7 @@ import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
 import { Icon, PageHeader, PageTab, PageTabs } from "../ui";
 import { AnchorFollowPage } from "./AnchorFollowPage";
-import type { AnchorFollowApi, FollowView } from "./types";
+import type { AnchorFollowApi, AnchorFollowPageState, FollowView } from "./types";
 
 export function FollowPage(props: {
   view: FollowView;
@@ -15,7 +15,12 @@ export function FollowPage(props: {
   follows: AnchorFollowApi;
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
+  onOpenRoom: (
+    target: LiveRoomTarget,
+    image?: RoomImage,
+    state?: AnchorFollowPageState,
+  ) => void;
+  initialState?: () => AnchorFollowPageState | null;
   onBrowseLive?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
   video?: () => JSX.Element;
@@ -81,6 +86,7 @@ export function FollowPage(props: {
           recording={props.recording}
           prefetch={props.prefetch}
           onOpenRoom={props.onOpenRoom}
+          initialState={props.initialState}
           onBrowse={props.onBrowseLive}
         />
       </If>

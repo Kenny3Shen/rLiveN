@@ -6,11 +6,13 @@ import {
   formatDuration,
   groupHistoryByDate,
   historyDateWindow,
+  historyWatchScroll,
   historyViewLoading,
   LIVE_SITE_IDS,
   normalizeDisabledSiteIds,
   platformOptionsForSites,
   progressPercent,
+  resolveHistoryWatchScroll,
   siteOptions,
   videoSiteId,
   type HistoryItem,
@@ -80,6 +82,20 @@ test("日期窗口按本地自然日收窄，并保留关键词与平台过滤",
     now: NOON,
   });
   expect(today.map((item) => item.roomId)).toEqual(["today"]);
+});
+
+test("历史滚动锚点跟随原记录，并在记录缺失时回退原索引", () => {
+  const rows = [{ key: "heading:new" }, { key: "room:new" }, { key: "room:kept" }, { key: "room:older" }];
+  const saved = historyWatchScroll(rows, { index: 2, offset: 17 });
+  expect(saved).toEqual({ key: "room:kept", index: 2, offset: 17 });
+  expect(resolveHistoryWatchScroll(rows, saved)).toEqual({ index: 2, offset: 17 });
+  expect(resolveHistoryWatchScroll(
+    [{ key: "room:new" }, ...rows],
+    saved,
+  )).toEqual({ index: 3, offset: 17 });
+  expect(resolveHistoryWatchScroll(rows, { ...saved!, key: "room:removed" })).toEqual({ index: 2, offset: 17 });
+  expect(resolveHistoryWatchScroll([], saved)).toBe(null);
+  expect(historyWatchScroll(rows, { index: 99, offset: 17 })).toBe(null);
 });
 
 test("自定义日期包含首尾两天，单日范围也以次日零点为上界", () => {

@@ -3,6 +3,7 @@ import type { VideoSearchFilters } from "rlive-native";
 
 const desktop = { platform: "windows", width: 1280, height: 720, clock: {} } as const;
 const minimumWindow = { ...desktop, width: 960, height: 600 };
+const transitionCover = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='54'%3E%3Crect width='96' height='54' fill='skyblue'/%3E%3C/svg%3E";
 const emptyIptv = {
   "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
   "Iptv.loadPlaylist": async () => [],
@@ -40,9 +41,9 @@ const baseNativeModules = {
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
 
-function openRoomTransitions(reducedMotion = false) {
-  const cover = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='54'%3E%3Crect width='96' height='54' fill='skyblue'/%3E%3C/svg%3E";
+function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
   const room = { siteId: "bilibili", roomId: "123", title: "共享过渡", userName: "测试主播", online: 1, cover, liveStatus: true };
+  const otherRoom = { ...room, roomId: "456", userName: "另一位主播" };
   return open("./App.tsx", {
     ...desktop,
     reducedMotion,
@@ -50,8 +51,10 @@ function openRoomTransitions(reducedMotion = false) {
       "rlive-native": {
         ...baseNativeModules,
         "Live.browse": async () => ({ items: [room], hasMore: false }),
-        "Live.prepareRoom": async () => ({ room: { ...room, liveStatus: false }, playbackToken: null }),
-        "AnchorFollows.list": async () => [{ ...room, tagIds: [], face: cover }],
+        "Live.prepareRoom": async (_site: string, id: string) => ({
+          room: { ...(id === otherRoom.roomId ? otherRoom : room), liveStatus: false }, playbackToken: null,
+        }),
+        "AnchorFollows.list": async () => [room, otherRoom].map((item) => ({ ...item, tagIds: [], face: cover })),
         "History.historyList": async () => [{ ...room, watchedAt: Date.now() }],
         "ImageCache.source": async (url: string) => url,
       },
@@ -62,32 +65,57 @@ function openRoomTransitions(reducedMotion = false) {
 test("直播、历史与关注的共享图片返回原卡片，未开播不遮挡提示", async () => {
   const app = await openRoomTransitions();
   await app.clock!.pause();
-  for (const [route, card, image] of [
-    ["live", "live-room-card-bilibili-123", "cover"],
-    ["history", "open-watch:bilibili:123", "cover"],
-    ["follow", "anchor-follow-open:bilibili:123", "avatar"],
+  for (const [route, card, image, source] of [
+    ["live", "live-room-card-bilibili-123", "cover", "id:live-room-cover-bilibili-123"],
+    ["history", "open-watch:bilibili:123", "cover", "id:watch-cover:bilibili:123"],
+    ["follow", "anchor-follow-open:bilibili:123", "avatar", "id:anchor-follow-avatar:bilibili:123"],
   ]) {
     if (route !== "live") await app.press(`id:nav-${route}`);
     if (route === "follow") await app.waitFor("id:anchor-follow-avatar-image:bilibili:123");
     await app.waitFor(`id:${card}`);
     await app.press(`id:${card}`);
     await app.waitFor("id:live-room-offline");
-    if (image === "avatar") await app.clock!.runFor(240);
-    expect(app.viewStyle(`id:room-entry-${image}`)?.opacity).toBe(0);
+    await app.clock!.runFor(240);
+    if (image === "avatar") expect(app.viewStyle("id:room-entry-avatar")?.opacity).toBe(0);
     await app.clock!.runFor(150);
     expect(app.layout(`id:room-entry-${image}`)).toBe(null);
     await app.press("id:live-back");
     await app.waitFor(`id:${card}`);
     await app.waitFor("id:room-return-image");
+    expect(app.layout("id:room-return-image")?.clipped).toBe(false);
+    expect(app.viewStyle(source)?.opacity).toBe(0);
+    if (route === "follow") {
+      expect(app.viewStyle("id:anchor-follow-avatar:bilibili:456")?.opacity ?? 1).toBe(1);
+    }
     await app.clock!.runFor(300);
-    expect(app.shows("id:room-return-image")).toBe(false);
+    expect(app.layout("id:room-return-image")).toBe(null);
+    expect(app.viewStyle(source)?.opacity ?? 1).toBe(1);
+    expect(app.shows(source)).toBe(true);
   }
 });
 
-test("回程未结束就再次进房会立即撤销旧图片", async () => {
+test("收起直播间右栏后返回关注页，不从已隐藏的头像位置播放回程", async () => {
   const app = await openRoomTransitions();
   await app.clock!.pause();
-  const card = "id:live-room-card-bilibili-123";
+  await app.press("id:nav-follow");
+  const avatar = "id:anchor-follow-avatar-image:bilibili:123";
+  await app.waitFor(avatar);
+  await app.press("id:anchor-follow-open:bilibili:123");
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  await app.press("id:live-chat-toggle");
+  await app.press("id:live-back");
+  await app.waitFor("id:anchor-follow-list");
+  expect(app.layout("id:room-return-image-start")).toBe(null);
+  expect(app.layout("id:room-return-image")).toBe(null);
+  await app.waitFor(avatar);
+});
+
+test("历史回程未结束就再次进房会立即撤销旧图片", async () => {
+  const app = await openRoomTransitions();
+  await app.clock!.pause();
+  await app.press("id:nav-history");
+  const card = "id:open-watch:bilibili:123";
   await app.waitFor(card);
   await app.press(card);
   await app.waitFor("id:live-room-offline");
@@ -101,6 +129,154 @@ test("回程未结束就再次进房会立即撤销旧图片", async () => {
   await app.waitFor("id:room-return-image");
 });
 
+test("三种来源连续往返后只保留原列表，不残留播放页和过渡图片", async () => {
+  const app = await openRoomTransitions();
+  await app.clock!.pause();
+  for (const [route, card, list] of [
+    ["live", "live-room-card-bilibili-123", "live-room-list"],
+    ["history", "open-watch:bilibili:123", "history-list-watch"],
+    ["follow", "anchor-follow-open:bilibili:123", "anchor-follow-list"],
+  ]) {
+    if (route !== "live") await app.press(`id:nav-${route}`);
+    for (let turn = 0; turn < 20; turn++) {
+      await app.waitFor(`id:${card}`);
+      if (route === "follow") await app.waitFor("id:anchor-follow-avatar-image:bilibili:123");
+      await app.press(`id:${card}`);
+      await app.waitFor("id:live-room-offline");
+      expect(app.count("id:live-room")).toBe(1);
+      await app.clock!.runFor(400);
+      await app.press("id:live-back");
+      await app.waitFor("id:room-return-image");
+      expect(app.count("id:room-return-image")).toBe(1);
+      await app.clock!.runFor(300);
+      expect(app.count(`id:${list}`)).toBe(1);
+      expect(app.layout("id:live-room")).toBe(null);
+      expect(app.layout("id:room-return-image-start")).toBe(null);
+      expect(app.layout("id:room-return-image")).toBe(null);
+    }
+  }
+}, 30_000);
+
+test("历史来源记录已删除时等待一个过渡周期后释放起点图", async () => {
+  const room = { siteId: "bilibili", roomId: "gone", title: "已移除", userName: "主播", cover: transitionCover };
+  let removed = false;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "History.historyList": async () => removed ? [] : [{ ...room, watchedAt: Date.now() }],
+        "Live.prepareRoom": async () => ({ room: { ...room, liveStatus: false }, playbackToken: null }),
+      },
+    },
+  });
+  await app.clock!.pause();
+  await app.press("id:nav-history");
+  await app.waitFor("id:open-watch:bilibili:gone");
+  await app.press("id:open-watch:bilibili:gone");
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  removed = true;
+  await app.press("id:live-back");
+  await app.waitFor("id:room-return-image-start");
+  await app.clock!.runFor(240);
+  expect(app.layout("id:room-return-image-start")).toBe(null);
+  expect(app.layout("id:room-return-image")).toBe(null);
+  expect(app.shows("暂无观看记录")).toBe(true);
+});
+
+test("回程图片加载失败后立即清除共享元素且保留来源卡片", async () => {
+  const cover = "https://example.test/transition-cover.jpg";
+  const app = await openRoomTransitions(false, cover);
+  await app.clock!.pause();
+  const card = "id:open-watch:bilibili:123";
+  await app.press("id:nav-history");
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  await app.press("id:live-back");
+  await app.waitFor(card);
+  expect(
+    app.layout("id:room-return-image-start") ??
+    app.layout("id:room-return-image"),
+  ).not.toBe(null);
+  await app.failImages(cover);
+  await app.waitUntil(() =>
+    app.layout("id:room-return-image-start") === null &&
+    app.layout("id:room-return-image") === null
+  );
+  expect(app.shows(card)).toBe(true);
+  expect(app.shows("id:watch-cover:bilibili:123")).toBe(true);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  expect(app.layout("id:room-entry-cover-bounds")).toBe(null);
+  await app.press("id:live-back");
+  await app.waitFor(card);
+  expect(app.layout("id:room-return-image-start")).toBe(null);
+  expect(app.layout("id:room-return-image")).toBe(null);
+});
+
+test("直播返回在窗口调整后缩回当前卡片", async () => {
+  const app = await openRoomTransitions();
+  await app.clock!.pause();
+  const card = "id:live-room-card-bilibili-123";
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  await app.setViewport(1100, 650);
+  await app.clock!.runFor(16);
+  await app.press("id:live-back");
+  await app.waitFor("id:room-return-image");
+  const cover = app.layout("id:live-room-cover-bilibili-123")!;
+  expect(app.layout("id:room-return-image")).toMatchObject({
+    x: cover.x, y: cover.y, width: cover.width, height: cover.height,
+  });
+  await app.setViewport(960, 600);
+  await app.clock!.runFor(16);
+  expect(app.layout("id:room-return-image")).toBe(null);
+  expect(app.shows("id:live-room-cover-bilibili-123")).toBe(true);
+});
+
+test("进房动画未结束时返回不叠加回程图片，快速重进只返回一次", async () => {
+  const app = await openRoomTransitions();
+  await app.clock!.pause();
+  const card = "id:live-room-card-bilibili-123";
+  await app.waitFor(card);
+  for (let turn = 0; turn < 2; turn++) {
+    await app.press(card);
+    await app.waitFor("id:live-room-page");
+    await app.waitFor("id:live-room-offline");
+    await app.press("id:live-back");
+    await app.waitFor(card);
+    expect(app.layout("id:room-return-image-start")).toBe(null);
+    expect(app.layout("id:room-return-image")).toBe(null);
+    expect(app.layout("id:live-room-page")).toBe(null);
+    expect(app.shows("id:live-room-cover-bilibili-123")).toBe(true);
+  }
+});
+
+test("直播间换房后清除原封面配对，一次返回原列表", async () => {
+  const app = await openRoomTransitions();
+  await app.clock!.pause();
+  const card = "id:live-room-card-bilibili-123";
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  await app.press("id:live-room-tab-follow");
+  const next = "id:live-room-follow-open:bilibili:456";
+  await app.waitFor(next);
+  await app.press(next);
+  await app.waitFor("id:live-room-host >> text:另一位主播");
+  expect(app.layout("id:room-entry-cover")).toBe(null);
+  await app.press("id:live-back");
+  await app.waitFor(card);
+  expect(app.layout("id:live-room-page")).toBe(null);
+  expect(app.layout("id:room-return-image")).toBe(null);
+});
+
 test("减少动态效果时跳过共享图片并正常返回直播列表", async () => {
   const app = await openRoomTransitions(true);
   const card = "id:live-room-card-bilibili-123";
@@ -112,6 +288,204 @@ test("减少动态效果时跳过共享图片并正常返回直播列表", async
   await app.waitFor(card);
   expect(app.layout("id:room-return-image")).toBe(null);
 });
+
+test("直播长列表返回时浮层不被虚拟列表裁剪，原卡片位置保持", async () => {
+  const rooms = Array.from({ length: 32 }, (_, index) => ({
+    siteId: "bilibili", roomId: `page-${index}`, title: `直播 ${index}`, userName: `主播 ${index}`,
+    cover: transitionCover, liveStatus: true, online: index + 1,
+  }));
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Live.browse": async () => ({ items: rooms, hasMore: false }),
+        "Live.prepareRoom": async (_site: string, roomId: string) => ({
+          room: { ...rooms.find((room) => room.roomId === roomId)!, liveStatus: false },
+          playbackToken: null,
+        }),
+        "ImageCache.source": async (url: string) => url,
+      },
+    },
+  });
+  await app.clock!.pause();
+  await app.waitFor("id:live-room-list");
+  await app.scroll("id:live-room-list", 600);
+  const card = `id:live-room-card-bilibili-page-${rooms.findIndex((_, index) => {
+    const box = app.layout(`id:live-room-card-bilibili-page-${index}`);
+    return box && !box.hidden && !box.clipped;
+  })}`;
+  await app.waitFor(card);
+  const before = app.layout(card)!;
+  expect(before.clipped).toBe(false);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(300);
+  await app.press("id:live-back");
+  await app.waitFor(card);
+  expect(app.layout(card)?.y).toBe(before.y);
+  await app.waitFor("id:room-return-image");
+  expect(app.count("id:room-return-image")).toBe(1);
+  expect(app.layout("id:room-return-image")?.clipped).toBe(false);
+  await app.scroll("id:live-room-list", -32);
+  await app.clock!.runFor(16);
+  expect(app.layout("id:room-return-image")).toBe(null);
+  expect(app.viewStyle(card.replace("-card-", "-cover-"))?.opacity).toBe(1);
+});
+
+test("历史半裁剪卡片返回时终点与列表内可见区域一致", async () => {
+  const rooms = Array.from({ length: 40 }, (_, index) => ({
+    siteId: "bilibili", roomId: `clip-${index}`, title: `直播 ${index}`, userName: `主播 ${index}`,
+    cover: transitionCover, liveStatus: true, watchedAt: Date.now() - index * 1000,
+  }));
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "History.historyList": async () => rooms,
+        "Live.prepareRoom": async (_site: string, roomId: string) => ({
+          room: { ...rooms.find((room) => room.roomId === roomId)!, liveStatus: false }, playbackToken: null,
+        }),
+        "ImageCache.source": async (url: string) => url,
+      },
+    },
+  });
+  const list = "id:history-list-watch";
+  await app.clock!.pause();
+  await app.press("id:nav-history");
+  await app.waitFor(list);
+  await app.clock!.runFor(800);
+  await app.scroll(list, 350);
+  const listBox = app.layout(list)!;
+  const found = rooms.flatMap(({ roomId }) => {
+    const card = app.layout(`id:open-watch:bilibili:${roomId}`);
+    const cover = app.layout(`id:watch-cover:bilibili:${roomId}`);
+    if (!card || !cover || card.hidden || cover.hidden || !cover.clipped) return [];
+    const top = Math.max(cover.y, listBox.y);
+    const bottom = Math.min(cover.y + cover.height, listBox.y + listBox.height);
+    return bottom > top ? [{ roomId, card, cover, top, bottom }] : [];
+  })[0];
+  if (!found) throw new Error("预期有部分可见的历史卡片");
+  await app.press(`id:open-watch:bilibili:${found.roomId}`, {
+    position: { x: found.card.width / 2, y: (found.top + found.bottom) / 2 - found.card.y },
+  });
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  await app.press("id:live-back");
+  await app.waitFor("id:room-return-image");
+  await app.clock!.runFor(16);
+  const source = app.layout(`id:watch-cover:bilibili:${found.roomId}`)!;
+  const viewport = app.layout(list)!;
+  const target = {
+    x: Math.max(source.x, viewport.x),
+    y: Math.max(source.y, viewport.y),
+    width: Math.min(source.x + source.width, viewport.x + viewport.width) - Math.max(source.x, viewport.x),
+    height: Math.min(source.y + source.height, viewport.y + viewport.height) - Math.max(source.y, viewport.y),
+  };
+  expect(app.layout("id:room-return-image")).toMatchObject(target);
+  await app.clock!.runFor(300);
+  expect(app.layout("id:room-return-image")).toBe(null);
+});
+
+for (const route of ["follow", "history"] as const) {
+  test(`${route} 长列表进房卸载来源页，返回只重读一次`, async () => {
+    const follow = route === "follow";
+    const list = follow ? "id:anchor-follow-list" : "id:history-list-watch";
+    const card = (id: string) => `id:${follow ? "anchor-follow-open" : "open-watch"}:bilibili:${id}`;
+    const now = Date.now();
+    const rooms = Array.from({ length: 96 }, (_, index) => ({
+      siteId: "bilibili", roomId: String(index), title: `直播 ${index}`, userName: `主播 ${index}`,
+      liveStatus: true, watchedAt: now - index * 1000, tagIds: [index % 2 ? "music" : "favorite"],
+      cover: transitionCover, face: transitionCover,
+    }));
+    let historyRooms = rooms;
+    let reads = 0;
+    const app = await open("./App.tsx", {
+      ...desktop,
+      modules: {
+        "rlive-native": {
+          ...baseNativeModules,
+          "AnchorFollows.list": async () => follow ? rooms : [],
+          "AnchorFollows.listTags": async () => {
+            if (follow) reads++;
+            return [{ id: "favorite", name: "常看" }, { id: "music", name: "音乐" }];
+          },
+          "History.historyList": async () => {
+            if (!follow) reads++;
+            return historyRooms;
+          },
+          "Live.prepareRoom": async (_site: string, roomId: string) => {
+            if (!follow) {
+              const current = { ...rooms.find((room) => room.roomId === roomId)!, watchedAt: now + 1 };
+              historyRooms = [current, ...rooms.filter((room) => room.roomId !== roomId)];
+            }
+            return { room: { ...rooms[Number(roomId)], liveStatus: false }, playbackToken: null };
+          },
+        },
+      },
+    });
+    await app.clock!.pause();
+    await app.press(`id:nav-${route}`);
+    await app.waitFor(list);
+    if (follow) await app.press("id:anchor-follow-group-filter-option:favorite");
+    else await app.type("id:history-search", "直播");
+    await app.clock!.runFor(800);
+    const top = app.layout(card(rooms[0].roomId))!.y;
+    await app.scroll(list, follow ? 600 : 450);
+    const visible = rooms.filter(({ roomId }) => {
+      const box = app.layout(card(roomId));
+      return box && !box.hidden && !box.clipped;
+    });
+    const kept = visible[0];
+    const clicked = visible[1] ?? kept;
+    const before = app.layout(card(kept.roomId))!;
+    const source = card(clicked.roomId);
+    const readsBefore = reads;
+    await app.press(source);
+    await app.waitFor("id:live-room-offline");
+    await app.clock!.runFor(400);
+    expect(app.layout(list)).toBe(null);
+    expect(reads).toBe(readsBefore);
+    let stage: ReturnType<typeof app.layout> = null;
+    if (!follow) {
+      await app.setViewport(1100, 650);
+      await app.clock!.runFor(16);
+      stage = app.layout("id:room-entry-cover-bounds");
+    }
+    await app.press("id:live-back");
+    await app.waitFor(list);
+    if (follow) {
+      await app.clock!.runFor(800);
+    } else {
+      await app.waitUntil(() => app.layout("id:room-return-image-start") !== null);
+      expect(app.viewStyle("id:room-return-image-start")?.opacity ?? 1).toBe(1);
+      expect(app.layout("id:room-return-image-start")).toMatchObject({
+        x: stage!.x, y: stage!.y, width: stage!.width, height: stage!.height,
+      });
+      await app.clock!.runFor(300);
+      expect(app.layout("id:room-return-image-start")).toBe(null);
+    }
+    expect(reads).toBe(readsBefore + 1);
+    expect(app.layout(card(kept.roomId))?.y).toBe(before.y);
+    if (follow) {
+      expect(app.accessibility("id:anchor-follow-group-filter-option:favorite")?.selected).toBe(true);
+    } else {
+      expect(app.value("id:history-search")).toBe("直播");
+    }
+    await app.press("id:nav-live");
+    await app.press(`id:nav-${route}`);
+    await app.waitFor(list);
+    await app.waitFor(card(route === "follow" ? rooms[0].roomId : historyRooms[0].roomId));
+    await app.clock!.runFor(800);
+    expect(app.layout(card(route === "follow" ? rooms[0].roomId : historyRooms[0].roomId))?.y).toBe(top);
+    if (follow) {
+      expect(app.accessibility("id:anchor-follow-group-filter-option:favorite")?.selected).not.toBe(true);
+    } else {
+      expect(app.value("id:history-search")).toBe("");
+    }
+  });
+}
 
 test("启动自动检测主播状态，切页复用结果并在失败后定时重试", async () => {
   let checks = 0;

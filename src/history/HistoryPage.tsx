@@ -8,10 +8,11 @@ import {
   Text,
   untracked,
   View,
+  type ListRef,
   type Resource,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
-import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomTransition";
+import { createRoomSource, RoomTransition, type RoomImage, type RoomSource } from "../live/roomTransition";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { Button, EmptyState, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
@@ -30,10 +31,13 @@ import {
   type HistoryDateFilter,
   type HistoryItem,
   type HistoryPageState,
+  historyWatchScroll,
+  type HistoryWatchScroll,
   type HistoryView,
   historyViewLoading,
   platformOptionsForSites,
   progressPercent,
+  resolveHistoryWatchScroll,
   siteLabel,
   type TimelineRow,
   videoItemKey,
@@ -89,6 +93,8 @@ function databaseCreateFailureText(error: unknown): string {
 
 export function HistoryPage(props: HistoryPageProps) {
   const initialState = props.initialState?.() ?? null;
+  const transition = RoomTransition();
+  const initialWatchScroll = initialState?.watchScroll ?? null;
   const activeView = signal<HistoryView>(initialState?.view ?? "watch");
   const videoRequested = signal(initialState?.view === "video");
   const danmakuRequested = signal(initialState?.view === "danmaku");
@@ -100,7 +106,11 @@ export function HistoryPage(props: HistoryPageProps) {
   const clearing = signal(false);
   const creatingDatabase = signal(false);
   const databaseCreateError = signal<string | null>(null);
-  const watchReveal = createCollectionMotion();
+  let watchList: ListRef | null = null;
+  let lastWatchOffset: number | undefined;
+  let watchScrollRestored = false;
+  let navigationPending = false;
+  const watchReveal = createCollectionMotion(undefined, initialState === null);
   const videoReveal = createCollectionMotion();
   const danmakuReveal = createCollectionMotion();
 
@@ -181,6 +191,18 @@ export function HistoryPage(props: HistoryPageProps) {
       itemKey: watchItemKey,
     }),
   );
+
+  effect(() => {
+    if (!initialWatchScroll || watchScrollRestored || activeView() !== "watch") return;
+    const node = watchList;
+    const rows = liveRows();
+    if (!node || rows.length === 0) return;
+    watchScrollRestored = true;
+    const target = resolveHistoryWatchScroll(rows, initialWatchScroll);
+    if (target) {
+      node.scrollToIndex({ index: target.index, viewOffset: -target.offset, animated: false });
+    }
+  });
 
   const videoRows = computed(() =>
     buildHistoryTimeline(videoHistory() ?? [], {
@@ -266,10 +288,22 @@ export function HistoryPage(props: HistoryPageProps) {
     };
   }
 
-  function openHistoryRoom(siteId: string, roomId: string, image?: RoomImage) {
-    if (!props.onOpenRoom) return;
-    props.onRememberState?.(currentState());
-    props.onOpenRoom(siteId, roomId, image);
+  async function openHistoryRoom(siteId: string, roomId: string, image?: RoomImage) {
+    if (!props.onOpenRoom || navigationPending) return;
+    const state = currentState();
+    navigationPending = true;
+    try {
+      if (state.view === "watch" && watchList && props.onRememberState) {
+        const rows = liveRows();
+        const position = await watchList.measureScrollPosition().catch(() => null);
+        if (disposed || activeView() !== state.view) return;
+        state.watchScroll = historyWatchScroll(rows, position);
+      }
+      props.onRememberState?.(state);
+      props.onOpenRoom(siteId, roomId, image);
+    } finally {
+      navigationPending = false;
+    }
   }
 
   function openHistoryVideo(item: VideoHistoryItem) {
@@ -508,10 +542,18 @@ export function HistoryPage(props: HistoryPageProps) {
               estimatedItemSize={WATCH_CARD_ESTIMATE}
               class="min-h-0 flex-1"
               contentClass="gap-2.5 pb-4"
+              ref={(node) => { watchList = node; }}
               refreshing={liveHistory.state() === "refreshing"}
               refreshDisabled={activeView() !== "watch" || liveLoading() || liveHistory.state() === "refreshing"}
               onRefresh={refreshActive}
-              onScroll={() => props.prefetch?.cancel()}
+              onScroll={(event) => {
+                const offset = event.offset.y;
+                if (lastWatchOffset !== undefined && Math.abs(offset - lastWatchOffset) > 0.5) {
+                  transition?.cancelOnScroll();
+                }
+                lastWatchOffset = offset;
+                props.prefetch?.cancel();
+              }}
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={watchReveal} index={index}>
@@ -519,6 +561,7 @@ export function HistoryPage(props: HistoryPageProps) {
                     row={row}
                     removingKey={removingKey}
                     prefetch={props.prefetch}
+                    transitionClip={() => watchList}
                     onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
                     canOpen={props.canOpenRoom}
                     onRemove={(item) => void removeLiveHistory(item)}
@@ -842,15 +885,20 @@ function Cover(props: {
   fallback: "clock-3" | "monitor-play";
   site: () => string;
   transition?: RoomSource;
+  testID?: string;
   duration?: () => number;
   progress?: () => number;
+  onError?: () => void;
   playIndicator?: boolean;
   siteBadge?: boolean;
 }) {
   return (
     <View
       ref={props.transition?.ref}
+      onLayout={props.transition?.onLayout}
       sharedElement={props.transition?.key()}
+      style={{ opacity: props.transition?.returning() ? 0 : 1 }}
+      testID={props.testID}
       class="relative aspect-video w-24 shrink-0 overflow-hidden rounded-[1.05rem] bg-muted ring-1 ring-border"
     >
       <View class="absolute inset-0 items-center justify-center">
@@ -859,6 +907,7 @@ function Cover(props: {
       <If when={props.cover()}>
         <Image
           src={props.cover()}
+          onError={props.onError}
           accessibilityElementsHidden
           class="absolute inset-0 h-full w-full object-cover"
         />
@@ -902,6 +951,7 @@ function WatchTimelineRow(props: {
   row: () => TimelineRow<HistoryItem>;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
+  transitionClip?: () => ListRef | null;
   onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
@@ -916,6 +966,7 @@ function WatchTimelineRow(props: {
           item={item}
           removingKey={props.removingKey}
           prefetch={props.prefetch}
+          transitionClip={props.transitionClip}
           onOpen={props.onOpen}
           canOpen={props.canOpen}
           onRemove={props.onRemove}
@@ -929,6 +980,7 @@ function WatchCard(props: {
   item: () => HistoryItem;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
+  transitionClip?: () => ListRef | null;
   onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
@@ -942,6 +994,11 @@ function WatchCard(props: {
     props.canOpen?.(props.item().siteId) !== false;
   const removing = () => props.removingKey() === key();
   const busy = () => props.removingKey() !== null;
+  const failedCover = signal<string | null>(null);
+  const cover = () => {
+    const url = props.item().cover;
+    return failedCover() === url ? "" : url;
+  };
   const prefetchTarget = (): LiveRoomTarget | null => {
     if (!openable()) return null;
     const item = props.item();
@@ -953,7 +1010,8 @@ function WatchCard(props: {
     "history",
     () => props.item().siteId,
     () => props.item().roomId,
-    () => props.item().cover,
+    cover,
+    props.transitionClip,
   );
   const schedulePrefetch = () => {
     const target = prefetchTarget();
@@ -968,10 +1026,12 @@ function WatchCard(props: {
   const content = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-3">
       <Cover
-        cover={() => props.item().cover}
+        cover={cover}
+        onError={() => failedCover.set(props.item().cover)}
         fallback="clock-3"
         site={() => props.item().siteId}
         transition={transition}
+        testID={`watch-cover:${testKey()}`}
         playIndicator={openable()}
       />
       <View class="min-w-0 flex-1 gap-0.5">

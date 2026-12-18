@@ -16,7 +16,7 @@ import {
   View,
 } from "nsh";
 import type { ClipboardWrite, ViewRef } from "nsh";
-import { Toast, ToastManager, type ToastEntry } from "nsh/base";
+import { NavPage, Toast, ToastManager, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Settings } from "rlive-native";
 import { reportFailure } from "../diagnostics";
@@ -243,6 +243,7 @@ function RoomNotice(props: {
 }
 
 export function LiveRoomView(props: {
+  inStack?: boolean;
   api: LiveApi;
   prefetch?: LiveRoomPrefetch;
   follows?: AnchorFollowApi;
@@ -1011,6 +1012,7 @@ export function LiveRoomView(props: {
 
   function finishLeavingRoom(onLeave: () => void) {
     if (disposed || exiting()) return;
+    if (transition?.current()?.avatar && !sidebarVisible()) transition.reset();
     autoDanmakuSend.stop();
     restoreWindowMode();
     requestSequence++;
@@ -1853,7 +1855,7 @@ export function LiveRoomView(props: {
     </View>
   );
 
-  return (
+  const content = (
     <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-background">
       {stageWithSidebar}
       <If when={!immersive()}>
@@ -1881,5 +1883,22 @@ export function LiveRoomView(props: {
         onEnable={captionConsent.confirm}
       />
     </View>
+  );
+
+  if (!props.inStack) return content;
+  return (
+    <NavPage
+      testID="live-room-page"
+      title="直播间"
+      animation={reduceMotion() ? "none" : transition?.current() ? "shared" : "fade"}
+      popOnBack={false}
+      onBackPress={() => {
+        if (disposed || popupOpen() || sidebarOverlay()) return;
+        handlePlayerBack();
+      }}
+      class="flex-1 bg-background"
+    >
+      {content}
+    </NavPage>
   );
 }

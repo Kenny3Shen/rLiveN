@@ -127,16 +127,38 @@ test("直播卡片悬停或聚焦时预取，离开、右键和进房时取消",
   const pressedSchedules = count(scheduleEvent);
   await app.hover(card);
   await app.waitUntil(() => count(scheduleEvent) > pressedSchedules);
-  const pressedCancels = count(cancelEvent);
+  const backgroundCancel = "prefetch:cancel:*";
+  const pressedCancels = count(backgroundCancel);
   await app.press(card);
   await app.waitUntil(() => calls().includes("open:bilibili:bilibili-1"));
   expect(calls()).toContain("prefetch:retain:bilibili:bilibili-1");
-  await app.waitUntil(() => count(cancelEvent) > pressedCancels);
+  await app.waitUntil(() => count(backgroundCancel) > pressedCancels);
   const events = calls();
   expect(events.indexOf("prefetch:retain:bilibili:bilibili-1")).toBeLessThan(
-    events.lastIndexOf(cancelEvent),
+    events.lastIndexOf(backgroundCancel),
   );
 }, 20_000);
+
+test("直播栈保留滚动位置，后台不响应刷新，系统返回后恢复刷新", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
+  const calls = () => app.texts().join("\n").split("browse:bilibili::1").length - 1;
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.scroll("id:live-room-list", 620);
+  const card = "id:live-room-card-bilibili-bilibili-21";
+  await app.waitFor(card);
+  const before = app.layout(card)!;
+  await app.press(card);
+  await app.waitFor("id:live-room-page");
+  await app.keyboard.press("f5");
+  expect(calls()).toBe(1);
+  await app.back();
+  await app.waitFor(card);
+  expect(app.layout(card)?.y).toBe(before.y);
+  expect(app.shows("id:live-room-page")).toBe(false);
+  expect(calls()).toBe(1);
+  await app.keyboard.press("f5");
+  await app.waitUntil(() => calls() === 2);
+});
 
 test("直播结果滚动时取消预取", async () => {
   const app = await openPage(

@@ -1,4 +1,4 @@
-import { Image, linkedSignal, resource, Text, View } from "nsh";
+import { Image, linkedSignal, resource, Text, View, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
 import { createRoomSource, type RoomSource } from "../live/roomTransition";
 
@@ -20,6 +20,7 @@ export function AnchorAvatar(props: {
     siteId: () => string;
     roomId: () => string;
     onSource: (source: RoomSource) => void;
+    clip?: () => ViewRef | null;
   };
 }) {
   const face = () => props.face()?.trim() || undefined;
@@ -34,6 +35,7 @@ export function AnchorAvatar(props: {
         props.roomTransition.siteId,
         props.roomTransition.roomId,
         () => source(),
+        props.roomTransition.clip,
       )
     : undefined;
   if (room) props.roomTransition?.onSource(room);
@@ -56,7 +58,9 @@ export function AnchorAvatar(props: {
   return (
     <View
       ref={room?.ref}
+      onLayout={room?.onLayout}
       sharedElement={room?.key()}
+      style={{ opacity: room?.returning() ? 0 : 1 }}
       testID={rootTestID()}
       accessible={props.accessibilityLabel ? true : undefined}
       accessibilityLabel={props.accessibilityLabel}

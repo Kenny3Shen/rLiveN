@@ -26,7 +26,7 @@ import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
-import { createRoomSource, type RoomImage } from "./roomTransition";
+import { RoomTransition, type RoomImage } from "./roomTransition";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
 import {
   requestLiveRoomPreview,
@@ -119,6 +119,7 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
 }
 
 function LiveRoomResults(props: {
+  active: () => boolean;
   siteId: LiveSiteId;
   label: string;
   rooms: LiveRoomItem[];
@@ -139,6 +140,7 @@ function LiveRoomResults(props: {
   footer?: JSX.Element;
 }) {
   let lastScrollOffset = props.scrollTop ?? 0;
+  const transition = RoomTransition();
   let viewportRef: ViewRef | null = null;
   let hoveredCover: ViewRef | null = null;
   let previewHandle: LiveRoomPreviewHandle | null = null;
@@ -168,6 +170,7 @@ function LiveRoomResults(props: {
     const api = props.preview;
     const viewport = viewportRef;
     if (
+      !props.active() ||
       !api || !viewport || room.liveStatus === false || reduceMotion() ||
       hoveredCover === cover || cardActions.menuOpen()
     ) return;
@@ -220,6 +223,14 @@ function LiveRoomResults(props: {
     if (reduceMotion()) untracked(stopPreview);
   });
   effect(() => {
+    if (props.active()) return;
+    untracked(() => {
+      stopPreview();
+      cardActions.reset();
+      props.prefetch?.cancel();
+    });
+  });
+  effect(() => {
     props.siteId;
     props.rooms;
     untracked(cardActions.reset);
@@ -249,9 +260,11 @@ function LiveRoomResults(props: {
         footer={props.footer}
         scrollbar={liveBrowseScrollbar}
         onScroll={(event) => {
+          if (!props.active()) return;
           const offset = event.offset.y;
           if (Math.abs(offset - lastScrollOffset) > 0.5) {
             lastScrollOffset = offset;
+            transition?.cancelOnScroll();
             stopPreview();
             cardActions.reset();
             props.prefetch?.cancel();
@@ -262,6 +275,8 @@ function LiveRoomResults(props: {
         {(room, index) => (
           <CollectionRevealItem reveal={props.reveal} index={index}>
             <LiveRoomCard
+              active={props.active}
+              clip={() => viewportRef}
               siteId={props.siteId}
               room={room}
               prefetch={props.prefetch}
@@ -391,6 +406,7 @@ function LiveFeedFooter(props: { snapshot: BrowseSnapshot; onRetry: () => void }
 }
 
 export function LiveBrowse(props: {
+  active: () => boolean;
   siteId: () => LiveSiteId;
   view: () => LiveBrowseView;
   search: () => LiveSearchForm;
@@ -463,13 +479,17 @@ export function LiveBrowse(props: {
 
   function clearResults() {
     props.onClearSearch();
-    searchInput?.focus();
+    if (props.active()) searchInput?.focus();
+  }
+
+  function refresh() {
+    if (props.active()) props.onRefresh();
   }
 
   function attachEntry(node: ViewRef | null, entry: "search" | "catalog") {
     if (!node || restoreFocus !== entry) return;
     void node.measure().then((layout) => {
-      if (!layout || restoreFocus !== entry || props.view() !== "browse") return;
+      if (!layout || restoreFocus !== entry || props.view() !== "browse" || !props.active()) return;
       restoreFocus = null;
       node.focus();
     });
@@ -538,6 +558,7 @@ export function LiveBrowse(props: {
         <If when={searchOpen() && hasBrowsableSites()}>
           <View class="mx-auto w-full max-w-3xl pt-1">
             <LiveSearchBar
+              active={props.active}
               siteId={props.siteId}
               draft={() => props.search().draft}
               scope={() => props.search().scope}
@@ -593,7 +614,7 @@ export function LiveBrowse(props: {
                   size="sm"
                   accessibilityLabel="重试刷新直播列表"
                   testID="live-browse-warning-retry"
-                  onPress={props.onRefresh}
+                  onPress={refresh}
                 />
               </View>
             )}
@@ -634,7 +655,7 @@ export function LiveBrowse(props: {
                     size="sm"
                     accessibilityLabel="重试加载直播列表"
                     testID="live-browse-retry"
-                    onPress={props.onRefresh}
+                    onPress={refresh}
                   />
                 }
               />
@@ -647,8 +668,8 @@ export function LiveBrowse(props: {
               return (
                 <RefreshEmpty
                   refreshing={loading()}
-                  onRefresh={props.onRefresh}
-                  refreshDisabled={snapshot().status === "loading-more"}
+                  onRefresh={refresh}
+                  refreshDisabled={snapshot().status === "loading-more" || !props.active()}
                 >
                   <EmptyState
                     testID="live-browse-empty"
@@ -676,6 +697,7 @@ export function LiveBrowse(props: {
                 const { site, kind, revision } = identity();
                 return (
                   <LiveRoomResults
+                    active={props.active}
                     siteId={site}
                     label={kind === "search" ? `${resultTitle()}，第 ${snapshot().page} 页` : resultTitle()}
                     rooms={snapshot().rooms}
@@ -686,13 +708,15 @@ export function LiveBrowse(props: {
                     preview={props.preview}
                     prefetch={props.prefetch}
                     onCoverError={props.onCoverError}
-                    onOpenRoom={props.onOpenRoom}
+                    onOpenRoom={(room, image) => {
+                      if (props.active()) props.onOpenRoom(room, image);
+                    }}
                     scrollTop={props.scrollTop(site, kind)}
                     onScroll={(offset) => props.onScroll(site, kind, revision, offset)}
                     onLoadMore={kind === "search" ? undefined : () => props.onLoadMore(site, kind, revision, false)}
                     refreshing={loading()}
-                    onRefresh={props.onRefresh}
-                    refreshDisabled={snapshot().status === "loading-more"}
+                    onRefresh={refresh}
+                    refreshDisabled={snapshot().status === "loading-more" || !props.active()}
                     footer={kind === "search" ? undefined : (
                       <LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />
                     )}
@@ -714,8 +738,8 @@ export function LiveBrowse(props: {
               page={snapshot().page}
               hasMore={snapshot().hasMore}
               loading={loading()}
-              onPrevious={props.onPreviousPage}
-              onNext={props.onNextPage}
+              onPrevious={() => { if (props.active()) props.onPreviousPage(); }}
+              onNext={() => { if (props.active()) props.onNextPage(); }}
             />
           </If>
 
@@ -774,6 +798,8 @@ export function LiveBrowse(props: {
 }
 
 function LiveRoomCard(props: {
+  active: () => boolean;
+  clip?: () => ViewRef | null;
   siteId: LiveSiteId;
   room: () => LiveRoomItem;
   prefetch?: LiveRoomPrefetch;
@@ -791,19 +817,20 @@ function LiveRoomCard(props: {
     roomId: props.room().roomId,
   });
   const schedulePrefetch = () => {
-    if (props.room().liveStatus !== false) props.prefetch?.schedule(target());
+    if (props.active() && props.room().liveStatus !== false) props.prefetch?.schedule(target());
   };
   const cancelPrefetch = () => {
     props.prefetch?.cancel(target());
   };
   cleanup(() => {
     leave();
+    coverRef = null;
     cancelPrefetch();
   });
 
   const coverSource = createLiveCoverSource(() => props.siteId, () => props.room().cover);
-  const transition = createRoomSource("live", () => props.siteId, () => props.room().roomId,
-    () => props.failed() ? null : coverSource());
+  const coverKey = () => `room:live:${props.siteId}:${props.room().roomId}`;
+  const transition = RoomTransition();
   const offline = () => props.room().liveStatus === false;
   const title = () => {
     const room = props.room();
@@ -846,10 +873,17 @@ function LiveRoomCard(props: {
         accessibilityLabel={accessibilityLabel()}
         accessibilityHint="右键或按 Shift+F10 查看房间操作"
         testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-        class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+        class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
         onPress={() => {
           leave();
-          props.onOpen(transition.image());
+          const src = !props.failed() && !reduceMotion() && coverSource()?.trim();
+          const key = coverKey();
+          props.onOpen(src ? {
+            key, src, avatar: false,
+            room: target(),
+            source: () => coverRef && key === coverKey() && !props.failed() && src === coverSource()?.trim() ? coverRef : null,
+            sourceClip: () => props.clip?.() ?? null,
+          } : undefined);
         }}
         onContextMenu={(event) => {
           cancelPrefetch();
@@ -857,10 +891,11 @@ function LiveRoomCard(props: {
         }}
       >
         <View
-          ref={(node) => { coverRef = node; transition.ref(node); }}
-          sharedElement={transition.key()}
-          class="relative w-full overflow-hidden bg-muted"
-          style={{ aspectRatio: "16 / 9" }}
+          ref={(node) => { coverRef = node; }}
+          testID={`live-room-cover-${props.siteId}-${props.room().roomId}`}
+          sharedElement={reduceMotion() || props.failed() || !coverSource() ? undefined : coverKey()}
+          class="relative w-full overflow-hidden rounded-t-[16.8px] bg-muted"
+          style={{ aspectRatio: "16 / 9", opacity: transition?.returningKey() === coverKey() ? 0 : 1 }}
           onMouseEnter={(event) => {
             if (event.pointerType === "mouse" && coverRef) {
               props.onPreviewEnter(coverRef, props.room(), online());
@@ -882,7 +917,7 @@ function LiveRoomCard(props: {
                 src={src()}
                 accessible={false}
                 accessibilityElementsHidden
-                class={`size-full object-cover ${coverMotion}`}
+                class={`size-full rounded-t-[16.8px] object-cover ${coverMotion}`}
                 onError={props.onCoverError}
               />
             )}

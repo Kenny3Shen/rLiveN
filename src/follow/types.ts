@@ -10,6 +10,13 @@ export type { IptvFavorite, IptvFavoriteGroup } from "../features/iptv/types";
 
 export type FollowView = "anchors" | "iptv" | "recording" | "video" | "downloads";
 
+export type AnchorFollowPageState = {
+  platform: string;
+  status: "all" | "live" | "offline";
+  group: string;
+  scrollTop: number;
+};
+
 export type AnchorFollowItem = Omit<NativeFollow, "face" | "autoRecord"> & {
   face?: string;
   autoRecord?: boolean;

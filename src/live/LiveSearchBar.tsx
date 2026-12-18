@@ -26,6 +26,7 @@ function isSearchScope(value: string): value is SearchScope {
 }
 
 export function LiveSearchBar(props: {
+  active: () => boolean;
   siteId: () => LiveSiteId;
   draft: () => string;
   scope: () => SearchScope;
@@ -46,12 +47,13 @@ export function LiveSearchBar(props: {
   const anchorWidth = signal(0);
   const historyOpen = linkedSignal(() => {
     props.siteId();
+    props.active();
     return false;
   });
   const inputFocused = signal(false);
   const composing = signal(false);
   const history = () => liveSearchHistoryEntries();
-  const showHistory = () => props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
+  const showHistory = () => props.active() && props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
   const scopeItems = () =>
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
   const historyItems = new Map<string, ViewRef>();
@@ -67,7 +69,7 @@ export function LiveSearchBar(props: {
   });
 
   function focusInput(keepHistoryClosed = false) {
-    if (inputFocused() || !input) return;
+    if (!props.active() || inputFocused() || !input) return;
     suppressHistoryFocus = keepHistoryClosed;
     input.focus();
   }

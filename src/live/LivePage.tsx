@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
+import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Settings } from "rlive-native";
 import {
   isDirectRoomInput,
@@ -428,15 +429,16 @@ export function LivePage(props: LivePageProps) {
     if (results[kind]()[site].revision === revision) scrollOffsets.set(`${kind}:${site}`, Math.max(0, offset));
   }
 
-  return (
-    <View testID="live-page" class="min-h-0 flex-1 bg-background">
-      <If when={props.target === null && defaultSaveFailed()}>
-        <Text accessibilityLiveRegion="polite" class="px-5 py-2 text-sm text-muted-foreground">
-          默认平台未保存，本次切换仍然有效。
-        </Text>
-      </If>
-      <If when={props.target === null}>
+  function browsePage() {
+    return (
+      <NavPage title="直播" testID="live-browse-page" class="flex-1 bg-background">
+        <If when={defaultSaveFailed()}>
+          <Text accessibilityLiveRegion="polite" class="px-5 py-2 text-sm text-muted-foreground">
+            默认平台未保存，本次切换仍然有效。
+          </Text>
+        </If>
         <LiveBrowse
+          active={() => props.target === null}
           siteId={siteId}
           view={view}
           search={search}
@@ -474,20 +476,50 @@ export function LivePage(props: LivePageProps) {
           onCoverError={markCoverFailed}
           onScroll={saveScroll}
         />
-      </If>
-      <If when={props.target !== null}>
-        <LiveRoomView
-          recording={props.recording}
-          api={props.api}
-          follows={props.follows}
-          prefetch={props.prefetch}
-          target={() => props.target as LiveRoomTarget}
-          disabledSiteIds={disabledSiteIds}
-          onOpenRoom={props.onOpen}
-          onBack={props.onBack}
-          onBrowse={props.onBrowse}
-          onWindowFillChange={props.onWindowFillChange}
-        />
+      </NavPage>
+    );
+  }
+
+  function roomPage(inStack: boolean) {
+    const initial = props.target;
+    if (!initial) return null;
+    const target = computed((last: LiveRoomTarget | undefined): LiveRoomTarget => props.target ?? last ?? initial);
+    return (
+      <LiveRoomView
+        inStack={inStack}
+        recording={props.recording}
+        api={props.api}
+        follows={props.follows}
+        prefetch={props.prefetch}
+        target={target}
+        disabledSiteIds={disabledSiteIds}
+        onOpenRoom={props.onOpen}
+        onBack={props.onBack}
+        onBrowse={props.onBrowse}
+        onWindowFillChange={props.onWindowFillChange}
+      />
+    );
+  }
+
+  function browseStack() {
+    const stack = createNavStack<"browse" | "room">(["browse"]);
+    const inRoom = computed(() => props.target !== null);
+    effect(() => {
+      if (inRoom()) stack.push("room");
+      else if (untracked(stack.routes).length > 1) stack.pop();
+    });
+    return (
+      <NavStack state={stack} testID="live-stack" class="min-h-0 flex-1">
+        {(route) => route === "browse" ? browsePage() : roomPage(true)}
+      </NavStack>
+    );
+  }
+
+  const hasBrowsed = computed((previous: boolean | undefined): boolean => !!previous || props.target === null);
+  return (
+    <View testID="live-page" class="min-h-0 flex-1 bg-background">
+      <If when={hasBrowsed()} else={roomPage(false)}>
+        {browseStack()}
       </If>
     </View>
   );
