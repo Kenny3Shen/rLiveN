@@ -15,6 +15,7 @@ const baseNativeModules = {
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
   "Recording.active": [],
   "Recording.pollAutoTargets": async () => [],
+  "Settings.getStartupPreferences": async () => { throw new Error("未提供启动快照"); },
   "Settings.getTheme": async () => "system",
   "Settings.setTheme": async () => undefined,
   "Settings.getDisabledSiteIds": async () => [],
@@ -42,14 +43,14 @@ const baseNativeModules = {
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
 
-test("Android 首屏复用一次启动偏好，用对应平台的实时推荐替换缓存", async () => {
+async function checkStartupPreferences(platform: "android" | "windows") {
   let snapshots = 0;
   let individualReads = 0;
   const requests: string[] = [];
   const room = { roomId: "cached", title: "历史推荐", userName: "主播", online: 1, cover: "" };
   const readFlag = async () => { individualReads++; return true; };
   const app = await open("./App.tsx", {
-    platform: "android", clock: {},
+    platform, clock: {},
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -79,13 +80,18 @@ test("Android 首屏复用一次启动偏好，用对应平台的实时推荐替
   expect(requests.join(",")).toBe("huya");
   expect(snapshots).toBe(1);
   expect(individualReads).toBe(0);
-});
+  if (platform === "windows") {
+    expect(app.shows("id:nav-iptv")).toBe(false);
+    expect(app.shows("id:nav-video")).toBe(false);
+    expect(app.shows("id:nav-live")).toBe(true);
+  }
+}
 
-test("Android 启动偏好读取失败时使用单项平台设置", async () => {
+async function checkStartupFallback(platform: "android" | "windows") {
   let reads = 0;
   const requests: string[] = [];
   const app = await open("./App.tsx", {
-    platform: "android", clock: {},
+    platform, clock: {},
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -104,7 +110,12 @@ test("Android 启动偏好读取失败时使用单项平台设置", async () => 
   await app.waitUntil(() => requests.length > 0);
   expect(reads).toBe(1);
   expect(requests.join(",")).toBe("douyu");
-});
+}
+
+for (const platform of ["android", "windows"] as const) {
+  test(platform + " 首屏复用一次启动偏好，用对应平台的实时推荐替换缓存", () => checkStartupPreferences(platform));
+  test(platform + " 启动偏好读取失败时使用单项平台设置", () => checkStartupFallback(platform));
+}
 
 function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
   const room = { siteId: "bilibili", roomId: "123", title: "共享过渡", userName: "测试主播", online: 1, cover, liveStatus: true };

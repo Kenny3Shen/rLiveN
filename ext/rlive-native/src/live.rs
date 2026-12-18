@@ -259,12 +259,12 @@ impl Live {
             let keyword = keyword.as_deref().map(str::trim).unwrap_or_default();
             if keyword.is_empty() {
                 let result = site.get_recommend_rooms(page).await;
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", windows))]
                 if page == 1
                     && let Ok(rooms) = &result
-                    && let Ok(directory) = crate::app_storage::cache_directory()
+                    && let Ok(directory) = crate::live_startup_cache::directory()
                 {
-                    let _ = crate::live_startup_cache::save(directory, rooms);
+                    let _ = crate::live_startup_cache::save(&directory, rooms);
                 }
                 result
             } else {

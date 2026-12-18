@@ -10,12 +10,23 @@ const CACHE_FILE: &str = "public-live-home.json";
 const MAX_AGE: Duration = Duration::from_secs(60);
 const MAX_BYTES: u64 = 256 * 1024;
 
+#[cfg(target_os = "android")]
+pub(crate) fn directory() -> Result<std::path::PathBuf, String> {
+    crate::app_storage::cache_directory().map(Path::to_path_buf)
+}
+
+#[cfg(windows)]
+pub(crate) fn directory() -> Result<std::path::PathBuf, String> {
+    crate::native_cache_directory("cache", "nsh-cache")
+}
+
 pub(crate) fn save(directory: &Path, rooms: &RoomListPage) -> std::io::Result<()> {
     let path = directory.join(CACHE_FILE);
     let data = serde_json::to_vec(rooms)?;
     if rooms.items.is_empty() || data.len() as u64 > MAX_BYTES {
         return fs::remove_file(path);
     }
+    fs::create_dir_all(directory)?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     temporary.write_all(&data)?;
     temporary.persist(path)?;
@@ -62,15 +73,18 @@ mod tests {
 
     #[test]
     fn only_recent_matching_public_rooms_are_reused() {
-        let directory = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("nsh-cache");
         let connection = Connection::open_in_memory().unwrap();
-        let cached = |site| load(directory.path(), &connection, site);
+        let cached = |site| load(&directory, &connection, site);
+        assert!(cached("bilibili").is_none());
+        assert!(!directory.exists());
         let page: RoomListPage = serde_json::from_value(serde_json::json!({
             "items": [{"site_id":"bilibili", "room_id":"1", "title":"测试", "online":3,
                 "user_name":"主播", "cover":""}], "has_more":true
         }))
         .unwrap();
-        save(directory.path(), &page).unwrap();
+        save(&directory, &page).unwrap();
         assert_eq!(cached("bilibili").unwrap().items[0].room_id, "1");
         assert!(cached("huya").is_none());
         connection
@@ -80,7 +94,7 @@ mod tests {
         connection
             .execute_batch("DELETE FROM bilibili_app_auth")
             .unwrap();
-        let path = directory.path().join(CACHE_FILE);
+        let path = directory.join(CACHE_FILE);
         fs::File::open(&path)
             .unwrap()
             .set_modified(SystemTime::now() - MAX_AGE)

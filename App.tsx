@@ -40,7 +40,7 @@ import { VideoPage } from "./src/video/VideoPage";
 import { videoWorkKind } from "./src/video/routes";
 
 function App(props: { recording: RecordingController }) {
-  const startup = platform.os === "android" ? readStartupPreferences() : undefined;
+  const startup = platform.os === "android" || platform.os === "windows" ? readStartupPreferences() : undefined;
   const liveBrowse = createLiveBrowseSession(liveApi, startup);
   initializeThemePreference(startup);
   initializePlayerAudioPreference();

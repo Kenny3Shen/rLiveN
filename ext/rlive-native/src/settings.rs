@@ -536,14 +536,14 @@ pub struct StartupPreferences {
 
 pub(crate) fn get_startup_preferences(connection: &Connection) -> Result<StartupPreferences> {
     let settings = read_settings(connection)?;
-    #[cfg(target_os = "android")]
-    let recommendations = crate::app_storage::cache_directory()
+    #[cfg(any(target_os = "android", windows))]
+    let recommendations = crate::live_startup_cache::directory()
         .ok()
         .and_then(|directory| {
-            crate::live_startup_cache::load(directory, connection, &settings.default_site)
+            crate::live_startup_cache::load(&directory, connection, &settings.default_site)
                 .map(Into::into)
         });
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", windows)))]
     let recommendations = None;
     Ok(StartupPreferences {
         recommendations,

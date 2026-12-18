@@ -27,7 +27,7 @@ mod live;
 mod live_captions;
 mod live_captions_audio;
 mod live_cast;
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", windows, test))]
 mod live_startup_cache;
 mod network;
 mod profile;
