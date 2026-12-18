@@ -45,7 +45,7 @@ export function LiveCategoryBar(props: Props & {
       </If>
       <If when={strip().hasCatalog}>
         <IconButton
-          icon="panels"
+          icon="layout-grid"
           label="全部分类"
           size="iconSm"
           testID="live-category-open"
