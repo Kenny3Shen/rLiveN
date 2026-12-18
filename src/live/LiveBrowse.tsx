@@ -26,6 +26,7 @@ import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
+import { createRoomSource, type RoomImage } from "./roomTransition";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
 import {
   requestLiveRoomPreview,
@@ -124,7 +125,7 @@ function LiveRoomResults(props: {
   reveal: CollectionMotion;
   failedCovers: () => ReadonlySet<string>;
   onCoverError: (room: LiveRoomItem) => void;
-  onOpenRoom: (room: LiveRoomItem) => void;
+  onOpenRoom: (room: LiveRoomItem, image?: RoomImage) => void;
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
   preview?: LiveRoomPreviewApi;
@@ -268,7 +269,7 @@ function LiveRoomResults(props: {
               onPreviewEnter={startPreview}
               onPreviewLeave={stopPreview}
               onCoverError={() => props.onCoverError(room())}
-              onOpen={() => props.onOpenRoom(room())}
+              onOpen={(image) => props.onOpenRoom(room(), image)}
               onContextMenu={(event) => {
                 const selected = room();
                 stopPreview();
@@ -423,7 +424,7 @@ export function LiveBrowse(props: {
   onCloseOverlay: () => void;
   onCategorySelect: (category: LiveSubCategory | null) => void;
   onCategoryRetry: () => void;
-  onOpenRoom: (room: LiveRoomItem) => void;
+  onOpenRoom: (room: LiveRoomItem, image?: RoomImage) => void;
   onCoverError: (room: LiveRoomItem) => void;
   onScroll: (site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) => void;
 }) {
@@ -780,7 +781,7 @@ function LiveRoomCard(props: {
   onPreviewLeave: (cover: ViewRef) => void;
   failed: () => boolean;
   onCoverError: () => void;
-  onOpen: () => void;
+  onOpen: (image?: RoomImage) => void;
   onContextMenu: (event: ContextMenuEvent) => void;
 }) {
   let coverRef: ViewRef | null = null;
@@ -801,6 +802,8 @@ function LiveRoomCard(props: {
   });
 
   const coverSource = createLiveCoverSource(() => props.siteId, () => props.room().cover);
+  const transition = createRoomSource("live", () => props.siteId, () => props.room().roomId,
+    () => props.failed() ? null : coverSource());
   const offline = () => props.room().liveStatus === false;
   const title = () => {
     const room = props.room();
@@ -846,7 +849,7 @@ function LiveRoomCard(props: {
         class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
         onPress={() => {
           leave();
-          props.onOpen();
+          props.onOpen(transition.image());
         }}
         onContextMenu={(event) => {
           cancelPrefetch();
@@ -854,7 +857,8 @@ function LiveRoomCard(props: {
         }}
       >
         <View
-          ref={(node) => { coverRef = node; }}
+          ref={(node) => { coverRef = node; transition.ref(node); }}
+          sharedElement={transition.key()}
           class="relative w-full overflow-hidden bg-muted"
           style={{ aspectRatio: "16 / 9" }}
           onMouseEnter={(event) => {

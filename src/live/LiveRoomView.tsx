@@ -22,6 +22,7 @@ import { Settings } from "rlive-native";
 import { reportFailure } from "../diagnostics";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { RoomEntryImage, RoomTransition } from "./roomTransition";
 import type { AnchorFollowApi } from "../follow/types";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
@@ -1327,6 +1328,7 @@ export function LiveRoomView(props: {
     };
   });
 
+  const transition = RoomTransition();
   const stageWithSidebar = (
     <View class="min-h-0 min-w-0 flex-1 flex-row">
       <View
@@ -1337,7 +1339,7 @@ export function LiveRoomView(props: {
         onMouseMove={chrome.reveal}
         onMouseLeave={chrome.leaveStage}
         onMouseUp={() => chrome.setFocused(false)}
-        class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
+        class={`relative min-h-0 min-w-0 flex-1 bg-media-stage ${transition?.moving() && !transition.current()?.avatar ? "" : "overflow-hidden"}`}
       >
         <If when={status() === "request-error"}>
           <EmptyState
@@ -1422,6 +1424,9 @@ export function LiveRoomView(props: {
           )}
         </If>
 
+        <RoomEntryImage
+          finished={playbackConfirmed() || !!playerError() || audioOnly() || (!roomRequestPending() && !playableUrl())}
+        />
         <If when={playableUrl()}>
           <View
             ref={(node) => (stageFocusRef = node)}

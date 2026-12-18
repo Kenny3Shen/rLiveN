@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
 import { signal, View } from "nsh";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
+import type { RoomImage } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
@@ -14,7 +15,7 @@ export function FollowPage(props: {
   follows: AnchorFollowApi;
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom: (target: LiveRoomTarget) => void;
+  onOpenRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
   onBrowseLive?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
   video?: () => JSX.Element;

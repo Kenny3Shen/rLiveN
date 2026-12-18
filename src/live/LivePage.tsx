@@ -34,6 +34,7 @@ import { LiveBrowse } from "./LiveBrowse";
 import { dismissLiveRoomPreview } from "./liveRoomPreview";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import { LiveRoomView } from "./LiveRoomView";
+import type { RoomImage } from "./roomTransition";
 import { rememberLiveSearch } from "./liveSearchHistory";
 
 export type LivePageProps = {
@@ -43,7 +44,7 @@ export type LivePageProps = {
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
   target: LiveRoomTarget | null;
-  onOpen: (target: LiveRoomTarget) => void;
+  onOpen: (target: LiveRoomTarget, image?: RoomImage) => void;
   onBack: () => void;
   onBrowse?: () => void;
   onWindowFillChange?: (filled: boolean) => void;
@@ -408,9 +409,9 @@ export function LivePage(props: LivePageProps) {
     });
   }
 
-  function openRoom(room: LiveRoomItem) {
+  function openRoom(room: LiveRoomItem, image?: RoomImage) {
     dismissLiveRoomPreview();
-    props.onOpen({ siteId: siteId(), roomId: room.roomId });
+    props.onOpen({ siteId: siteId(), roomId: room.roomId }, image);
   }
 
   function markCoverFailed(room: LiveRoomItem) {

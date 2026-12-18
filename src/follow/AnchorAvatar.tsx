@@ -1,5 +1,6 @@
 import { Image, linkedSignal, resource, Text, View } from "nsh";
 import { ImageCache } from "rlive-native";
+import { createRoomSource, type RoomSource } from "../live/roomTransition";
 
 /**
  * 主播头像。关注页与直播间顶部共用同一套缓存与首字回退。
@@ -15,6 +16,11 @@ export function AnchorAvatar(props: {
   testID?: string;
   imageTestID?: string;
   accessibilityLabel?: string;
+  roomTransition?: {
+    siteId: () => string;
+    roomId: () => string;
+    onSource: (source: RoomSource) => void;
+  };
 }) {
   const face = () => props.face()?.trim() || undefined;
   const image = resource(face, async (url) => {
@@ -22,6 +28,15 @@ export function AnchorAvatar(props: {
     return value?.trim() ? value : null;
   });
   const source = linkedSignal(() => image.state() === "ready" ? image() : null);
+  const room = props.roomTransition
+    ? createRoomSource(
+        "follow",
+        props.roomTransition.siteId,
+        props.roomTransition.roomId,
+        () => source(),
+      )
+    : undefined;
+  if (room) props.roomTransition?.onSource(room);
 
   const initial = () => {
     const name = props.name().trim();
@@ -40,6 +55,8 @@ export function AnchorAvatar(props: {
 
   return (
     <View
+      ref={room?.ref}
+      sharedElement={room?.key()}
       testID={rootTestID()}
       accessible={props.accessibilityLabel ? true : undefined}
       accessibilityLabel={props.accessibilityLabel}

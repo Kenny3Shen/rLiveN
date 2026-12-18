@@ -5,6 +5,7 @@ import { Icon, IconButton } from "../ui";
 import { colorMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
+import { RoomEntryImage, RoomTransition } from "./roomTransition";
 import type { LiveRoomItem, LiveSiteId } from "./types";
 
 const roomTabs = [
@@ -28,6 +29,8 @@ export function LiveRoomSidebar(props: {
 }) {
   const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
   const reveal = createSidebarReveal(() => props.visible);
+  const transition = RoomTransition();
+  const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
 
   return (
     <View
@@ -37,10 +40,10 @@ export function LiveRoomSidebar(props: {
       accessibilityElementsHidden={!props.visible}
       importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       style={{ ...reveal, display: props.visible ? "flex" : "none" }}
-      class="relative min-h-0 w-80 shrink-0 flex-col overflow-hidden border-l border-border/80 bg-sidebar xl:w-[340px]"
+      class={`relative min-h-0 w-80 shrink-0 flex-col ${clip()} border-l border-border/80 bg-sidebar xl:w-[340px]`}
     >
       <View
-        class="min-h-0 flex-1 flex-col overflow-hidden"
+        class={`min-h-0 flex-1 flex-col ${clip()}`}
         disabled={overlayOpen()}
         accessibilityElementsHidden={overlayOpen()}
         importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
@@ -90,6 +93,20 @@ export function LiveRoomHostCard(props: {
   return (
     <View testID="live-room-host" role="group" accessibilityLabel="主播信息" class="shrink-0 border-b border-border px-2.5 py-2">
       <View class="flex-row items-center gap-2.5 rounded-xl border border-border-subtle bg-card/75 px-2.5 py-2">
+        <View class="relative size-11 shrink-0">
+          <If when={props.room} else={<View class={`size-11 rounded-full bg-muted ${skeletonMotion}`} />}>
+            {(room) => (
+              <AnchorAvatar
+                testID="live-room-host-avatar"
+                accessibilityLabel={`${room().userName.trim() || "未知主播"} 的头像`}
+                class="size-11"
+                name={() => room().userName.trim() || "未知主播"}
+                face={() => room().userAvatar}
+              />
+            )}
+          </If>
+          <RoomEntryImage avatar finished={!props.loading || !!props.room} />
+        </View>
         <If
           when={props.room}
           else={
@@ -123,7 +140,6 @@ function LiveRoomHostSkeleton(props: { showFollow: boolean }) {
       accessibilityLiveRegion="polite"
       class={`min-w-0 flex-1 flex-row items-center gap-2.5 ${skeletonMotion}`}
     >
-      <View class="size-11 shrink-0 rounded-full bg-muted" />
       <View class="min-w-0 flex-1 gap-1.5">
         <View class="h-5 justify-center">
           <View class="h-3.5 w-3/5 rounded-full bg-muted" />
@@ -152,13 +168,6 @@ function LiveRoomHostDetails(props: {
 
   return (
     <>
-      <AnchorAvatar
-        testID="live-room-host-avatar"
-        accessibilityLabel={`${name()} 的头像`}
-        class="size-11"
-        name={name}
-        face={() => props.room().userAvatar}
-      />
       <View class="min-w-0 flex-1 gap-1.5">
         <Text testID="live-room-host-name" class="truncate text-sm font-semibold leading-5 text-foreground">
           {name()}

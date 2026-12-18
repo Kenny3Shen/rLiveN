@@ -11,6 +11,7 @@ import {
   type Resource,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
+import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomTransition";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { Button, EmptyState, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
@@ -63,7 +64,7 @@ const CLEAR_DESCRIPTIONS: Record<HistoryView, string> = {
 
 export type HistoryPageProps = {
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom?: (siteId: string, roomId: string) => void;
+  onOpenRoom?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpenRoom?: (siteId: string) => boolean;
   onOpenVideo?: (item: VideoHistoryItem) => void;
   onOpenLive?: () => void;
@@ -265,10 +266,10 @@ export function HistoryPage(props: HistoryPageProps) {
     };
   }
 
-  function openHistoryRoom(siteId: string, roomId: string) {
+  function openHistoryRoom(siteId: string, roomId: string, image?: RoomImage) {
     if (!props.onOpenRoom) return;
     props.onRememberState?.(currentState());
-    props.onOpenRoom(siteId, roomId);
+    props.onOpenRoom(siteId, roomId, image);
   }
 
   function openHistoryVideo(item: VideoHistoryItem) {
@@ -840,13 +841,18 @@ function Cover(props: {
   cover: () => string;
   fallback: "clock-3" | "monitor-play";
   site: () => string;
+  transition?: RoomSource;
   duration?: () => number;
   progress?: () => number;
   playIndicator?: boolean;
   siteBadge?: boolean;
 }) {
   return (
-    <View class="relative aspect-video w-24 shrink-0 overflow-hidden rounded-[1.05rem] bg-muted ring-1 ring-border">
+    <View
+      ref={props.transition?.ref}
+      sharedElement={props.transition?.key()}
+      class="relative aspect-video w-24 shrink-0 overflow-hidden rounded-[1.05rem] bg-muted ring-1 ring-border"
+    >
       <View class="absolute inset-0 items-center justify-center">
         <Icon name={props.fallback} size={24} />
       </View>
@@ -896,7 +902,7 @@ function WatchTimelineRow(props: {
   row: () => TimelineRow<HistoryItem>;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
-  onOpen?: (siteId: string, roomId: string) => void;
+  onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
 }) {
@@ -923,7 +929,7 @@ function WatchCard(props: {
   item: () => HistoryItem;
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
-  onOpen?: (siteId: string, roomId: string) => void;
+  onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
 }) {
@@ -943,6 +949,12 @@ function WatchCard(props: {
     if (!roomId) return null;
     return { siteId: item.siteId as LiveRoomTarget["siteId"], roomId };
   };
+  const transition = createRoomSource(
+    "history",
+    () => props.item().siteId,
+    () => props.item().roomId,
+    () => props.item().cover,
+  );
   const schedulePrefetch = () => {
     const target = prefetchTarget();
     if (target) props.prefetch?.schedule(target);
@@ -959,6 +971,7 @@ function WatchCard(props: {
         cover={() => props.item().cover}
         fallback="clock-3"
         site={() => props.item().siteId}
+        transition={transition}
         playIndicator={openable()}
       />
       <View class="min-w-0 flex-1 gap-0.5">
@@ -1004,7 +1017,9 @@ function WatchCard(props: {
           <HistoryCardButton
             testID={`open-watch:${testKey()}`}
             accessibilityLabel={`打开 ${title()}`}
-            onPress={() => props.onOpen?.(props.item().siteId, props.item().roomId)}
+            onPress={() =>
+              props.onOpen?.(props.item().siteId, props.item().roomId, transition.image())
+            }
           >
             {content()}
           </HistoryCardButton>

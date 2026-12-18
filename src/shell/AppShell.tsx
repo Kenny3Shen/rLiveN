@@ -4,6 +4,7 @@ import { currentWindow } from "nsh/desktop";
 import type { FollowView } from "../follow/types";
 import type { HistoryPageState } from "../history/historyModel";
 import type { LiveRoomTarget } from "../live/types";
+import { createRoomTransition, RoomReturnImage, RoomTransition, type RoomImage } from "../live/roomTransition";
 import {
   createHomeEntryControls,
   type HomeEntryControls,
@@ -30,7 +31,7 @@ export function AppShell(props: {
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
     openLive: () => void;
-    openRoom: (target: LiveRoomTarget) => void;
+    openRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
     openVideo: (target: VideoRoute) => void;
     openVideoBrowse: () => void;
     state: () => HistoryPageState | null;
@@ -42,7 +43,7 @@ export function AppShell(props: {
     selectView: (view: FollowView) => void;
     openIptv: () => void;
     openLive: () => void;
-    openRoom: (target: LiveRoomTarget) => void;
+    openRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
     openVideo: (target: VideoRoute) => void;
     openVideoBrowse: () => void;
     onWindowFillChange: (filled: boolean) => void;
@@ -61,7 +62,7 @@ export function AppShell(props: {
   }) => JSX.Element;
   live: (
     target: () => LiveRoomTarget | null,
-    openRoom: (target: LiveRoomTarget) => void,
+    openRoom: (target: LiveRoomTarget, image?: RoomImage) => void,
     back: () => void,
     browse: () => void,
     onWindowFillChange: (filled: boolean) => void,
@@ -70,6 +71,7 @@ export function AppShell(props: {
   const liveWindow = currentWindow();
   const destination = signal<ShellDestination>("live");
   const roomTarget = signal<LiveRoomTarget | null>(null);
+  const transition = createRoomTransition();
   const followView = signal<FollowView>("anchors");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
   const historyState = signal<HistoryPageState | null>(null);
@@ -90,6 +92,7 @@ export function AppShell(props: {
   function select(next: ShellDestination) {
     navigate(() => {
       if (next === "iptv") props.onOpenIptv?.();
+      transition.reset();
       playerWindowFilled.set(false);
       roomTarget.set(null);
       historyState.set(null);
@@ -99,11 +102,12 @@ export function AppShell(props: {
     });
   }
 
-  function openRoom(target: LiveRoomTarget, origin: "live" | "history" | "follow") {
+  function openRoom(target: LiveRoomTarget, origin: "live" | "history" | "follow", image?: RoomImage) {
     const current = roomTarget();
     if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
     navigate(() => {
       props.onOpeningRoom?.(target);
+      transition.reset(image);
       playerWindowFilled.set(false);
       if (origin !== "history") historyState.set(null);
       roomOrigin.set(origin);
@@ -116,6 +120,7 @@ export function AppShell(props: {
     navigate(() => {
       playerWindowFilled.set(false);
       const origin = roomOrigin();
+      transition.back();
       roomTarget.set(null);
       if (origin !== "history") historyState.set(null);
       destination.set(origin);
@@ -125,6 +130,7 @@ export function AppShell(props: {
   function openVideo(entry: VideoRoute | null, origin: "history" | "follow") {
     if (!props.video) return;
     navigate(() => {
+      transition.reset();
       playerWindowFilled.set(false);
       videoEntry.set(entry);
       videoOrigin.set(origin);
@@ -141,6 +147,7 @@ export function AppShell(props: {
   }
 
   return (
+    <RoomTransition.Provider value={transition}>
     <View class="flex-1 bg-background">
       <If when={!nativeFullScreen()}>
         <ShellTitleBar />
@@ -159,7 +166,7 @@ export function AppShell(props: {
             <RouteEnter>
               {props.history({
                 openLive: () => select("live"),
-                openRoom: (target) => openRoom(target, "history"),
+                openRoom: (target, image) => openRoom(target, "history", image),
                 openVideo: (target) => openVideo(target, "history"),
                 openVideoBrowse: () => openVideo(null, "history"),
                 state: historyState,
@@ -179,7 +186,7 @@ export function AppShell(props: {
                 selectView: (view) => { if (view !== followView()) navigate(() => followView.set(view)); },
                 openIptv: () => select("iptv"),
                 openLive: () => select("live"),
-                openRoom: (target) => openRoom(target, "follow"),
+                openRoom: (target, image) => openRoom(target, "follow", image),
                 openVideo: (target) => openVideo(target, "follow"),
                 openVideoBrowse: () => openVideo(null, "follow"),
                 onWindowFillChange: playerWindowFilled.set,
@@ -209,7 +216,7 @@ export function AppShell(props: {
             <RouteEnter>
               {props.live(
                 roomTarget,
-                (target) => openRoom(target, roomTarget() ? roomOrigin() : "live"),
+                (target, image) => openRoom(target, roomTarget() ? roomOrigin() : "live", image),
                 backFromRoom,
                 () => select("live"),
                 playerWindowFilled.set,
@@ -218,7 +225,9 @@ export function AppShell(props: {
           </If>
         </View>
       </View>
+      <RoomReturnImage />
       {props.overlay?.((target) => openRoom(target, "live"))}
     </View>
+    </RoomTransition.Provider>
   );
 }

@@ -20,6 +20,7 @@ import {
   type FollowGroup,
 } from "../features/follow/followGroups";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
+import type { RoomImage, RoomSource } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
@@ -71,7 +72,7 @@ export function AnchorFollowPage(props: {
   api: AnchorFollowApi;
   recording?: RecordingController;
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom: (target: LiveRoomTarget) => void;
+  onOpenRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
   onBrowse?: () => void;
 }) {
   const items = signal<AnchorFollowItem[] | null>(null);
@@ -198,9 +199,9 @@ export function AnchorFollowPage(props: {
     filter.set(ALL_FOLLOW_GROUP_ID);
   }
 
-  function open(item: AnchorFollowItem) {
+  function open(item: AnchorFollowItem, image?: RoomImage) {
     if (!isNativeAnchorSite(item.siteId) || writingKey() !== null) return;
-    props.onOpenRoom({ siteId: item.siteId, roomId: item.roomId });
+    props.onOpenRoom({ siteId: item.siteId, roomId: item.roomId }, image);
   }
 
   async function remove(item: AnchorFollowItem) {
@@ -757,7 +758,7 @@ function AnchorFollowRow(props: {
   busy: () => boolean;
   checking: () => boolean;
   writingKey: () => string | null;
-  onOpen: (item: AnchorFollowItem) => void;
+  onOpen: (item: AnchorFollowItem, image?: RoomImage) => void;
   onRemove: (item: AnchorFollowItem) => void;
   onMove: (item: AnchorFollowItem, groupID: string) => void;
 }) {
@@ -801,6 +802,7 @@ function AnchorFollowRow(props: {
     const target = prefetchTarget();
     if (target) props.prefetch?.cancel(target);
   };
+  let roomSource: RoomSource | undefined;
   cleanup(cancelPrefetch);
 
   return (
@@ -823,6 +825,13 @@ function AnchorFollowRow(props: {
             name={name}
             face={() => item().face ?? ""}
             class="size-10"
+            roomTransition={{
+              siteId: () => item().siteId,
+              roomId: () => item().roomId,
+              onSource: (source) => {
+                roomSource = source;
+              },
+            }}
           />
         }
         name={name()}
@@ -834,7 +843,7 @@ function AnchorFollowRow(props: {
         removeDisabled={props.busy() || props.checking()}
         removeLabel={`取消关注 ${name()}`}
         removing={removing()}
-        onOpen={() => props.onOpen(item())}
+        onOpen={() => props.onOpen(item(), roomSource?.image())}
         onRemove={() => props.onRemove(item())}
         onContextMenu={(event) => {
           cancelPrefetch();
