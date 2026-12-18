@@ -2,6 +2,7 @@ import {
   batch,
   cleanup,
   computed,
+  effect,
   List,
   resource,
   signal,
@@ -40,6 +41,7 @@ import { IptvPlayer } from "./IptvPlayer";
 import { createIptvFavoritesSession } from "./iptvFavoritesSession";
 import { iptvPlaybackSupport } from "./playback";
 import type { IptvPageProps } from "./types";
+import { isMobile } from "../shell/device";
 
 const EMPTY_CHANNELS: IptvChannel[] = [];
 const EMPTY_AVAILABILITY = new Map<string, IptvAvailabilityState>();
@@ -68,6 +70,7 @@ const AVAILABILITY_ITEMS = [
 type IptvPageIntegrationProps = IptvPageProps & {
   session?: ReturnType<typeof createIptvBrowseSession>;
   onWindowFillChange?: (filled: boolean) => void;
+  onMobilePlayerChange?: (active: boolean) => void;
 };
 
 export function createIptvBrowseSession(loadPlaylist: IptvPageProps["loadPlaylist"], startImmediately = false) {
@@ -98,6 +101,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const activeChannel = signal<IptvChannel | null>(null);
   const checkRun = signal(0);
   const customEditorOpen = signal(false);
+  const filtersOpen = signal(false);
   const customUrl = resource(
     () => props.getCustomM3uUrl,
     (load) => load(),
@@ -110,6 +114,12 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   );
   const channelReveal = createCollectionMotion(collectionColumns, !playlist());
   const groupReveal = createCollectionMotion(undefined, !playlist());
+
+  effect(() => {
+    const active = activeChannel() !== null;
+    props.onMobilePlayerChange?.(active);
+    return () => props.onMobilePlayerChange?.(false);
+  });
 
   let disposed = false;
   let searchInput: InputRef | null = null;
@@ -419,9 +429,23 @@ export function IptvPage(props: IptvPageIntegrationProps) {
             />
           </If>
 
-          <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-row gap-4 px-5 pb-5 pt-5">
-            <View class="mt-3 min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-border-subtle pr-3">
-              <View class="h-8 min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring">
+          <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
+            <If when={isMobile}>
+              <Button
+                variant="secondary"
+                size="sm"
+                class="self-start"
+                accessibilityLabel={filtersOpen() ? "收起 IPTV 筛选与分组" : "展开 IPTV 筛选与分组"}
+                testID="iptv-filters-toggle"
+                onPress={() => filtersOpen.update((open) => !open)}
+              >
+                <Icon name={filtersOpen() ? "chevron-up" : "list-filter"} size={16} tone="foreground" />
+                <Text class="text-sm font-medium text-foreground">{filtersOpen() ? "收起筛选" : "筛选与分组"}</Text>
+              </Button>
+            </If>
+            <If when={!isMobile || filtersOpen()}>
+            <View class={`flex-col gap-2 ${isMobile ? "w-full shrink-0 border-b border-border-subtle pb-2" : "mt-3 min-h-0 w-52 shrink-0 border-r border-border-subtle pr-3"}`}>
+              <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
                 <Icon name="search" size={16} />
                 <Input
                   testID="iptv-search"
@@ -457,7 +481,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 backdropClass="bg-background/45"
                 itemClass="rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
                 trigger={
-                  <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
+                  <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
                     <Icon name="activity" size={14} tone="foreground" />
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{availabilityTitle()}</Text>
                     <Icon name="chevron-down" size={14} />
@@ -510,7 +534,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 keyExtractor={(item) => item.value}
                 estimatedItemSize={34}
                 contentClass="gap-1 px-0.5 py-0.5"
-                class="min-h-0 flex-1"
+                class={isMobile ? "h-40 shrink-0" : "min-h-0 flex-1"}
                 contentOffset={{ y: session.groupOffset }}
                 onScroll={({ offset }) => { session.groupOffset = offset.y; }}
               >
@@ -544,6 +568,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 <IptvFavoritesWarning text={favorites.refreshWarning() ?? ""} onRetry={favorites.refresh} />
               </If>
             </View>
+            </If>
 
             <View class="min-w-0 flex-1 flex-col gap-2">
               <If when={browseLoading()}>
@@ -648,8 +673,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   keyExtractor={(channel) => `${channel.id}:${iptvCheckIdentity(channel)}`}
                   numColumns={collectionColumns()}
                   estimatedItemSize={68}
-                  class="-mr-5 min-h-0 flex-1"
-                  contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: 20, paddingTop: 1, paddingBottom: 56 }}
+                  class={`min-h-0 flex-1 ${isMobile ? "-mr-3" : "-mr-5"}`}
+                  contentStyle={{ gap: 10, paddingLeft: 1, paddingRight: isMobile ? 12 : 20, paddingTop: 1, paddingBottom: 56 }}
                   contentOffset={{ y: session.channelOffset }}
                   scrollbar={iptvChannelScrollbar}
                   refreshing={browseRefreshing()}

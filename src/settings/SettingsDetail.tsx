@@ -7,6 +7,7 @@ import {
   type SettingsSectionId,
 } from "./SettingsOverview";
 import { SettingsScroll } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 export function SettingsDetail(props: {
   section: () => SettingsSectionId;
@@ -22,8 +23,8 @@ export function SettingsDetail(props: {
         <View class="size-11 shrink-0 justify-center">
           <Button
             variant="ghost"
-            size="icon"
-            class="size-9"
+            size={isMobile ? "icon" : "iconSm"}
+            class={isMobile ? "size-12" : "size-9"}
             accessibilityLabel="返回设置首页"
             testID={`${prefix()}-back`}
             onPress={props.onBack}

@@ -2,6 +2,7 @@ import { split } from "nsh";
 import { Input as BaseInput, type InputProps } from "nsh/base";
 import { colorMotion } from "./motion";
 import { disabledClass, fieldClass, focusClass } from "./styles";
+import { isMobile } from "../shell/device";
 
 export type { InputProps } from "nsh/base";
 
@@ -11,7 +12,7 @@ export function Input(props: InputProps) {
   return (
     <BaseInput
       {...native}
-      class={`${fieldClass} placeholder:text-muted-foreground ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
+      class={`${fieldClass} ${isMobile && !own.class?.includes("min-h-0") ? "min-h-12 text-base" : ""} placeholder:text-muted-foreground ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
     />
   );
 }

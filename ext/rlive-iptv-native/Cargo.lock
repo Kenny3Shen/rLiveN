@@ -2084,6 +2084,7 @@ dependencies = [
 name = "rlive-stream-proxy"
 version = "0.1.0"
 dependencies = [
+ "ffmpeg-next",
  "reqwest",
  "tempfile",
  "tokio",

@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant};
@@ -9,9 +10,12 @@ use reqwest::{Client, Url, header};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
+#[cfg(not(target_os = "android"))]
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
+#[cfg(target_os = "android")]
+use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::{MediaRelay, RelayEntry, ShareableSource};
@@ -116,8 +120,9 @@ impl FlvDiagnostic {
 }
 
 impl MediaRelay {
-    /// 从 HTTP FLV 取流，通过同一个 FFmpeg 进程输出滑动 HLS。上游断开时调用 `refresh`。
-    /// 当前只复用编解码配置兼容的输入，不转码；调用 `close` 释放端口、子进程和分片。
+    /// 从 HTTP FLV 取流，通过同一个 FFmpeg 改封装器输出滑动 HLS。上游断开时调用
+    /// `refresh`。当前只复用编解码配置兼容的输入，不转码；调用 `close` 释放端口、
+    /// 改封装器和分片。
     pub async fn open_flv<Refresh, Refreshed>(
         &self,
         client: Client,
@@ -146,6 +151,7 @@ impl MediaRelay {
         if !is_http(&upstream) {
             return Err("FLV 直播仅支持 HTTP(S) 地址".into());
         }
+        #[cfg(not(target_os = "android"))]
         let ffmpeg = ffmpeg_path()?;
         let prefix = format!("/{}", uuid::Uuid::new_v4());
         let pending = self
@@ -168,39 +174,82 @@ impl MediaRelay {
                     let _ = ready.send(Err("直播播放已关闭".into()));
                     return;
                 }
-                let Ok(directory) = tempfile::Builder::new().prefix("rlive-flv-").tempdir() else {
+                let Ok(directory) = crate::storage::create_temp_directory("rlive-flv-") else {
                     let _ = ready.send(Err("无法创建直播缓冲目录".into()));
-                    return;
-                };
-                let mut child = match spawn_remux(&ffmpeg, directory.path()) {
-                    Ok(child) => child,
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                        return;
-                    }
-                };
-                let Some(input) = child.stdin.take() else {
-                    let _ = child.kill().await;
-                    let _ = ready.send(Err("无法打开 FFmpeg 输入".into()));
                     return;
                 };
                 let diagnostic = FlvDiagnostic::open();
                 if let Some(diagnostic) = &diagnostic {
                     diagnostic.playlist_url(&diagnostic_url);
                 }
-                RemuxSession {
-                    prefix: session_prefix,
-                    directory,
-                    child,
-                    diagnostic,
+                #[cfg(not(target_os = "android"))]
+                {
+                    let mut child = match spawn_remux(&ffmpeg, directory.path()) {
+                        Ok(child) => child,
+                        Err(error) => {
+                            let _ = ready.send(Err(error));
+                            return;
+                        }
+                    };
+                    let Some(input) = child.stdin.take() else {
+                        let _ = child.kill().await;
+                        let _ = ready.send(Err("无法打开 FFmpeg 输入".into()));
+                        return;
+                    };
+                    RemuxSession {
+                        prefix: session_prefix,
+                        directory,
+                        child,
+                        diagnostic,
+                    }
+                    .run(
+                        listener,
+                        shutdown,
+                        ready,
+                        feed_flv(
+                            RemuxInput::Process(input),
+                            client,
+                            upstream,
+                            source,
+                            refresh,
+                        ),
+                    )
+                    .await;
                 }
-                .run(
-                    listener,
-                    shutdown,
-                    ready,
-                    feed_flv(input, client, upstream, source, refresh),
-                )
-                .await;
+                #[cfg(target_os = "android")]
+                {
+                    let buffer = crate::android_remux::InputBuffer::new();
+                    let reader = buffer.reader();
+                    let input = buffer.writer();
+                    let task_directory = directory.path().to_path_buf();
+                    let (finished, result) = oneshot::channel();
+                    let task = spawn_blocking(move || {
+                        let result =
+                            crate::android_remux::remux_flv_in_process(&task_directory, reader);
+                        let _ = finished.send(result);
+                    });
+                    InProcessRemuxSession {
+                        prefix: session_prefix,
+                        directory,
+                        buffer,
+                        task,
+                        result,
+                        diagnostic,
+                    }
+                    .run(
+                        listener,
+                        shutdown,
+                        ready,
+                        feed_flv(
+                            RemuxInput::InProcess(input),
+                            client,
+                            upstream,
+                            source,
+                            refresh,
+                        ),
+                    )
+                    .await;
+                }
             })
             .ok_or("直播播放已关闭")?;
         let mut stop_on_cancel = StopOnCancel {
@@ -241,6 +290,25 @@ impl Drop for StopOnCancel<'_> {
     }
 }
 
+enum RemuxInput {
+    #[cfg(not(target_os = "android"))]
+    Process(ChildStdin),
+    #[cfg(target_os = "android")]
+    InProcess(crate::android_remux::InputWriter),
+}
+
+impl RemuxInput {
+    async fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            RemuxInput::Process(input) => input.write_all(bytes).await,
+            #[cfg(target_os = "android")]
+            RemuxInput::InProcess(input) => input.write_all(bytes).await,
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 struct RemuxSession {
     prefix: String,
     directory: TempDir,
@@ -248,6 +316,7 @@ struct RemuxSession {
     diagnostic: Option<Arc<FlvDiagnostic>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl RemuxSession {
     async fn run(
         mut self,
@@ -291,6 +360,64 @@ impl RemuxSession {
     }
 }
 
+#[cfg(target_os = "android")]
+struct InProcessRemuxSession {
+    prefix: String,
+    directory: TempDir,
+    buffer: Arc<crate::android_remux::InputBuffer>,
+    task: JoinHandle<()>,
+    result: oneshot::Receiver<Result<(), String>>,
+    diagnostic: Option<Arc<FlvDiagnostic>>,
+}
+
+#[cfg(target_os = "android")]
+impl InProcessRemuxSession {
+    async fn run(
+        mut self,
+        listener: TcpListener,
+        mut shutdown: watch::Receiver<bool>,
+        ready: oneshot::Sender<Result<(), String>>,
+        feed: impl Future<Output = String> + Send,
+    ) {
+        let mut ready = Some(ready);
+        let mut handlers = JoinSet::new();
+        let failure = {
+            let serve = serve_hls(
+                &listener,
+                &mut handlers,
+                &self.prefix,
+                self.directory.path(),
+                self.diagnostic.clone(),
+            );
+            tokio::pin!(feed, serve);
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => break "直播播放已关闭".into(),
+                    result = &mut self.result => break match result {
+                        Ok(Ok(())) => "FFmpeg 已停止直播改封装".into(),
+                        Ok(Err(error)) => error,
+                        Err(_) => "FFmpeg 直播改封装线程已结束".into(),
+                    },
+                    error = &mut feed => break error,
+                    _ = &mut serve => break "本机直播中继已关闭".into(),
+                    _ = wait_for_playlist(self.directory.path()), if ready.is_some() => {
+                        if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
+                            break "直播播放已关闭".into();
+                        }
+                    }
+                }
+            }
+        };
+        drop(listener);
+        if let Some(ready) = ready {
+            let _ = ready.send(Err(failure));
+        }
+        self.buffer.abort();
+        let _ = self.task.await;
+        handlers.shutdown().await;
+    }
+}
+
 async fn serve_hls(
     listener: &TcpListener,
     handlers: &mut JoinSet<()>,
@@ -319,25 +446,33 @@ async fn serve_hls(
 }
 
 pub fn ffmpeg_path() -> Result<PathBuf, String> {
-    if let Some(configured) = std::env::var_os("RLIVE_FFMPEG_PATH") {
-        let configured = PathBuf::from(configured);
-        return if configured.is_absolute() && configured.is_file() {
-            Ok(configured)
-        } else {
-            Err("请将 RLIVE_FFMPEG_PATH 设为 FFmpeg 可执行文件的绝对路径".into())
-        };
+    #[cfg(target_os = "android")]
+    {
+        return Err("Android 使用进程内 FFmpeg，不提供可执行文件".into());
     }
-    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
-    std::env::var_os("PATH")
-        .and_then(|paths| {
-            std::env::split_paths(&paths)
-                .filter(|path| path.is_absolute())
-                .map(|path| path.join(&name))
-                .find(|path| path.is_file())
-        })
-        .ok_or_else(|| "播放 FLV 需要 FFmpeg，请加入 PATH 或设置 RLIVE_FFMPEG_PATH".into())
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(configured) = std::env::var_os("RLIVE_FFMPEG_PATH") {
+            let configured = PathBuf::from(configured);
+            return if configured.is_absolute() && configured.is_file() {
+                Ok(configured)
+            } else {
+                Err("请将 RLIVE_FFMPEG_PATH 设为 FFmpeg 可执行文件的绝对路径".into())
+            };
+        }
+        let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
+        std::env::var_os("PATH")
+            .and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .filter(|path| path.is_absolute())
+                    .map(|path| path.join(&name))
+                    .find(|path| path.is_file())
+            })
+            .ok_or_else(|| "播放 FLV 需要 FFmpeg，请加入 PATH 或设置 RLIVE_FFMPEG_PATH".into())
+    }
 }
 
+#[cfg(not(target_os = "android"))]
 fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
     let mut command = Command::new(ffmpeg);
     #[cfg(windows)]
@@ -387,7 +522,7 @@ fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
 }
 
 async fn feed_flv<Refresh, Refreshed>(
-    mut input: ChildStdin,
+    mut input: RemuxInput,
     client: Client,
     upstream: Url,
     shareable_source: Option<ShareableSource>,

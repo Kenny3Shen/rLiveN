@@ -1,4 +1,5 @@
 import { effect, keymap, signal, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { AboutSettingsSection } from "./AboutSettingsSection";
 import { AccountSettingsSection } from "./AccountSettingsSection";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
@@ -88,6 +89,15 @@ export function SettingsPage(props: {
   effect(() => {
     if (activeSection() === null || dialogOpen() || props.isActive?.() === false) return;
     return keymap.bind("escape", backToSettingsRoot, { scope: "app" });
+  });
+
+  effect(() => {
+    if (activeSection() === null || props.isActive?.() === false) return;
+    return BackHandler.on("press", () => {
+      if (dialogOpen()) return false;
+      backToSettingsRoot();
+      return true;
+    });
   });
 
   return (

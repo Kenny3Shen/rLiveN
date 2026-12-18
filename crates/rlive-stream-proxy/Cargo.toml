@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-flv-remux = ["dep:tempfile", "dep:tracing", "tokio/process"]
+flv-remux = ["dep:ffmpeg-next", "dep:tempfile", "dep:tracing", "tokio/process"]
 
 [dependencies]
 reqwest = { version = "0.12", default-features = false }
@@ -13,6 +13,9 @@ tempfile = { version = "3", optional = true }
 tracing = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format"], optional = true }
 
 [[example]]
 name = "flv-recovery"

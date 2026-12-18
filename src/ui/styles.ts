@@ -1,3 +1,5 @@
+import { platform } from "nsh";
+
 /** 共享键盘焦点；调用方以同名状态 class 覆盖默认值。 */
 export const focusClass = "outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -14,7 +16,7 @@ export const popupClass =
 
 /** 菜单与选项列表的行反馈，不缩放热区。 */
 export const optionClass =
-  "min-h-8 flex-row items-center gap-2 rounded-md px-3 py-1.5 text-sm text-popover-foreground hover:bg-muted focus:bg-muted active:bg-muted/80";
+  `${platform.desktop ? "min-h-8" : "min-h-12"} flex-row items-center gap-2 rounded-md px-3 py-1.5 text-sm text-popover-foreground hover:bg-muted focus:bg-muted active:bg-muted/80`;
 
 /** 模态遮罩的透明度来自明暗主题共用 token。 */
 export const backdropClass = "bg-overlay";

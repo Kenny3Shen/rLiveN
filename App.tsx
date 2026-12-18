@@ -1,6 +1,6 @@
-import { cleanup, mount, signal, View } from "nsh";
+import { cleanup, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
-import { DouyuCheckin, Settings } from "rlive-native";
+import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
 import "./assets/GEIST-LICENSE.txt?url";
 import theme from "./theme.json";
@@ -30,7 +30,9 @@ import { initializeLiveRoomPrefetchPreference, initializeThemePreference, liveRo
 import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { AppShell } from "./src/shell/AppShell";
+import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
+import { Button } from "./src/ui";
 import { createVideoCatalog } from "./src/video/VideoCatalog";
 import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
 import { VideoPage } from "./src/video/VideoPage";
@@ -98,6 +100,7 @@ function App(props: { recording: RecordingController }) {
       multiRoom={({ onWindowFillChange }) => <MultiRoomPage api={liveApi} follows={follows} onWindowFillChange={onWindowFillChange} />}
       follow={(actions) => (
         <FollowPage
+          onMobilePlayerChange={actions.onMobilePlayerChange}
           view={actions.activeView()}
           prefetch={prefetch}
           recording={props.recording}
@@ -138,10 +141,12 @@ function App(props: { recording: RecordingController }) {
           getCustomM3uUrl={() => Settings.getIptvCustomM3uUrl()}
           setCustomM3uUrl={(url) => Settings.setIptvCustomM3uUrl(url)}
           onWindowFillChange={actions.onWindowFillChange}
+          onMobilePlayerChange={actions.onMobilePlayerChange}
         />
       )}
-      settings={({ openHistory, onWindowFillChange, homeEntry }) => (
+      settings={({ openHistory, onWindowFillChange, onMobilePlayerChange, homeEntry }) => (
         <SettingsWithDirectPlayback
+          onMobilePlayerChange={onMobilePlayerChange}
           mediaPreview={mediaPreview}
           onWindowFillChange={onWindowFillChange}
           settings={(onPlayDirect, isActive) => (
@@ -168,6 +173,13 @@ function App(props: { recording: RecordingController }) {
 }
 
 function RecordingAppWindow() {
+  let initialError: string | null = null;
+  try {
+    AppStorage.initialize();
+  } catch (error) {
+    initialError = error instanceof Error ? error.message : typeof error === "string" ? error : "应用存储目录初始化失败。";
+  }
+  if (initialError !== null) return <StorageFailure initialError={initialError} />;
   Settings.applyThemeFonts(theme.cssVars.theme["font-sans"], theme.cssVars.theme["font-mono"]);
   const recording = createRecordingController();
   const askExit = signal(false);
@@ -193,6 +205,21 @@ function RecordingAppWindow() {
   }
 
   cleanup(Application.on("quitRequest", requestExit));
+  if (isMobile) {
+    return (
+      <View class="flex-1 bg-background" style={{ paddingTop: safeArea().top }}>
+        <App recording={recording} />
+        <RecordingWindowFeedback
+          controller={recording}
+          exitOpen={askExit()}
+          closing={closing()}
+          onCancelExit={() => askExit.set(false)}
+          onConfirmExit={() => void finishExit()}
+        />
+      </View>
+    );
+  }
+
   return (
     <Window
       id="main"
@@ -214,6 +241,39 @@ function RecordingAppWindow() {
         />
       </View>
     </Window>
+  );
+}
+
+function StorageFailure(props: { initialError: string }) {
+  const storageReady = signal(false);
+  const storageError = signal<string | null>(props.initialError);
+
+  function initializeStorage() {
+    try {
+      AppStorage.initialize();
+      storageError.set(null);
+      storageReady.set(true);
+    } catch (error) {
+      storageError.set(error instanceof Error ? error.message : typeof error === "string" ? error : "应用存储目录初始化失败。");
+      storageReady.set(false);
+    }
+  }
+
+  return (
+    <If
+      when={storageReady()}
+      else={
+        <View testID="app-storage-error" role="alert" class="min-h-0 flex-1 items-center justify-center gap-4 bg-background px-6">
+          <Text role="header" accessibilityLevel={1} class="text-lg font-semibold text-foreground">无法准备应用存储</Text>
+          <Text accessibilityLiveRegion="polite" class="max-w-md text-center text-base leading-6 text-muted-foreground">
+            {storageError() ?? "应用存储目录初始化失败。"}
+          </Text>
+          <Button label="重试" variant="primary" accessibilityLabel="重试初始化应用存储" testID="app-storage-retry" onPress={initializeStorage} />
+        </View>
+      }
+    >
+      {() => <RecordingAppWindow />}
+    </If>
   );
 }
 

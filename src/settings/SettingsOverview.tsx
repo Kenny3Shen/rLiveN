@@ -3,6 +3,7 @@ import { Button, EmptyState, Icon, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
 import { createEntrance } from "../ui/motion";
 import { SettingsScroll } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 export type SettingsSectionId =
   | "home"
@@ -215,7 +216,7 @@ export function SettingsOverview(props: {
           >
             设置
           </Text>
-          <View class="h-11 w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
+          <View class={`w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-11"}`}>
             <Icon name="search" size={16} tone="muted" />
             <Input
               testID="settings-search"

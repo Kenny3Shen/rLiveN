@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { platform, Text, View, type JSX } from "nsh";
 import { Button } from "../ui";
 
 export function PlayerFailureCard(props: {
@@ -22,8 +22,8 @@ export function PlayerFailureCard(props: {
           </If>
         </View>
         <View class="flex-row gap-2">
-          <Button variant="media" size="sm" class="flex-1 rounded-full bg-media-control-hover" label="关闭" onPress={props.onClose} />
-          <Button variant="primary" size="sm" class="flex-1 rounded-full" label="重试" accessibilityLabel={props.retryLabel} testID={props.retryTestID} disabled={props.retryDisabled} onPress={props.onRetry} />
+          <Button variant="media" size="sm" class={`flex-1 rounded-full bg-media-control-hover ${platform.desktop ? "" : "min-h-12"}`} label="关闭" onPress={props.onClose} />
+          <Button variant="primary" size="sm" class={`flex-1 rounded-full ${platform.desktop ? "" : "min-h-12"}`} label="重试" accessibilityLabel={props.retryLabel} testID={props.retryTestID} disabled={props.retryDisabled} onPress={props.onRetry} />
         </View>
         {props.children}
       </View>

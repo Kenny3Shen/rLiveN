@@ -6,6 +6,7 @@ import {
   Image,
   keymap,
   Overlay,
+  platform,
   reduceMotion,
   resource,
   signal,
@@ -14,10 +15,12 @@ import {
   untracked,
   Video,
   View,
+  windowSize,
 } from "nsh";
 import type { ClipboardWrite, ViewRef } from "nsh";
 import { NavPage, Toast, ToastManager, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
+import { BackHandler } from "nsh/mobile";
 import { Settings } from "rlive-native";
 import { reportFailure } from "../diagnostics";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
@@ -285,7 +288,8 @@ export function LiveRoomView(props: {
   const copyToast = createCopyLinkToast();
   const copyToastAnchor = signal<ViewRef | null>(null);
   const copyPending = signal(false);
-  const sidebarOpen = signal(true);
+  const mobile = !platform.desktop;
+  const sidebarOpen = signal(!mobile);
   const sideTab = signal<LiveRoomSideTab>("chat");
   const sidebarDialogOpen = signal(false);
   const sidebarOverlay = signal<LiveRoomSidebarOverlay | null>(null);
@@ -375,6 +379,19 @@ export function LiveRoomView(props: {
     popupOpen,
     canEscapeWindowed: windowFill,
     onEscape: () => setWindowFill(false),
+  });
+  effect(() => {
+    if (platform.os !== "android") return;
+    return BackHandler.on("press", () => {
+      if (exiting()) return true;
+      if (popupOpen()) return false;
+      if (mobile && sidebarOpen()) {
+        toggleSidebar();
+        return true;
+      }
+      handlePlayerBack();
+      return true;
+    });
   });
   const immersive = () => fullScreen() || windowFill();
   const sleepTimer = createLiveRoomSleepTimer({
@@ -541,7 +558,8 @@ export function LiveRoomView(props: {
   }
 
   function handlePlayerBack() {
-    if (fullScreen()) restoreWindowMode(true);
+    if (mobile) leaveRoom();
+    else if (fullScreen()) restoreWindowMode(true);
     else if (windowFill()) setWindowFill(false);
     else leaveRoom();
   }
@@ -893,7 +911,7 @@ export function LiveRoomView(props: {
         currentTargetKey = key;
         status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
       });
-      sidebarOpen.set(true);
+      sidebarOpen.set(!mobile);
       requestError.set(null);
       switchError.set(null);
       failedQuality.set(null);
@@ -1332,7 +1350,7 @@ export function LiveRoomView(props: {
 
   const transition = RoomTransition();
   const stageWithSidebar = (
-    <View class="min-h-0 min-w-0 flex-1 flex-row">
+    <View class="relative min-h-0 min-w-0 flex-1 flex-row">
       <View
         testID="live-player-stage"
         accessibilityLabel="直播画面"
@@ -1445,10 +1463,16 @@ export function LiveRoomView(props: {
               chrome.setFocused(false);
             }}
             onMouseUp={(event) => {
+              if (mobile) return;
               if (event.button !== "left") return;
               setTimeout(() => {
                 if (!disposed && playableUrl()) stageFocusRef?.focus();
               }, 0);
+            }}
+            onPress={({ clickCount }) => {
+              if (!mobile || popupOpen()) return;
+              if (clickCount === 2) togglePlaybackPause();
+              else chrome.toggle();
             }}
             class="absolute inset-0 z-0"
           />
@@ -1524,7 +1548,7 @@ export function LiveRoomView(props: {
             >
               {roomTitle()}
             </Text>
-            <If when={currentRoom()}>
+            <If when={mobile ? null : currentRoom()}>
               {(room) => (
                 <View class="min-w-0 shrink flex-row items-center gap-2">
                   <AnchorAvatar
@@ -1612,8 +1636,8 @@ export function LiveRoomView(props: {
               placement="bottom"
               align="end"
               margin={12}
-              class="w-[360px]"
-              style={{ pointerEvents: "box-none" }}
+              class={mobile ? undefined : "w-[360px]"}
+              style={{ pointerEvents: "box-none", width: mobile ? Math.max(240, windowSize().width - 32) : undefined }}
             >
               <CopyLinkToast entry={entry()} onDismiss={copyToast.dismiss} />
             </Overlay>
@@ -1694,17 +1718,19 @@ export function LiveRoomView(props: {
                 testID="live-pause-toggle"
                 onPress={togglePlaybackPause}
               />
-              <IconButton
-                icon="refresh-cw"
-                label="刷新播放"
-                size="media"
-                disabled={!playableUrl() || pendingKind() !== null}
-                testID="live-refresh-playback"
-                onPress={() => reconnectPlayer()}
-              />
+              <If when={!mobile}>
+                <IconButton
+                  icon="refresh-cw"
+                  label="刷新播放"
+                  size="media"
+                  disabled={!playableUrl() || pendingKind() !== null}
+                  testID="live-refresh-playback"
+                  onPress={() => reconnectPlayer()}
+                />
+              </If>
               <PlayerAudioControls scope="live" onOpenChange={volumePopoverOpen.set} />
-              <LiveDurationClock liveStartedAt={session()?.liveStartedAt ?? prepared()?.liveStartedAt} />
-              <If when={controlStatus()}>
+              <If when={!mobile}><LiveDurationClock liveStartedAt={session()?.liveStartedAt ?? prepared()?.liveStartedAt} /></If>
+              <If when={!mobile && controlStatus()}>
                 {(label) => (
                   <Text
                     testID="live-playback-status"
@@ -1717,7 +1743,7 @@ export function LiveRoomView(props: {
                 )}
               </If>
             </View>
-            <View class="min-w-0 w-full max-w-xl shrink items-center" style={{ pointerEvents: "box-none" }}>
+            <If when={!mobile}><View class="min-w-0 w-full max-w-xl shrink items-center" style={{ pointerEvents: "box-none" }}>
               <If when={danmakuSend.supported()}>
                 <LiveDanmakuComposer
                   session={danmakuSend}
@@ -1735,7 +1761,7 @@ export function LiveRoomView(props: {
                   onActivity={chrome.reveal}
                 />
               </If>
-            </View>
+            </View></If>
             <View class="flex-1 flex-row items-center justify-end gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
               <LivePlaybackSettings
                 session={session()}
@@ -1763,7 +1789,7 @@ export function LiveRoomView(props: {
                 onToggle={captionConsent.toggle}
                 onOpenChange={captionMenuOpen.set}
               />
-              <If when={!fullScreen()}>
+              <If when={!mobile && !fullScreen()}>
                 <IconButton
                   icon={windowFill() ? "shrink" : "expand"}
                   label={windowFill() ? "退出窗口全屏" : "窗口全屏"}
@@ -1773,14 +1799,16 @@ export function LiveRoomView(props: {
                   onPress={() => setWindowFill(!windowFill())}
                 />
               </If>
-              <IconButton
-                icon={fullScreen() ? "minimize-2" : "maximize-2"}
-                label={fullScreenLabel()}
-                size="media"
-                disabled={!fullScreen() && !playableUrl()}
-                testID="live-fullscreen-toggle"
-                onPress={toggleFullScreen}
-              />
+              <If when={!mobile}>
+                <IconButton
+                  icon={fullScreen() ? "minimize-2" : "maximize-2"}
+                  label={fullScreenLabel()}
+                  size="media"
+                  disabled={!fullScreen() && !playableUrl()}
+                  testID="live-fullscreen-toggle"
+                  onPress={toggleFullScreen}
+                />
+              </If>
               <If when={!immersive()}>
                 <IconButton
                   icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"}
@@ -1799,6 +1827,7 @@ export function LiveRoomView(props: {
           visible={sidebarVisible()}
           tab={sideTab()}
           onSelect={selectSideTab}
+          onClose={() => sidebarOpen.set(false)}
           overlay={sidebarOverlay()}
           host={
             <LiveRoomHostCard

@@ -1,4 +1,4 @@
-import { cleanup, effect, untracked } from "nsh";
+import { cleanup, effect, lifecycle, platform, untracked } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { DisplayPower } from "rlive-native";
 
@@ -32,7 +32,9 @@ export function holdDisplayAwake(active: () => boolean, onResume?: () => void) {
   effect(() => {
     const playing = active();
     const state = win.state();
-    const visible = state !== null && state.visible && !state.minimized;
+    const visible = platform.desktop
+      ? state !== null && state.visible && !state.minimized
+      : lifecycle() === "active";
     const resumed = wasVisible === false && visible;
     wasVisible = visible;
     if (resumed && onResume) untracked(onResume);

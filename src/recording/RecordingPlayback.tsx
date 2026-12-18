@@ -1,6 +1,7 @@
-import { batch, cleanup, effect, keymap, List, resource, signal, Text, Video, View } from "nsh";
+import { batch, cleanup, effect, keymap, List, platform, resource, signal, Text, Video, View } from "nsh";
 import type { VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
 import { DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT } from "../shared/danmakuAggregation";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
@@ -18,6 +19,7 @@ import { MediaPopover } from "../ui/MediaPopup";
 import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
+import { isMobile } from "../shell/device";
 import { recordingMessage } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
 import { RecordedDanmakuOverlay } from "./RecordedDanmakuOverlay";
@@ -55,6 +57,7 @@ export function RecordingPlayback(props: {
   const advanced = signal(false);
   const buffering = signal(false);
   const showTrack = signal(false);
+  const sidebarOpen = signal(!isMobile);
   const showTotal = signal(false);
   const audioOpen = signal(false);
   const rateOpen = signal(false);
@@ -145,7 +148,8 @@ export function RecordingPlayback(props: {
   }
 
   function back() {
-    if (fullScreen()) restoreWindowMode(true);
+    if (isMobile) props.onBack();
+    else if (fullScreen()) restoreWindowMode(true);
     else props.onBack();
   }
 
@@ -154,7 +158,20 @@ export function RecordingPlayback(props: {
     ? formatPlaybackTime(duration())
     : `-${formatPlaybackTime(duration() - visiblePosition())}`;
   const chrome = createPlayerChrome({
-    canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null,
+    canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null && !sidebarOpen(),
+  });
+
+  effect(() => {
+    if (platform.os !== "android") return;
+    return BackHandler.on("press", () => {
+      if (popupOpen()) return false;
+      if (isMobile && sidebarOpen()) {
+        sidebarOpen.set(false);
+        return true;
+      }
+      back();
+      return true;
+    });
   });
 
   function clearPendingTap() {
@@ -165,6 +182,16 @@ export function RecordingPlayback(props: {
 
   function pressStage(clickCount: number) {
     if (clickCount === 0 || popupOpen() || (error() && !failureDismissed())) return;
+    if (isMobile) {
+      if (sidebarOpen()) {
+        sidebarOpen.set(false);
+        return;
+      }
+      if (clickCount === 2) {
+        if (canControl()) togglePause();
+      } else chrome.toggle();
+      return;
+    }
     stageRef?.focus();
     chrome.setFocused(false);
     chrome.reveal();
@@ -182,7 +209,7 @@ export function RecordingPlayback(props: {
   }
 
   effect(() => {
-    if (!viewportFocused() || popupOpen()) return;
+    if (isMobile || !viewportFocused() || popupOpen()) return;
     const toggles = keymap.bind({
       space: togglePause,
       k: togglePause,
@@ -210,11 +237,11 @@ export function RecordingPlayback(props: {
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
-      <View class="min-h-0 flex-1 flex-row">
+      <View class="relative min-h-0 flex-1 flex-row">
         <View
           class="relative min-w-0 flex-1 overflow-hidden bg-media-stage"
           ref={(node) => { stageRef = node; }}
-          focusable
+          focusable={!isMobile}
           onFocus={() => viewportFocused.set(true)}
           onBlur={() => viewportFocused.set(false)}
           onFocusIn={() => chrome.setFocused(true)}
@@ -224,7 +251,7 @@ export function RecordingPlayback(props: {
           onMouseLeave={chrome.leaveStage}
           testID="recording-playback-stage"
           accessibilityLabel="录制回放画面"
-          accessibilityHint="按空格或 K 播放或暂停，左右方向键快退或快进，M 静音，F 全屏"
+          accessibilityHint={isMobile ? "轻触显示或隐藏控制栏，双击暂停或继续" : "按空格或 K 播放或暂停，左右方向键快退或快进，M 静音，F 全屏"}
         >
           <Each of={mediaEntries()} key={(entry) => entry.key}>
             {(ready) => {
@@ -279,7 +306,7 @@ export function RecordingPlayback(props: {
                   }}
                   onError={() => {
                     if (!current()) return;
-                    failure.set("Windows 播放器无法解码该录制，请尝试外部播放器。");
+                    failure.set("播放器无法解码该录制，请尝试外部播放器。");
                     chrome.reveal();
                   }}
                 />
@@ -325,21 +352,28 @@ export function RecordingPlayback(props: {
             <IconButton size="media" placement="bottom" icon="chevron-left" label={fullScreen() ? "退出全屏" : "返回录制库"} testID="recording-playback-back" onPress={back} />
             <View class="min-w-0 flex-1 flex-row items-center gap-1.5" style={{ pointerEvents: "none" }}>
               <Text class="min-w-0 shrink truncate text-base font-semibold text-media-controls-foreground">{props.item.title}</Text>
-              <AnchorAvatar name={hudUser} face={face} class="size-6 bg-media-control-hover" />
-              <Text class="min-w-0 shrink truncate text-sm text-media-controls-foreground/80">{hudUser()}</Text>
-              <If when={props.item.roomId}>
-                <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-1.5">
-                  <If when={isSiteId(props.item.siteId) ? props.item.siteId : null}>
-                    {(site) => <SiteLogo siteId={site()} className="size-3.5" tone="media" />}
+              <If when={!isMobile}>
+                <View class="min-w-0 shrink flex-row items-center gap-1.5" style={{ pointerEvents: "none" }}>
+                  <AnchorAvatar name={hudUser} face={face} class="size-6 bg-media-control-hover" />
+                  <Text class="min-w-0 shrink truncate text-sm text-media-controls-foreground/80">{hudUser()}</Text>
+                  <If when={props.item.roomId}>
+                    <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-1.5">
+                      <If when={isSiteId(props.item.siteId) ? props.item.siteId : null}>
+                        {(site) => <SiteLogo siteId={site()} className="size-3.5" tone="media" />}
+                      </If>
+                      <Text class="text-xs tabular-nums text-media-controls-foreground/80">{props.item.roomId}</Text>
+                    </View>
                   </If>
-                  <Text class="text-xs tabular-nums text-media-controls-foreground/80">{props.item.roomId}</Text>
                 </View>
               </If>
             </View>
+            <If when={isMobile}>
+              <IconButton size="media" icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"} label={sidebarOpen() ? "关闭录制信息" : "打开录制信息"} selected={sidebarOpen()} testID="recording-playback-sidebar-toggle" onPress={() => sidebarOpen.update((open) => !open)} />
+            </If>
           </PlayerChromeBand>
           <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="recording-playback-controls">
             <View class="min-w-0 flex-1 gap-1">
-              <View class="h-7 min-w-0 flex-row items-center gap-2">
+              <View class={`min-w-0 flex-row items-center gap-2 ${isMobile ? "min-h-12" : "h-7"}`}>
                 <Text testID="recording-playback-position" class="shrink-0 text-xs tabular-nums text-media-controls-foreground">{formatPlaybackTime(visiblePosition())}</Text>
                 <Slider
                   min={0}
@@ -356,26 +390,33 @@ export function RecordingPlayback(props: {
                   onChange={({ value }) => { if (typeof value === "number") dragging.set(value); }}
                   onChangeEnd={({ value }) => { dragging.set(null); if (typeof value === "number") seek(value); }}
                 />
-                <Button variant="media" size="compact" class="px-0" testID="recording-playback-time-display" accessibilityLabel={showTotal() ? `总时长 ${displayedEndTime()}，显示剩余时间` : `剩余时间 ${displayedEndTime().slice(1)}，显示总时长`} onPress={() => showTotal.update((value) => !value)}>
+                <Button variant="media" size={isMobile ? "mediaCompact" : "compact"} class={isMobile ? "min-w-12 px-1" : "px-0"} testID="recording-playback-time-display" accessibilityLabel={showTotal() ? `总时长 ${displayedEndTime()}，显示剩余时间` : `剩余时间 ${displayedEndTime().slice(1)}，显示总时长`} onPress={() => showTotal.update((value) => !value)}>
                   <Text class="text-xs tabular-nums text-media-controls-foreground/80">{displayedEndTime()}</Text>
                 </Button>
               </View>
               <View class="flex-row items-center justify-between gap-2">
                 <View class="flex-row items-center gap-1">
                   <IconButton size="media" icon={paused() ? "play" : "pause"} label={paused() ? "继续回放" : "暂停回放"} testID="recording-playback-pause" disabled={!canControl()} onPress={togglePause} />
-                  <IconButton size="media" icon="refresh-cw" label="刷新播放" testID="recording-playback-refresh" disabled={!canRetry()} onPress={retryPlayback} />
+                  <If when={!isMobile}>
+                    <IconButton size="media" icon="refresh-cw" label="刷新播放" testID="recording-playback-refresh" disabled={!canRetry()} onPress={retryPlayback} />
+                  </If>
                   <PlayerAudioControls scope="recording" onOpenChange={audioOpen.set} />
                 </View>
                 <View class="flex-row items-center gap-1">
                   <ReplayRateSettings rate={rate()} open={rateOpen()} disabled={!canControl()} onOpenChange={rateOpen.set} onSelect={rate.set} />
-                  <IconButton size="media" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
+                  <If when={!isMobile}>
+                    <IconButton size="media" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
+                  </If>
                 </View>
               </View>
             </View>
           </PlayerChromeBand>
         </View>
-        <If when={!fullScreen()}>
-          <View role="region" accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class="min-h-0 w-[300px] shrink-0 border-l border-border-subtle bg-sidebar lg:w-80">
+        <If when={isMobile && sidebarOpen()}>
+          <View testID="recording-playback-sidebar-backdrop" class="absolute inset-0 z-20 bg-overlay/40" accessible={false} onPress={() => sidebarOpen.set(false)} />
+        </If>
+        <If when={sidebarOpen() && !fullScreen()}>
+          <View role="region" accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col border-l border-border-subtle bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] shadow-xl" : "w-[300px] shrink-0 lg:w-80"}`}>
             <View class="h-[77px] shrink-0 justify-center border-b border-border-subtle px-2.5">
               <View class="flex-row items-center gap-2.5 rounded-[16.8px] border border-border-subtle bg-card/75 px-2.5 py-2 shadow-sm">
                 <AnchorAvatar name={user} face={face} class="size-11" />
@@ -390,9 +431,12 @@ export function RecordingPlayback(props: {
                     </Text>
                   </View>
                 </View>
+                <If when={isMobile}>
+                  <IconButton icon="x" label="关闭录制信息" size="iconSm" testID="recording-playback-sidebar-close" onPress={() => sidebarOpen.set(false)} />
+                </If>
               </View>
             </View>
-            <Tabs orientation="horizontal" accessibilityLabel="回放侧栏页签" class="h-11 shrink-0 flex-row border-b border-border-subtle px-2" indicatorClass="bottom-0 h-0.5 bg-primary">
+            <Tabs orientation="horizontal" accessibilityLabel="回放侧栏页签" class={`${isMobile ? "h-12" : "h-11"} shrink-0 flex-row border-b border-border-subtle px-2`} indicatorClass="bottom-0 h-0.5 bg-primary">
               <Tab selected={!showTrack()} class={replayTabClass} onPress={() => showTrack.set(false)}>
                 <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">录制信息</Text>
               </Tab>
@@ -400,53 +444,63 @@ export function RecordingPlayback(props: {
                 <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">弹幕</Text>
               </Tab>
             </Tabs>
-            <If when={!showTrack()}>
-              <View class="px-3">
-                <ReplayDetail label="开始时间" value={formatRecordingDate(props.item.startedAt)} />
-                <ReplayDetail label="时长" value={formatPlaybackTime(props.item.durationMs / 1000)} />
-                <ReplayDetail label="文件大小" value={formatByteSize(props.item.sizeBytes)} />
-                <ReplayDetail label="格式" value={protocolLabels[props.item.protocol] ?? "未知"} badge="outline" />
-                <ReplayDetail label="弹幕" value={props.item.includeDanmaku ? `${props.item.danmakuCount} 条` : "未录制"} />
-                <ReplayDetail label="状态" value={recordingStatusLabel(props.item.status)} badge={props.item.status === "failed" ? "danger" : "secondary"} last />
-                <If when={props.item.error}>
-                  <View class="gap-1 py-3">
-                    <Text class="text-sm font-medium text-foreground">{props.item.status === "failed" ? "录制失败" : "录制过程中断"}</Text>
-                    <Text class="text-xs text-muted-foreground">{props.item.error}</Text>
-                  </View>
-                </If>
-              </View>
-            </If>
-            <If when={showTrack()}>
-              <If when={!props.item.includeDanmaku}>
-                <Text class="px-3 py-6 text-center text-sm text-muted-foreground">这段录制未包含弹幕轨。</Text>
-              </If>
-              <If when={track.loading()}>
-                <Text accessibilityLiveRegion="polite" class="px-3 py-6 text-center text-sm text-muted-foreground">正在加载录制弹幕…</Text>
-              </If>
-              <If when={track.state() === "errored"}>
-                <View class="items-start gap-2 p-3">
-                  <Text role="alert" class="text-sm text-destructive">录制弹幕加载失败：{recordingMessage(track.error())}</Text>
-                  <Button label="重试" size="sm" onPress={track.refetch} />
+            <View class="min-h-0 min-w-0 flex-1">
+              <If when={!showTrack()}>
+                <View class="px-3">
+                  <ReplayDetail label="开始时间" value={formatRecordingDate(props.item.startedAt)} />
+                  <ReplayDetail label="时长" value={formatPlaybackTime(props.item.durationMs / 1000)} />
+                  <ReplayDetail label="文件大小" value={formatByteSize(props.item.sizeBytes)} />
+                  <ReplayDetail label="格式" value={protocolLabels[props.item.protocol] ?? "未知"} badge="outline" />
+                  <ReplayDetail label="弹幕" value={props.item.includeDanmaku ? `${props.item.danmakuCount} 条` : "未录制"} />
+                  <ReplayDetail label="状态" value={recordingStatusLabel(props.item.status)} badge={props.item.status === "failed" ? "danger" : "secondary"} last />
+                  <If when={props.item.error}>
+                    <View class="gap-1 py-3">
+                      <Text class="text-sm font-medium text-foreground">{props.item.status === "failed" ? "录制失败" : "录制过程中断"}</Text>
+                      <Text class="text-xs text-muted-foreground">{props.item.error}</Text>
+                    </View>
+                  </If>
                 </View>
               </If>
-              <If when={track.state() === "ready" && !track()?.length}>
-                <EmptyState title="这段录制没有可显示的弹幕" icon="message-square-text" />
+              <If when={showTrack()}>
+                <If when={!props.item.includeDanmaku}>
+                  <Text class="px-3 py-6 text-center text-sm text-muted-foreground">这段录制未包含弹幕轨。</Text>
+                </If>
+                <If when={track.loading()}>
+                  <Text accessibilityLiveRegion="polite" class="px-3 py-6 text-center text-sm text-muted-foreground">正在加载录制弹幕…</Text>
+                </If>
+                <If when={track.state() === "errored"}>
+                  <View class="items-start gap-2 p-3">
+                    <Text role="alert" class="text-sm text-destructive">录制弹幕加载失败：{recordingMessage(track.error())}</Text>
+                    <Button label="重试" size="sm" onPress={track.refetch} />
+                  </View>
+                </If>
+                <If when={track.state() === "ready" && !track()?.length}>
+                  <EmptyState title="这段录制没有可显示的弹幕" icon="message-square-text" />
+                </If>
+                <If when={track.state() === "ready" && Boolean(track()?.length)}>
+                  <List class="min-h-0 flex-1 p-2" each={track() ?? []} keyExtractor={(entry) => String(entry.sequence)} estimatedItemSize={36} accessibilityLabel="录制弹幕">
+                    {(entry) => (
+                      <Button variant="ghost" size="compact" class="w-full justify-start" disabled={!canControl()} onPress={() => seek(entry().offsetMs / 1000)}>
+                        <Text class="shrink-0 text-sm tabular-nums text-muted-foreground">{formatPlaybackTime(entry().offsetMs / 1000)}</Text>
+                        <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{entry().event.user}：{entry().text}</Text>
+                      </Button>
+                    )}
+                  </List>
+                </If>
               </If>
-              <If when={track.state() === "ready" && Boolean(track()?.length)}>
-                <List class="min-h-0 flex-1 p-2" each={track() ?? []} keyExtractor={(entry) => String(entry.sequence)} estimatedItemSize={36} accessibilityLabel="录制弹幕">
-                  {(entry) => (
-                    <Button variant="ghost" size="compact" class="w-full justify-start" disabled={!canControl()} onPress={() => seek(entry().offsetMs / 1000)}>
-                      <Text class="shrink-0 text-sm tabular-nums text-muted-foreground">{formatPlaybackTime(entry().offsetMs / 1000)}</Text>
-                      <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{entry().event.user}：{entry().text}</Text>
-                    </Button>
-                  )}
-                </List>
-              </If>
+            </View>
+            <If when={isMobile && canExport()}>
+              <View class="shrink-0 border-t border-border-subtle p-3">
+                <Button size="sm" class="w-full" testID="recording-playback-export-ass" disabled={props.busy} onPress={props.onExportAss}>
+                  <Icon name="captions" size={16} tone="foreground" />
+                  <Text class="text-sm font-medium text-foreground">导出弹幕字幕</Text>
+                </Button>
+              </View>
             </If>
           </View>
         </If>
       </View>
-      <If when={!fullScreen()}>
+      <If when={!fullScreen() && !isMobile}>
         <PlayerActionBar leading={<PlayerActionButton icon="chevron-left" label="返回录制库" testID="recording-playback-footer-back" onPress={back} />}>
           <If when={canExport()}>
             <PlayerActionButton icon="captions" label="导出弹幕字幕" disabled={props.busy} onPress={props.onExportAss} />
@@ -493,7 +547,7 @@ function ReplayRateSettings(props: {
           <Radio
             checked={option === props.rate}
             onChange={() => props.onSelect(option)}
-            class={`h-8 flex-1 items-center justify-center rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
+            class={`${isMobile ? "h-12" : "h-8"} flex-1 items-center justify-center rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
           >
             <Text class="text-xs font-medium text-media-controls-foreground">{Number.isInteger(option) ? option.toFixed(1) : option}x</Text>
           </Radio>

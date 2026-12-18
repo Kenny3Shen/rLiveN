@@ -1,4 +1,6 @@
-# Windows Debug 构建与验证
+# Debug 构建与验证
+
+Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug 流程。
 
 ## 工具链
 

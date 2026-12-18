@@ -1,10 +1,15 @@
-//! 桌面端直播录制与本地回放服务。
+//! 直播录制与本地回放服务。
 //!
 //! 录制内容刻意存放在 SQLite 数据库之外。一场录制是一个自包含的小型分卷
 //! （元数据加媒体），因此应用被杀死后仍可恢复，
 //! 用户无需导出数据库即可查看或复制。
 
-#![cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#![cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -2078,7 +2083,7 @@ async fn run_ffmpeg_recording(
         source.protocol == PlaybackProtocol::Hls && source.twitch_ad_recovery.is_some();
     // 系统/自定义代理统一由 reqwest 转发每个 URL，避免 libavformat 再读进程
     // no_proxy、忽略 HTTPS 代理，或把清单的代理/绕过规则错误继承给跨域分片。
-    if !needs_twitch_warmup && !route.needs_recording_relay() {
+    if !cfg!(target_os = "android") && !needs_twitch_warmup && !route.needs_recording_relay() {
         return ffmpeg_backend::run(source, route, ffmpeg_options, state, cancel).await;
     }
 

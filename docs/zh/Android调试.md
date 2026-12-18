@@ -1,0 +1,43 @@
+# Android 调试
+
+## 环境
+
+在 x86_64 Linux 或 WSL 上准备 NSH 0.10.0、Rust、JDK 17、Android SDK 和 NDK 29。将 adb 加入 PATH，设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。交叉编译需要 make、Perl、pkg-config、libclang、curl、tar、xz 和 sha256sum。宿主也需要能构建桌面 Rust 扩展的 FFmpeg 开发库，供 NSH 生成类型。
+
+NSH 0.10.0 构建宿主需要 Android SDK Platform 35 的 android.jar，即使模拟器运行 API 36 也需要它。可用 `sdkmanager "platforms;android-35"` 准备。若本地已在 build/android/sdk 缓存了包含该平台及工具的 SDK，可在运行脚本时将 ANDROID_HOME 和 ANDROID_SDK_ROOT 同时指向它。
+
+使用空白测试 AVD，避免导入个人数据。下面以 API 36 的 x86_64 模拟器为例。脚本根据设备主 ABI 选择 x86_64 或 arm64-v8a。
+
+```bash
+rustup target add x86_64-linux-android aarch64-linux-android
+adb devices
+export ANDROID_SERIAL=emulator-5580
+scripts/run-android.sh --port 18879
+```
+
+首次启动会下载并核对 OpenSSL 源码包与 FFmpeg 9.0.2 源码，使用 NDK API 26 编译静态库，缓存到 build/android 下。更换 NDK 后应清除相应 ABI 的构建缓存。脚本将依赖路径限定到 Android 目标，最后启动 NSH Debug 宿主。保持进程运行，adb reverse 将模拟器连接到开发服务。
+
+## 存储与验收
+
+AppStorage.initialize 在引擎线程取得应用私有目录。数据库、录制、日志放在数据目录，封面和 FLV 转封装临时文件放在缓存目录。卸载 Debug 宿主会移除这些数据。
+
+- 冷启动后检查直播推荐、横向分类、搜索、底部导航和系统返回。
+- 检查关注、历史、设置和 IPTV 页。用受控的 HLS 测试源验证播放，可借助 adb reverse 转发本机 HTTP 服务。
+- 查看播放器的媒体时钟是否连续推进，再验证暂停、恢复、录制、停止与本地回放。只收到清单或分片不足以确认起播。
+
+## 性能采样
+
+在专用模拟器上运行 scripts/android-performance-compare.sh。参数 --yes 会卸载并清空两个测试包。仅使用无个人数据的测试环境。每版预热一次，轮流停止进程并冷启动，保留轮次间的应用缓存。结果与每轮截图写入 build/android-perf，检查截图确认打开了目标页面。
+
+先按前文运行 Debug 宿主，另开终端运行 `nsh dev --server-only --host 127.0.0.1 --port 18880` 并保持运行。以下命令从模拟器取回当前宿主，旧版 APK 路径由 RLIVE_APK 指定。
+
+```bash
+adb pull "$(adb shell pm path com.shenss.rliven | cut -d: -f2 | tr -d '\r')" build/android/host.apk
+scripts/android-performance-compare.sh --serial "$ANDROID_SERIAL" \
+  --new-apk build/android/host.apk --old-apk "$RLIVE_APK" --dev-port 18880 \
+  --rounds 4 --settle-ms 7000 --sample-ms 3000 --yes
+```
+
+播放对照独立进行。用 FFmpeg 的 testsrc2 和 sine 生成两分钟 1280×720、30 fps 的 H.264/AAC HLS 样片，每段两秒。在样片目录运行 `python3 -m http.server 18987 --bind 127.0.0.1`，用 `adb reverse tcp:18987 tcp:18987` 转发。依次在两版「设置 → 网络与 IPTV → 媒体直链」播放同一个 `http://127.0.0.1:18987/test.m3u8`。点按播放后等待 7 秒，记录四次画面、主进程 PSS、系统 uptime 与进程 CPU 时钟，间隔 5 秒加采集开销。用相邻记录的 CPU 秒数差除以 uptime 差计算三个窗口的占用率。
+
+TotalTime 是 Android 报告的 Activity 启动耗时，首页数据和播放器会继续异步加载。PSS 和 CPU 仅覆盖应用主进程，不含 WebView 独立渲染进程、系统解码服务或宿主机的开发服务。CPU 100% 代表占用一个逻辑核。

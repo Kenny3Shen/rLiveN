@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::{HistoryError, Result};
 
@@ -10,6 +11,34 @@ pub const DATA_DIR_ENV: &str = "RLIVE_DATA_DIR";
 pub(crate) const DATABASE_FILE: &str = "rlive.db";
 pub(crate) const DATA_DIRECTORY: &str = "rliven";
 const APPLICATION_DIRECTORY: &str = "rLiveN";
+
+static CONFIGURED_DATA_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+/// 固化由宿主提供的数据目录，后续后台任务不再依赖线程本地环境。
+///
+/// Android 的 NSH 目录只能在引擎线程取得，而数据库访问发生在线程池；
+/// 首次调用成功后会固定该目录，重复调用仅允许传入相同路径。
+pub fn configure_data_directory(directory: &Path) -> Result<()> {
+    if !directory.is_absolute() {
+        return Err(HistoryError::new(
+            "history_data_directory_invalid",
+            "rLiveN 数据目录必须是绝对路径",
+        ));
+    }
+    let directory = directory.to_path_buf();
+    match CONFIGURED_DATA_DIRECTORY.set(directory) {
+        Ok(()) => Ok(()),
+        Err(requested) if CONFIGURED_DATA_DIRECTORY.get() == Some(&requested) => Ok(()),
+        Err(_) => Err(HistoryError::new(
+            "history_data_directory_conflict",
+            "rLiveN 数据目录已在本次进程中固定为其他位置",
+        )),
+    }
+}
+
+fn configured_data_directory() -> Option<&'static Path> {
+    CONFIGURED_DATA_DIRECTORY.get().map(PathBuf::as_path)
+}
 
 /// 解析现有 rLive 数据库。
 ///
@@ -103,10 +132,23 @@ pub(crate) struct StorageEnvironment {
 
 impl StorageEnvironment {
     pub(crate) fn from_process() -> Self {
-        Self {
-            db_path: std::env::var_os(DB_PATH_ENV).map(PathBuf::from),
-            data_dir: std::env::var_os(DATA_DIR_ENV).map(PathBuf::from),
-            candidates: CandidateEnvironment::from_process(),
+        if let Some(directory) = configured_data_directory() {
+            return Self {
+                data_dir: Some(directory.to_path_buf()),
+                ..Self::default()
+            };
+        }
+        #[cfg(target_os = "android")]
+        {
+            return Self::default();
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Self {
+                db_path: std::env::var_os(DB_PATH_ENV).map(PathBuf::from),
+                data_dir: std::env::var_os(DATA_DIR_ENV).map(PathBuf::from),
+                candidates: CandidateEnvironment::from_process(),
+            }
         }
     }
 }
@@ -121,6 +163,7 @@ pub(crate) struct CandidateEnvironment {
     pub home: Option<PathBuf>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl CandidateEnvironment {
     pub(crate) fn from_process() -> Self {
         let executable = std::env::current_exe().ok();
@@ -389,6 +432,28 @@ mod tests {
                 PathBuf::from("/roaming").join("rliven").join(DATABASE_FILE),
             ]
         );
+    }
+
+    #[test]
+    fn configured_data_directory_is_not_overridden_by_legacy_candidates() {
+        let directory = TempDir::new();
+        let data_dir = directory.path().join("private/files");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let database = data_dir.join(DATABASE_FILE);
+        create_database(&database).unwrap();
+        let legacy = directory.path().join("legacy.db");
+        create_database(&legacy).unwrap();
+        let environment = StorageEnvironment {
+            data_dir: Some(data_dir),
+            candidates: CandidateEnvironment {
+                local_app_data: Some(directory.path().to_path_buf()),
+                ..CandidateEnvironment::default()
+            },
+            ..StorageEnvironment::default()
+        };
+
+        assert_eq!(resolve_existing_from(&environment).unwrap(), database);
+        assert_eq!(legacy_database(&environment).unwrap(), None);
     }
 
     #[test]

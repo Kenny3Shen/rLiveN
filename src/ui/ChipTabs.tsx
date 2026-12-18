@@ -1,4 +1,4 @@
-import { fontScale, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { fontScale, platform, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { colorMotion, controlMotion } from "./motion";
 
@@ -44,7 +44,7 @@ export function ChipTab(props: {
         selected={props.selected}
         accessibilityLabel={props.label}
         testID={props.testID}
-        class={`group h-7 flex-row items-center justify-center rounded-(--radius) px-2 hover:bg-muted/60 active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${controlMotion}`}
+        class={`group ${platform.desktop ? "h-7" : "h-12"} flex-row items-center justify-center rounded-(--radius) px-2 hover:bg-muted/60 active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${controlMotion}`}
         onPress={() => {
           reveal();
           props.onPress();

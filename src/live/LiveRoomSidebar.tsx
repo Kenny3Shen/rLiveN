@@ -7,6 +7,7 @@ import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
 import type { LiveRoomItem, LiveSiteId } from "./types";
+import { isMobile } from "../shell/device";
 
 const roomTabs = [
   { id: "chat", label: "弹幕" },
@@ -26,6 +27,7 @@ export function LiveRoomSidebar(props: {
   host: JSX.Element;
   children: JSX.Element;
   overlay?: LiveRoomSidebarOverlay | null;
+  onClose?: () => void;
 }) {
   const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
   const reveal = createSidebarReveal(() => props.visible);
@@ -40,7 +42,11 @@ export function LiveRoomSidebar(props: {
       accessibilityElementsHidden={!props.visible}
       importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       style={{ ...reveal, display: props.visible ? "flex" : "none" }}
-      class={`relative min-h-0 w-80 shrink-0 flex-col ${clip()} border-l border-border/80 bg-sidebar xl:w-[340px]`}
+      class={`flex-col ${clip()} border-l border-border/80 bg-sidebar ${
+        isMobile
+          ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] shadow-xl"
+          : "relative min-h-0 w-80 shrink-0 xl:w-[340px]"
+      }`}
     >
       <View
         class={`min-h-0 flex-1 flex-col ${clip()}`}
@@ -49,7 +55,7 @@ export function LiveRoomSidebar(props: {
         importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
       >
         {props.host}
-        <View class="h-11 shrink-0 flex-row items-stretch border-b border-border/80 px-2">
+        <View class={`${isMobile ? "h-12" : "h-11"} shrink-0 flex-row items-stretch border-b border-border/80 px-2`}>
           <Tabs
             testID="live-room-side-tabs"
             accessibilityLabel="直播间面板"
@@ -71,6 +77,15 @@ export function LiveRoomSidebar(props: {
               </Tab>
             ))}
           </Tabs>
+          <If when={isMobile && props.onClose}>
+            <IconButton
+              icon="x"
+              label="关闭直播间侧栏"
+              size="iconSm"
+              testID="live-room-sidebar-close"
+              onPress={() => props.onClose?.()}
+            />
+          </If>
         </View>
         <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
       </View>

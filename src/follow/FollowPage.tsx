@@ -8,8 +8,10 @@ import type { RecordingController } from "../recording/recordingController";
 import { Icon, PageHeader, PageTab, PageTabs } from "../ui";
 import { AnchorFollowPage } from "./AnchorFollowPage";
 import type { AnchorFollowApi, AnchorFollowPageState, FollowView } from "./types";
+import { isMobile } from "../shell/device";
 
 export function FollowPage(props: {
+  onMobilePlayerChange?: (active: boolean) => void;
   view: FollowView;
   onViewChange: (view: FollowView) => void;
   follows: AnchorFollowApi;
@@ -42,14 +44,15 @@ export function FollowPage(props: {
               testID="follow-tab-anchors"
               onPress={() => props.onViewChange("anchors")}
             />
-            <PageTab
-              label="视频"
-              icon={<Icon name="video" size={16} tone={props.view === "video" ? "foreground" : "muted"} />}
-              selected={props.view === "video"}
-              disabled={!props.video}
-              testID="follow-tab-video"
-              onPress={() => props.onViewChange("video")}
-            />
+            <If when={!isMobile && props.video !== undefined}>
+              <PageTab
+                label="视频"
+                icon={<Icon name="video" size={16} tone={props.view === "video" ? "foreground" : "muted"} />}
+                selected={props.view === "video"}
+                testID="follow-tab-video"
+                onPress={() => props.onViewChange("video")}
+              />
+            </If>
             <PageTab
               label="IPTV"
               icon={<Icon name="iptv" size={16} tone={props.view === "iptv" ? "foreground" : "muted"} />}
@@ -68,14 +71,15 @@ export function FollowPage(props: {
                 />
               )}
             </If>
-            <PageTab
-              label="下载"
-              icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
-              selected={props.view === "downloads"}
-              disabled={!props.downloads}
-              testID="follow-tab-downloads"
-              onPress={() => props.onViewChange("downloads")}
-            />
+            <If when={!isMobile && props.downloads !== undefined}>
+              <PageTab
+                label="下载"
+                icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
+                selected={props.view === "downloads"}
+                testID="follow-tab-downloads"
+                onPress={() => props.onViewChange("downloads")}
+              />
+            </If>
           </PageTabs>
         </PageHeader>
       </If>
@@ -90,11 +94,17 @@ export function FollowPage(props: {
           onBrowse={props.onBrowseLive}
         />
       </If>
-      <If when={props.view === "video"}>{() => props.video?.()}</If>
-      <If when={props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
-      <If when={props.view === "iptv"}>{() => props.iptv(iptvPlaying.set)}</If>
+      <If when={!isMobile && props.view === "video"}>{() => props.video?.()}</If>
+      <If when={!isMobile && props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
+      <If when={props.view === "iptv"}>{() => props.iptv((active) => {
+        iptvPlaying.set(active);
+        props.onMobilePlayerChange?.(active);
+      })}</If>
       <If when={props.view === "recording" ? props.recording : undefined}>
-        {(recording) => <RecordingsPage controller={recording()} onPlayingChange={recordingPlaying.set} />}
+        {(recording) => <RecordingsPage controller={recording()} onPlayingChange={(active) => {
+          recordingPlaying.set(active);
+          props.onMobilePlayerChange?.(active);
+        }} />}
       </If>
     </View>
   );

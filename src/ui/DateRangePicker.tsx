@@ -3,6 +3,7 @@ import { DatePicker, type CalendarEntry, type DatePickerProps } from "nsh/base";
 import { Icon } from "./Icon";
 import { colorMotion } from "./motion";
 import { anchoredMotion } from "./overlayMotion";
+import { isMobile } from "../shell/device";
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const datePickerMotion = anchoredMotion("bottom", "end");
@@ -65,7 +66,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
       trigger={
         <View
           testID={own.testID}
-          class={`h-7 shrink-0 flex-row items-center gap-1.5 rounded-lg border px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${own.active ? "border-primary/45" : "border-input"} ${native.open ? "bg-muted" : "bg-background"} ${colorMotion}`}
+          class={`${isMobile ? "h-12" : "h-7"} shrink-0 flex-row items-center gap-1.5 rounded-lg border px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${own.active ? "border-primary/45" : "border-input"} ${native.open ? "bg-muted" : "bg-background"} ${colorMotion}`}
         >
           <Icon name="calendar-days" size={14} tone={own.active ? "primary" : "muted"} />
           <Text class={own.active ? "text-sm text-primary" : "text-sm text-foreground"}>{own.title}</Text>

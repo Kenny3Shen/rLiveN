@@ -57,6 +57,7 @@ import {
   HistoryInlineButton,
   HistorySearchField,
 } from "./ui";
+import { isMobile } from "../shell/device";
 
 const WATCH_CARD_ESTIMATE = 98;
 const VIDEO_CARD_ESTIMATE = 98;
@@ -462,7 +463,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <Button
           variant="secondary"
           size="compact"
-          class="size-7 rounded-[9.6px] border-input bg-background p-0"
+          class={isMobile ? "size-12 rounded-[9.6px] border-input bg-background p-0" : "size-7 rounded-[9.6px] border-input bg-background p-0"}
           loading={clearing()}
           disabled={activeCount() === 0}
           accessibilityLabel={`清空${activeViewLabel()}`}
@@ -491,7 +492,7 @@ export function HistoryPage(props: HistoryPageProps) {
         </PageTabs>
       </PageHeader>
 
-      <View class="mx-auto w-full max-w-3xl flex-col gap-3 pb-4 pt-5">
+      <View class={`mx-auto w-full max-w-3xl flex-col gap-3 pb-4 pt-5 ${isMobile ? "px-4" : ""}`}>
         <View class="flex-row flex-wrap items-center gap-2">
           <HistorySearchField value={keyword()} onChange={keyword.set} />
           <If when={platformOptions().length > 2}>
@@ -517,7 +518,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View class="mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5">
+      <View class={`mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5 ${isMobile ? "px-4" : ""}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"

@@ -1,4 +1,4 @@
-import { cleanup, signal, View } from "nsh";
+import { cleanup, platform, signal, View } from "nsh";
 import { Slider } from "nsh/base";
 import { Button, SwapIcon } from "../ui";
 import { colorMotion } from "../ui/motion";
@@ -22,6 +22,7 @@ export function PlayerAudioControls(props: {
   scope: "live" | "iptv" | "recording" | "video";
   onOpenChange?: (open: boolean) => void;
 }) {
+  const mobile = !platform.desktop;
   const open = signal(false);
   let disposed = false;
   let reportedOpen = false;
@@ -103,8 +104,8 @@ export function PlayerAudioControls(props: {
       accessibilityLabel={`${scopeLabel()}音量控制`}
       onMouseEnter={scheduleOpen}
       onMouseLeave={scheduleClose}
-      onFocusIn={openNow}
-      onFocusOut={scheduleClose}
+      onFocusIn={mobile ? undefined : openNow}
+      onFocusOut={mobile ? undefined : scheduleClose}
     >
       <MediaPopover
         open={open()}
@@ -113,10 +114,11 @@ export function PlayerAudioControls(props: {
         offset={10.8}
         margin={8}
         radiusClass="rounded-full"
-        popupClass="w-[30.8px] px-0 py-[10.8px]"
+        popupClass={mobile ? "w-16 px-1 py-2" : "w-[30.8px] px-0 py-[10.8px]"}
         onOpenChange={({ open: next, reason }) => {
           if (reason === "triggerPress") {
-            togglePlayerAudioMute();
+            if (mobile) setMenuOpen(next);
+            else togglePlayerAudioMute();
             return;
           }
           setMenuOpen(next);
@@ -143,8 +145,8 @@ export function PlayerAudioControls(props: {
           class="flex-col items-center"
           onMouseEnter={openNow}
           onMouseLeave={scheduleClose}
-          onFocusIn={openNow}
-          onFocusOut={scheduleClose}
+          onFocusIn={mobile ? undefined : openNow}
+          onFocusOut={mobile ? undefined : scheduleClose}
         >
           <Slider
             value={playerAudioVolumePercent()}
@@ -157,12 +159,23 @@ export function PlayerAudioControls(props: {
             }}
             accessibilityLabel={`${scopeLabel()}音量`}
             testID={`${props.scope}-audio-volume`}
-            class="h-[64.8px] w-[28.8px]"
+            class={mobile ? "h-20 w-12" : "h-[64.8px] w-[28.8px]"}
             trackClass="h-full w-full cursor-pointer items-center py-1.5"
             indicatorClass="h-full w-1.5 rounded-full bg-media-controls-foreground/20"
             rangeClass="rounded-full bg-media-controls-foreground"
             thumbClass={`size-[10.8px] rounded-full border border-media-controls-foreground/20 bg-media-controls-foreground shadow-sm hover:bg-media-controls-foreground active:bg-media-controls-foreground focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
           />
+          <If when={mobile}>
+            <Button
+              variant="media"
+              size="media"
+              accessibilityLabel={toggleLabel()}
+              accessibilityHint={toggleHint()}
+              onPress={togglePlayerAudioMute}
+            >
+              <SwapIcon name={playerAudioMuted() ? "volume-x" : "volume-2"} size={24} tone="media" />
+            </Button>
+          </If>
         </View>
       </MediaPopover>
     </View>

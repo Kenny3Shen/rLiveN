@@ -7,7 +7,7 @@ publish = false
 [features]
 ffmpeg-static = ["ffmpeg-next/static"]
 
-[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
 async-trait = "0.1.91"
 chrono = "0.4"
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format"] }

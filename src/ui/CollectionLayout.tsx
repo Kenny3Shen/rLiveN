@@ -1,10 +1,13 @@
-import { Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { layout } from "./tokens";
+import { isMobile } from "../shell/device";
 
 export function collectionColumns(minimumWidth = 272): number {
-  const availableWidth = Math.min(windowSize().width - layout.sidebarWidth, 1600) - 40 - 208 - 16;
+  const availableWidth = isMobile
+    ? windowSize().width - 24
+    : Math.min(windowSize().width - layout.sidebarWidth, 1600) - 40 - 208 - 16;
   return Math.max(1, Math.floor((availableWidth + 10) / (minimumWidth + 10)));
 }
 
@@ -14,6 +17,35 @@ export function CollectionLayout(props: {
   sidebar: JSX.Element;
   children?: JSX.Element;
 }) {
+  const filtersOpen = signal(false);
+  if (isMobile) {
+    return (
+      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-2 px-3 pb-4 pt-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          accessibilityLabel={filtersOpen() ? "收起侧栏筛选与分组" : "展开侧栏筛选与分组"}
+          class="self-start"
+          onPress={() => filtersOpen.update((open) => !open)}
+        >
+          <Icon name={filtersOpen() ? "chevron-up" : "list-filter"} size={16} tone="foreground" />
+          <Text class="text-sm font-medium text-foreground">{filtersOpen() ? "收起筛选" : "筛选与分组"}</Text>
+        </Button>
+        <If when={filtersOpen()}>
+          <Scroll
+            class="max-h-64 shrink-0"
+            contentClass="gap-1 border-b border-border-subtle pb-2"
+            role="navigation"
+            accessibilityLabel={props.sidebarLabel}
+            testID={props.sidebarTestID}
+          >
+            {props.sidebar}
+          </Scroll>
+        </If>
+        <View class="min-h-0 flex-1 gap-2">{props.children}</View>
+      </View>
+    );
+  }
   return (
     <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-row gap-4 px-5 pb-5 pt-5">
       <Scroll

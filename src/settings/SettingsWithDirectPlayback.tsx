@@ -24,6 +24,7 @@ export function SettingsWithDirectPlayback(props: {
   ) => JSX.Element;
   mediaPreview: IptvPageProps["mediaPreview"];
   onWindowFillChange?: (filled: boolean) => void;
+  onMobilePlayerChange?: (active: boolean) => void;
 }) {
   const directUrl = signal<string | null>(null);
   const channel = computed<IptvChannel | null>(() => {
@@ -36,10 +37,12 @@ export function SettingsWithDirectPlayback(props: {
     const next = url.trim();
     if (next.length === 0) return;
     directUrl.set(next);
+    props.onMobilePlayerChange?.(true);
   }
 
   function closeDirect() {
     directUrl.set(null);
+    props.onMobilePlayerChange?.(false);
   }
 
   return (

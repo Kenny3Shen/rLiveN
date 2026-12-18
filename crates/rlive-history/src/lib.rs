@@ -23,7 +23,9 @@ pub use database::{
     open_existing_read_only, open_existing_read_write,
 };
 pub use error::{HistoryError, Result};
-pub use locations::{DATA_DIR_ENV, DB_PATH_ENV, resolve_existing_database};
+pub use locations::{
+    DATA_DIR_ENV, DB_PATH_ENV, configure_data_directory, resolve_existing_database,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

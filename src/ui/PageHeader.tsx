@@ -1,6 +1,7 @@
-import { Text, View, type JSX } from "nsh";
+import { Scroll, Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { colorMotion } from "./motion";
+import { isMobile } from "../shell/device";
 
 export function PageHeader(props: {
   children?: JSX.Element;
@@ -8,13 +9,13 @@ export function PageHeader(props: {
   trailing?: JSX.Element;
 }) {
   return (
-    <View class="relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle">
+    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle ${isMobile ? "px-14" : ""}`}>
       {props.children}
       <If when={props.leading}>
-        <View class="absolute inset-y-0 left-5 z-10 flex-row items-center">{props.leading}</View>
+        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "left-2" : "left-5"}`}>{props.leading}</View>
       </If>
       <If when={props.trailing}>
-        <View class="absolute inset-y-0 right-5 z-10 flex-row items-center">{props.trailing}</View>
+        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "right-2" : "right-5"}`}>{props.trailing}</View>
       </If>
     </View>
   );
@@ -27,17 +28,22 @@ export function PageTabs(props: {
   equalWidth?: boolean;
   children?: JSX.Element;
 }) {
-  return (
+  const tabs = (
     <Tabs
       accessibilityLabel={props.label}
       orientation="horizontal"
-      class={`h-full min-w-0 flex-row items-stretch justify-center ${props.equalWidth ? "w-full px-2" : "gap-1"}`}
+      class={`h-full min-w-0 flex-row items-stretch justify-center ${isMobile && !props.equalWidth ? "shrink-0" : ""} ${props.equalWidth ? "w-full px-2" : "gap-1"}`}
       indicatorClass={`bottom-0 h-0.5 ${props.equalWidth ? "bg-foreground" : `rounded-full bg-primary ${props.compact ? "mx-2" : "mx-3"}`}`}
       indicatorStyle={props.indicatorColor ? { backgroundColor: props.indicatorColor } : undefined}
     >
       {props.children}
     </Tabs>
   );
+  return isMobile && !props.equalWidth ? (
+    <Scroll horizontal class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+      {tabs}
+    </Scroll>
+  ) : tabs;
 }
 
 export function PageTab(props: {

@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
-import { batch, signal, View } from "nsh";
+import { batch, computed, effect, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
+import { BackHandler, Icon as TabBarIcon, TabBar } from "nsh/mobile";
 import type { AnchorFollowPageState, FollowView } from "../follow/types";
 import type { HistoryPageState } from "../history/historyModel";
 import type { LiveRoomTarget } from "../live/types";
@@ -15,6 +16,8 @@ import type { VideoRoute } from "../video/routes";
 import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
+import { isMobile } from "./device";
+import { mobileTabIcons, mobileTabs } from "./mobileTabs";
 
 function RouteEnter(props: { children?: JSX.Element }) {
   const entrance = createEntrance("fade");
@@ -38,8 +41,12 @@ export function AppShell(props: {
     state: () => HistoryPageState | null;
     rememberState: (state: HistoryPageState) => void;
   }) => JSX.Element;
-  iptv: (actions: { onWindowFillChange: (filled: boolean) => void }) => JSX.Element;
+  iptv: (actions: {
+    onWindowFillChange: (filled: boolean) => void;
+    onMobilePlayerChange?: (active: boolean) => void;
+  }) => JSX.Element;
   follow: (actions: {
+    onMobilePlayerChange?: (active: boolean) => void;
     activeView: () => FollowView;
     selectView: (view: FollowView) => void;
     openIptv: () => void;
@@ -62,6 +69,7 @@ export function AppShell(props: {
   }) => JSX.Element;
   multiRoom?: (actions: { onWindowFillChange: (filled: boolean) => void }) => JSX.Element;
   settings: (actions: {
+    onMobilePlayerChange?: (active: boolean) => void;
     openHistory: () => void;
     onWindowFillChange: (filled: boolean) => void;
     homeEntry: HomeEntryControls;
@@ -85,7 +93,29 @@ export function AppShell(props: {
   const videoEntry = signal<VideoRoute | null>(null);
   const videoOrigin = signal<"history" | "follow" | "video">("video");
   const playerWindowFilled = signal(false);
+  const mobilePagePlayerActive = signal(false);
   const homeEntry = createHomeEntryControls(Boolean(props.video));
+  const visibleMobileTabs = computed(() => mobileTabs.filter(
+    (tab) => tab.destination !== "iptv" || homeEntry.iptv.visible(),
+  ));
+  const mobileSelectedIndex = computed(() => {
+    const index = visibleMobileTabs().findIndex((tab) => tab.destination === destination());
+    return index < 0 ? visibleMobileTabs().length : index;
+  });
+
+  if (isMobile) {
+    effect(() => BackHandler.on("press", () => {
+      if (roomTarget()) {
+        backFromRoom();
+        return true;
+      }
+      if (destination() === "video" && videoOrigin() !== "video") {
+        backFromVideo();
+        return true;
+      }
+      return false;
+    }));
+  }
 
   function nativeFullScreen() {
     return liveWindow.state()?.mode === "fullScreen";
@@ -102,6 +132,7 @@ export function AppShell(props: {
       if (next === "iptv") props.onOpenIptv?.();
       transition.reset();
       playerWindowFilled.set(false);
+      mobilePagePlayerActive.set(false);
       roomTarget.set(null);
       historyState.set(null);
       followState = null;
@@ -166,11 +197,11 @@ export function AppShell(props: {
   return (
     <ImageTransition.Provider value={transition}>
     <View class="flex-1 bg-background">
-      <If when={!nativeFullScreen()}>
+      <If when={!isMobile && !nativeFullScreen()}>
         <ShellTitleBar />
       </If>
-      <View testID="shell-workspace" class="min-h-0 flex-1 flex-row">
-        <If when={!nativeFullScreen() && !playerWindowFilled()}>
+      <View testID="shell-workspace" class={`min-h-0 flex-1 ${isMobile ? "flex-col" : "flex-row"}`}>
+        <If when={!isMobile && !nativeFullScreen() && !playerWindowFilled()}>
           <Sidebar
             destination={destination()}
             onSelect={select}
@@ -193,12 +224,16 @@ export function AppShell(props: {
           </If>
           <If when={destination() === "iptv"}>
             <RouteEnter>
-              {props.iptv({ onWindowFillChange: playerWindowFilled.set })}
+              {props.iptv({
+                onWindowFillChange: playerWindowFilled.set,
+                onMobilePlayerChange: mobilePagePlayerActive.set,
+              })}
             </RouteEnter>
           </If>
           <If when={destination() === "follow"}>
             <RouteEnter>
               {props.follow({
+                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
                 activeView: followView,
                 selectView: (view) => {
                   if (view !== followView()) navigate(() => {
@@ -222,7 +257,12 @@ export function AppShell(props: {
           </If>
           <If when={destination() === "video"}>
             <RouteEnter>
-              {props.video?.({ entry: videoEntry, hasBack: () => videoOrigin() !== "video", back: backFromVideo, onWindowFillChange: playerWindowFilled.set })}
+              {props.video?.({
+                entry: videoEntry,
+                hasBack: () => videoOrigin() !== "video",
+                back: backFromVideo,
+                onWindowFillChange: playerWindowFilled.set,
+              })}
             </RouteEnter>
           </If>
           <If when={destination() === "multi-room"}>
@@ -233,6 +273,7 @@ export function AppShell(props: {
           <If when={destination() === "settings"}>
             <RouteEnter>
               {props.settings({
+                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
                 openHistory: () => select("history"),
                 onWindowFillChange: playerWindowFilled.set,
                 homeEntry,
@@ -251,6 +292,21 @@ export function AppShell(props: {
             </RouteEnter>
           </If>
         </View>
+        <If when={isMobile && !nativeFullScreen() && !playerWindowFilled() && !roomTarget() && !mobilePagePlayerActive()}>
+          <TabBar
+            testID="mobile-tabs"
+            class="shrink-0 bg-background"
+            items={visibleMobileTabs().map((tab) => ({
+              title: tab.title,
+              icon: <TabBarIcon svg={mobileTabIcons[tab.icon]} />,
+            }))}
+            selectedIndex={mobileSelectedIndex()}
+            onChange={({ index }) => {
+              const tab = visibleMobileTabs()[index];
+              if (tab) select(tab.destination);
+            }}
+          />
+        </If>
       </View>
       <ReturnImage />
       {props.overlay?.((target) => openRoom(target, "live"))}

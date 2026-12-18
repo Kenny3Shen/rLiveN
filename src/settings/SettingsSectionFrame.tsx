@@ -2,6 +2,7 @@ import { Scroll, Text, View, type JSX, type StyleProp, type ViewStyle } from "ns
 import type { ScrollbarTheme } from "nsh/base";
 import { IconButton } from "../ui";
 import { colorMotion, thumbMotion } from "../ui/motion";
+import { isMobile } from "../shell/device";
 
 const settingsScrollbar: ScrollbarTheme = {
   mode: "hover",
@@ -19,7 +20,7 @@ export function SettingsScroll(props: {
   children?: JSX.Element;
 }) {
   return (
-    <View testID={props.frameTestID} style={props.style} class="min-h-0 flex-1 p-5">
+    <View testID={props.frameTestID} style={props.style} class={`min-h-0 flex-1 ${isMobile ? "p-4" : "p-5"}`}>
       <Scroll
         testID={props.testID}
         class="mx-auto min-h-0 w-full max-w-6xl flex-1"

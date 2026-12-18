@@ -16,6 +16,7 @@
 | --- | --- |
 | [AGENTS.md](../AGENTS.md) | 项目协作规范与官方 Skill |
 | [构建指南](../BUILD.md) | Windows 工具链、NSH Debug 和实机检查 |
+| [Android 调试](zh/Android调试.md) | 模拟器、原生依赖、播放验证及与 rLive 的性能对比 |
 | [开发指南](zh/开发指南.md) | NSH 开发、验证和问题排查 |
 | [性能实测](zh/性能实测.md) | IPTV 更新开销、Windows 后台加载、播放和内存对照 |
 | [架构说明](zh/架构说明.md) | TSX、Rust 扩展、业务层和存储边界 |

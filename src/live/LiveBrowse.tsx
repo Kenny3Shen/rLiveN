@@ -23,6 +23,7 @@ import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } f
 import { coverMotion, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
 import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
+import { isMobile } from "../shell/device";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
@@ -62,6 +63,7 @@ function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: stri
 
 function roomGridColumns(): number {
   const { width } = windowSize();
+  if (isMobile) return width < 600 ? 2 : width < 900 ? 3 : 4;
   return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
 }
 
@@ -239,7 +241,7 @@ function LiveRoomResults(props: {
   return (
     <View
       ref={(node) => { viewportRef = node; }}
-      class="relative -mr-[30px] min-h-0 flex-1 overflow-hidden"
+      class={`relative min-h-0 flex-1 overflow-hidden ${isMobile ? "-mr-4" : "-mr-[30px]"}`}
       onLayout={() => { if (previewHandle) stopPreview(); }}
     >
       <RefreshList
@@ -250,7 +252,14 @@ function LiveRoomResults(props: {
         numColumns={roomGridColumns()}
         estimatedItemSize={164}
         class="min-h-0 flex-1"
-        contentStyle={{ columnGap: 12, rowGap: 16, paddingLeft: 1, paddingRight: 30, paddingTop: 1, paddingBottom: 16 }}
+        contentStyle={{
+          columnGap: isMobile ? 8 : 12,
+          rowGap: isMobile ? 12 : 16,
+          paddingLeft: 1,
+          paddingRight: isMobile ? 16 : 30,
+          paddingTop: 1,
+          paddingBottom: 16,
+        }}
         contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
         loadMoreThreshold={0.25}
         onLoadMore={props.onLoadMore}
@@ -554,7 +563,10 @@ export function LiveBrowse(props: {
         />
       </If>
 
-      <View class="mx-auto w-full max-w-[1600px] flex-col gap-4 pl-5 pr-[30px] pt-4" classList={{ hidden: catalogOpen() }}>
+      <View
+        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
+        classList={{ hidden: catalogOpen() }}
+      >
         <If when={searchOpen() && hasBrowsableSites()}>
           <View class="mx-auto w-full max-w-3xl pt-1">
             <LiveSearchBar
@@ -623,7 +635,10 @@ export function LiveBrowse(props: {
 
       </View>
 
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pr-[30px]" classList={{ hidden: catalogOpen() && hasBrowsableSites() }}>
+      <View
+        class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}
+        classList={{ hidden: catalogOpen() && hasBrowsableSites() }}
+      >
         <If when={hasBrowsableSites() && searchOpen() && !hasQuery()}>
           <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
             <View class="mb-2 size-8 items-center justify-center rounded-(--radius) bg-muted">

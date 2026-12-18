@@ -1,4 +1,5 @@
-import { cleanup, effect, keymap, linkedSignal, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
+import { cleanup, effect, keymap, linkedSignal, platform, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
 import { spinMotion } from "../ui/motion";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
@@ -127,6 +128,7 @@ export function IptvPlayer(props: {
   const audioPopoverOpen = signal(false);
   const captionMenuOpen = signal(false);
   const captionToolbarActive = signal(false);
+  const mobile = !platform.desktop;
   const windowFill = signal(false);
   const stageFocused = signal(false);
   const failureDismissed = linkedSignal(() => {
@@ -220,7 +222,10 @@ export function IptvPlayer(props: {
   }
 
   function handleBack() {
-    if (fullScreen()) {
+    if (mobile) {
+      if (props.recording) props.recording.guardLeave(props.onBack);
+      else props.onBack();
+    } else if (fullScreen()) {
       fullscreen.restoreWindowMode(true);
       chrome.reveal();
     } else if (windowFill()) {
@@ -250,8 +255,16 @@ export function IptvPlayer(props: {
       if (windowFill()) setWindowFill(false);
     },
   });
+  effect(() => {
+    if (platform.os !== "android") return;
+    return BackHandler.on("press", () => {
+      if (popupOpen()) return false;
+      handleBack();
+      return true;
+    });
+  });
   const fullScreen = () => fullscreen.fullScreen();
-  const immersive = () => windowFill() || fullScreen();
+  const immersive = () => mobile || windowFill() || fullScreen();
 
   const chrome = createPlayerChrome({
     canAutoHide: () => status() === "playing" && !popupOpen(),
@@ -316,6 +329,11 @@ export function IptvPlayer(props: {
           onMouseMove={chrome.reveal}
           onMouseLeave={chrome.leaveStage}
           onMouseUp={() => chrome.setFocused(false)}
+          onPress={() => {
+            if (!mobile || popupOpen()) return;
+            chrome.setFocused(false);
+            chrome.reveal();
+          }}
           class={stageClass()}
         >
           <Each of={mediaNodes()} key={(entry) => entry.renderKey}>
@@ -551,14 +569,16 @@ export function IptvPlayer(props: {
                 testID={playerTestID("pause")}
                 onPress={togglePause}
               />
-              <IconButton
-                icon="refresh-cw"
-                label={connectionErrorText() ? direct() ? "重新播放直链" : "重新播放频道" : "刷新播放"}
-                size="media"
-                disabled={!canRetry()}
-                testID={playerTestID(connectionErrorText() ? "retry" : "refresh")}
-                onPress={playback.retry}
-              />
+              <If when={!mobile}>
+                <IconButton
+                  icon="refresh-cw"
+                  label={connectionErrorText() ? direct() ? "重新播放直链" : "重新播放频道" : "刷新播放"}
+                  size="media"
+                  disabled={!canRetry()}
+                  testID={playerTestID(connectionErrorText() ? "retry" : "refresh")}
+                  onPress={playback.retry}
+                />
+              </If>
               <PlayerAudioControls scope="iptv" onOpenChange={audioPopoverOpen.set} />
             </View>
             <View
@@ -574,7 +594,7 @@ export function IptvPlayer(props: {
                   onOpenChange={captionMenuOpen.set}
                 />
               </If>
-              <If when={!fullScreen()}>
+              <If when={!mobile && !fullScreen()}>
                 <IconButton
                   icon={windowFill() ? "shrink" : "expand"}
                   label={windowFill() ? "退出窗口全屏" : "窗口全屏"}
@@ -583,14 +603,16 @@ export function IptvPlayer(props: {
                   onPress={toggleWindowFill}
                 />
               </If>
-              <IconButton
-                icon={fullScreen() ? "minimize-2" : "maximize-2"}
-                label={fullScreen() ? "退出全屏" : "全屏"}
-                size="media"
-                disabled={!fullScreen() && !canControl()}
-                testID={playerTestID("fullscreen")}
-                onPress={() => fullscreen.toggleFullScreen()}
-              />
+              <If when={!mobile}>
+                <IconButton
+                  icon={fullScreen() ? "minimize-2" : "maximize-2"}
+                  label={fullScreen() ? "退出全屏" : "全屏"}
+                  size="media"
+                  disabled={!fullScreen() && !canControl()}
+                  testID={playerTestID("fullscreen")}
+                  onPress={() => fullscreen.toggleFullScreen()}
+                />
+              </If>
             </View>
           </PlayerChromeBand>
         </View>

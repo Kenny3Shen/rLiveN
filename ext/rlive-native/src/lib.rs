@@ -12,6 +12,7 @@
 //! 读取与删除不会再次扫描候选路径。
 
 mod account;
+mod app_storage;
 mod bilibili_tv;
 mod caption_translation;
 mod chat;
@@ -531,16 +532,36 @@ where
 }
 
 fn native_data_directory(default: &str, isolated: &str) -> Result<PathBuf, String> {
-    let path = match std::env::var_os(rlive_history::DATA_DIR_ENV) {
-        Some(directory) => PathBuf::from(directory).join(isolated),
-        None => PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
-            .join("com.shenss.rliven")
-            .join(default),
-    };
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Err("应用数据目录必须是绝对路径。".into())
+    #[cfg(target_os = "android")]
+    {
+        let _ = default;
+        return Ok(app_storage::data_directory()?.join(isolated));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = match std::env::var_os(rlive_history::DATA_DIR_ENV) {
+            Some(directory) => PathBuf::from(directory).join(isolated),
+            None => PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+                .join("com.shenss.rliven")
+                .join(default),
+        };
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err("应用数据目录必须是绝对路径。".into())
+        }
+    }
+}
+
+fn native_cache_directory(default: &str, isolated: &str) -> Result<PathBuf, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = default;
+        Ok(app_storage::cache_directory()?.join(isolated))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        native_data_directory(default, isolated)
     }
 }
 
@@ -548,6 +569,7 @@ fn native_data_directory(default: &str, isolated: &str) -> Result<PathBuf, Strin
 #[native_module("rlive-native")]
 fn native(registry: &mut Registry) {
     registry.module::<account::Accounts>();
+    registry.module::<app_storage::AppStorage>();
     registry.module::<bilibili_tv::BilibiliTv>();
     registry.module::<douyu_checkin::DouyuCheckin>();
     registry.module::<danmaku_favorite::DanmakuFavorites>();

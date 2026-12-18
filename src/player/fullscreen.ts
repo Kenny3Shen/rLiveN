@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap } from "nsh";
+import { cleanup, effect, keymap, platform } from "nsh";
 import { currentWindow } from "nsh/desktop";
 
 type WindowedMode = "normal" | "maximized";
@@ -11,7 +11,7 @@ export function createPlayerFullscreen(options: {
 }) {
   const window = currentWindow();
   const windowMode = () => window.state()?.mode ?? null;
-  const fullScreen = () => windowMode() === "fullScreen";
+  const fullScreen = () => platform.desktop && windowMode() === "fullScreen";
   let lastWindowedMode: WindowedMode = windowMode() === "maximized" ? "maximized" : "normal";
   let request: { restoreMode: WindowedMode; entered: boolean } | null = null;
 
@@ -37,6 +37,7 @@ export function createPlayerFullscreen(options: {
   }
 
   function toggleFullScreen() {
+    if (!platform.desktop) return;
     const mode = windowMode();
     if (mode === "fullScreen") {
       restoreWindowMode(true);

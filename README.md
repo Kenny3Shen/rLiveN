@@ -59,6 +59,10 @@ IPTV 列表复用未筛选的频道数据，缓存每行的播放支持和检测
 
 rLive 通过 Playwright 读取 WebView2 视频帧统计，rLiveN 通过原生窗口采样读取样片帧号。两种方法观测的阶段不同，无法据此计算帧率提升比例或推断前台直播表现。各轮波动范围、采样方法和复测命令见[性能实测详档](docs/zh/性能实测.md)。
 
+## 在 Android 调试
+
+Android 使用 NSH 原生移动界面，支持直播、关注、IPTV、历史、设置和录制回放。在 Linux 或 WSL 连接模拟器后运行 `scripts/run-android.sh`。环境准备、测试和对比方法见 [Android 调试](docs/zh/Android调试.md)。
+
 ## 在 Windows 调试
 
 按[构建指南](BUILD.md)准备 NSH 0.10.0、Bun、Rust/MSVC、Windows SDK、PowerShell 7、MSYS2 和 LLVM/Clang，编译精简版 FFmpeg SDK 并设置隔离数据路径。在 Windows 仓库根目录启动 Debug 宿主。

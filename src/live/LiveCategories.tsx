@@ -3,6 +3,7 @@ import { ImageCache } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
+import { isMobile } from "../shell/device";
 
 type Props = {
   directory: CategoryDirectory;
@@ -17,7 +18,7 @@ export function LiveCategoryBar(props: Props & {
 }) {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
-    <View testID="live-category-bar" class="mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle px-5">
+    <View testID="live-category-bar" class={`mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-3" : "px-5"}`}>
       <ChipTabs label="直播分类">
         <ChipTab
           label="推荐"
@@ -104,7 +105,7 @@ export function LiveCategoryCatalog(props: Props) {
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
   const waiting = () => props.directory.status === "idle" || props.directory.status === "loading";
   return (
-    <View testID="live-category-catalog" class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-5 pt-4">
+    <View testID="live-category-catalog" class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 pt-4 ${isMobile ? "px-4" : "px-5"}`}>
       <Text role="header" accessibilityLevel={1} class="mb-4 text-base font-semibold text-foreground">全部分类</Text>
       <If when={groups().length > 0}>
         <List

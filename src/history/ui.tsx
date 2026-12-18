@@ -5,13 +5,14 @@ import { DateRangePicker } from "../ui/DateRangePicker";
 import { Icon, type IconName } from "../ui/Icon";
 import { colorMotion, controlMotion, iconMotion } from "../ui/motion";
 import { DATE_OPTIONS, historyDateFilterLabel, localIsoDay, type HistoryDateFilter } from "./historyModel";
+import { isMobile } from "../shell/device";
 
 type ButtonVariant = "primary" | "outline" | "ghost" | "danger";
 type ButtonSize = "sm" | "md";
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
-  sm: "h-7 px-2.5",
-  md: "h-8 px-3",
+  sm: isMobile ? "h-12 px-3" : "h-7 px-2.5",
+  md: isMobile ? "h-12 px-3" : "h-8 px-3",
 };
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
@@ -66,7 +67,7 @@ export function HistoryIconButton(props: {
   destructive?: boolean;
   testID?: string;
 }) {
-  const size = () => (props.size === "xs" ? "size-6" : "size-7");
+  const size = () => (isMobile ? "size-12" : props.size === "xs" ? "size-6" : "size-7");
   return (
     <Button
       disabled={props.disabled}
@@ -121,7 +122,7 @@ export function HistoryCardButton(props: {
 
 export function HistorySearchField(props: { value: string; onChange: (value: string) => void }) {
   return (
-    <View class="h-8 min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring">
+    <View class={`min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
       <Icon name="search" size={16} />
       <Input
         testID="history-search"
@@ -227,7 +228,7 @@ export function HistoryFilterSelect(props: {
       )}
       trigger={
         <View
-          class={`h-7 flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${
+          class={`${isMobile ? "h-12" : "h-7"} flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${
             active() ? "border-primary/45 text-primary" : ""
           } ${props.class ?? ""}`}
         >

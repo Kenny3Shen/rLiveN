@@ -1,4 +1,4 @@
-import { split, Text, type ViewRef } from "nsh";
+import { platform, split, Text, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
 import { colorMotion, controlMotion, iconMotion } from "./motion";
 
@@ -27,23 +27,23 @@ function variantClass(variant: ButtonVariant) {
 function sizeClass(size: ButtonSize) {
   switch (size) {
     case "compact":
-      return "h-7 rounded-lg px-2.5";
+      return platform.desktop ? "h-7 rounded-lg px-2.5" : "min-h-12 rounded-lg px-3";
     case "sm":
-      return "min-h-8 rounded-lg px-3";
+      return platform.desktop ? "min-h-8 rounded-lg px-3" : "min-h-12 rounded-lg px-4";
     case "md":
-      return "min-h-9 rounded-lg px-4";
+      return platform.desktop ? "min-h-9 rounded-lg px-4" : "min-h-12 rounded-lg px-4";
     case "icon":
-      return "size-10 rounded-xl p-0";
+      return platform.desktop ? "size-10 rounded-xl p-0" : "size-12 rounded-xl p-0";
     case "iconSm":
-      return "size-8 rounded-lg p-0";
+      return platform.desktop ? "size-8 rounded-lg p-0" : "size-12 rounded-lg p-0";
     case "iconXs":
       return "size-6 rounded-lg p-0";
     case "media":
-      return "size-[32.4px] rounded-full p-0";
+      return platform.desktop ? "size-[32.4px] rounded-full p-0" : "size-12 rounded-full p-0";
     case "mediaCompact":
-      return "size-7 rounded-md p-0";
+      return platform.desktop ? "size-7 rounded-md p-0" : "size-10 rounded-md p-0";
     case "fab":
-      return "size-11 rounded-full p-0 shadow-md shadow-media-stage/30";
+      return platform.desktop ? "size-11 rounded-full p-0 shadow-md shadow-media-stage/30" : "size-12 rounded-full p-0 shadow-md shadow-media-stage/30";
   }
 }
 
@@ -90,6 +90,7 @@ export function Button(props: ButtonProps) {
     <BaseButton
       {...native}
       ref={native.ref ?? own.viewRef}
+      hitSlop={platform.desktop ? native.hitSlop : size() === "iconXs" ? 12 : size() === "mediaCompact" ? 4 : 0}
       class={`flex shrink-0 flex-row items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${sizeClass(size())} ${variantClass(variant())} ${motion()} ${own.class ?? ""}`}
       disabled={own.loading ? true : native.disabled}
       busy={own.loading ? true : native.busy}

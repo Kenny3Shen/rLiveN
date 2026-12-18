@@ -1,4 +1,4 @@
-import { cleanup, effect, linkedSignal, Overlay, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { cleanup, effect, linkedSignal, Overlay, platform, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { Icon } from "./Icon";
@@ -296,7 +296,7 @@ export function MediaMenuOption(props: {
       testID={props.testID}
       accessibilityLabel={props.label}
       onSelect={props.onSelect}
-      class={`${props.size === "compact" ? "h-7" : "min-h-8"} flex-row items-center ${props.layout === "tile" ? "min-w-0 gap-1 px-1.5" : "gap-2 px-2.5"} rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
+      class={`${platform.desktop ? (props.size === "compact" ? "h-7" : "min-h-8") : "min-h-12"} flex-row items-center ${props.layout === "tile" ? "min-w-0 gap-1 px-1.5" : "gap-2 px-2.5"} rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
     >
       <Text class={`min-w-0 flex-1 text-sm text-media-controls-foreground ${props.size === "compact" ? "truncate font-medium" : ""}`}>{props.label}</Text>
       <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>

@@ -22,6 +22,7 @@ import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListCla
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
 import { IptvFollowGroupDialog } from "./IptvFollowGroupDialog";
+import { isMobile } from "../shell/device";
 import type { IptvFavorite, IptvFavoriteGroup, IptvFollowLibraryApi } from "./types";
 
 const EMPTY_FAVORITES: IptvFavorite[] = [];
@@ -546,7 +547,7 @@ function FilterSelect(props: {
       backdropClass="bg-background/45"
       itemClass={SELECT_ITEM_CLASS}
       trigger={
-        <View class="h-7 w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+        <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
           <Icon name="iptv" size={16} tone="foreground" />
           <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{props.title}</Text>
           <Icon name="chevron-down" size={14} />

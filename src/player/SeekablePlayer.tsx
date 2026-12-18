@@ -1,4 +1,5 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
 import { EntryImage, ImageTransition } from "../ui/imageTransition";
@@ -54,6 +55,7 @@ export function SeekablePlayer(props: {
   repeat?: boolean;
   active?: boolean;
 }) {
+  const mobile = !platform.desktop;
   const position = linkedSignal(() => { props.src; return 0; });
   const length = linkedSignal(() => { props.src; return 0; });
   const preview = linkedSignal<number | null>(() => { props.src; return null; });
@@ -101,10 +103,11 @@ export function SeekablePlayer(props: {
     canEscapeWindowed: isActive,
   });
   function toggleNativeFullScreen() {
-    if (fullScreen() || available()) toggleFullScreen();
+    if (!mobile && (fullScreen() || available())) toggleFullScreen();
   }
   function back() {
-    if (fullScreen()) restoreWindowMode(true);
+    if (mobile) props.onBack();
+    else if (fullScreen()) restoreWindowMode(true);
     else if (props.windowFill) props.onWindowFillChange?.(false);
     else props.onBack();
   }
@@ -176,6 +179,13 @@ export function SeekablePlayer(props: {
 
   function pressStage(clickCount: number) {
     if (!clickCount || popupOpen()) return;
+    if (mobile) {
+      if (shorts) {
+        if (clickCount === 1) togglePause();
+      } else if (clickCount === 2) togglePause();
+      else chrome.toggle();
+      return;
+    }
     stage?.focus();
     // 空白舞台保留快捷键焦点，但不因此阻止控制栏休眠。
     chrome.setFocused(false);
@@ -207,6 +217,14 @@ export function SeekablePlayer(props: {
   effect(() => {
     props.src;
     resetSourcePlayback();
+  });
+  effect(() => {
+    if (platform.os !== "android" || !isActive()) return;
+    return BackHandler.on("press", () => {
+      if (popupOpen()) return false;
+      back();
+      return true;
+    });
   });
   effect(() => {
     if (!isActive() || !available() || advanced() || paused()) return;
@@ -248,7 +266,9 @@ export function SeekablePlayer(props: {
       ref={(node) => { stage = node; }}
       focusable
       accessibilityLabel="视频播放画面"
-      accessibilityHint={shorts ? "上下方向键换片，空格或 K 暂停，长按画面临时三倍速" : "空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"}
+      accessibilityHint={mobile
+        ? (shorts ? "上下滑动换片，轻点暂停，长按画面临时三倍速" : "轻点显示或隐藏控制栏，双击暂停或继续")
+        : (shorts ? "上下方向键换片，空格或 K 暂停，长按画面临时三倍速" : "空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏")}
       class={`relative min-h-0 min-w-0 flex-1 ${hasCover() && transition?.moving() ? "" : "overflow-hidden"} bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
       onMouseEnter={chrome.reveal}
       onMouseMove={chrome.reveal}
@@ -307,7 +327,7 @@ export function SeekablePlayer(props: {
                 batch(() => { ended.set(true); paused.set(true); position.set(duration() || position()); });
                 props.onEnded?.();
               }}
-              onError={() => { if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。"); }}
+              onError={() => { if (current()) nativeFailure.set("播放器无法打开此媒体。"); }}
             />
           );
         }}
@@ -356,11 +376,11 @@ export function SeekablePlayer(props: {
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
             <View class="flex-row items-center gap-1">
               <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
-              <If when={props.controls === "video"}><IconButton icon="chevron-right" label="下一集" size="media" disabled={!props.onNext} onPress={props.onNext} /></If>
-              <IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} />
+              <If when={!mobile && props.controls === "video"}><IconButton icon="chevron-right" label="下一集" size="media" disabled={!props.onNext} onPress={props.onNext} /></If>
+              <If when={!mobile}><IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} /></If>
               <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
             </View>
-            <If when={props.centerAction}>
+            <If when={!mobile && props.centerAction}>
               <View class="min-w-0 flex-1 items-center">
                 <View class="w-full max-w-80 min-w-0">{props.centerAction}</View>
               </View>
@@ -380,7 +400,7 @@ export function SeekablePlayer(props: {
                     <Button
                       {...events}
                       variant="media"
-                      size="compact"
+                      size={mobile ? "media" : "compact"}
                       label={`${rate()} 倍`}
                       accessibilityLabel="播放倍速"
                       disabled={!available()}
@@ -437,10 +457,12 @@ export function SeekablePlayer(props: {
               </If>
               </If>
               {props.overlayAction}
-              <If when={props.onWindowFillChange && !fullScreen()}>
+              <If when={!mobile && props.onWindowFillChange && !fullScreen()}>
                 <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />
               </If>
-              <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
+              <If when={!mobile}>
+                <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
+              </If>
               {props.panelAction}
             </View>
           </View>

@@ -15,6 +15,7 @@ import {
 import type { LiveSiteId } from "./types";
 import { Button, Icon, IconButton } from "../ui";
 import { Popover } from "../ui/Popover";
+import { isMobile } from "../shell/device";
 
 const SELECT_POPUP_CLASS =
   "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
@@ -107,7 +108,7 @@ export function LiveSearchBar(props: {
         ref={(node) => anchor.set(node)}
         onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
         onFocusOut={() => closeHistory(false)}
-        class="h-8 min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring"
+        class={`min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}
       >
         <Input
           testID="live-search-input"
@@ -234,7 +235,7 @@ export function LiveSearchBar(props: {
             backdropClass="bg-background/45"
             itemClass={SELECT_ITEM_CLASS}
             trigger={
-              <View class="h-8 min-w-[92px] flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring">
+              <View class={`min-w-[92px] flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
                 <Icon name="list-filter" size={14} tone="foreground" />
                 <Text class="text-sm text-foreground">
                   {searchScopeLabel(props.scope())}

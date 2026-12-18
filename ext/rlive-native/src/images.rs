@@ -9,7 +9,7 @@ use rlive_image_cache::{
 use rlive_settings::proxy::ProxyRoute;
 use tokio::sync::{Mutex, OnceCell, Semaphore};
 
-use crate::{native_data_directory, run_network, settings::configured_proxy_route};
+use crate::{native_cache_directory, run_network, settings::configured_proxy_route};
 
 static CACHE: OnceCell<NativeImages> = OnceCell::const_new();
 
@@ -25,7 +25,7 @@ impl NativeImages {
         CACHE
             .get_or_try_init(|| async {
                 let disk =
-                    DiskCache::new(native_data_directory("cache", "nsh-cache")?.join("images"));
+                    DiskCache::new(native_cache_directory("cache", "nsh-cache")?.join("images"));
                 disk.sweep().await;
                 Ok(Self {
                     disk,

@@ -9,6 +9,7 @@ const emptyIptv = {
   "Iptv.loadPlaylist": async () => [],
 };
 const baseNativeModules = {
+  "AppStorage.initialize": () => undefined,
   "AnchorFollows.list": async () => [],
   "AnchorFollows.listTags": async () => [],
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
