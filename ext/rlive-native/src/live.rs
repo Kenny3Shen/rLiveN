@@ -40,7 +40,7 @@ static PREPARED_ROOMS: LazyLock<Mutex<PreparedRooms>> =
     LazyLock::new(|| Mutex::new(PreparedRooms::default()));
 
 /// 列表或房间页可直接展示的直播信息。
-#[derive(JsObject)]
+#[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct LiveRoomItem {
     pub room_id: String,
     pub title: String,
@@ -84,7 +84,7 @@ impl From<&LiveRoomDetail> for LiveRoomItem {
 }
 
 /// 当前结果页与上游给出的翻页状态。
-#[derive(JsObject)]
+#[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct LiveRoomPage {
     pub items: Vec<LiveRoomItem>,
     pub has_more: bool,
@@ -258,7 +258,15 @@ impl Live {
             let site = provider.site();
             let keyword = keyword.as_deref().map(str::trim).unwrap_or_default();
             if keyword.is_empty() {
-                site.get_recommend_rooms(page).await
+                let result = site.get_recommend_rooms(page).await;
+                #[cfg(target_os = "android")]
+                if page == 1
+                    && let Ok(rooms) = &result
+                    && let Ok(directory) = crate::app_storage::cache_directory()
+                {
+                    let _ = crate::live_startup_cache::save(directory, rooms);
+                }
+                result
             } else {
                 site.search_rooms(keyword, page).await
             }

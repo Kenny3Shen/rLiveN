@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Settings } from "rlive-native";
+import type { StartupRead } from "../settings/startupPreferences";
 import {
   isDirectRoomInput,
   prepareSearchResults,
@@ -56,9 +57,9 @@ type BrowseKey = `${LiveResultKind}:${LiveSiteId}`;
 
 const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", directError: null };
 
-let pendingDefaultWrite = Promise.resolve();
+let pendingDefaultWrite: Promise<void> | undefined;
 
-export function createLiveBrowseSession(api: LiveApi) {
+export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
   const siteId = signal<LiveSiteId>(DEFAULT_SITE_ID as LiveSiteId);
   const view = signal<LiveBrowseView>("browse");
   const search = signal(EMPTY_SEARCH);
@@ -76,10 +77,22 @@ export function createLiveBrowseSession(api: LiveApi) {
   const defaultSaveFailed = signal(false);
   let canSaveDefault = false;
   let latestSelection = 0;
+  let initialRooms: { site: string; rooms: LiveRoomItem[]; hasMore: boolean } | undefined;
   const sitePreferences = resource(async () => {
-    await pendingDefaultWrite;
+    const first = startup;
+    startup = undefined;
+    initialRooms = undefined;
+    if (pendingDefaultWrite) await pendingDefaultWrite;
     try {
-      const preferences = await Settings.getLiveSitePreferences();
+      const saved = first && !pendingDefaultWrite ? await first : null;
+      const preferences = saved?.liveSites ?? await Settings.getLiveSitePreferences();
+      if (saved?.recommendations?.items.length) {
+        initialRooms = {
+          site: preferences.defaultSite,
+          rooms: saved.recommendations.items.map((item) => ({ ...item, liveStatus: item.liveStatus ?? null })),
+          hasMore: saved.recommendations.hasMore,
+        };
+      }
       canSaveDefault = true;
       return preferences;
     } catch (error) {
@@ -149,6 +162,9 @@ export function createLiveBrowseSession(api: LiveApi) {
       collection.update((current) => ({ ...current, [targetSite]: next(current[targetSite]) }));
     };
     const previous = collection()[targetSite];
+    const cached = kind === "browse" && previous.status === "idle" && initialRooms?.site === targetSite
+      ? initialRooms : undefined;
+    initialRooms = undefined;
     const previousRooms = mode === "append" ? previous.rooms : [];
     const expired = () => disposed || request !== requestIds.get(key);
     update((current) => ({
@@ -158,8 +174,8 @@ export function createLiveBrowseSession(api: LiveApi) {
       page: mode === "clear" ? page : current.page,
       status: mode === "append" ? "loading-more" : "loading",
       error: null,
-      rooms: mode === "clear" ? [] : current.rooms,
-      hasMore: mode === "clear" ? false : current.hasMore,
+      rooms: cached?.rooms ?? (mode === "clear" ? [] : current.rooms),
+      hasMore: cached?.hasMore ?? (mode === "clear" ? false : current.hasMore),
     }));
 
     try {
@@ -183,7 +199,7 @@ export function createLiveBrowseSession(api: LiveApi) {
         if (expired()) return;
         rooms = appendLiveRooms(previousRooms, result.items);
       }
-      const resetScroll = kind !== "search" && mode !== "append";
+      const resetScroll = !cached && kind !== "search" && mode !== "append";
       if (resetScroll) scrollOffsets.delete(key);
       update((current) => ({
         ...current, page, rooms,
@@ -286,7 +302,7 @@ export function createLiveBrowseSession(api: LiveApi) {
     defaultSaveFailed.set(false);
     if (canSaveDefault) {
       const selection = ++latestSelection;
-      pendingDefaultWrite = pendingDefaultWrite
+      pendingDefaultWrite = (pendingDefaultWrite ?? Promise.resolve())
         .then(() => Settings.setDefaultLiveSite(next))
         .catch(() => {
           if (!disposed && selection === latestSelection) defaultSaveFailed.set(true);
@@ -296,6 +312,7 @@ export function createLiveBrowseSession(api: LiveApi) {
 
   return {
     invalidateBilibili() {
+      if (initialRooms?.site === "bilibili") initialRooms = undefined;
       const key = "browse:bilibili";
       requestIds.set(key, (requestIds.get(key) ?? 0) + 1);
       scrollOffsets.delete(key);

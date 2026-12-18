@@ -4,6 +4,7 @@ import { currentWindow } from "nsh/desktop";
 import { Settings, type AnchorFollowLiveStarted } from "rlive-native";
 import type { LiveRoomTarget } from "../live/types";
 import { isNativeAnchorSite } from "./anchorFollowModel";
+import { initialReader, type StartupRead } from "../settings/startupPreferences";
 
 type Permission = NotificationPermission | "loading" | "error";
 type SettingState = "loading" | "ready" | "error";
@@ -25,8 +26,8 @@ const PERMISSION_ERROR: Partial<Record<Permission, string>> = {
 export function createLiveStartNotifications(options: {
   show: (notice: LiveStartNotice) => void;
   dismissAll: () => void;
-}) {
-  const setting = resource(() => Settings.getLiveStartNotificationsEnabled());
+}, startup?: StartupRead) {
+  const setting = resource(initialReader(startup, "liveStartNotificationsEnabled", () => Settings.getLiveStartNotificationsEnabled()));
   const permission = signal<Permission>("loading");
   const pending = signal(false);
   const failure = signal<Failure | null>(null);

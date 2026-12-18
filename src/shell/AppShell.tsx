@@ -17,6 +17,7 @@ import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
 import { isMobile } from "./device";
+import type { StartupRead } from "../settings/startupPreferences";
 import { mobileTabIcons, mobileTabs } from "./mobileTabs";
 
 function RouteEnter(props: { children?: JSX.Element }) {
@@ -29,6 +30,7 @@ function RouteEnter(props: { children?: JSX.Element }) {
 }
 
 export function AppShell(props: {
+  startup?: StartupRead;
   guardNavigation?: (navigate: () => void) => void;
   onOpenIptv?: () => void;
   onOpeningRoom?: (target: LiveRoomTarget) => void;
@@ -94,7 +96,7 @@ export function AppShell(props: {
   const videoOrigin = signal<"history" | "follow" | "video">("video");
   const playerWindowFilled = signal(false);
   const mobilePagePlayerActive = signal(false);
-  const homeEntry = createHomeEntryControls(Boolean(props.video));
+  const homeEntry = createHomeEntryControls(Boolean(props.video), props.startup);
   const visibleMobileTabs = computed(() => mobileTabs.filter(
     (tab) => tab.destination !== "iptv" || homeEntry.iptv.visible(),
   ));

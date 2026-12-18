@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { Settings } from "rlive-native";
+import type { StartupRead } from "./startupPreferences";
 
 export type LiveRoomPrefetchPreferenceState = "loading" | "ready" | "error";
 
@@ -23,10 +24,10 @@ function state(): LiveRoomPrefetchPreferenceState {
   return loadError() === null ? "ready" : "error";
 }
 
-async function loadPreference() {
+async function loadPreference(startup?: StartupRead) {
   const generation = ++readGeneration;
   try {
-    const saved = await Settings.getLiveRoomPrefetchEnabled();
+    const saved = (startup && (await startup)?.liveRoomPrefetchEnabled) ?? await Settings.getLiveRoomPrefetchEnabled();
     if (generation !== readGeneration) return;
     confirmed = saved === true;
     desired = confirmed;
@@ -69,10 +70,10 @@ async function flushWrites() {
   }
 }
 
-export function initializeLiveRoomPrefetchPreference() {
+export function initializeLiveRoomPrefetchPreference(startup?: StartupRead) {
   if (initialized) return;
   initialized = true;
-  void loadPreference();
+  void loadPreference(startup);
 }
 
 export function liveRoomPrefetchEnabled(): boolean {

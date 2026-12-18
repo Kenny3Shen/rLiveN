@@ -27,6 +27,8 @@ mod live;
 mod live_captions;
 mod live_captions_audio;
 mod live_cast;
+#[cfg(any(target_os = "android", test))]
+mod live_startup_cache;
 mod network;
 mod profile;
 mod recording;
@@ -58,7 +60,7 @@ pub use network::{close_media, open_media, run_network};
 pub use rlive_live::http_client::client_for_route;
 pub use settings::{
     DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences, LiveSitePreferences, ProxySettings,
-    configured_proxy_route,
+    StartupPreferences, configured_proxy_route,
 };
 pub use store::{read_database, write_database};
 pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem};
@@ -69,6 +71,11 @@ pub struct Settings;
 
 #[module]
 impl Settings {
+    #[doc = "一次读取首页启动所需的偏好，不缓存后续设置变更。"]
+    pub async fn get_startup_preferences() -> Result<StartupPreferences, String> {
+        run(|| store::read(None, settings::get_startup_preferences)).await
+    }
+
     /// 为 NSH 0.9 的主题 token 恢复完整的字体回退列表。
     pub fn apply_theme_fonts(sans: String, mono: String, _cx: &mut ModuleCx) {
         use nsh_core::element::{FONT_MONO, FONT_SANS, set_tokens, tokens};

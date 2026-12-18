@@ -523,6 +523,42 @@ pub struct LiveSitePreferences {
     pub disabled_site_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct StartupPreferences {
+    pub theme: String,
+    pub live_sites: LiveSitePreferences,
+    pub recommendations: Option<crate::LiveRoomPage>,
+    pub live_room_prefetch_enabled: bool,
+    pub live_start_notifications_enabled: bool,
+    pub iptv_entry_visible: bool,
+    pub video_entry_visible: bool,
+}
+
+pub(crate) fn get_startup_preferences(connection: &Connection) -> Result<StartupPreferences> {
+    let settings = read_settings(connection)?;
+    #[cfg(target_os = "android")]
+    let recommendations = crate::app_storage::cache_directory()
+        .ok()
+        .and_then(|directory| {
+            crate::live_startup_cache::load(directory, connection, &settings.default_site)
+                .map(Into::into)
+        });
+    #[cfg(not(target_os = "android"))]
+    let recommendations = None;
+    Ok(StartupPreferences {
+        recommendations,
+        theme: normalize_saved_theme(&settings.theme).to_owned(),
+        live_room_prefetch_enabled: settings.live_room_prefetch_enabled,
+        live_start_notifications_enabled: settings.live_start_notifications_enabled,
+        iptv_entry_visible: home_entry_visible(&settings, IPTV_HOME_ENTRY_ID),
+        video_entry_visible: home_entry_visible(&settings, VIDEO_HOME_ENTRY_ID),
+        live_sites: LiveSitePreferences {
+            default_site: settings.default_site,
+            disabled_site_ids: settings.disabled_site_ids,
+        },
+    })
+}
+
 pub(crate) fn get_live_site_preferences(connection: &Connection) -> Result<LiveSitePreferences> {
     let settings = read_settings(connection)?;
     Ok(LiveSitePreferences {
@@ -1147,6 +1183,43 @@ mod tests {
             .execute_batch("CREATE TABLE settings_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
         connection
+    }
+
+    #[test]
+    fn startup_preferences_match_individual_reads_without_writing() {
+        let connection = database();
+        let check = || {
+            let before = saved(&connection).unwrap();
+            let expected = StartupPreferences {
+                recommendations: None,
+                theme: get_theme(&connection).unwrap(),
+                live_sites: get_live_site_preferences(&connection).unwrap(),
+                live_room_prefetch_enabled: get_live_room_prefetch_enabled(&connection).unwrap(),
+                live_start_notifications_enabled: get_live_start_notifications_enabled(&connection)
+                    .unwrap(),
+                iptv_entry_visible: get_iptv_entry_visible(&connection).unwrap(),
+                video_entry_visible: get_video_entry_visible(&connection).unwrap(),
+            };
+            assert_eq!(get_startup_preferences(&connection).unwrap(), expected);
+            assert_eq!(saved(&connection).unwrap(), before);
+        };
+        check();
+        let settings = AppSettings {
+            theme: "dark".into(),
+            default_site: "huya".into(),
+            disabled_site_ids: vec!["douyu".into()],
+            live_room_prefetch_enabled: false,
+            live_start_notifications_enabled: true,
+            hidden_home_entry_ids: vec![IPTV_HOME_ENTRY_ID.into()],
+            ..Default::default()
+        };
+        connection
+            .execute(
+                "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)",
+                params![SETTINGS_KEY, serde_json::to_string(&settings).unwrap()],
+            )
+            .unwrap();
+        check();
     }
 
     #[test]

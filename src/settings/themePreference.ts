@@ -1,5 +1,6 @@
 import { setColorScheme, signal } from "nsh";
 import { Settings } from "rlive-native";
+import type { StartupRead } from "./startupPreferences";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -20,12 +21,12 @@ function applyThemePreference(preference: ThemePreference) {
   setColorScheme(preference);
 }
 
-export function initializeThemePreference() {
+export function initializeThemePreference(startup?: StartupRead) {
   if (initialized) return;
   initialized = true;
   if (generation !== 0) return;
 
-  void readThemePreference(true);
+  void readThemePreference(true, startup);
 }
 
 export function reloadThemePreference() {
@@ -34,10 +35,10 @@ export function reloadThemePreference() {
   return readThemePreference(false);
 }
 
-async function readThemePreference(fallbackToSystem: boolean): Promise<boolean> {
+async function readThemePreference(fallbackToSystem: boolean, startup?: StartupRead): Promise<boolean> {
   const readGeneration = generation;
   try {
-    const saved = await Settings.getTheme();
+    const saved = (startup && (await startup)?.theme) ?? await Settings.getTheme();
     if (generation !== readGeneration) return true;
     applyThemePreference(normalizeThemePreference(saved));
     themeWriteFailed.set(false);

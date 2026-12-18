@@ -132,8 +132,16 @@ fn validate_schema(connection: &Connection, path: &Path) -> Result<()> {
         ));
     }
 
+    let mut table_columns = connection.prepare(
+        "SELECT info.name FROM sqlite_schema AS schema
+         JOIN pragma_table_info(schema.name) AS info
+         WHERE schema.type = 'table' AND schema.name = ?1",
+    )?;
     for (table, columns) in REQUIRED_TABLES {
-        if !table_exists(connection, table)? {
+        let actual = table_columns
+            .query_map([table], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if actual.is_empty() {
             return Err(HistoryError::new(
                 "history_database_schema",
                 format!(
@@ -143,7 +151,7 @@ fn validate_schema(connection: &Connection, path: &Path) -> Result<()> {
             ));
         }
         for column in *columns {
-            if !column_exists(connection, table, column)? {
+            if !actual.iter().any(|name| name == column) {
                 return Err(HistoryError::new(
                     "history_database_schema",
                     format!(
@@ -155,44 +163,6 @@ fn validate_schema(connection: &Connection, path: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn table_exists(connection: &Connection, table: &str) -> Result<bool> {
-    connection
-        .query_row(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
-            [table],
-            |_| Ok(()),
-        )
-        .optional()
-        .map(|found| found.is_some())
-        .map_err(Into::into)
-}
-
-fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = connection
-        .prepare(&format!("PRAGMA table_info(\"{table}\")"))
-        .map_err(HistoryError::from)?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(HistoryError::from)?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(HistoryError::from)?;
-    Ok(columns.iter().any(|name| name == column))
-}
-
-trait OptionalRow {
-    fn optional(self) -> rusqlite::Result<Option<()>>;
-}
-
-impl OptionalRow for rusqlite::Result<()> {
-    fn optional(self) -> rusqlite::Result<Option<()>> {
-        match self {
-            Ok(()) => Ok(Some(())),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -293,6 +263,22 @@ mod tests {
     }
 
     #[test]
+    fn a_view_with_the_required_columns_cannot_replace_a_table() {
+        let directory = TempDir::new();
+        let path = directory.path().join("rlive.db");
+        let connection = create_database(&path).unwrap();
+        connection
+            .execute_batch(
+                "ALTER TABLE danmaku_favorites RENAME TO original;
+                 CREATE VIEW danmaku_favorites AS SELECT * FROM original;",
+            )
+            .unwrap();
+        let error = open_existing_read_only(&path).unwrap_err();
+        assert_eq!(error.code(), "history_database_schema");
+        assert!(error.to_string().contains("缺少 danmaku_favorites 表"));
+    }
+
+    #[test]
     fn a_missing_required_column_is_rejected_without_writing() {
         let directory = TempDir::new();
         let path = directory.path().join("rlive.db");
@@ -309,6 +295,7 @@ mod tests {
 
         let error = open_existing_read_write(&path).unwrap_err();
         assert_eq!(error.code(), "history_database_schema");
+        assert!(error.to_string().contains("video_history.part_id"));
 
         let connection = Connection::open(&path).unwrap();
         let title: String = connection

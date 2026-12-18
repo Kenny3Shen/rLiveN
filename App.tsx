@@ -1,4 +1,4 @@
-import { cleanup, mount, safeArea, signal, Text, View } from "nsh";
+import { cleanup, mount, platform, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -29,6 +29,7 @@ import { createRecordingController, recordingMessage, type RecordingController }
 import { initializeLiveRoomPrefetchPreference, initializeThemePreference, liveRoomPrefetchEnabled, proxySettingsApi, SettingsPage } from "./src/settings";
 import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
+import { readStartupPreferences } from "./src/settings/startupPreferences";
 import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
@@ -39,15 +40,16 @@ import { VideoPage } from "./src/video/VideoPage";
 import { videoWorkKind } from "./src/video/routes";
 
 function App(props: { recording: RecordingController }) {
-  initializeThemePreference();
+  const startup = platform.os === "android" ? readStartupPreferences() : undefined;
+  const liveBrowse = createLiveBrowseSession(liveApi, startup);
+  initializeThemePreference(startup);
   initializePlayerAudioPreference();
-  initializeLiveRoomPrefetchPreference();
+  initializeLiveRoomPrefetchPreference(startup);
   const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
   void DouyuCheckin.start().catch(() => {});
   const toasts = createLiveStartToasts();
-  const liveStartNotifications = createLiveStartNotifications(toasts);
+  const liveStartNotifications = createLiveStartNotifications(toasts, startup);
   const follows = createAnchorFollowsApi(liveStartNotifications);
-  const liveBrowse = createLiveBrowseSession(liveApi);
   const videoCatalog = createVideoCatalog();
   const iptvBrowse = createIptvBrowseSession(loadPlaylist);
   const videoFollowGroup = signal<string | null>(null);
@@ -58,6 +60,7 @@ function App(props: { recording: RecordingController }) {
 
   return (
     <AppShell
+      startup={startup}
       guardNavigation={props.recording.guardLeave}
       onOpenIptv={iptvBrowse.start}
       onOpeningRoom={prefetch.retain}

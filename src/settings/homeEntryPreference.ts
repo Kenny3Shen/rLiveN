@@ -1,5 +1,6 @@
 import { resource, signal } from "nsh";
 import { Settings } from "rlive-native";
+import { initialReader, type StartupRead } from "./startupPreferences";
 
 type HomeEntryState = "loading" | "ready" | "error";
 
@@ -68,10 +69,16 @@ function createEntryPreference(
   };
 }
 
-export function createHomeEntryControls(video: boolean): HomeEntryControls {
-  const iptv = createEntryPreference(() => Settings.getIptvEntryVisible(), (value) => Settings.setIptvEntryVisible(value));
+export function createHomeEntryControls(video: boolean, startup?: StartupRead): HomeEntryControls {
+  const iptv = createEntryPreference(
+    initialReader(startup, "iptvEntryVisible", () => Settings.getIptvEntryVisible()),
+    (value) => Settings.setIptvEntryVisible(value),
+  );
   const videoEntry = video
-    ? createEntryPreference(() => Settings.getVideoEntryVisible(), (value) => Settings.setVideoEntryVisible(value))
+    ? createEntryPreference(
+        initialReader(startup, "videoEntryVisible", () => Settings.getVideoEntryVisible()),
+        (value) => Settings.setVideoEntryVisible(value),
+      )
     : undefined;
   return {
     iptv,

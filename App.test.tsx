@@ -42,6 +42,70 @@ const baseNativeModules = {
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
 
+test("Android 首屏复用一次启动偏好，用对应平台的实时推荐替换缓存", async () => {
+  let snapshots = 0;
+  let individualReads = 0;
+  const requests: string[] = [];
+  const room = { roomId: "cached", title: "历史推荐", userName: "主播", online: 1, cover: "" };
+  const readFlag = async () => { individualReads++; return true; };
+  const app = await open("./App.tsx", {
+    platform: "android", clock: {},
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Settings.getStartupPreferences": async () => {
+          snapshots++;
+          return {
+            theme: "dark", liveSites: { defaultSite: "huya", disabledSiteIds: ["bilibili"] },
+            liveRoomPrefetchEnabled: false, liveStartNotificationsEnabled: false,
+            iptvEntryVisible: false, videoEntryVisible: false,
+            recommendations: { items: [room], hasMore: false },
+          };
+        },
+        "Settings.getTheme": async () => { individualReads++; return "system"; },
+        "Settings.getLiveRoomPrefetchEnabled": readFlag,
+        "Settings.getLiveStartNotificationsEnabled": readFlag,
+        "Settings.getIptvEntryVisible": readFlag,
+        "Settings.getVideoEntryVisible": readFlag,
+        "Live.browse": async (site: string) => {
+          requests.push(site);
+          return { items: [{ ...room, roomId: "fresh", title: "实时推荐" }], hasMore: false };
+        },
+      },
+    },
+  });
+  await app.waitFor("id:live-room-card-huya-fresh");
+  expect(app.shows("id:live-room-card-huya-cached")).toBe(false);
+  expect(requests.join(",")).toBe("huya");
+  expect(snapshots).toBe(1);
+  expect(individualReads).toBe(0);
+});
+
+test("Android 启动偏好读取失败时使用单项平台设置", async () => {
+  let reads = 0;
+  const requests: string[] = [];
+  const app = await open("./App.tsx", {
+    platform: "android", clock: {},
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Settings.getStartupPreferences": async () => { throw new Error("设置格式不兼容"); },
+        "Settings.getLiveSitePreferences": async () => {
+          reads++;
+          return { defaultSite: "douyu", disabledSiteIds: ["bilibili"] };
+        },
+        "Live.browse": async (site: string) => {
+          requests.push(site);
+          return { items: [], hasMore: false };
+        },
+      },
+    },
+  });
+  await app.waitUntil(() => requests.length > 0);
+  expect(reads).toBe(1);
+  expect(requests.join(",")).toBe("douyu");
+});
+
 function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
   const room = { siteId: "bilibili", roomId: "123", title: "共享过渡", userName: "测试主播", online: 1, cover, liveStatus: true };
   const otherRoom = { ...room, roomId: "456", userName: "另一位主播" };
