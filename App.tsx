@@ -65,10 +65,10 @@ function App(props: { recording: RecordingController }) {
           prefetch={prefetch}
           onOpenLive={openLive}
           onOpenVideoLibrary={openVideoBrowse}
-          onOpenVideo={(item) => {
+          onOpenVideo={(item, image) => {
             if (!videoWorkKind(item.kind)) return;
             const partId = item.kind === "acfun" ? item.partId : item.epId || (item.cid ? String(item.cid) : "");
-            openVideo({ kind: item.kind, id: item.oid, partId: partId || undefined });
+            openVideo({ kind: item.kind, id: item.oid, partId: partId || undefined }, image);
           }}
           canOpenRoom={isSiteId}
           initialState={state}

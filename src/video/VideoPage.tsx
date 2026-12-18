@@ -1,4 +1,5 @@
 import { computed, effect, keymap, signal, View } from "nsh";
+import { ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { VideoArticlePage } from "./VideoArticlePage";
 import { createVideoCatalog, VideoAuthorRoute, VideoCatalog } from "./VideoCatalog";
 import { VideoShorts } from "./VideoShorts";
@@ -15,23 +16,30 @@ export function VideoPage(props: {
   const active = computed(() => stack().at(-1));
   const catalog = props.catalog ?? createVideoCatalog();
 
-  function open(target: VideoRoute) {
+  const transition = ImageTransition();
+
+  function open(target: VideoRoute, image?: VideoImage) {
     const current = active();
     if (target.kind === "shorts" && current?.kind === "ugc" && stack().at(-2)?.kind === "shorts"
       && current.id === target.id && current.partId === String(target.initial?.cid)) {
       back();
       return;
     }
+    transition?.reset(image);
     stack.update((routes) => [...routes, target]);
   }
 
   function back() {
     const routes = stack();
     if ((routes.length === 0 || (routes.length === 1 && routes[0] === props.entry)) && props.onExit) props.onExit();
-    else stack.set(routes.slice(0, -1));
+    else {
+      transition?.back();
+      stack.set(routes.slice(0, -1));
+    }
   }
 
   function home() {
+    transition?.reset();
     catalog.closeSearch();
     stack.set([]);
   }

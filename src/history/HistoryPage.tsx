@@ -12,9 +12,10 @@ import {
   type Resource,
 } from "nsh";
 import { Database, History, Settings } from "rlive-native";
-import { createRoomSource, RoomTransition, type RoomImage, type RoomSource } from "../live/roomTransition";
+import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomTransition";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
+import { createVideoSource, ImageTransition, type VideoImage, type VideoSource } from "../ui/imageTransition";
 import { Button, EmptyState, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
@@ -70,7 +71,7 @@ export type HistoryPageProps = {
   prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpenRoom?: (siteId: string) => boolean;
-  onOpenVideo?: (item: VideoHistoryItem) => void;
+  onOpenVideo?: (item: VideoHistoryItem, image?: VideoImage) => void;
   onOpenLive?: () => void;
   onOpenVideoLibrary?: () => void;
   initialState?: () => HistoryPageState | null;
@@ -93,8 +94,9 @@ function databaseCreateFailureText(error: unknown): string {
 
 export function HistoryPage(props: HistoryPageProps) {
   const initialState = props.initialState?.() ?? null;
-  const transition = RoomTransition();
+  const transition = ImageTransition();
   const initialWatchScroll = initialState?.watchScroll ?? null;
+  const initialVideoScroll = initialState?.videoScroll ?? null;
   const activeView = signal<HistoryView>(initialState?.view ?? "watch");
   const videoRequested = signal(initialState?.view === "video");
   const danmakuRequested = signal(initialState?.view === "danmaku");
@@ -107,11 +109,14 @@ export function HistoryPage(props: HistoryPageProps) {
   const creatingDatabase = signal(false);
   const databaseCreateError = signal<string | null>(null);
   let watchList: ListRef | null = null;
+  let videoList: ListRef | null = null;
   let lastWatchOffset: number | undefined;
+  let lastVideoOffset: number | undefined;
   let watchScrollRestored = false;
+  let videoScrollRestored = false;
   let navigationPending = false;
   const watchReveal = createCollectionMotion(undefined, initialState === null);
-  const videoReveal = createCollectionMotion();
+  const videoReveal = createCollectionMotion(undefined, initialState?.view !== "video");
   const danmakuReveal = createCollectionMotion();
 
   const liveHistory = resource(async () => History.historyList());
@@ -222,6 +227,18 @@ export function HistoryPage(props: HistoryPageProps) {
     }),
   );
 
+  effect(() => {
+    if (!initialVideoScroll || videoScrollRestored || activeView() !== "video") return;
+    const node = videoList;
+    const rows = videoRows();
+    if (!node || rows.length === 0) return;
+    videoScrollRestored = true;
+    const target = resolveHistoryWatchScroll(rows, initialVideoScroll);
+    if (target) {
+      node.scrollToIndex({ index: target.index, viewOffset: -target.offset, animated: false });
+    }
+  });
+
   const danmakuRows = computed(() =>
     buildHistoryTimeline(danmakuHistory() ?? [], {
       ...timelineFilters(),
@@ -306,10 +323,22 @@ export function HistoryPage(props: HistoryPageProps) {
     }
   }
 
-  function openHistoryVideo(item: VideoHistoryItem) {
-    if (!props.onOpenVideo) return;
-    props.onRememberState?.(currentState());
-    props.onOpenVideo(item);
+  async function openHistoryVideo(item: VideoHistoryItem, image?: VideoImage) {
+    if (!props.onOpenVideo || navigationPending) return;
+    const state = currentState();
+    navigationPending = true;
+    try {
+      if (state.view === "video" && videoList && props.onRememberState) {
+        const rows = videoRows();
+        const position = await videoList.measureScrollPosition().catch(() => null);
+        if (disposed || activeView() !== state.view) return;
+        state.videoScroll = historyWatchScroll(rows, position);
+      }
+      props.onRememberState?.(state);
+      props.onOpenVideo(item, image);
+    } finally {
+      navigationPending = false;
+    }
   }
 
   function resetFilters() {
@@ -635,12 +664,21 @@ export function HistoryPage(props: HistoryPageProps) {
               refreshing={videoHistory.state() === "refreshing"}
               refreshDisabled={activeView() !== "video" || videoLoading() || videoHistory.state() === "refreshing"}
               onRefresh={refreshActive}
+              ref={(node) => { videoList = node; }}
+              onScroll={(event) => {
+                const offset = event.offset.y;
+                if (lastVideoOffset !== undefined && Math.abs(offset - lastVideoOffset) > 0.5) {
+                  transition?.cancelOnScroll();
+                }
+                lastVideoOffset = offset;
+              }}
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={videoReveal} index={index}>
                   <VideoTimelineRow
                     row={row}
                     removingKey={removingKey}
+                    transitionClip={() => videoList}
                     onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
                     onRemove={(item) => void removeVideoHistory(item)}
                   />
@@ -884,7 +922,7 @@ function Cover(props: {
   cover: () => string;
   fallback: "clock-3" | "monitor-play";
   site: () => string;
-  transition?: RoomSource;
+  transition?: RoomSource | VideoSource;
   testID?: string;
   duration?: () => number;
   progress?: () => number;
@@ -1101,7 +1139,8 @@ function WatchCard(props: {
 function VideoTimelineRow(props: {
   row: () => TimelineRow<VideoHistoryItem>;
   removingKey: () => string | null;
-  onOpen?: (item: VideoHistoryItem) => void;
+  transitionClip?: () => ListRef | null;
+  onOpen?: (item: VideoHistoryItem, image?: VideoImage) => void;
   onRemove: (item: VideoHistoryItem) => void;
 }) {
   return (
@@ -1113,6 +1152,7 @@ function VideoTimelineRow(props: {
         <VideoCard
           item={item}
           removingKey={props.removingKey}
+          transitionClip={props.transitionClip}
           onOpen={props.onOpen}
           onRemove={props.onRemove}
         />
@@ -1124,7 +1164,8 @@ function VideoTimelineRow(props: {
 function VideoCard(props: {
   item: () => VideoHistoryItem;
   removingKey: () => string | null;
-  onOpen?: (item: VideoHistoryItem) => void;
+  transitionClip?: () => ListRef | null;
+  onOpen?: (item: VideoHistoryItem, image?: VideoImage) => void;
   onRemove: (item: VideoHistoryItem) => void;
 }) {
   const title = () => props.item().title || "未命名视频";
@@ -1133,6 +1174,12 @@ function VideoCard(props: {
   const openable = () => props.onOpen !== undefined;
   const removing = () => props.removingKey() === key();
   const busy = () => props.removingKey() !== null;
+  const failedCover = signal<string | null>(null);
+  const cover = () => {
+    const url = props.item().cover;
+    return failedCover() === url ? "" : url;
+  };
+  const transition = createVideoSource("history", key, cover, props.transitionClip);
   const hasDuration = () => props.item().duration > 0;
   const progressLabel = () =>
     hasDuration()
@@ -1142,9 +1189,12 @@ function VideoCard(props: {
   const content = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-3">
       <Cover
-        cover={() => props.item().cover}
+        cover={cover}
+        onError={() => failedCover.set(props.item().cover)}
         fallback="monitor-play"
         site={() => videoSiteId(props.item())}
+        transition={transition}
+        testID={`video-cover:${key()}`}
         duration={hasDuration() ? () => props.item().duration : undefined}
         progress={hasDuration() ? () => props.item().progress : undefined}
         playIndicator={false}
@@ -1186,7 +1236,7 @@ function VideoCard(props: {
         <HistoryCardButton
           testID={`open-video:${key()}`}
           accessibilityLabel={`继续观看 ${title()}`}
-          onPress={() => props.onOpen?.(props.item())}
+          onPress={() => props.onOpen?.(props.item(), transition.image())}
         >
           {content()}
         </HistoryCardButton>

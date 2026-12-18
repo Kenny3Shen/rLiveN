@@ -24,8 +24,9 @@ import { coverMotion, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { liveContentTextStyle } from "../ui/tokens";
+import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
-import { parseVideoRoute, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
+import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 
 export { videoErrorText } from "./videoFeed";
@@ -205,7 +206,7 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
 
 export function VideoCatalog(props: {
   catalog: ReturnType<typeof createVideoCatalog>;
-  onOpen: (route: VideoRoute) => void;
+  onOpen: (route: VideoRoute, image?: VideoImage) => void;
   onBack?: () => void;
   onSearchBack?: () => void;
 }) {
@@ -579,7 +580,7 @@ export function VideoFeedFooter(props: {
 export function VideoCardGrid(props: {
   items: readonly VideoCard[];
   showPortraitTag?: boolean;
-  onOpen: (route: VideoRoute) => void;
+  onOpen: (route: VideoRoute, image?: VideoImage) => void;
   reveal?: CollectionMotion;
   label?: string;
   scrollTop?: number;
@@ -591,8 +592,12 @@ export function VideoCardGrid(props: {
   footer?: JSX.Element;
 }) {
   const reveal = props.reveal ?? createCollectionMotion(videoGridColumns);
+  const transition = ImageTransition();
+  let viewportRef: ViewRef | null = null;
+  let lastScrollOffset = props.scrollTop ?? 0;
   return (
     <RefreshList
+      ref={(node) => { viewportRef = node; }}
       testID="video-cards"
       accessibilityLabel={props.label ?? "视频列表"}
       class="min-h-0 flex-1"
@@ -608,12 +613,19 @@ export function VideoCardGrid(props: {
       onRefresh={props.onRefresh}
       refreshDisabled={props.refreshDisabled ?? props.onRefresh === undefined}
       footer={props.footer}
-      onScroll={(event) => props.onScroll?.(event.offset.y)}
+      onScroll={(event) => {
+        const offset = event.offset.y;
+        if (Math.abs(offset - lastScrollOffset) > 0.5) {
+          lastScrollOffset = offset;
+          transition?.cancelOnScroll();
+        }
+        props.onScroll?.(offset);
+      }}
       scrollbar={catalogScrollbar}
     >
       {(item, index) => (
         <CollectionRevealItem reveal={reveal} index={index}>
-          <CatalogCard item={item()} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />
+          <CatalogCard item={item} clip={() => viewportRef} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />
         </CollectionRevealItem>
       )}
     </RefreshList>
@@ -644,11 +656,27 @@ function VideoCardSkeletonGrid() {
   );
 }
 
-function CatalogCard(props: { item: VideoCard; showPortraitTag?: boolean; onOpen: (route: VideoRoute) => void }) {
-  const cover = () => videoCover(props.item.cover);
-  const portrait = () => props.showPortraitTag && props.item.orientation === "portrait";
-  const title = () => props.item.title.trim() || "未命名视频";
-  const owner = () => props.item.author || props.item.badge || props.item.channelName || " ";
+function CatalogCard(props: {
+  item: () => VideoCard;
+  clip: () => ViewRef | null;
+  showPortraitTag?: boolean;
+  onOpen: (route: VideoRoute, image?: VideoImage) => void;
+}) {
+  const failedCover = signal("");
+  const itemRoute = () => workRoute(props.item().kind, props.item().id);
+  const cover = () => {
+    const url = videoCover(props.item().cover);
+    return url && failedCover() !== url ? url : undefined;
+  };
+  const source = createVideoSource(
+    "catalog",
+    () => cardKey(props.item()),
+    () => videoWorkKind(props.item().kind) && props.item().id ? cover() : undefined,
+    props.clip,
+  );
+  const portrait = () => props.showPortraitTag && props.item().orientation === "portrait";
+  const title = () => props.item().title.trim() || "未命名视频";
+  const owner = () => props.item().author || props.item().badge || props.item().channelName || " ";
   return (
     <Button
       variant="card"
@@ -656,11 +684,18 @@ function CatalogCard(props: { item: VideoCard; showPortraitTag?: boolean; onOpen
       class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
       accessibilityLabel={`打开 ${title()}${portrait() ? "，竖屏" : ""}`}
       onPress={() => {
-        const route = workRoute(props.item.kind, props.item.id);
-        if (route) props.onOpen(route);
+        const route = itemRoute();
+        if (route) props.onOpen(route, source.image());
       }}
     >
-      <View class="relative w-full overflow-hidden bg-muted" style={{ aspectRatio: "16 / 9" }}>
+      <View
+        ref={source.ref}
+        testID={`video-catalog-cover:${cardKey(props.item())}`}
+        onLayout={source.onLayout}
+        sharedElement={source.key()}
+        class="relative w-full overflow-hidden bg-muted"
+        style={{ aspectRatio: "16 / 9", opacity: source.returning() ? 0 : 1 }}
+      >
         <If
           when={cover()}
           else={
@@ -669,14 +704,22 @@ function CatalogCard(props: { item: VideoCard; showPortraitTag?: boolean; onOpen
             </View>
           }
         >
-          {(src) => <Image src={src()} accessible={false} accessibilityElementsHidden class={`size-full object-cover ${coverMotion}`} />}
+          {(src) => (
+            <Image
+              src={src()}
+              onError={() => failedCover.set(src())}
+              accessible={false}
+              accessibilityElementsHidden
+              class={`size-full object-cover ${coverMotion}`}
+            />
+          )}
         </If>
         <If when={portrait()}>
           <Text class="absolute left-2 top-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 text-xs font-medium leading-4 text-media-controls-foreground">竖屏</Text>
         </If>
-        <If when={props.item.duration > 0}>
+        <If when={props.item().duration > 0}>
           <Text class="absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-media-controls-foreground">
-            {formatMediaTime(props.item.duration)}
+            {formatMediaTime(props.item().duration)}
           </Text>
         </If>
       </View>
@@ -690,7 +733,7 @@ function CatalogCard(props: { item: VideoCard; showPortraitTag?: boolean; onOpen
   );
 }
 
-export function VideoAuthorRoute(props: { active: boolean; mid: string; title: string; onBack: () => void; onOpen: (route: VideoRoute) => void }) {
+export function VideoAuthorRoute(props: { active: boolean; mid: string; title: string; onBack: () => void; onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
   const feed = createVideoFeed(
     (page) => NativeVideo.browse("bilibili", "author", props.mid, page),
     "请稍后重试。",
@@ -711,7 +754,7 @@ function VideoAuthorPage(props: {
   scrollTop: number;
   onScroll: (offset: number) => void;
   onBack: () => void;
-  onOpen: (route: VideoRoute) => void;
+  onOpen: (route: VideoRoute, image?: VideoImage) => void;
 }) {
   const feed = props.feed;
   const state = () => feed.state();
@@ -719,7 +762,7 @@ function VideoAuthorPage(props: {
   const showSkeleton = () => state().status === "loading" && items().length === 0;
   const showError = () => state().status === "error" && items().length === 0;
   const showEmpty = () => state().status === "ready" && items().length === 0;
-  const reveal = createCollectionMotion(videoGridColumns);
+  const reveal = createCollectionMotion(videoGridColumns, items().length === 0);
   return (
     <View class="min-h-0 flex-1" testID="video-author">
       <View class="shrink-0 flex-row items-center gap-3 border-b border-border-subtle px-5 py-2">

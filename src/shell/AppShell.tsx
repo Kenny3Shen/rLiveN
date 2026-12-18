@@ -4,7 +4,8 @@ import { currentWindow } from "nsh/desktop";
 import type { AnchorFollowPageState, FollowView } from "../follow/types";
 import type { HistoryPageState } from "../history/historyModel";
 import type { LiveRoomTarget } from "../live/types";
-import { createRoomTransition, RoomReturnImage, RoomTransition, type RoomImage } from "../live/roomTransition";
+import type { RoomImage } from "../live/roomTransition";
+import { createImageTransition, ReturnImage, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import {
   createHomeEntryControls,
   type HomeEntryControls,
@@ -32,7 +33,7 @@ export function AppShell(props: {
   history: (actions: {
     openLive: () => void;
     openRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
-    openVideo: (target: VideoRoute) => void;
+    openVideo: (target: VideoRoute, image?: VideoImage) => void;
     openVideoBrowse: () => void;
     state: () => HistoryPageState | null;
     rememberState: (state: HistoryPageState) => void;
@@ -76,7 +77,7 @@ export function AppShell(props: {
   const liveWindow = currentWindow();
   const destination = signal<ShellDestination>("live");
   const roomTarget = signal<LiveRoomTarget | null>(null);
-  const transition = createRoomTransition();
+  const transition = createImageTransition();
   const followView = signal<FollowView>("anchors");
   const roomOrigin = signal<"live" | "history" | "follow">("live");
   const historyState = signal<HistoryPageState | null>(null);
@@ -120,7 +121,7 @@ export function AppShell(props: {
     if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
     navigate(() => {
       props.onOpeningRoom?.(target);
-      transition.reset(image);
+      transition.reset(image?.room.siteId === target.siteId && image.room.roomId === target.roomId ? image : undefined);
       playerWindowFilled.set(false);
       if (origin !== "history") historyState.set(null);
       if (origin === "follow" && state) followState = state;
@@ -135,17 +136,17 @@ export function AppShell(props: {
     navigate(() => {
       playerWindowFilled.set(false);
       const origin = roomOrigin();
-      transition.back(roomTarget());
+      transition.back();
       roomTarget.set(null);
       if (origin !== "history") historyState.set(null);
       destination.set(origin);
     });
   }
 
-  function openVideo(entry: VideoRoute | null, origin: "history" | "follow") {
+  function openVideo(entry: VideoRoute | null, origin: "history" | "follow", image?: VideoImage) {
     if (!props.video) return;
     navigate(() => {
-      transition.reset();
+      transition.reset(image);
       playerWindowFilled.set(false);
       videoEntry.set(entry);
       videoOrigin.set(origin);
@@ -155,6 +156,7 @@ export function AppShell(props: {
 
   function backFromVideo() {
     navigate(() => {
+      transition.back();
       playerWindowFilled.set(false);
       destination.set(videoOrigin());
       videoEntry.set(null);
@@ -162,7 +164,7 @@ export function AppShell(props: {
   }
 
   return (
-    <RoomTransition.Provider value={transition}>
+    <ImageTransition.Provider value={transition}>
     <View class="flex-1 bg-background">
       <If when={!nativeFullScreen()}>
         <ShellTitleBar />
@@ -182,7 +184,7 @@ export function AppShell(props: {
               {props.history({
                 openLive: () => select("live"),
                 openRoom: (target, image) => openRoom(target, "history", image),
-                openVideo: (target) => openVideo(target, "history"),
+                openVideo: (target, image) => openVideo(target, "history", image),
                 openVideoBrowse: () => openVideo(null, "history"),
                 state: historyState,
                 rememberState: historyState.set,
@@ -250,9 +252,9 @@ export function AppShell(props: {
           </If>
         </View>
       </View>
-      <RoomReturnImage />
+      <ReturnImage />
       {props.overlay?.((target) => openRoom(target, "live"))}
     </View>
-    </RoomTransition.Provider>
+    </ImageTransition.Provider>
   );
 }

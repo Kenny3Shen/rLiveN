@@ -62,6 +62,223 @@ function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
   });
 }
 
+const videoTransitionCover = "https://example.test/video-cover.jpg";
+
+async function openVideoTransitions(options: {
+  reducedMotion?: boolean;
+  cover?: string;
+  holdDetail?: boolean;
+  failDetail?: boolean;
+} = {}) {
+  const cover = options.cover ?? videoTransitionCover;
+  const card = {
+    id: "BV1transition", kind: "ugc", siteId: "bilibili", title: "点播共享过渡",
+    cover, author: "测试作者", duration: 90,
+  };
+  let detailStarted = false;
+  let releaseDetail = () => {};
+  let holdDetail = Boolean(options.holdDetail);
+  const app = await open("./App.tsx", {
+    ...desktop,
+    reducedMotion: options.reducedMotion ?? false,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Video.browse": async (_site: string, section: string) => ({
+          items: [{
+            ...card,
+            id: section === "search" ? "BV1search" : card.id,
+            title: section === "search" ? "搜索共享视频" : card.title,
+          }],
+          hasMore: false,
+        }),
+        "Video.detail": async (_kind: string, id: string) => {
+          if (options.failDetail) throw new Error("资料加载失败");
+          if (holdDetail) {
+            holdDetail = false;
+            detailStarted = true;
+            await new Promise<void>((resolve) => { releaseDetail = resolve; });
+          }
+          return {
+            ...card, id, description: "", related: [],
+            parts: [
+              { id: "1", cid: 1, title: "正片", duration: 90 },
+              { id: "2", cid: 2, title: "花絮", duration: 30 },
+            ],
+          };
+        },
+        "Video.open": async (_kind: string, id: string) => ({
+          sessionId: id, url: `https://example.test/${id}.mp4`, qualities: [], quality: "0",
+        }),
+        "Video.close": () => undefined,
+        "Video.searchZones": async () => [],
+        "Video.comments": async () => ({ items: [], hasMore: false }),
+        "Video.playerMeta": async () => ({ subtitles: [], chapters: [] }),
+        "Video.danmaku": async () => ({ items: [] }),
+        "Video.sidebarStats": async () => ({}),
+        "LiveDanmakuSend.status": async () => ({ available: false }),
+        "VideoLibrary.videoHistoryGet": async () => null,
+        "History.videoHistoryList": async () => [{
+          kind: "ugc", oid: card.id, title: "历史共享视频", cover, author: "测试作者",
+          partTitle: "正片", bvid: "", cid: 1, epId: "", aid: "", partId: "",
+          progress: 20, duration: 90, watchedAt: Date.now(),
+        }],
+        "ImageCache.source": async (url: string) => url,
+      },
+    },
+  });
+  return {
+    app,
+    detailStarted: () => detailStarted,
+    releaseDetail: () => releaseDetail(),
+  };
+}
+
+async function expectVideoReturn(app: Awaited<ReturnType<typeof openVideoTransitions>>["app"], card: string, source?: string) {
+  await app.waitFor("id:video-return-image");
+  expect(app.layout("id:video-return-image")?.clipped).toBe(false);
+  if (source) {
+    expect(app.viewStyle(source)?.opacity).toBe(0);
+    const { x, y, width, height } = app.layout(source)!;
+    expect(app.layout("id:video-return-image")).toMatchObject({ x, y, width, height });
+  }
+  await app.clock!.runFor(300);
+  if (source) expect(app.viewStyle(source)?.opacity ?? 1).toBe(1);
+  expect(app.layout("id:video-return-image-start")).toBe(null);
+  expect(app.layout("id:video-return-image")).toBe(null);
+  expect(app.shows(card)).toBe(true);
+}
+
+test("点播封面从推荐、搜索和历史进入并返回，资料到达后仍保留封面至媒体推进", async () => {
+  const { app, detailStarted, releaseDetail } = await openVideoTransitions({ holdDetail: true });
+  await app.clock!.pause();
+  await app.press("id:nav-video");
+  const card = "label:打开 点播共享过渡";
+  await app.waitFor(card);
+  const opening = app.press(card);
+  await app.waitUntil(detailStarted);
+  expect(app.layout("id:video-entry-cover")).not.toBe(null);
+  expect(app.layout("id:video-entry-cover-bounds")?.clipped).toBe(false);
+  releaseDetail();
+  await opening;
+  await app.waitFor("id:seekable-video");
+  expect(app.layout("id:video-entry-cover")).not.toBe(null);
+  await app.clock!.runFor(400);
+  await app.press("role:button[返回]");
+  await app.waitFor(card);
+  await expectVideoReturn(app, card, "id:video-catalog-cover:ugc:BV1transition");
+
+  await app.press("id:video-search-open");
+  await app.type("id:video-search-input", "共享");
+  await app.keyboard.press("enter");
+  const search = "label:打开 搜索共享视频";
+  await app.waitFor(search);
+  await app.press(search);
+  await app.waitFor("id:video-entry-cover");
+  await app.clock!.runFor(300);
+  await app.press("role:button[返回]");
+  await app.waitFor(search);
+  expect(app.value("id:video-search-input")).toBe("共享");
+  await expectVideoReturn(app, search, "id:video-catalog-cover:ugc:BV1search");
+
+  await app.press("id:nav-history");
+  await app.press("id:history-tab-video");
+  const history = "label:继续观看 历史共享视频";
+  await app.waitFor(history);
+  await app.press(history);
+  await app.waitFor("id:video-entry-cover");
+  await app.clock!.runFor(300);
+  await app.press("role:button[返回]");
+  await app.waitFor(history);
+  await expectVideoReturn(app, history);
+});
+
+test("点播封面快速返回时不播放回程，随后成功打开仍可使用共享过渡", async () => {
+  const { app, detailStarted, releaseDetail } = await openVideoTransitions({ holdDetail: true });
+  await app.clock!.pause();
+  await app.press("id:nav-video");
+  const card = "label:打开 点播共享过渡";
+  await app.waitFor(card);
+  const opening = app.press(card);
+  await app.waitUntil(detailStarted);
+  expect(app.layout("id:video-entry-cover")).not.toBe(null);
+  const closing = app.press("role:button[返回]");
+  await app.waitFor(card);
+  releaseDetail();
+  await Promise.all([opening, closing]);
+  await app.clock!.runFor(16);
+  expect(app.layout("id:video-entry-cover")).toBe(null);
+  expect(app.layout("id:video-return-image-start")).toBe(null);
+  expect(app.layout("id:video-return-image")).toBe(null);
+
+  await app.press(card);
+  await app.waitFor("id:video-entry-cover");
+  await app.clock!.runFor(300);
+  await app.press("role:button[返回]");
+  await app.waitFor(card);
+  await expectVideoReturn(app, card);
+});
+
+test("点播换集后不重放旧封面，封面加载失败仍可进入播放器", async () => {
+  const { app } = await openVideoTransitions();
+  await app.clock!.pause();
+  await app.press("id:nav-video");
+  const card = "label:打开 点播共享过渡";
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitFor("id:video-entry-cover");
+  await app.clock!.runFor(300);
+  await app.press("id:video-parts-2");
+  await app.waitFor("id:seekable-video");
+  expect(app.layout("id:video-entry-cover")).toBe(null);
+  await app.press("role:button[返回]");
+  await app.waitFor(card);
+  expect(app.layout("id:video-return-image")).toBe(null);
+  await app.failImages(videoTransitionCover);
+  await app.press(card);
+  await app.waitFor("id:seekable-video");
+  expect(app.layout("id:video-entry-cover")).toBe(null);
+});
+
+test("无封面、资料失败和减少动态效果时不残留点播过渡图片", async () => {
+  const withoutCover = await openVideoTransitions({ cover: "" });
+  await withoutCover.app.clock!.pause();
+  await withoutCover.app.press("id:nav-video");
+  const missing = "label:打开 点播共享过渡";
+  await withoutCover.app.waitFor(missing);
+  await withoutCover.app.press(missing);
+  await withoutCover.app.waitFor("id:video-playback");
+  expect(withoutCover.app.layout("id:video-entry-cover")).toBe(null);
+  await withoutCover.app.press("role:button[返回]");
+  await withoutCover.app.waitFor(missing);
+  expect(withoutCover.app.layout("id:video-return-image-start")).toBe(null);
+  expect(withoutCover.app.layout("id:video-return-image")).toBe(null);
+
+  const failed = await openVideoTransitions({ failDetail: true });
+  await failed.app.clock!.pause();
+  await failed.app.press("id:nav-video");
+  await failed.app.waitFor("label:打开 点播共享过渡");
+  await failed.app.press("label:打开 点播共享过渡");
+  await failed.app.waitFor("视频播放失败");
+  expect(failed.app.layout("id:video-entry-cover")).toBe(null);
+  await failed.app.press("role:button[返回]");
+  await failed.app.waitFor("label:打开 点播共享过渡");
+  expect(failed.app.layout("id:video-return-image-start")).toBe(null);
+  expect(failed.app.layout("id:video-return-image")).toBe(null);
+
+  const reduced = await openVideoTransitions({ reducedMotion: true });
+  await reduced.app.clock!.pause();
+  await reduced.app.press("id:nav-video");
+  await reduced.app.waitFor("label:打开 点播共享过渡");
+  await reduced.app.press("label:打开 点播共享过渡");
+  await reduced.app.waitFor("id:video-playback");
+  expect(reduced.app.layout("id:video-entry-cover")).toBe(null);
+  await reduced.app.press("role:button[返回]");
+  await reduced.app.waitFor("label:打开 点播共享过渡");
+  expect(reduced.app.layout("id:video-return-image-start")).toBe(null);
+  expect(reduced.app.layout("id:video-return-image")).toBe(null);
+});
+
 test("直播、历史与关注的共享图片返回原卡片，未开播不遮挡提示", async () => {
   const app = await openRoomTransitions();
   await app.clock!.pause();

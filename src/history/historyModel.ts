@@ -25,6 +25,7 @@ export type HistoryPageState = {
   dateFilter: HistoryDateFilter;
   platform: HistoryPlatformFilter;
   watchScroll?: HistoryWatchScroll | null;
+  videoScroll?: HistoryWatchScroll | null;
 };
 
 export type HistoryWatchScroll = {

@@ -9,6 +9,7 @@ import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceS
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
 import { Button, IconButton, MediaActionTile, SwapIcon } from "../ui";
 import { createEntrance } from "../ui/motion";
+import { ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPopover } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
@@ -57,6 +58,7 @@ export function VideoPlayback(props: {
   onWindowFillChange: (filled: boolean) => void;
 }) {
   const isActive = () => props.active !== false;
+  const transition = ImageTransition();
   const selectedWork = signal<WorkRoute | null>(null);
   const activeWork = computed(() => selectedWork() ?? props.route);
   const detail = resource(activeWork, async (route) => {
@@ -104,9 +106,16 @@ export function VideoPlayback(props: {
     if (!part.bvid || part.bvid === currentPart()[0]?.work.id) return;
     const id = part.bvid;
     batch(() => {
+      if (isActive()) transition?.reset();
       partId.set(null);
       selectedWork.set({ kind: "ugc", id, partId: part.id });
     });
+  }
+
+  function selectPartById(part: VideoPart) {
+    if (part.id === currentPart()[0]?.part.id) return;
+    if (isActive()) transition?.reset();
+    partId.set(part.id);
   }
 
   function nextPart() {
@@ -114,7 +123,7 @@ export function VideoPlayback(props: {
     const next = current && followingPart(current.work, current.part);
     if (!next) return;
     if (next.collection) selectCollectionPart(next.part);
-    else partId.set(next.part.id);
+    else selectPartById(next.part);
   }
 
   return (
@@ -157,7 +166,7 @@ export function VideoPlayback(props: {
           onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
           onPopupChange={popupOpen.set}
           onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
-          onSelectPart={(part) => partId.set(part.id)} onSelectCollectionPart={selectCollectionPart}
+          onSelectPart={selectPartById} onSelectCollectionPart={selectCollectionPart}
           partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? data().work.parts.length <= 1}
           onPartsOpenChange={partsOpen.set} onCollectionOpenChange={collectionOpen.set}
           selectedQuality={preferredQuality()} onQuality={preferredQuality.set}

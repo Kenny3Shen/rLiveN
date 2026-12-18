@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
+import { EntryImage, ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { MediaTimeline } from "../ui/MediaTimeline";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
@@ -72,6 +73,12 @@ export function SeekablePlayer(props: {
   const effectivePaused = () => paused() || !isActive();
   const duration = () => length() || props.duration || 0;
   const failure = () => props.error || nativeFailure();
+  const transition = props.controls === "video" ? ImageTransition() : null;
+  const cover = transition?.current();
+  const hasCover = () => cover?.video && transition?.current() === cover;
+  effect(() => {
+    if (hasCover() && failure()) transition?.reset();
+  });
   const available = () => Boolean(props.src && !failure());
   const rateOpen = linkedSignal(() => { available(); return false; });
   const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;
@@ -242,7 +249,7 @@ export function SeekablePlayer(props: {
       focusable
       accessibilityLabel="视频播放画面"
       accessibilityHint={shorts ? "上下方向键换片，空格或 K 暂停，长按画面临时三倍速" : "空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏"}
-      class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      class={`relative min-h-0 min-w-0 flex-1 ${hasCover() && transition?.moving() ? "" : "overflow-hidden"} bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
       onMouseEnter={chrome.reveal}
       onMouseMove={chrome.reveal}
       onMouseLeave={chrome.leaveStage}
@@ -305,6 +312,7 @@ export function SeekablePlayer(props: {
           );
         }}
       </Each>
+      <If when={hasCover()}><EntryImage finished={advanced() || !!props.audioOnly} /></If>
       <If when={!props.audioOnly}>{props.renderOverlay?.(clock)}</If>
       <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
