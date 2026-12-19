@@ -39,6 +39,8 @@ nsh run --target windows
 
 已有窗口运行时，不要关闭其他实例；用 `nsh run --target windows --port 0` 启用独立端口。
 
+若工作树保留过已移除的 `prepare-nsh-debug.ts` 所创建的 `.cargo/config.toml` 与 `.cargo/rlive-nsh-0.10.0`，Cargo 会继续应用 `nsh-core 0.10.0` 路径覆盖并发出依赖告警。删除这两项即可恢复官方 0.10.1 依赖；`scripts/sync-to-windows.sh` 会清理内容仍与旧脚本一致的 Windows 镜像覆盖。
+
 ## 聚焦检查
 
 `nsh check` 检查 Rust 和 TSX 类型。`nsh build` 编译 Rust 桥接描述和 TSX bundle，检查资源和能力声明，不生成 Windows EXE 或发行包。NSH 生成 `.nsh/types/` 和 runner 源码，不需要手动修改。

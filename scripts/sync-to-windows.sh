@@ -8,6 +8,21 @@ if ! mountpoint -q /mnt/d || [[ "$(realpath -m -- "$destination_root")" != "$des
   exit 1
 fi
 
+remove_legacy_nsh_override() {
+  local cargo_root="$destination_root/.cargo"
+  local config="$cargo_root/config.toml"
+  local copy="$cargo_root/rlive-nsh-0.10.0"
+
+  [[ -f "$config" ]] || return 0
+  [[ "$(tr -d '\r' < "$config")" == 'paths = [".cargo/rlive-nsh-0.10.0"]' ]] || return 0
+
+  rm -- "$config"
+  if [[ -d "$copy" ]]; then
+    rm -r -- "$copy"
+  fi
+  printf '已移除旧版 NSH 路径覆盖：%s\n' "$cargo_root"
+}
+
 file_list="$(mktemp)"
 trap 'rm -f -- "$file_list"' EXIT
 git -C "$source_root" ls-files --cached --others --exclude-standard -z | while IFS= read -r -d '' source_file; do
@@ -23,5 +38,6 @@ if [[ ! -s "$file_list" ]]; then
 fi
 
 mkdir -p -- "$destination_root"
+remove_legacy_nsh_override
 rsync -rt --from0 --files-from="$file_list" -- "$source_root/" "$destination_root/"
 printf '已同步：%s → %s\n' "$source_root" "$destination_root"
