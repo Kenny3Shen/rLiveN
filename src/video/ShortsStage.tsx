@@ -302,7 +302,7 @@ export function ShortsStage(props: {
       focusable
       accessibilityLabel="短视频播放画面"
       accessibilityHint="上下方向键或滚轮换片，空格或 K 暂停，长按画面临时三倍速，M 静音，F 全屏"
-      class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}
       onLayout={({ bounds }) => {

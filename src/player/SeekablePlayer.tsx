@@ -269,7 +269,7 @@ export function SeekablePlayer(props: {
       accessibilityHint={mobile
         ? (shorts ? "上下滑动换片，轻点暂停，长按画面临时三倍速" : "轻点显示或隐藏控制栏，双击暂停或继续")
         : (shorts ? "上下方向键换片，空格或 K 暂停，长按画面临时三倍速" : "空格暂停，左右方向键跳转，上下方向键调音量，M 静音，F 全屏")}
-      class={`relative min-h-0 min-w-0 flex-1 ${hasCover() && transition?.moving() ? "" : "overflow-hidden"} bg-media-stage focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
+      class={`relative min-h-0 min-w-0 flex-1 ${hasCover() && transition?.moving() ? "" : "overflow-hidden"} bg-media-stage`}
       onMouseEnter={chrome.reveal}
       onMouseMove={chrome.reveal}
       onMouseLeave={chrome.leaveStage}
