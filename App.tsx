@@ -1,4 +1,4 @@
-import { cleanup, mount, platform, safeArea, signal, Text, View } from "nsh";
+import { cleanup, mount, platform, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -65,8 +65,9 @@ function App(props: { recording: RecordingController }) {
       onOpenIptv={iptvBrowse.start}
       onOpeningRoom={prefetch.retain}
       overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
-      history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState }) => (
+      history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState, back }) => (
         <HistoryPage
+          onBack={back}
           prefetch={prefetch}
           onOpenLive={openLive}
           onOpenVideoLibrary={openVideoBrowse}
@@ -210,7 +211,7 @@ function RecordingAppWindow() {
   cleanup(Application.on("quitRequest", requestExit));
   if (isMobile) {
     return (
-      <View class="flex-1 bg-background" style={{ paddingTop: safeArea().top }}>
+      <View class="flex-1 bg-background">
         <App recording={recording} />
         <RecordingWindowFeedback
           controller={recording}

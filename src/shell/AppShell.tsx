@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { batch, computed, effect, signal, View } from "nsh";
+import { batch, computed, effect, keyboardFrame, keymap, safeArea, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { BackHandler, Icon as TabBarIcon, TabBar } from "nsh/mobile";
 import type { AnchorFollowPageState, FollowView } from "../follow/types";
@@ -36,6 +36,7 @@ export function AppShell(props: {
   onOpeningRoom?: (target: LiveRoomTarget) => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
+    back?: () => void;
     openLive: () => void;
     openRoom: (target: LiveRoomTarget, image?: RoomImage) => void;
     openVideo: (target: VideoRoute, image?: VideoImage) => void;
@@ -104,8 +105,17 @@ export function AppShell(props: {
     const index = visibleMobileTabs().findIndex((tab) => tab.destination === destination());
     return index < 0 ? visibleMobileTabs().length : index;
   });
+  const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !playerWindowFilled() &&
+    !roomTarget() && !mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
+
+  function backFromHistory() {
+    select("settings");
+  }
 
   if (isMobile) {
+    effect(() => {
+      if (destination() === "history") return keymap.bind("escape", backFromHistory, { scope: "app" });
+    });
     effect(() => BackHandler.on("press", () => {
       if (roomTarget()) {
         backFromRoom();
@@ -113,6 +123,10 @@ export function AppShell(props: {
       }
       if (destination() === "video" && videoOrigin() !== "video") {
         backFromVideo();
+        return true;
+      }
+      if (destination() === "history") {
+        backFromHistory();
         return true;
       }
       return false;
@@ -202,7 +216,16 @@ export function AppShell(props: {
       <If when={!isMobile && !nativeFullScreen()}>
         <ShellTitleBar />
       </If>
-      <View testID="shell-workspace" class={`min-h-0 flex-1 ${isMobile ? "flex-col" : "flex-row"}`}>
+      <View
+        testID="shell-workspace"
+        class={`min-h-0 flex-1 ${isMobile ? "flex-col" : "flex-row"}`}
+        style={isMobile ? {
+          paddingTop: safeArea().top,
+          paddingLeft: safeArea().left,
+          paddingRight: safeArea().right,
+          paddingBottom: showMobileTabs() ? 0 : Math.max(safeArea().bottom, keyboardFrame().height),
+        } : undefined}
+      >
         <If when={!isMobile && !nativeFullScreen() && !playerWindowFilled()}>
           <Sidebar
             destination={destination()}
@@ -215,6 +238,7 @@ export function AppShell(props: {
           <If when={destination() === "history"}>
             <RouteEnter>
               {props.history({
+                back: isMobile ? backFromHistory : undefined,
                 openLive: () => select("live"),
                 openRoom: (target, image) => openRoom(target, "history", image),
                 openVideo: (target, image) => openVideo(target, "history", image),
@@ -294,7 +318,7 @@ export function AppShell(props: {
             </RouteEnter>
           </If>
         </View>
-        <If when={isMobile && !nativeFullScreen() && !playerWindowFilled() && !roomTarget() && !mobilePagePlayerActive()}>
+        <If when={showMobileTabs()}>
           <TabBar
             testID="mobile-tabs"
             class="shrink-0 bg-background"

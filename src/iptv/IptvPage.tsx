@@ -3,6 +3,7 @@ import {
   cleanup,
   computed,
   effect,
+  Keyboard,
   List,
   resource,
   signal,
@@ -12,7 +13,7 @@ import {
   type ListRef,
 } from "nsh";
 import { Input, Select, type ScrollbarTheme } from "nsh/base";
-import { Button, collectionColumns, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { skeletonMotion } from "../ui/motion";
 import {
@@ -42,6 +43,7 @@ import { createIptvFavoritesSession } from "./iptvFavoritesSession";
 import { iptvPlaybackSupport } from "./playback";
 import type { IptvPageProps } from "./types";
 import { isMobile } from "../shell/device";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 
 const EMPTY_CHANNELS: IptvChannel[] = [];
 const EMPTY_AVAILABILITY = new Map<string, IptvAvailabilityState>();
@@ -101,7 +103,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const activeChannel = signal<IptvChannel | null>(null);
   const checkRun = signal(0);
   const customEditorOpen = signal(false);
-  const filtersOpen = signal(false);
   const customUrl = resource(
     () => props.getCustomM3uUrl,
     (load) => load(),
@@ -215,6 +216,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     () =>
       AVAILABILITY_ITEMS.find((item) => item.value === availabilityFilter())?.title ?? "全部状态",
   );
+  const filterSummary = computed(() => [
+    isFavoritesMode() && "已关注",
+    availabilityFilter() !== "all" && availabilityTitle(),
+    effectiveGroup() !== "all" && effectiveGroup(),
+  ].filter(Boolean).join("、"));
 
   function cancelCheck() {
     checkRun.update((value) => value + 1);
@@ -249,6 +255,19 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       notice.set(null);
     });
   }
+
+  const channelSourceSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && activeChannel() === null && sources().length > 1,
+    count: () => sources().length,
+    index: () => {
+      const current = source();
+      return sources().findIndex((item) => item.id === current.id && item.url === current.url);
+    },
+    onIndexChange: (index) => {
+      const next = sources()[index];
+      if (next !== undefined) selectSource(next);
+    },
+  });
 
   function selectBrowseMode(next: BrowseMode) {
     if (favoritesApi === undefined || next === effectiveBrowseMode()) return;
@@ -300,7 +319,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       availabilityFilter.set("all");
     });
     resetBrowseScroll(true);
-    searchInput?.focus();
+    if (!isMobile) searchInput?.focus();
   }
 
   function refreshBrowse() {
@@ -430,44 +449,38 @@ export function IptvPage(props: IptvPageIntegrationProps) {
           </If>
 
           <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
-            <If when={isMobile}>
-              <Button
-                variant="secondary"
-                size="sm"
-                class="self-start"
-                accessibilityLabel={filtersOpen() ? "收起 IPTV 筛选与分组" : "展开 IPTV 筛选与分组"}
-                testID="iptv-filters-toggle"
-                onPress={() => filtersOpen.update((open) => !open)}
-              >
-                <Icon name={filtersOpen() ? "chevron-up" : "list-filter"} size={16} tone="foreground" />
-                <Text class="text-sm font-medium text-foreground">{filtersOpen() ? "收起筛选" : "筛选与分组"}</Text>
-              </Button>
-            </If>
-            <If when={!isMobile || filtersOpen()}>
-            <View class={`flex-col gap-2 ${isMobile ? "w-full shrink-0 border-b border-border-subtle pb-2" : "mt-3 min-h-0 w-52 shrink-0 border-r border-border-subtle pr-3"}`}>
-              <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
-                <Icon name="search" size={16} />
-                <Input
-                  testID="iptv-search"
-                  ref={(node) => { searchInput = node; }}
-                  value={query()}
-                  onChange={({ value }) => setQuery(value)}
-                  onKeyPress={({ key }) => { if (key === "Escape" && query()) setQuery(""); }}
-                  placeholder="搜索频道或分组"
-                  accessibilityLabel="搜索 IPTV 频道"
-                  autoCorrect={false}
-                  class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
-                />
-                <If when={query().length > 0}>
-                  <IconButton
-                    icon="x"
-                    size="iconXs"
-                    iconSize={14}
-                    label="清除搜索"
-                    onPress={() => { setQuery(""); searchInput?.focus(); }}
+            <CollectionFilters
+              label="IPTV 筛选与分组"
+              triggerTestID="iptv-filters-toggle"
+              summary={filterSummary()}
+              search={
+                <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 flex-1" : "h-8"}`}>
+                  <Icon name="search" size={16} />
+                  <Input
+                    testID="iptv-search"
+                    ref={(node) => { searchInput = node; }}
+                    value={query()}
+                    onChange={({ value }) => setQuery(value)}
+                    onKeyPress={({ key }) => { if (key === "Escape" && query()) setQuery(""); }}
+                    placeholder="搜索频道或分组"
+                    accessibilityLabel="搜索 IPTV 频道"
+                    returnKeyType="search"
+                    onSubmit={() => { if (isMobile) Keyboard.dismiss(); }}
+                    autoCorrect={false}
+                    class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
                   />
-                </If>
-              </View>
+                  <If when={query().length > 0}>
+                    <IconButton
+                      icon="x"
+                      size="iconXs"
+                      iconSize={14}
+                      label="清除搜索"
+                      onPress={() => { setQuery(""); searchInput?.focus(); }}
+                    />
+                  </If>
+                </View>
+              }
+            >
               <Select
                 items={AVAILABILITY_ITEMS}
                 value={availabilityFilter()}
@@ -526,17 +539,18 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               <View class="my-1 h-px shrink-0 bg-border-subtle" />
               <Text role="header" accessibilityLevel={2} class="shrink-0 px-2 text-xs font-medium text-muted-foreground">频道分组</Text>
               <List
-                smoothWheel
+                smoothWheel={isMobile ? undefined : true}
                 testID="iptv-group-list"
                 ref={(node) => { groupList = node; }}
                 accessibilityLabel="IPTV 频道分组"
                 each={groupItems()}
                 keyExtractor={(item) => item.value}
-                estimatedItemSize={34}
+                estimatedItemSize={isMobile ? 52 : 34}
+                viewport={isMobile ? "parent" : "own"}
                 contentClass="gap-1 px-0.5 py-0.5"
-                class={isMobile ? "h-40 shrink-0" : "min-h-0 flex-1"}
-                contentOffset={{ y: session.groupOffset }}
-                onScroll={({ offset }) => { session.groupOffset = offset.y; }}
+                class={isMobile ? "shrink-0" : "min-h-0 flex-1"}
+                contentOffset={isMobile ? undefined : { y: session.groupOffset }}
+                onScroll={isMobile ? undefined : ({ offset }) => { session.groupOffset = offset.y; }}
               >
                 {(item, index) => (
                   <CollectionRevealItem reveal={groupReveal} index={index}>
@@ -567,10 +581,12 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               <If when={!isFavoritesMode() && favorites.refreshWarning() !== null}>
                 <IptvFavoritesWarning text={favorites.refreshWarning() ?? ""} onRetry={favorites.refresh} />
               </If>
-            </View>
-            </If>
+            </CollectionFilters>
 
-            <View class="min-w-0 flex-1 flex-col gap-2">
+            <View {...channelSourceSwipe} testID="iptv-channel-results" class="min-w-0 flex-1 flex-col gap-2">
+              <If when={isMobile && !!filterSummary()}>
+                <Text class="truncate text-sm font-medium text-primary">{filterSummary()}</Text>
+              </If>
               <If when={browseLoading()}>
                 <IptvLoading
                   testID={isFavoritesMode() ? "iptv-favorites-loading" : "iptv-loading"}

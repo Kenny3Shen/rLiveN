@@ -1,5 +1,6 @@
 import { effect, keymap, signal, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
+import { isMobile } from "../shell/device";
 import { AboutSettingsSection } from "./AboutSettingsSection";
 import { AccountSettingsSection } from "./AccountSettingsSection";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
@@ -125,10 +126,12 @@ export function SettingsPage(props: {
 
             <If when={section() === "playback"}>
               <QualitySettingsSection />
-              <SettingsSectionFrame title="B 站视频">
-                <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" last control={<VideoRecommendApi />} />
-              </SettingsSectionFrame>
-              <RoomCardPreviewSettingsSection />
+              <If when={!isMobile}>
+                <SettingsSectionFrame title="B 站视频">
+                  <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" last control={<VideoRecommendApi />} />
+                </SettingsSectionFrame>
+                <RoomCardPreviewSettingsSection />
+              </If>
               <DanmakuAppearanceSettingsSection />
               <LiveCaptionSettingsSection onDialogOpenChange={dialogOpen.set} />
               <DanmakuFilterSettingsSection onDialogOpenChange={dialogOpen.set} />

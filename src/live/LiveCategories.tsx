@@ -101,12 +101,26 @@ function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean;
   );
 }
 
-export function LiveCategoryCatalog(props: Props) {
+export function LiveCategoryCatalog(props: Props & {
+  inSheet?: boolean;
+  onClose?: () => void;
+}) {
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
   const waiting = () => props.directory.status === "idle" || props.directory.status === "loading";
   return (
-    <View testID="live-category-catalog" class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 pt-4 ${isMobile ? "px-4" : "px-5"}`}>
-      <Text role="header" accessibilityLevel={1} class="mb-4 text-base font-semibold text-foreground">全部分类</Text>
+    <View testID="live-category-catalog" class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 ${props.inSheet ? "pt-2 pb-[env(safe-area-inset-bottom)]" : "pt-4"} ${isMobile ? "px-4" : "px-5"}`}>
+      <View class={`${props.inSheet ? "mb-3" : "mb-4"} flex-row items-center justify-between gap-2`}>
+        <Text role="header" accessibilityLevel={1} class="text-base font-semibold text-foreground">全部分类</Text>
+        <If when={props.onClose}>
+          <IconButton
+            icon="x"
+            label="关闭全部分类"
+            size="iconSm"
+            testID="live-category-close"
+            onPress={props.onClose}
+          />
+        </If>
+      </View>
       <If when={groups().length > 0}>
         <List
           testID="live-category-catalog-list"

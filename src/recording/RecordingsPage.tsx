@@ -97,6 +97,11 @@ export function RecordingsPage(props: {
     <View testID="recordings-page" class="relative min-h-0 flex-1">
       <CollectionLayout
         sidebarLabel="录制筛选"
+        filterSummary={isMobile ? [
+          platform() !== "all" && platforms.find((entry) => entry.value === platform())?.title,
+          scope() !== "all" && scopes.find((entry) => entry.value === scope())?.label,
+          groups().find((entry) => entry.key === selectedGroup())?.label,
+        ].filter(Boolean).join("、") : undefined}
         sidebar={<>
           <Select
             items={platforms}
@@ -122,7 +127,7 @@ export function RecordingsPage(props: {
           <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1" indicatorClass="inset-x-0 rounded-lg bg-secondary">
             <Each of={scopes} key={(entry) => entry.value}>
               {(entry) => (
-                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class={`group h-9 flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}>
+                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class={`group ${isMobile ? "min-h-12" : "h-9"} flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}>
                   <Icon name={entry().icon} size={16} tone={scope() === entry().value ? "foreground" : "muted"} />
                   <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">{entry().label}</Text>
                 </Tab>

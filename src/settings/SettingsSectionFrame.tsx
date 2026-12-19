@@ -1,6 +1,6 @@
 import { Scroll, Text, View, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
-import { IconButton } from "../ui";
+import { AlertDialog, IconButton } from "../ui";
 import { colorMotion, thumbMotion } from "../ui/motion";
 import { isMobile } from "../shell/device";
 
@@ -24,8 +24,8 @@ export function SettingsScroll(props: {
       <Scroll
         testID={props.testID}
         class="mx-auto min-h-0 w-full max-w-6xl flex-1"
-        contentClass={`pr-2.5 ${props.contentClass ?? ""}`}
-        scrollbar={settingsScrollbar}
+        contentClass={`${isMobile ? "" : "pr-2.5"} ${props.contentClass ?? ""}`}
+        scrollbar={isMobile ? true : settingsScrollbar}
         scrollbarInset={{ top: 12, bottom: 12 }}
       >
         {props.children}
@@ -86,14 +86,14 @@ export function SettingsRow(props: {
     <View
       testID={props.testID}
       class={`relative w-full flex-row gap-2 px-4 ${
-        props.compact
+        isMobile ? "min-h-14 flex-wrap items-center py-2" : props.compact
           ? "min-h-14 items-center"
           : props.status === undefined
             ? "h-14 items-center"
             : "min-h-[67px] items-center py-3"
       } ${props.class ?? ""}`}
     >
-      <View class="min-w-0 flex-1 flex-col gap-0.5">
+      <View class={`${isMobile ? "min-w-28" : "min-w-0"} flex-1 flex-col gap-0.5`}>
         {typeof props.title === "string" ? (
           <SettingsLabel title={props.title} hint={props.hint} compact={props.compact} />
         ) : (
@@ -113,10 +113,10 @@ export function SettingsRow(props: {
 
 export function SettingsLabel(props: { title: string; hint?: string; compact?: boolean }) {
   return (
-    <View class={`flex-row items-center gap-2 ${props.compact ? "min-w-0" : ""}`}>
+    <View class={`flex-row items-center ${isMobile ? "min-w-0" : "gap-2"} ${props.compact ? "min-w-0" : ""}`}>
       <Text
-        class={`text-sm font-medium leading-5 text-foreground ${
-          props.compact ? "min-w-0 shrink truncate whitespace-nowrap" : ""
+        class={`${isMobile ? "min-w-0 shrink text-base" : "text-sm"} font-medium leading-5 text-foreground ${
+          props.compact && !isMobile ? "min-w-0 shrink truncate whitespace-nowrap" : ""
         }`}
       >
         {props.title}
@@ -132,9 +132,16 @@ function SettingsHelp(props: { title: string; hint?: string }) {
       {(hint) => (
         <IconButton
           icon="info"
-          iconSize={14}
-          size="iconXs"
-          class="size-4 rounded-full hover:bg-transparent"
+          iconSize={isMobile ? 18 : 14}
+          size={isMobile ? "icon" : "iconXs"}
+          class={isMobile ? undefined : "size-4 rounded-full hover:bg-transparent"}
+          onPress={isMobile ? () => void AlertDialog.show({
+            title: props.title,
+            description: hint(),
+            actions: [{ id: "close", label: "知道了" }],
+            closeOnEscape: true,
+            closeOnBackdropPress: true,
+          }) : undefined}
           label={`查看${props.title}说明`}
           accessibilityHint={hint()}
           tooltip={hint()}

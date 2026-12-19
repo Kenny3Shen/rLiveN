@@ -42,6 +42,72 @@ async function openPage(
   });
 }
 
+async function openMobilePage(
+  modules: ReturnType<typeof settingsModule>,
+  params?: Record<string, unknown>,
+) {
+  return open("./LivePage.test-entry.tsx", {
+    modules,
+    host: params === undefined ? undefined : { params },
+    clock: {},
+    platform: "android",
+    width: 411,
+    height: 891,
+  });
+}
+
+test("手机长按房间打开操作菜单，不进入播放器", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
+  const card = "id:live-room-card-bilibili-bilibili-1";
+  await app.waitFor(card);
+  await app.longPress(card);
+  await app.waitFor("text:复制房间号");
+  await app.press("text:复制房间号");
+  await app.waitFor("text:复制房间号请求已发送，请确认剪贴板内容。");
+  expect(app.shows(card)).toBe(true);
+  expect(app.shows("id:live-room")).toBe(false);
+}, 15_000);
+
+test("手机关闭分类面板保留推荐，选择分类后收起面板并更新列表", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-category-open");
+  await app.waitFor("id:live-category-close");
+  await app.press("id:live-category-close");
+  await app.waitFor("id:live-category-catalog", { state: "gone" });
+  expect(app.shows("id:live-room-card-bilibili-bilibili-1")).toBe(true);
+  await app.press("id:live-category-open");
+  await app.waitFor("id:live-catalog-option-game-strategy");
+  await app.press("id:live-catalog-option-game-strategy");
+  await app.waitFor("id:live-category-catalog", { state: "gone" });
+  await app.waitUntil(() => app.texts().join("\n").includes("category:bilibili:strategy:1"));
+}, 15_000);
+
+test("手机结果区横滑切换启用平台，首尾不循环", async () => {
+  const app = await openMobilePage(settingsModule(async () =>
+    preferences("bilibili", ALL_SITE_IDS.filter((site) => site !== "bilibili" && site !== "douyu")),
+  ));
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.waitFor("id:live-swipe-area");
+
+  await app.drag("id:live-swipe-area", { x: -160, y: 0 });
+  await app.waitFor("id:live-room-card-douyu-douyu-1");
+  expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
+
+  await app.drag("id:live-swipe-area", { x: -160, y: 0 });
+  await app.wait(100);
+  expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
+  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(false);
+
+  await app.drag("id:live-swipe-area", { x: 0, y: -120 });
+  await app.wait(100);
+  expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
+
+  await app.drag("id:live-swipe-area", { x: 160, y: 0 });
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
+}, 20_000);
+
 test("大厅只显示启用平台，初始请求与进房都使用启用站点", async () => {
   let settingsReads = 0;
   const app = await openPage(

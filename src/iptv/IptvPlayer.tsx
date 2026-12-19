@@ -9,6 +9,7 @@ import { createPlayerFullscreen } from "../player/fullscreen";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { createStageTap } from "../player/touch";
 import {
   PlayerAudioControls,
   playerAudioMuted,
@@ -268,8 +269,10 @@ export function IptvPlayer(props: {
 
   const chrome = createPlayerChrome({
     canAutoHide: () => status() === "playing" && !popupOpen(),
+    canHide: () => started() && mediaIssue() === null && !popupOpen(),
   });
   revealChrome = chrome.reveal;
+  const pressStage = createStageTap(chrome.toggle, togglePause);
 
   effect(() => {
     if (!stageFocused() || popupOpen()) return;
@@ -318,7 +321,7 @@ export function IptvPlayer(props: {
         <View
           testID={playerTestID("stage")}
           accessibilityLabel={direct() ? "直链播放器" : `${channelName()} 播放器`}
-          accessibilityHint="按空格或 K 暂停或继续，M 静音，F 全屏"
+          accessibilityHint={mobile ? "轻点显示或隐藏控制栏，双击暂停或继续" : "按空格或 K 暂停或继续，M 静音，F 全屏"}
           ref={(node) => { stageRef = node; }}
           focusable
           onFocus={() => stageFocused.set(true)}
@@ -329,8 +332,8 @@ export function IptvPlayer(props: {
           onMouseMove={chrome.reveal}
           onMouseLeave={chrome.leaveStage}
           onMouseUp={() => chrome.setFocused(false)}
-          onPress={() => {
-            if (!mobile || popupOpen()) return;
+          onPress={({ clickCount }) => {
+            if (!mobile || clickCount !== 0 || popupOpen()) return;
             chrome.setFocused(false);
             chrome.reveal();
           }}
@@ -393,10 +396,11 @@ export function IptvPlayer(props: {
             class="absolute inset-0"
             accessible={false}
             focusable={false}
-            onPress={({ clickCount }) => {
-              if (clickCount === 0 || popupOpen()) return;
+            onPress={(event) => {
+              if (event.clickCount === 0 || popupOpen()) return;
               stageRef?.focus();
-              if (clickCount === 2) fullscreen.toggleFullScreen();
+              if (mobile) return pressStage(event);
+              if (event.clickCount === 2) fullscreen.toggleFullScreen();
               chrome.reveal();
             }}
           />

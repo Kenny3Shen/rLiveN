@@ -529,6 +529,11 @@ export function AnchorFollowPage(props: {
     <View testID="anchor-follow-page" class="relative min-h-0 flex-1 bg-background">
       <CollectionLayout
         sidebarLabel="直播分组"
+        filterSummary={isMobile ? [
+          effectivePlatform() !== ALL_PLATFORMS_FILTER && platformTitle(),
+          statusFilter() !== "all" && statusTitle(),
+          effectiveFilter() !== ALL_FOLLOW_GROUP_ID && filterItems().find((entry) => entry.value === effectiveFilter())?.title,
+        ].filter(Boolean).join("、") : undefined}
         sidebarTestID="anchor-follow-group-filter"
         sidebar={<>
           <View class="gap-2">

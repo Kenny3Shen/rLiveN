@@ -163,7 +163,7 @@ function SettingsOverviewRow(props: {
         >
           <Icon name={props.entry.icon} size={20} tone={props.entry.iconTone} />
         </View>
-        <Text class="min-w-0 flex-1 truncate text-sm font-medium leading-5 text-foreground">
+        <Text class={`min-w-0 flex-1 truncate ${isMobile ? "text-base" : "text-sm"} font-medium leading-5 text-foreground`}>
           {props.entry.label}
         </Text>
         <If

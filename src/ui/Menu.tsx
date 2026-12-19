@@ -9,6 +9,7 @@ import { anchoredMotion } from "./overlayMotion";
 import { backdropClass, disabledClass, focusClass, grabberClass, optionClass, popupClass } from "./styles";
 
 export type { MenuProps, MenuItemProps, MenuSeparatorProps } from "nsh/base";
+export { Submenu, type SubmenuProps } from "nsh/base";
 
 /** 命令菜单；定位、子菜单继承、键盘、关闭及焦点归还均由原生负责。 */
 export function Menu(props: MenuProps) {

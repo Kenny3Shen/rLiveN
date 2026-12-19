@@ -1,5 +1,5 @@
 import { batch, cleanup, effect, keymap, List, platform, resource, signal, Text, Video, View } from "nsh";
-import type { VideoRef, ViewRef } from "nsh";
+import type { PressEvent, VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
@@ -11,7 +11,11 @@ import { createPlayerFullscreen } from "../player/fullscreen";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
+import { PlayerTouchFeedback } from "../player/PlayerTouchFeedback";
+import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
+import { createPlayerTouchFeedback } from "../player/touchFeedback";
+import { createStageTap } from "../player/touch";
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../ui";
@@ -46,6 +50,7 @@ export function RecordingPlayback(props: {
   let stageRef: ViewRef | undefined;
   let lastClock: number | null = null;
   let pendingTap: ReturnType<typeof setTimeout> | undefined;
+  let touchPreviewOrigin: number | null = null;
   let played = false;
   let lastSavedAt = 0;
   const position = signal(0);
@@ -62,10 +67,12 @@ export function RecordingPlayback(props: {
   const audioOpen = signal(false);
   const rateOpen = signal(false);
   const rate = signal(1);
+  const holdingSpeed = signal(false);
   const failure = signal<string | null>(null);
   const failureDismissed = signal(false);
   const viewportFocused = signal(false);
   const popupOpen = () => audioOpen() || rateOpen();
+  const touchFeedback = createPlayerTouchFeedback();
   const media = resource(async ({ signal: abortSignal }) => {
     const key = ++nextReplayKey;
     requestKey = key;
@@ -84,6 +91,11 @@ export function RecordingPlayback(props: {
     return current ? [current] : [];
   };
   const canControl = () => currentMedia() !== undefined;
+  const canHoldSpeed = () =>
+    canControl() && advanced() && !paused() && !buffering() && !ended() && !error() &&
+    !popupOpen() && !sidebarOpen();
+  const canSwipeSeek = () => canControl() && duration() > 0 && !error() && !popupOpen() && !sidebarOpen();
+  const effectiveRate = () => holdingSpeed() ? 3 : rate();
   const canRetry = () => !media.loading() && (canControl() || Boolean(error()));
   const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: canControl,
@@ -131,6 +143,35 @@ export function RecordingPlayback(props: {
     chrome.reveal();
   }
 
+  function holdSpeed(held: boolean) {
+    const active = held && canHoldSpeed();
+    holdingSpeed.set(active);
+    if (active) {
+      touchFeedback.hold("3 倍速播放中");
+      chrome.reveal();
+    } else {
+      touchFeedback.dismiss();
+    }
+  }
+
+  function previewSeek(seconds: number | null) {
+    dragging.set(seconds);
+    if (seconds === null) {
+      touchPreviewOrigin = null;
+      touchFeedback.dismiss();
+      return;
+    }
+    if (touchPreviewOrigin === null) touchPreviewOrigin = position();
+    touchFeedback.hold(`${seconds >= touchPreviewOrigin ? "快进至" : "快退至"} ${formatPlaybackTime(seconds)}`);
+    chrome.reveal();
+  }
+
+  function commitSeek(seconds: number) {
+    seek(seconds);
+    touchFeedback.flash(`已跳转到 ${formatPlaybackTime(seconds)}`);
+    chrome.reveal();
+  }
+
   function retryPlayback() {
     if (!canRetry()) return;
     retryAt = position();
@@ -158,7 +199,8 @@ export function RecordingPlayback(props: {
     ? formatPlaybackTime(duration())
     : `-${formatPlaybackTime(duration() - visiblePosition())}`;
   const chrome = createPlayerChrome({
-    canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null && !sidebarOpen(),
+    canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null && !sidebarOpen() && !holdingSpeed(),
+    canHide: () => advanced() && !error() && !popupOpen() && dragging() === null && !sidebarOpen() && !holdingSpeed(),
   });
 
   effect(() => {
@@ -180,16 +222,16 @@ export function RecordingPlayback(props: {
     pendingTap = undefined;
   }
 
-  function pressStage(clickCount: number) {
+  const mobileTap = createStageTap(chrome.toggle, togglePause);
+  function pressStage(event: PressEvent) {
+    const { clickCount } = event;
     if (clickCount === 0 || popupOpen() || (error() && !failureDismissed())) return;
     if (isMobile) {
       if (sidebarOpen()) {
         sidebarOpen.set(false);
         return;
       }
-      if (clickCount === 2) {
-        if (canControl()) togglePause();
-      } else chrome.toggle();
+      mobileTap(event);
       return;
     }
     stageRef?.focus();
@@ -251,7 +293,7 @@ export function RecordingPlayback(props: {
           onMouseLeave={chrome.leaveStage}
           testID="recording-playback-stage"
           accessibilityLabel="录制回放画面"
-          accessibilityHint={isMobile ? "轻触显示或隐藏控制栏，双击暂停或继续" : "按空格或 K 播放或暂停，左右方向键快退或快进，M 静音，F 全屏"}
+          accessibilityHint={isMobile ? "轻点显示或隐藏控制栏，双击暂停或继续，左右滑动跳转，长按三倍速" : "按空格或 K 播放或暂停，左右方向键快退或快进，M 静音，F 全屏"}
         >
           <Each of={mediaEntries()} key={(entry) => entry.key}>
             {(ready) => {
@@ -267,7 +309,7 @@ export function RecordingPlayback(props: {
                   controls={false}
                   focusable={false}
                   paused={paused()}
-                  rate={rate()}
+                  rate={effectiveRate()}
                   muted={playerAudioMuted()}
                   volume={playerAudioVolume()}
                   onLoad={({ duration: seconds }) => {
@@ -325,10 +367,22 @@ export function RecordingPlayback(props: {
               playing={() =>
                 advanced() && !paused() && !buffering() && !ended() && !error()
               }
-              playbackRate={rate}
+              playbackRate={effectiveRate}
             />
           </If>
-          <View testID="recording-playback-surface" class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
+          <PlayerTouchSurface
+            testID="recording-playback-surface"
+            onPress={pressStage}
+            canSeek={canSwipeSeek}
+            canHold={canHoldSpeed}
+            position={position}
+            duration={duration}
+            onPreview={previewSeek}
+            onSeek={commitSeek}
+            onHold={holdSpeed}
+            onActivity={chrome.reveal}
+          />
+          <PlayerTouchFeedback testID="recording-playback-touch-feedback" message={touchFeedback.message} />
           <If when={!error() && (media.loading() || (!advanced() && !paused()) || buffering())}>
             <View class="absolute inset-0 items-center justify-center gap-[7.2px]" style={{ pointerEvents: "none" }}>
               <Icon name="loader-circle" size={18} tone="media" class={spinMotion} />

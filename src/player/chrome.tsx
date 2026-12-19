@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, linkedSignal, platform, safeArea, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, View, type JSX } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { chromeMotion } from "../ui/motion";
 
@@ -7,9 +7,11 @@ const CHROME_IDLE_MS = 2_000;
 
 export function createPlayerChrome(options: {
   canAutoHide: () => boolean;
+  canHide?: () => boolean;
 }) {
   const canAutoHide = computed(options.canAutoHide);
-  const visible = linkedSignal(() => { canAutoHide(); return true; });
+  const canHide = computed(() => options.canHide?.() ?? canAutoHide());
+  const visible = linkedSignal(() => { canAutoHide(); canHide(); return true; });
   const hovered = new Set<ChromeEdge>();
   let focused = false;
   let lastActivity = 0;
@@ -46,7 +48,7 @@ export function createPlayerChrome(options: {
 
   function toggle() {
     focused = false;
-    if (!canAutoHide() || held()) {
+    if (!canHide()) {
       reveal();
       return;
     }
@@ -92,15 +94,10 @@ export function PlayerChromeBand(props: {
   children: JSX.Element;
 }) {
   const top = () => props.edge === "top";
-  const insets = safeArea();
   return (
     <View
       class={props.inFlow ? "shrink-0 bg-media-stage" : `absolute inset-x-0 z-20 ${chromeMotion(props.edge, props.visible)} ${top() ? "top-0" : "bottom-0"}`}
-      style={{
-        pointerEvents: props.visible ? "box-none" : "none",
-        paddingTop: platform.desktop || !top() ? undefined : insets.top,
-        paddingBottom: platform.desktop || top() ? undefined : insets.bottom,
-      }}
+      style={{ pointerEvents: props.visible ? "box-none" : "none" }}
       accessibilityElementsHidden={!props.visible}
       onMouseEnter={() => props.onHoverChange(props.edge, true)}
       onMouseLeave={() => props.onHoverChange(props.edge, false)}

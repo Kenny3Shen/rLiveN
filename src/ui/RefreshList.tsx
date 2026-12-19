@@ -3,6 +3,7 @@ import {
   type GestureResponderEvent, type JSX, type ListProps, type ScrollEvent, type WheelEvent,
 } from "nsh";
 import { Icon } from "./Icon";
+import { isMobile } from "../shell/device";
 import { spinMotion } from "./motion";
 
 type RefreshProps = {
@@ -14,7 +15,7 @@ type RefreshProps = {
 };
 
 const pullThreshold = 64;
-const refreshHint = "在列表顶部向上滚动滚轮或下拉，也可按 F5 刷新";
+const refreshHint = isMobile ? "在列表顶部下拉刷新" : "在列表顶部向上滚动滚轮或下拉，也可按 F5 刷新";
 const wheelPauseMs = 200;
 const preciseThreshold = 40;
 

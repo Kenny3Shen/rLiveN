@@ -1,5 +1,6 @@
-import { cleanup, signal, Text, View } from "nsh";
-import { Button, Icon, IconButton, MediaActionTile } from "../ui";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { isMobile } from "../shell/device";
+import { Button, Icon, IconButton, MediaActionTile, Sheet } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
 import { LiveAutoDanmakuSendPanel, type LiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveRoomCastPanel } from "./LiveRoomCastPanel";
@@ -102,38 +103,34 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
   const timerLabel = () => (props.timer.active() ? "定时中" : "定时关闭");
   const timerAccessibleName = () => (props.timer.active() ? "定时关闭，正在计时" : "定时关闭");
 
-  return (
-    <MediaPopover
-      open={open()}
-      placement="bottom"
-      align="end"
-      offset={6}
-      margin={8}
-      closeOnEscape
-      closeOnPressOutside
-      onOpenChange={({ open: next }) => setOpen(next)}
-      radiusClass="rounded-[12px]"
-      popupClass="w-[512px] p-1.5"
-      trigger={
-        <IconButton
-          icon="ellipsis"
-          label="更多房间操作"
-          accessibilityHint="打开直播间工具"
-          size="media"
-          selected={open()}
-          testID="live-room-more-actions"
-        />
-      }
-    >
+  const trigger = (
+    <IconButton
+      icon="ellipsis"
+      label="更多房间操作"
+      accessibilityHint="打开直播间工具"
+      size="media"
+      selected={open()}
+      testID="live-room-more-actions"
+      onPress={isMobile ? () => setOpen(true) : undefined}
+    />
+  );
+  const gridClass = isMobile ? "grid w-full grid-cols-3 gap-1.5" : "grid w-full grid-cols-4 gap-1.5";
+  function Actions() {
+    return (
       <View testID="live-room-more-actions-menu" accessibilityLabel="房间操作" class="flex-col">
-        <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">
-          房间操作
-        </Text>
+        <View class="flex-row items-center justify-between">
+          <Text role="header" class={isMobile ? "text-lg font-semibold text-media-controls-foreground" : "text-sm font-semibold leading-5 text-media-controls-foreground"}>
+            房间操作
+          </Text>
+          <If when={isMobile}>
+            <IconButton icon="x" size="media" label="关闭房间操作" onPress={() => setOpen(false)} />
+          </If>
+        </View>
 
         <View
           role="group"
           accessibilityLabel="房间操作"
-          class="mt-2 grid w-full grid-cols-4 gap-1.5"
+          class={`mt-2 ${gridClass}`}
         >
           <MediaActionTile
             label="复制链接"
@@ -167,7 +164,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
         </View>
 
         <View class="my-2 h-px w-full bg-media-controls-foreground/15" />
-        <View class="grid w-full grid-cols-4 gap-1.5">
+        <View class={gridClass}>
           <MediaActionTile
             label={timerLabel()}
             accessibleName={timerAccessibleName()}
@@ -210,6 +207,45 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           {(autoSend) => <LiveAutoDanmakuSendPanel autoSend={autoSend()} />}
         </If>
       </View>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <>
+        {trigger}
+        <Sheet
+          open={open()}
+          onOpenChange={({ open: next }) => setOpen(next)}
+          accessibilityLabel="房间操作"
+          grabber
+          grabberAccessibilityLabel="调整房间操作面板高度"
+          closeOnSwipe
+          detents={[{ fraction: 0.6 }, "large"]}
+          popupClass="rounded-t-2xl bg-media-popover pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+        >
+          <Scroll class="min-h-0 flex-1" contentClass="px-4 pb-4">
+            <Actions />
+          </Scroll>
+        </Sheet>
+      </>
+    );
+  }
+  return (
+    <MediaPopover
+      open={open()}
+      placement="bottom"
+      align="end"
+      offset={6}
+      margin={8}
+      closeOnEscape
+      closeOnPressOutside
+      onOpenChange={({ open: next }) => setOpen(next)}
+      radiusClass="rounded-[12px]"
+      popupClass="w-[512px] p-1.5"
+      trigger={trigger}
+    >
+      <Actions />
     </MediaPopover>
   );
 }

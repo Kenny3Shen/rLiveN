@@ -21,7 +21,7 @@ export function AppearanceSettingsSection() {
   return (
     <SettingsSectionFrame title="外观" testID="theme-settings">
       <SettingsRow
-        title={<SettingsLabel title="亮暗模式" hint="可固定使用浅色或深色，也可随 Windows 系统切换。" />}
+        title={<SettingsLabel title="亮暗模式" hint="可固定使用浅色或深色，也可跟随系统切换。" />}
         control={
           <View class="flex-row items-center gap-1">
             {themeOptions.map(({ value, label, accessibilityLabel }) => (

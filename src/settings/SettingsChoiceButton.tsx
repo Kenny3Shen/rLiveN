@@ -1,5 +1,6 @@
 import { Text } from "nsh";
 import { Button } from "../ui";
+import { isMobile } from "../shell/device";
 
 export function SettingsChoiceButton(props: {
   label: string;
@@ -14,7 +15,7 @@ export function SettingsChoiceButton(props: {
     <Button
       variant="secondary"
       size="compact"
-      class={`flex h-7 ${
+      class={`flex ${isMobile ? "min-h-12" : "h-7"} ${
         props.grow ? "min-w-0 flex-1" : "min-w-7 shrink-0"
       } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent px-2.5 outline-none hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:bg-muted selected:text-foreground`}
       selected={props.selected}
@@ -23,7 +24,7 @@ export function SettingsChoiceButton(props: {
       testID={props.testID}
       onPress={props.onPress}
     >
-      <Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">
+      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>
         {props.label}
       </Text>
     </Button>

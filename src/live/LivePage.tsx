@@ -1,5 +1,6 @@
-import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, platform, resource, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import { Settings } from "rlive-native";
 import type { StartupRead } from "../settings/startupPreferences";
 import {
@@ -332,6 +333,20 @@ export function LivePage(props: LivePageProps) {
   } = props.session ?? createLiveBrowseSession(props.api);
 
   effect(() => ensureLoaded(props.target !== null));
+  effect(() => {
+    if (platform.os !== "android" || props.target !== null) return;
+    return BackHandler.on("press", () => {
+      if (view() !== "browse") {
+        closeBrowseOverlay();
+        return true;
+      }
+      if (selectedCategory() !== null) {
+        selectCategory(null);
+        return true;
+      }
+      return false;
+    });
+  });
   cleanup(dismissLiveRoomPreview);
 
   function updateDraft(value: string) {
@@ -448,7 +463,7 @@ export function LivePage(props: LivePageProps) {
 
   function browsePage() {
     return (
-      <NavPage title="直播" testID="live-browse-page" class="flex-1 bg-background">
+      <NavPage headerVisible={false} testID="live-browse-page" class="flex-1 bg-background">
         <If when={defaultSaveFailed()}>
           <Text accessibilityLiveRegion="polite" class="px-5 py-2 text-sm text-muted-foreground">
             默认平台未保存，本次切换仍然有效。

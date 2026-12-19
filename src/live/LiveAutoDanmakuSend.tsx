@@ -10,6 +10,7 @@ import {
   remainingAutoDanmakuSendDelay,
   splitAutoDanmakuText,
 } from "../features/room/danmaku/autoSend";
+import { isMobile } from "../shell/device";
 import { Icon } from "../ui";
 import { colorMotion, thumbMotion } from "../ui/motion";
 import { errorMessage } from "./liveModel";
@@ -402,7 +403,7 @@ export function LiveAutoDanmakuSendPanel(props: { autoSend: LiveAutoDanmakuSend 
         <Text class="text-xs font-medium leading-4 text-media-controls-foreground/75">
           发送间隔
         </Text>
-        <View class="h-8 w-28 shrink-0 flex-row items-center rounded-lg border border-media-controls-foreground/15 bg-black/15 px-2.5 focus-within:ring-2 focus-within:ring-ring">
+        <View class={`${isMobile ? "h-12" : "h-8"} w-28 shrink-0 flex-row items-center rounded-lg border border-media-controls-foreground/15 bg-black/15 px-2.5 focus-within:ring-2 focus-within:ring-ring`}>
           <Input
             testID="live-auto-danmaku-interval"
             accessibilityLabel="自动发送间隔秒数"

@@ -8,6 +8,56 @@ async function openPage(): Promise<App> {
   });
 }
 
+async function openMobilePage(): Promise<App> {
+  return open("./IptvPage.test-entry.tsx", {
+    platform: "android",
+    width: 411,
+    height: 891,
+  });
+}
+
+test("手机常驻搜索与分组面板组合筛选，关闭后保留筛选并可清除", async () => {
+  const app = await openMobilePage();
+  await app.waitFor("text:体育直播");
+  await app.type("id:iptv-search", "直播");
+  await app.press("id:iptv-filters-toggle");
+  await app.waitFor("id:iptv-group-list");
+  await app.press("label:体育 1");
+  await app.press("id:collection-filters-done");
+  await waitForGone(app, "id:iptv-group-list");
+  expect(app.shows("text:新闻直播")).toBe(false);
+  expect(app.shows("text:体育直播")).toBe(true);
+  expect(app.value("id:iptv-search")).toBe("直播");
+  await app.press("id:iptv-filters-toggle");
+  await app.press("id:iptv-clear-filters");
+  await app.back();
+  await app.waitFor("text:新闻直播");
+  expect(app.value("id:iptv-search")).toBe("");
+}, 15_000);
+
+test("手机频道结果区横滑切换频道源，首尾不循环", async () => {
+  const app = await openMobilePage();
+  const calls = () => app.texts().join("\n");
+  await app.waitFor("text:新闻直播");
+  await app.waitFor("id:iptv-channel-results");
+
+  await app.drag("id:iptv-channel-results", { x: -160, y: 0 });
+  await app.waitUntil(() => calls().includes("load:https://iptv-org.github.io/iptv/countries/cn.m3u"));
+  expect(app.accessibility("id:iptv-source-mainland")?.selected).toBe(true);
+
+  await app.drag("id:iptv-channel-results", { x: 160, y: 0 });
+  await app.waitUntil(() => calls().includes("load:https://iptv-org.github.io/iptv/languages/zho.m3u"));
+  expect(app.accessibility("id:iptv-source-chinese")?.selected).toBe(true);
+
+  await app.drag("id:iptv-channel-results", { x: 160, y: 0 });
+  await app.wait(100);
+  expect(app.accessibility("id:iptv-source-chinese")?.selected).toBe(true);
+
+  await app.drag("id:iptv-channel-results", { x: 0, y: -120 });
+  await app.wait(100);
+  expect(app.accessibility("id:iptv-source-chinese")?.selected).toBe(true);
+}, 20_000);
+
 async function waitForGone(app: App, selector: string) {
   await app.waitFor(selector, { state: "gone" });
 }

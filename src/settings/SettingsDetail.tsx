@@ -19,8 +19,8 @@ export function SettingsDetail(props: {
 
   return (
     <SettingsScroll testID={`${prefix()}-scroll`} frameTestID="settings-detail" contentClass="gap-5" style={entrance}>
-      <View class="-mr-2.5 flex-row items-center gap-3 border-b border-border-subtle pb-4">
-        <View class="size-11 shrink-0 justify-center">
+      <View class={`${isMobile ? "" : "-mr-2.5"} flex-row items-center gap-3 border-b border-border-subtle pb-4`}>
+        <View class={`${isMobile ? "size-12" : "size-11"} shrink-0 justify-center`}>
           <Button
             variant="ghost"
             size={isMobile ? "icon" : "iconSm"}

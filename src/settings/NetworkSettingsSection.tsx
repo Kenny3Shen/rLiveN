@@ -12,6 +12,7 @@ import {
   type ProxySettingsApi,
 } from "./proxySettings";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 type Feedback = {
   kind: "success" | "error";
@@ -62,7 +63,7 @@ function SettingsUrlField(props: {
   return (
     <View class="gap-[7.25px]">
       <SettingsLabel title={props.label} hint={props.hint} />
-      <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background">
+      <View class={`flex-row items-center rounded-(--radius) border border-input bg-background ${isMobile ? "min-h-12" : "h-8"}`}>
         <Input
           testID={props.inputTestID}
           value={props.value}
@@ -76,12 +77,12 @@ function SettingsUrlField(props: {
           readonly={props.saving}
           maxLength={2048}
           accessibilityLabel={props.label}
-          class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class={`min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "min-h-12 text-base" : "min-h-0 h-[30px] text-sm"}`}
         />
         <Button
           variant="secondary"
           size="compact"
-          class={`mr-0.5 h-[30px] gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${props.withPlayIcon ? "w-[72px]" : ""}`}
+          class={`mr-0.5 gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${isMobile ? "min-h-12" : "h-[30px]"} ${props.withPlayIcon ? "w-[72px]" : ""}`}
           loading={props.saving}
           disabled={props.disabled}
           accessibilityLabel={props.actionAccessibilityLabel}

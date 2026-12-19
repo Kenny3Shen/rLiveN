@@ -13,7 +13,7 @@ const tabLabels: Partial<Record<LiveSiteId, string>> = {
   douyin: "抖音直播",
 };
 
-function orderedSites(sites: ReadonlyArray<LiveSiteOption>): LiveSiteOption[] {
+export function orderedLiveSites(sites: ReadonlyArray<LiveSiteOption>): LiveSiteOption[] {
   return [...sites].sort(
     (left, right) =>
       (siteOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
@@ -29,7 +29,7 @@ export function LiveSiteSwitcher(props: {
   const compact = () => props.sites().length === LIVE_SITE_IDS.length && windowSize().width < 1024;
   return (
     <PageTabs label="直播平台" indicatorColor={token(`site-accent-${props.selected()}`)} compact={compact()}>
-      <Each of={orderedSites(props.sites())} key={(item) => item.id}>
+      <Each of={orderedLiveSites(props.sites())} key={(item) => item.id}>
         {(item) => (
           <PageTab
             label={tabLabels[item().id] ?? item().label}

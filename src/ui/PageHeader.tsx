@@ -1,4 +1,4 @@
-import { Scroll, Text, View, type JSX } from "nsh";
+import { effect, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { colorMotion } from "./motion";
 import { isMobile } from "../shell/device";
@@ -9,7 +9,7 @@ export function PageHeader(props: {
   trailing?: JSX.Element;
 }) {
   return (
-    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle ${isMobile ? "px-14" : ""}`}>
+    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle ${isMobile && props.leading ? "pl-14" : ""} ${isMobile && props.trailing ? "pr-14" : ""}`}>
       {props.children}
       <If when={props.leading}>
         <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "left-2" : "left-5"}`}>{props.leading}</View>
@@ -59,8 +59,15 @@ export function PageTab(props: {
   testID?: string;
   onPress?: () => void;
 }) {
+  let tab: ViewRef | null = null;
+  if (isMobile) {
+    effect(() => {
+      if (props.selected && !props.equalWidth) tab?.reveal({ horizontal: "nearest", animated: false });
+    });
+  }
   return (
     <Tab
+      ref={(node) => { tab = node; }}
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
@@ -70,7 +77,7 @@ export function PageTab(props: {
       onPress={props.onPress}
     >
       {props.icon}
-      <Text class={`${props.equalWidth ? "min-w-0 shrink truncate" : "shrink-0"} text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
+      <Text class={`${props.equalWidth ? "min-w-0 shrink truncate" : "shrink-0"} ${isMobile ? "text-base" : "text-sm"} font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
         {props.label}
       </Text>
       <If when={props.count}>

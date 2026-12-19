@@ -122,7 +122,7 @@ export function HistoryCardButton(props: {
 
 export function HistorySearchField(props: { value: string; onChange: (value: string) => void }) {
   return (
-    <View class={`min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
+    <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}>
       <Icon name="search" size={16} />
       <Input
         testID="history-search"
@@ -130,9 +130,10 @@ export function HistorySearchField(props: { value: string; onChange: (value: str
         onChange={({ value }) => props.onChange(value)}
         onKeyPress={({ key }) => { if (key === "Escape" && props.value) props.onChange(""); }}
         placeholder="搜索标题、作者、房间或 OID"
+        returnKeyType="search"
         accessibilityLabel="搜索历史记录"
         autoCorrect={false}
-        class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+        class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
       />
       <If when={props.value.length > 0}>
         <HistoryIconButton icon="x" label="清除搜索" size="xs" onPress={() => props.onChange("")} />

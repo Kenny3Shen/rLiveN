@@ -33,6 +33,7 @@ import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { createStageTap } from "../player/touch";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController, RecordingTarget } from "../recording/recordingController";
 import {
@@ -1298,12 +1299,15 @@ export function LiveRoomView(props: {
     canAutoHide: () =>
       !!playableUrl() && playbackConfirmed() &&
       !paused() && !buffering() && !playerError() && pendingKind() === null && !popupOpen(),
+    canHide: () =>
+      playbackConfirmed() && !buffering() && !playerError() && pendingKind() === null && !popupOpen(),
   });
   effect(() => {
     if (immersive()) untracked(closeSidebarOverlays);
   });
 
   const playbackUnavailable = () => !playableUrl() || playerError() !== null;
+  const pressStage = createStageTap(chrome.toggle, togglePlaybackPause);
 
   function togglePlaybackPause() {
     if (playbackUnavailable()) return;
@@ -1452,7 +1456,7 @@ export function LiveRoomView(props: {
             ref={(node) => (stageFocusRef = node)}
             testID="live-player-stage-focus"
             accessibilityLabel="直播播放器"
-            accessibilityHint="按空格或 K 暂停或继续，M 静音，F 全屏，上下方向键调节音量"
+            accessibilityHint={mobile ? "轻点显示或隐藏控制栏，双击暂停或继续" : "按空格或 K 暂停或继续，M 静音，F 全屏，上下方向键调节音量"}
             focusable
             onFocus={() => {
               stageFocused.set(true);
@@ -1469,10 +1473,8 @@ export function LiveRoomView(props: {
                 if (!disposed && playableUrl()) stageFocusRef?.focus();
               }, 0);
             }}
-            onPress={({ clickCount }) => {
-              if (!mobile || popupOpen()) return;
-              if (clickCount === 2) togglePlaybackPause();
-              else chrome.toggle();
+            onPress={(event) => {
+              if (mobile && !popupOpen()) pressStage(event);
             }}
             class="absolute inset-0 z-0"
           />
@@ -1709,7 +1711,10 @@ export function LiveRoomView(props: {
 
         <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-controls">
           <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
-            <View class="flex-1 flex-row items-center gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
+            <View
+              class={mobile ? "shrink-0 flex-row items-center gap-1" : "flex-1 flex-row items-center gap-[3.6px]"}
+              style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
+            >
               <IconButton
                 icon={paused() ? "play" : "pause"}
                 label={paused() ? "继续播放" : "暂停播放"}
@@ -1762,7 +1767,10 @@ export function LiveRoomView(props: {
                 />
               </If>
             </View></If>
-            <View class="flex-1 flex-row items-center justify-end gap-[3.6px]" style={LIVE_CONTROL_SIDE_STYLE}>
+            <View
+              class={mobile ? "min-w-0 flex-1 flex-row flex-wrap items-center justify-end gap-1" : "flex-1 flex-row items-center justify-end gap-[3.6px]"}
+              style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
+            >
               <LivePlaybackSettings
                 session={session()}
                 disabled={status() !== "ready" || pendingKind() !== null}
@@ -1887,7 +1895,7 @@ export function LiveRoomView(props: {
   const content = (
     <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-background">
       {stageWithSidebar}
-      <If when={!immersive()}>
+      <If when={!mobile && !immersive()}>
         <LiveRoomLinkBar
           roomDisabled={copyRoomDisabled()}
           directDisabled={copyDirectDisabled()}
@@ -1919,6 +1927,7 @@ export function LiveRoomView(props: {
     <NavPage
       testID="live-room-page"
       title="直播间"
+      headerVisible={false}
       animation={reduceMotion() ? "none" : transition?.current() ? "shared" : "fade"}
       popOnBack={false}
       onBackPress={() => {

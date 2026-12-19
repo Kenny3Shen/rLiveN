@@ -1,47 +1,92 @@
-import { Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { Keyboard, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button } from "./Button";
+import { Sheet } from "./Sheet";
 import { Icon, type IconName } from "./Icon";
 import { layout } from "./tokens";
 import { isMobile } from "../shell/device";
 
 export function collectionColumns(minimumWidth = 272): number {
   const availableWidth = isMobile
-    ? windowSize().width - 24
+    ? windowSize().width - safeArea().left - safeArea().right - 24
     : Math.min(windowSize().width - layout.sidebarWidth, 1600) - 40 - 208 - 16;
   return Math.max(1, Math.floor((availableWidth + 10) / (minimumWidth + 10)));
 }
 
+export function CollectionFilters(props: {
+  label: string;
+  summary?: string;
+  testID?: string;
+  triggerTestID?: string;
+  search?: JSX.Element;
+  children?: JSX.Element;
+}) {
+  if (!isMobile) {
+    return (
+      <View class="mt-3 min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-border-subtle pr-3">
+        {props.search}
+        {props.children}
+      </View>
+    );
+  }
+  const open = signal(false);
+  const search = props.search;
+  return (
+    <>
+      <View class="shrink-0 flex-row items-center gap-2">
+        {search}
+        <Button
+          variant={props.summary ? "ghost" : "secondary"}
+          size="compact"
+          selected={!!props.summary}
+          accessibilityState={{ expanded: open() }}
+          accessibilityLabel={`筛选与分组：${props.summary || props.label}`}
+          testID={props.triggerTestID ?? "collection-filters-toggle"}
+          onPress={() => { Keyboard.dismiss(); open.set(true); }}
+        >
+          <Icon name="list-filter" size={18} tone={props.summary ? "primary" : "foreground"} />
+          <Text class={`text-base font-medium ${props.summary ? "text-primary" : "text-foreground"}`}>
+            {search ? "筛选" : "筛选与分组"}
+          </Text>
+        </Button>
+        <If when={!search && props.summary}>
+          <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.summary}</Text>
+        </If>
+      </View>
+      <Sheet
+        open={open()}
+        onOpenChange={({ open: next }) => open.set(next)}
+        accessibilityLabel={props.label}
+        closeOnSwipe
+        grabber
+        grabberAccessibilityLabel="调整筛选面板高度"
+        detents={[{ fraction: 0.7 }, "large"]}
+        popupClass="rounded-t-2xl pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      >
+        <View class="shrink-0 flex-row items-center gap-2 border-b border-border-subtle pl-4 pr-2">
+          <Text role="header" class="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{props.label}</Text>
+          <Button label="完成" size="sm" variant="ghost" testID="collection-filters-done" onPress={() => open.set(false)} />
+        </View>
+        <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-4" testID={props.testID} accessibilityLabel={props.label}>
+          {props.children}
+        </Scroll>
+      </Sheet>
+    </>
+  );
+}
+
 export function CollectionLayout(props: {
   sidebarLabel: string;
+  filterSummary?: string;
   sidebarTestID?: string;
   sidebar: JSX.Element;
   children?: JSX.Element;
 }) {
-  const filtersOpen = signal(false);
   if (isMobile) {
     return (
       <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-2 px-3 pb-4 pt-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          accessibilityLabel={filtersOpen() ? "收起侧栏筛选与分组" : "展开侧栏筛选与分组"}
-          class="self-start"
-          onPress={() => filtersOpen.update((open) => !open)}
-        >
-          <Icon name={filtersOpen() ? "chevron-up" : "list-filter"} size={16} tone="foreground" />
-          <Text class="text-sm font-medium text-foreground">{filtersOpen() ? "收起筛选" : "筛选与分组"}</Text>
-        </Button>
-        <If when={filtersOpen()}>
-          <Scroll
-            class="max-h-64 shrink-0"
-            contentClass="gap-1 border-b border-border-subtle pb-2"
-            role="navigation"
-            accessibilityLabel={props.sidebarLabel}
-            testID={props.sidebarTestID}
-          >
-            {props.sidebar}
-          </Scroll>
-        </If>
+        <CollectionFilters label={props.sidebarLabel} testID={props.sidebarTestID} summary={props.filterSummary}>
+          {props.sidebar}
+        </CollectionFilters>
         <View class="min-h-0 flex-1 gap-2">{props.children}</View>
       </View>
     );
@@ -77,13 +122,13 @@ export function CollectionOption(props: {
       variant="row"
       size="compact"
       selected={props.selected}
-      class="h-[30px] w-full justify-start gap-1.5 px-2.5"
+      class={`${isMobile ? "min-h-12" : "h-[30px]"} w-full justify-start gap-1.5 px-2.5`}
       accessibilityLabel={`${props.label} ${props.count}`}
       testID={props.testID}
       onPress={props.onPress}
     >
       <If when={props.icon}>{(icon) => <Icon name={icon()} size={16} tone="foreground" />}</If>
-      <Text class="min-w-0 flex-1 truncate text-[12.8px] font-medium leading-[19.2px] text-foreground">
+      <Text class={`min-w-0 flex-1 truncate font-medium text-foreground ${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"}`}>
         {props.label}
       </Text>
       <Text class="shrink-0 text-xs tabular-nums text-muted-foreground">{props.count}</Text>

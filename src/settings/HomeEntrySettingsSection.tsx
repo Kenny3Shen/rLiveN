@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { Button, Icon, Switch } from "../ui";
+import { isMobile } from "../shell/device";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import {
   SettingsRow,
@@ -84,7 +85,7 @@ function HomeEntrySetting(props: {
 export function HomeEntrySettingsSection(props: { homeEntry: HomeEntryControls }) {
   return (
     <SettingsSectionFrame title="主页入口" testID="home-entry-settings">
-      <HomeEntrySetting id="video" label="视频" entry={props.homeEntry.video} />
+      <If when={!isMobile}><HomeEntrySetting id="video" label="视频" entry={props.homeEntry.video} /></If>
       <HomeEntrySetting id="iptv" label="IPTV" entry={props.homeEntry.iptv} last />
     </SettingsSectionFrame>
   );

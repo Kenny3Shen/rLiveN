@@ -1,5 +1,5 @@
 import { cleanup, effect, Image, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
-import type { ContextMenuEvent, InputRef, JSX, ViewRef } from "nsh";
+import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import type { SearchScope } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
@@ -18,17 +18,19 @@ import {
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Button, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, RefreshEmpty, RefreshList, Sheet } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
-import { LiveSiteSwitcher } from "./LiveSiteSwitcher";
+import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
 import { RoomTransition, type RoomImage } from "./roomTransition";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
+import { LiveRoomCardMenu } from "./LiveRoomCardMenu";
 import {
   requestLiveRoomPreview,
   type LiveRoomPreviewHandle,
@@ -102,7 +104,7 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityLiveRegion="polite"
-      class="grid gap-x-3 gap-y-4 px-px"
+      class={`grid px-px ${isMobile ? "gap-x-2 gap-y-3" : "gap-x-3 gap-y-4"}`}
       style={{ gridTemplateColumns: `repeat(${roomGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
@@ -294,11 +296,7 @@ function LiveRoomResults(props: {
               onPreviewLeave={stopPreview}
               onCoverError={() => props.onCoverError(room())}
               onOpen={(image) => props.onOpenRoom(room(), image)}
-              onContextMenu={(event) => {
-                const selected = room();
-                stopPreview();
-                cardActions.open({ siteId: props.siteId, roomId: selected.roomId }, selected, event.pagePosition);
-              }}
+              actions={cardActions}
             />
           </CollectionRevealItem>
         )}
@@ -464,7 +462,7 @@ export function LiveBrowse(props: {
   const catalogOpen = () => props.view() === "catalog";
   const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
   const loading = () => snapshot().status === "loading";
-  const showingResults = () => !catalogOpen() && (!searchOpen() || (
+  const showingResults = () => (!catalogOpen() || isMobile) && (!searchOpen() || (
     hasQuery() && snapshot().keyword === props.search().keyword && snapshot().scope === props.search().scope
   ));
   const resultIdentity = () => ({ site: props.siteId(), kind: props.kind(), revision: snapshot().revision });
@@ -504,10 +502,20 @@ export function LiveBrowse(props: {
     });
   }
 
+  const siteSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && props.active() && hasBrowsableSites() && props.view() !== "catalog",
+    count: () => orderedLiveSites(props.sites()).length,
+    index: () => orderedLiveSites(props.sites()).findIndex((site) => site.id === props.siteId()),
+    onIndexChange: (index) => {
+      const target = orderedLiveSites(props.sites())[index];
+      if (target && target.id !== props.siteId()) props.onSiteChange(target.id);
+    },
+  });
+
   return (
     <View testID="live-browse" class="relative min-h-0 flex-1 bg-background">
       <PageHeader
-        leading={props.view() !== "browse" ? (
+        leading={props.view() !== "browse" && !(isMobile && catalogOpen()) ? (
           <IconButton
             icon="arrow-left"
             label="返回直播列表"
@@ -518,7 +526,7 @@ export function LiveBrowse(props: {
             onPress={closeOverlay}
           />
         ) : undefined}
-        trailing={hasBrowsableSites() && props.view() === "browse" ? (
+        trailing={hasBrowsableSites() && (props.view() === "browse" || (isMobile && catalogOpen())) ? (
           <IconButton
             icon="search"
             label="搜索主播、房间号、标题"
@@ -536,7 +544,7 @@ export function LiveBrowse(props: {
         </If>
       </PageHeader>
 
-      <If when={props.view() === "browse" && hasBrowsableSites() && capabilities().categories}>
+      <If when={(props.view() === "browse" || (isMobile && catalogOpen())) && hasBrowsableSites() && capabilities().categories}>
         <Each of={[props.siteId()]} key={(site) => site}>
           {() => (
             <LiveCategoryBar
@@ -551,7 +559,32 @@ export function LiveBrowse(props: {
         </Each>
       </If>
 
-      <If when={catalogOpen() && hasBrowsableSites()}>
+      <If when={isMobile}>
+        <Sheet
+          side="bottom"
+          open={catalogOpen() && hasBrowsableSites()}
+          accessibilityLabel="全部分类"
+          popupClass="h-[85%] flex-col overflow-hidden bg-popover pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          closeOnSwipe
+          grabber
+          grabberAccessibilityLabel="下滑关闭全部分类"
+          onOpenChange={({ open }) => { if (!open) closeOverlay(); }}
+        >
+          <LiveCategoryCatalog
+            directory={props.directory()}
+            selected={props.selectedCategory()}
+            inSheet
+            onRetry={props.onCategoryRetry}
+            onClose={closeOverlay}
+            onSelect={(category) => {
+              restoreFocus = "catalog";
+              props.onCategorySelect(category);
+            }}
+          />
+        </Sheet>
+      </If>
+
+      <If when={!isMobile && catalogOpen() && hasBrowsableSites()}>
         <LiveCategoryCatalog
           directory={props.directory()}
           selected={props.selectedCategory()}
@@ -565,7 +598,7 @@ export function LiveBrowse(props: {
 
       <View
         class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
-        classList={{ hidden: catalogOpen() }}
+        classList={{ hidden: !isMobile && catalogOpen() }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>
           <View class="mx-auto w-full max-w-3xl pt-1">
@@ -636,8 +669,10 @@ export function LiveBrowse(props: {
       </View>
 
       <View
+        {...siteSwipe}
+        testID="live-swipe-area"
         class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}
-        classList={{ hidden: catalogOpen() && hasBrowsableSites() }}
+        classList={{ hidden: !isMobile && catalogOpen() && hasBrowsableSites() }}
       >
         <If when={hasBrowsableSites() && searchOpen() && !hasQuery()}>
           <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
@@ -823,7 +858,7 @@ function LiveRoomCard(props: {
   failed: () => boolean;
   onCoverError: () => void;
   onOpen: (image?: RoomImage) => void;
-  onContextMenu: (event: ContextMenuEvent) => void;
+  actions: ReturnType<typeof createLiveRoomCardActions>;
 }) {
   let coverRef: ViewRef | null = null;
   const leave = () => { if (coverRef) props.onPreviewLeave(coverRef); };
@@ -872,6 +907,82 @@ function LiveRoomCard(props: {
     return parts.join("，");
   };
 
+  const card = (
+    <Button
+      variant="card"
+      size="md"
+      accessibilityLabel={accessibilityLabel()}
+      accessibilityHint={isMobile ? "长按查看复制、关注或浏览器打开等操作" : "右键或按 Shift+F10 查看房间操作"}
+      testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
+      class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+      onPress={() => {
+        leave();
+        const src = !props.failed() && !reduceMotion() && coverSource()?.trim();
+        const key = coverKey();
+        props.onOpen(src ? {
+          key, src, avatar: false,
+          room: target(),
+          source: () => coverRef && key === coverKey() && !props.failed() && src === coverSource()?.trim() ? coverRef : null,
+          sourceClip: () => props.clip?.() ?? null,
+        } : undefined);
+      }}
+      onContextMenu={isMobile ? undefined : (event) => {
+        leave();
+        cancelPrefetch();
+        props.actions.open(target(), props.room(), event.pagePosition);
+      }}
+    >
+      <View
+        ref={(node) => { coverRef = node; }}
+        testID={`live-room-cover-${props.siteId}-${props.room().roomId}`}
+        sharedElement={reduceMotion() || props.failed() || !coverSource() ? undefined : coverKey()}
+        class="relative w-full overflow-hidden rounded-t-[16.8px] bg-muted"
+        style={{ aspectRatio: "16 / 9", opacity: transition?.returningKey() === coverKey() ? 0 : 1 }}
+        onMouseEnter={(event) => {
+          if (event.pointerType === "mouse" && coverRef) {
+            props.onPreviewEnter(coverRef, props.room(), online());
+          }
+        }}
+        onMouseLeave={leave}
+      >
+        <If
+          when={props.failed() ? null : coverSource()}
+          else={
+            <View class="size-full items-center justify-center gap-1">
+              <Icon name="live" size={20} />
+              <Text class="text-sm text-muted-foreground">暂无封面</Text>
+            </View>
+          }
+        >
+          {(src) => (
+            <Image
+              src={src()}
+              accessible={false}
+              accessibilityElementsHidden
+              class={`size-full rounded-t-[16.8px] object-cover ${coverMotion}`}
+              onError={props.onCoverError}
+            />
+          )}
+        </If>
+        <If when={coverLabel()}>
+          {(label) => (
+            <LiveCoverBadge
+              label={label()}
+              offline={offline()}
+              testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
+            />
+          )}
+        </If>
+      </View>
+      <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
+        <Text class="truncate text-(length:--text-cover-title) font-medium leading-snug text-foreground" style={liveContentTextStyle}>
+          {title()}
+        </Text>
+        <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
+      </View>
+    </Button>
+  );
+
   return (
     <View
       class="min-w-0 w-full"
@@ -882,78 +993,26 @@ function LiveRoomCard(props: {
       onFocusIn={schedulePrefetch}
       onFocusOut={cancelPrefetch}
     >
-      <Button
-        variant="card"
-        size="md"
-        accessibilityLabel={accessibilityLabel()}
-        accessibilityHint="右键或按 Shift+F10 查看房间操作"
-        testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-        class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
-        onPress={() => {
-          leave();
-          const src = !props.failed() && !reduceMotion() && coverSource()?.trim();
-          const key = coverKey();
-          props.onOpen(src ? {
-            key, src, avatar: false,
-            room: target(),
-            source: () => coverRef && key === coverKey() && !props.failed() && src === coverSource()?.trim() ? coverRef : null,
-            sourceClip: () => props.clip?.() ?? null,
-          } : undefined);
-        }}
-        onContextMenu={(event) => {
-          cancelPrefetch();
-          props.onContextMenu(event);
-        }}
-      >
-        <View
-          ref={(node) => { coverRef = node; }}
-          testID={`live-room-cover-${props.siteId}-${props.room().roomId}`}
-          sharedElement={reduceMotion() || props.failed() || !coverSource() ? undefined : coverKey()}
-          class="relative w-full overflow-hidden rounded-t-[16.8px] bg-muted"
-          style={{ aspectRatio: "16 / 9", opacity: transition?.returningKey() === coverKey() ? 0 : 1 }}
-          onMouseEnter={(event) => {
-            if (event.pointerType === "mouse" && coverRef) {
-              props.onPreviewEnter(coverRef, props.room(), online());
+      {isMobile ? (
+        <ContextMenu
+          presentation="sheet"
+          trigger={card}
+          grabber
+          grabberAccessibilityLabel="房间操作"
+          popupClass="rounded-b-none pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          onOpenChange={({ open }) => {
+            if (open) {
+              leave();
+              cancelPrefetch();
+              props.actions.openMenu();
+            } else {
+              props.actions.closeMenu();
             }
           }}
-          onMouseLeave={leave}
         >
-          <If
-            when={props.failed() ? null : coverSource()}
-            else={
-              <View class="size-full items-center justify-center gap-1">
-                <Icon name="live" size={20} />
-                <Text class="text-sm text-muted-foreground">暂无封面</Text>
-              </View>
-            }
-          >
-            {(src) => (
-              <Image
-                src={src()}
-                accessible={false}
-                accessibilityElementsHidden
-                class={`size-full rounded-t-[16.8px] object-cover ${coverMotion}`}
-                onError={props.onCoverError}
-              />
-            )}
-          </If>
-          <If when={coverLabel()}>
-            {(label) => (
-              <LiveCoverBadge
-                label={label()}
-                offline={offline()}
-                testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
-              />
-            )}
-          </If>
-        </View>
-        <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-          <Text class="truncate text-(length:--text-cover-title) font-medium leading-snug text-foreground" style={liveContentTextStyle}>
-            {title()}
-          </Text>
-          <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
-        </View>
-      </Button>
+          <LiveRoomCardMenu entries={() => props.actions.entries(target(), props.room())} />
+        </ContextMenu>
+      ) : card}
     </View>
   );
 }

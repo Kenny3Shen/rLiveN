@@ -1,8 +1,9 @@
-import { Clipboard, cleanup, openUrl, signal, type ClipboardWrite, type Point } from "nsh";
+import { Clipboard, cleanup, openUrl, signal, type ClipboardWrite, type ImageAsset, type Point } from "nsh";
 import { Menu as DesktopMenu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import { sortFollowGroups, type FollowGroup } from "../features/follow/followGroups";
 import { anchorFollowDisplayName } from "../follow/anchorFollowModel";
 import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
+import type { IconName } from "../ui";
 import banIcon from "../ui/icons/ban.svg";
 import externalLinkIcon from "../ui/icons/external-link.svg";
 import folderOpenIcon from "../ui/icons/folder-open.svg";
@@ -15,11 +16,32 @@ import type { LiveApi, LiveRoomItem, LiveRoomTarget } from "./types";
 
 type CardNotice = { text: string; failed: boolean };
 
-type FollowMenuData = {
-  current: AnchorFollowItem | null;
+type FollowMenuState = {
+  status: "idle" | "loading" | "ready" | "error";
+  items: AnchorFollowItem[];
   groups: FollowGroup[];
-  unavailable: boolean;
+  groupsUnavailable: boolean;
 };
+
+export type LiveRoomCardMenuAction = {
+  id: string;
+  label: string;
+  icon: IconName;
+  disabled?: boolean;
+  destructive?: boolean;
+  onSelect: () => void;
+};
+
+export type LiveRoomCardMenuEntry =
+  | ({ type: "item" } & LiveRoomCardMenuAction)
+  | { type: "separator"; id: string }
+  | {
+      type: "submenu";
+      id: string;
+      label: string;
+      icon: IconName;
+      items: LiveRoomCardMenuAction[];
+    };
 
 function roomLink(room: LiveRoomItem | null): string | null {
   return normalizePublicRoomUrl(room?.roomUrl);
@@ -47,82 +69,109 @@ function clipboardNotice(result: ClipboardWrite, label: string): CardNotice {
   }
 }
 
+function desktopIcon(icon: IconName): ImageAsset {
+  switch (icon) {
+    case "link-2": return link2Icon;
+    case "hash": return hashIcon;
+    case "ban": return banIcon;
+    case "folder-open": return folderOpenIcon;
+    case "list-filter": return listFilterIcon;
+    case "external-link": return externalLinkIcon;
+    case "follow":
+    default: return followIcon;
+  }
+}
+
 export function createLiveRoomCardActions(options: {
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
 }) {
   const menuVisible = signal(false);
   const currentNotice = signal<CardNotice | null>(null);
+  const followMenu = signal<FollowMenuState>({
+    status: "idle",
+    items: [],
+    groups: [],
+    groupsUnavailable: false,
+  });
 
   let disposed = false;
-  let sequence = 0;
+  let generation = 0;
+  let openSequence = 0;
+  let followLoad: Promise<void> | null = null;
 
   cleanup(() => {
     disposed = true;
-    sequence += 1;
+    generation += 1;
+    openSequence += 1;
     menuVisible.set(false);
   });
 
   function isCurrent(token: number): boolean {
-    return !disposed && token === sequence;
+    return !disposed && token === generation;
   }
 
   function setNotice(token: number, notice: CardNotice | null): void {
     if (isCurrent(token)) currentNotice.set(notice);
   }
 
-  function beginAction(token: number): boolean {
-    if (!isCurrent(token)) return false;
+  function beginAction(): number {
+    const token = ++generation;
     currentNotice.set(null);
-    return true;
+    return token;
   }
 
-  async function readFollowMenuData(
-    follows: AnchorFollowApi,
-    target: LiveRoomTarget,
-    token: number,
-  ): Promise<FollowMenuData> {
-    let items: AnchorFollowItem[];
-    try {
-      items = await follows.list();
-    } catch {
-      setNotice(token, {
-        text: "无法读取已有关注，关注操作暂不可用。",
-        failed: true,
-      });
-      return { current: null, groups: [], unavailable: true };
-    }
-    if (!isCurrent(token)) return { current: null, groups: [], unavailable: true };
-
-    const current =
-      items.find((item) => item.siteId === target.siteId && item.roomId === target.roomId) ?? null;
-    if (current) return { current, groups: [], unavailable: false };
-
-    try {
-      return {
-        current: null,
-        groups: sortFollowGroups(await follows.listTags()),
-        unavailable: false,
-      };
-    } catch {
-      setNotice(token, {
-        text: "无法读取关注分组，仅可关注到未分组。",
-        failed: true,
-      });
-      return { current: null, groups: [], unavailable: false };
-    }
-  }
-
-  async function showMenu(
-    token: number,
-    target: LiveRoomTarget,
-    room: LiveRoomItem,
-    point: Point,
-  ): Promise<void> {
+  async function refreshFollows(): Promise<void> {
     const follows = options.follows;
-    const followData = follows ? await readFollowMenuData(follows, target, token) : null;
-    if (!isCurrent(token)) return;
+    if (!follows) return;
+    if (followLoad) return followLoad;
+    followMenu.update((current) => ({ ...current, status: "loading" }));
+    followLoad = (async () => {
+      let items: AnchorFollowItem[];
+      try {
+        items = await follows.list();
+      } catch {
+        if (!disposed) {
+          followMenu.set({ status: "error", items: [], groups: [], groupsUnavailable: false });
+        }
+        return;
+      }
+      if (disposed) return;
 
+      let groups: FollowGroup[] = [];
+      let groupsUnavailable = false;
+      try {
+        groups = sortFollowGroups(await follows.listTags());
+      } catch {
+        groupsUnavailable = true;
+      }
+      if (disposed) return;
+      followMenu.set({ status: "ready", items, groups, groupsUnavailable });
+    })().finally(() => {
+      followLoad = null;
+    });
+    await followLoad;
+  }
+
+  function openMenu(): void {
+    menuVisible.set(true);
+    currentNotice.set(null);
+    void refreshFollows();
+  }
+
+  function closeMenu(): void {
+    menuVisible.set(false);
+  }
+
+  function reset(): void {
+    generation += 1;
+    openSequence += 1;
+    menuVisible.set(false);
+    currentNotice.set(null);
+  }
+
+  function entries(target: LiveRoomTarget, room: LiveRoomItem): LiveRoomCardMenuEntry[] {
+    const result: LiveRoomCardMenuEntry[] = [];
     const canResolveLink = roomLink(room) !== null || options.lookupRoom !== undefined;
     const roomNumber = room.roomId.trim() || target.roomId.trim();
 
@@ -136,10 +185,10 @@ export function createLiveRoomCardActions(options: {
       }
     }
 
-    async function copyText(value: string, label: string): Promise<void> {
+    async function copyText(token: number, value: string, label: string): Promise<void> {
       try {
-        const result = await Clipboard.writeText(value);
-        if (isCurrent(token)) currentNotice.set(clipboardNotice(result, label));
+        const clipboard = await Clipboard.writeText(value);
+        if (isCurrent(token)) currentNotice.set(clipboardNotice(clipboard, label));
       } catch {
         setNotice(token, {
           text: `复制${label}失败，请手动复制。`,
@@ -149,7 +198,7 @@ export function createLiveRoomCardActions(options: {
     }
 
     async function copyRoomLink(): Promise<void> {
-      if (!beginAction(token)) return;
+      const token = beginAction();
       const url = roomLink(await resolveRoom());
       if (!isCurrent(token)) return;
       if (!url) {
@@ -159,16 +208,17 @@ export function createLiveRoomCardActions(options: {
         });
         return;
       }
-      await copyText(url, "房间链接");
+      await copyText(token, url, "房间链接");
     }
 
     async function copyRoomNumber(): Promise<void> {
-      if (!beginAction(token)) return;
-      await copyText(roomNumber, "房间号");
+      const token = beginAction();
+      await copyText(token, roomNumber, "房间号");
     }
 
     async function addFollow(groupId: string | null): Promise<void> {
-      if (!beginAction(token)) return;
+      const token = beginAction();
+      const follows = options.follows;
       if (!follows) {
         setNotice(token, {
           text: "无法获取主播信息，关注操作暂不可用。",
@@ -191,7 +241,8 @@ export function createLiveRoomCardActions(options: {
         const userName = canonical.userName.trim() || "主播";
         const face = canonical.userAvatar?.trim() || null;
         await follows.add(target.siteId, roomId, userName, face, groupId);
-        setNotice(token, { text: "已关注主播", failed: false });
+        if (!isCurrent(token)) return;
+        currentNotice.set({ text: "已关注主播", failed: false });
       } catch {
         setNotice(token, {
           text: "关注操作失败，请检查网络后重试。",
@@ -201,10 +252,13 @@ export function createLiveRoomCardActions(options: {
     }
 
     async function removeFollow(item: AnchorFollowItem): Promise<void> {
-      if (!beginAction(token) || !follows) return;
+      const token = beginAction();
+      const follows = options.follows;
+      if (!follows) return;
       try {
         await follows.remove(item.siteId, item.roomId);
-        setNotice(token, {
+        if (!isCurrent(token)) return;
+        currentNotice.set({
           text: `已取消关注 ${anchorFollowDisplayName(item)}`,
           failed: false,
         });
@@ -217,7 +271,7 @@ export function createLiveRoomCardActions(options: {
     }
 
     async function openInBrowser(): Promise<void> {
-      if (!beginAction(token)) return;
+      const token = beginAction();
       const url = roomLink(await resolveRoom());
       if (!isCurrent(token)) return;
       if (!url) {
@@ -252,106 +306,162 @@ export function createLiveRoomCardActions(options: {
       }
     }
 
-    const menuItems: DesktopMenuItem[] = [
+    result.push(
       {
+        type: "item",
+        id: "copy-link",
         label: "复制房间链接",
-        icon: link2Icon,
+        icon: "link-2",
         disabled: !canResolveLink,
         onSelect: () => void copyRoomLink(),
       },
       {
+        type: "item",
+        id: "copy-number",
         label: "复制房间号",
-        icon: hashIcon,
+        icon: "hash",
         disabled: roomNumber.length === 0,
         onSelect: () => void copyRoomNumber(),
       },
-    ];
+    );
 
-    if (follows && followData) {
-      if (followData.current) {
-        const item = followData.current;
-        menuItems.push(
-          { type: "separator" },
+    const followState = followMenu();
+    if (options.follows) {
+      if (followState.status === "error") {
+        result.push(
+          { type: "separator", id: "follow-start" },
           {
-            label: "取消关注",
-            icon: banIcon,
-            destructive: true,
-            onSelect: () => void removeFollow(item),
+            type: "item",
+            id: "follow-unavailable",
+            label: "无法读取已有关注",
+            icon: "follow",
+            disabled: true,
+            onSelect: () => {},
           },
         );
-      } else if (!followData.unavailable) {
-        const groupItems: DesktopMenuItem[] = followData.groups.map((group) => ({
-          label: group.name,
-          icon: folderOpenIcon,
-          onSelect: () => void addFollow(group.id),
-        }));
-        groupItems.push({
-          label: "未分组",
-          icon: listFilterIcon,
-          onSelect: () => void addFollow(null),
-        });
-        menuItems.push(
-          { type: "separator" },
-          {
+      } else if (followState.status === "ready") {
+        const current = followState.items.find(
+          (item) => item.siteId === target.siteId && item.roomId === target.roomId,
+        );
+        result.push({ type: "separator", id: "follow-start" });
+        if (current) {
+          result.push({
+            type: "item",
+            id: "unfollow",
+            label: "取消关注",
+            icon: "ban",
+            destructive: true,
+            onSelect: () => void removeFollow(current),
+          });
+        } else {
+          const groupItems: LiveRoomCardMenuAction[] = followState.groups.map((group) => ({
+            id: `group-${group.id}`,
+            label: group.name,
+            icon: "folder-open",
+            onSelect: () => void addFollow(group.id),
+          }));
+          groupItems.push({
+            id: "group-none",
+            label: followState.groupsUnavailable ? "关注到未分组" : "未分组",
+            icon: "list-filter",
+            onSelect: () => void addFollow(null),
+          });
+          result.push({
+            type: "submenu",
+            id: "follow",
             label: "关注主播",
-            icon: followIcon,
-            submenu: groupItems,
+            icon: "follow",
+            items: groupItems,
+          });
+        }
+      } else if (followState.status === "loading") {
+        result.push(
+          { type: "separator", id: "follow-start" },
+          {
+            type: "item",
+            id: "follow-loading",
+            label: "正在读取关注信息",
+            icon: "follow",
+            disabled: true,
+            onSelect: () => {},
           },
         );
       }
     }
 
-    menuItems.push(
-      { type: "separator" },
+    result.push(
+      { type: "separator", id: "browser-start" },
       {
+        type: "item",
+        id: "open-browser",
         label: "在浏览器中打开",
-        icon: externalLinkIcon,
+        icon: "external-link",
         disabled: !canResolveLink,
         onSelect: () => void openInBrowser(),
       },
     );
+    return result;
+  }
 
+  function desktopItems(target: LiveRoomTarget, room: LiveRoomItem): DesktopMenuItem[] {
+    return entries(target, room).map((entry): DesktopMenuItem => {
+      if (entry.type === "separator") return { type: "separator" };
+      if (entry.type === "submenu") {
+        return {
+          label: entry.label,
+          icon: desktopIcon(entry.icon),
+          submenu: entry.items.map((item) => ({
+            label: item.label,
+            icon: desktopIcon(item.icon),
+            disabled: item.disabled,
+            destructive: item.destructive,
+            onSelect: item.onSelect,
+          })),
+        };
+      }
+      return {
+        label: entry.label,
+        icon: desktopIcon(entry.icon),
+        disabled: entry.disabled,
+        destructive: entry.destructive,
+        onSelect: entry.onSelect,
+      };
+    });
+  }
+
+  async function showDesktopMenu(
+    token: number,
+    target: LiveRoomTarget,
+    room: LiveRoomItem,
+    point: Point,
+  ): Promise<void> {
     try {
-      await DesktopMenu.popup(menuItems, point);
+      await refreshFollows();
+      if (disposed || token !== openSequence) return;
+      await DesktopMenu.popup(desktopItems(target, room), point);
     } catch {
-      setNotice(token, {
-        text: "无法打开房间操作菜单，请重试。",
-        failed: true,
-      });
+      if (!disposed && token === openSequence) {
+        currentNotice.set({ text: "无法打开房间操作菜单，请重试。", failed: true });
+      }
     } finally {
-      if (isCurrent(token)) menuVisible.set(false);
+      if (!disposed && token === openSequence) menuVisible.set(false);
     }
   }
 
   function open(target: LiveRoomTarget, room: LiveRoomItem, point: Point): void {
     if (disposed) return;
-    const token = ++sequence;
+    const token = ++openSequence;
     menuVisible.set(true);
     currentNotice.set(null);
-    void showMenu(
-      token,
-      { siteId: target.siteId, roomId: target.roomId },
-      { ...room },
-      { x: point.x, y: point.y },
-    ).catch(() => {
-      if (!isCurrent(token)) return;
-      menuVisible.set(false);
-      setNotice(token, {
-        text: "无法打开房间操作菜单，请重试。",
-        failed: true,
-      });
-    });
-  }
-
-  function reset(): void {
-    sequence += 1;
-    menuVisible.set(false);
-    currentNotice.set(null);
+    void showDesktopMenu(token, target, room, point);
   }
 
   return {
     open,
+    openMenu,
+    closeMenu,
     menuOpen: () => menuVisible(),
+    entries,
     reset,
     notice: () => currentNotice(),
   };

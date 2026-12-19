@@ -350,6 +350,10 @@ export function IptvFollowPage(props: {
         <View class="relative min-h-0 flex-1 flex-col">
           <CollectionLayout
             sidebarLabel="IPTV 分组"
+            filterSummary={isMobile ? [
+              effectiveSource() !== null && selectedSourceTitle(),
+              sourceGroups().find((group) => group.id === effectiveGroup())?.name,
+            ].filter(Boolean).join("、") : undefined}
             sidebarTestID="iptv-follow-group-filter"
             sidebar={<>
               <FilterSelect

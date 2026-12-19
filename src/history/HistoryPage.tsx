@@ -16,7 +16,7 @@ import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomT
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { createVideoSource, ImageTransition, type VideoImage, type VideoSource } from "../ui/imageTransition";
-import { Button, EmptyState, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
 import { createEntrance, skeletonMotion } from "../ui/motion";
@@ -69,6 +69,7 @@ const CLEAR_DESCRIPTIONS: Record<HistoryView, string> = {
 };
 
 export type HistoryPageProps = {
+  onBack?: () => void;
   prefetch?: LiveRoomPrefetch;
   onOpenRoom?: (siteId: string, roomId: string, image?: RoomImage) => void;
   canOpenRoom?: (siteId: string) => boolean;
@@ -459,7 +460,9 @@ export function HistoryPage(props: HistoryPageProps) {
 
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
-      <PageHeader trailing={
+      <PageHeader leading={props.onBack ? (
+        <IconButton icon="arrow-left" label="返回设置" testID="history-back" onPress={props.onBack} />
+      ) : undefined} trailing={
         <Button
           variant="secondary"
           size="compact"
@@ -470,17 +473,19 @@ export function HistoryPage(props: HistoryPageProps) {
           testID="history-clear"
           onPress={() => void clearActiveHistory()}
         >
-          <Icon name="trash" size={14} tone="muted" />
+          <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
         </Button>
       }>
-        <PageTabs label="历史记录类型">
+        <PageTabs label="历史记录类型" equalWidth={isMobile}>
           {(["watch", "video", "danmaku"] as const).map((view) => (
             <PageTab
-              label={VIEW_LABELS[view]}
+              label={isMobile ? (view === "watch" ? "直播" : view === "video" ? "视频" : "弹幕") : VIEW_LABELS[view]}
+              accessibilityLabel={VIEW_LABELS[view]}
+              equalWidth={isMobile}
               selected={activeView() === view}
               onPress={() => selectView(view)}
               testID={`history-tab-${view}`}
-              icon={
+              icon={isMobile ? undefined :
                 <Icon
                   name={view === "watch" ? "clock-3" : view === "video" ? "monitor-play" : "message-square-text"}
                   size={16}

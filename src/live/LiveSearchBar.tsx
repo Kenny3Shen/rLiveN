@@ -1,4 +1,4 @@
-import { effect, keymap, linkedSignal, Scroll, signal, Text, View } from "nsh";
+import { effect, fontScale, Keyboard, keymap, linkedSignal, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { InputRef, ViewRef } from "nsh";
 import { Input, Select } from "nsh/base";
 import {
@@ -58,6 +58,7 @@ export function LiveSearchBar(props: {
   const scopeItems = () =>
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
   const historyItems = new Map<string, ViewRef>();
+  const phoneLayout = () => isMobile && (windowSize().width < 600 || fontScale() > 1.25);
   let input: InputRef | null = null;
   let suppressHistoryFocus = false;
 
@@ -78,11 +79,13 @@ export function LiveSearchBar(props: {
   function submitKeyword() {
     historyOpen.set(false);
     props.onSearch();
+    if (isMobile) Keyboard.dismiss();
   }
 
   function submitDirect() {
     historyOpen.set(false);
     props.onDirectOpen();
+    if (isMobile) Keyboard.dismiss();
   }
 
   function closeHistory(returnFocus: boolean) {
@@ -102,13 +105,13 @@ export function LiveSearchBar(props: {
     <View
       role="search"
       accessibilityLabel="直播搜索"
-      class="flex-row items-center gap-2"
+      class="flex-row flex-wrap items-center gap-2"
     >
       <View
         ref={(node) => anchor.set(node)}
         onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
         onFocusOut={() => closeHistory(false)}
-        class={`min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-8"}`}
+        class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12" : "h-8"}`}
       >
         <Input
           testID="live-search-input"
@@ -116,6 +119,7 @@ export function LiveSearchBar(props: {
           value={props.draft()}
           onChange={({ value }) => props.onDraftChange(value)}
           submitBehavior="submit"
+          returnKeyType={props.keywordSearch() ? "search" : "go"}
           onCompositionChange={({ composing: active }) => composing.set(active)}
           onSubmit={() => {
             if (composing()) return;
@@ -129,7 +133,7 @@ export function LiveSearchBar(props: {
             suppressHistoryFocus = false;
           }}
           onBlur={() => inputFocused.set(false)}
-          placeholder={props.placeholder()}
+          placeholder={isMobile ? (props.keywordSearch() ? "搜索直播或输入房间链接" : "输入数字房号或直播间链接") : props.placeholder()}
           accessibilityLabel={
             props.keywordSearch()
               ? `在${props.siteLabel()}按${searchScopeLabel(props.scope())}搜索直播，或输入频道、主播、直播链接`
@@ -137,12 +141,12 @@ export function LiveSearchBar(props: {
           }
           accessibilityState={props.keywordSearch() ? { expanded: showHistory(), hasPopup: true } : undefined}
           autoCorrect={false}
-          class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+          class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
         />
         <If when={props.draft().length > 0}>
           <IconButton
             icon="x"
-            size="iconXs"
+            size={isMobile ? "icon" : "iconXs"}
             iconSize={14}
             label="清除直播搜索输入"
             testID="live-search-clear"
@@ -152,7 +156,7 @@ export function LiveSearchBar(props: {
         <If when={props.keywordSearch()}>
           <IconButton
             icon="search"
-            size="iconXs"
+            size={isMobile ? "icon" : "iconXs"}
             iconSize={16}
             label={`按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播`}
             testID="live-search-submit"
@@ -199,7 +203,11 @@ export function LiveSearchBar(props: {
                         if (node) historyItems.set(keyword(), node);
                         else historyItems.delete(keyword());
                       }}
-                      onPress={() => { props.onReuseSearch(keyword()); closeHistory(true); }}
+                      onPress={() => {
+                        closeHistory(!isMobile);
+                        props.onReuseSearch(keyword());
+                        if (isMobile) Keyboard.dismiss();
+                      }}
                     >
                       <Icon name="search" size={14} />
                       <Text class="min-w-0 flex-1 truncate text-left text-sm text-foreground">
@@ -209,7 +217,7 @@ export function LiveSearchBar(props: {
                     <IconButton
                       icon="trash"
                       label={`删除最近搜索 ${keyword()}`}
-                      size="iconXs"
+                      size={isMobile ? "icon" : "iconXs"}
                       class="mr-1"
                       onPress={() => removeHistory(keyword())}
                     />
@@ -221,7 +229,7 @@ export function LiveSearchBar(props: {
         </Popover>
       </View>
       <If when={props.keywordSearch()}>
-        <View class="shrink-0">
+        <View class={phoneLayout() ? "min-w-0 flex-1" : "shrink-0"}>
           <Select
             items={scopeItems()}
             value={props.scope()}
@@ -235,7 +243,7 @@ export function LiveSearchBar(props: {
             backdropClass="bg-background/45"
             itemClass={SELECT_ITEM_CLASS}
             trigger={
-              <View class={`min-w-[92px] flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-8"}`}>
+              <View class={`flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}>
                 <Icon name="list-filter" size={14} tone="foreground" />
                 <Text class="text-sm text-foreground">
                   {searchScopeLabel(props.scope())}

@@ -9,6 +9,7 @@ import {
   normalizeSleepTimerMinutes,
   SLEEP_TIMER_PRESETS,
 } from "../shared/sleepTimer";
+import { isMobile } from "../shell/device";
 import { Icon } from "../ui";
 import { controlMotion } from "../ui/motion";
 
@@ -104,7 +105,7 @@ function presetClass(selected: boolean): string {
   const state = selected
     ? "bg-media-controls-foreground/18 text-media-controls-foreground"
     : "text-media-controls-foreground hover:bg-media-control-hover";
-  return `h-7 min-w-0 flex-1 flex-row items-center justify-center rounded-[9.6px] border border-transparent px-0.5 outline-none active:bg-media-controls-foreground/25 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion} ${state}`;
+  return `${isMobile ? "h-12" : "h-7"} min-w-0 flex-1 flex-row items-center justify-center rounded-[9.6px] border border-transparent px-0.5 outline-none active:bg-media-controls-foreground/25 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion} ${state}`;
 }
 
 export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
@@ -160,7 +161,7 @@ export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
           <BaseButton
             testID="live-room-sleep-timer-cancel"
             accessibilityLabel="取消定时关闭"
-            class={`h-6 shrink-0 flex-row items-center justify-center rounded-[9.6px] border border-transparent bg-transparent px-2 outline-none text-media-controls-foreground/70 hover:bg-media-control-hover hover:text-media-controls-foreground active:bg-media-controls-foreground/25 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion}`}
+            class={`${isMobile ? "h-12" : "h-6"} shrink-0 flex-row items-center justify-center rounded-[9.6px] border border-transparent bg-transparent px-2 outline-none text-media-controls-foreground/70 hover:bg-media-control-hover hover:text-media-controls-foreground active:bg-media-controls-foreground/25 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion}`}
             onPress={props.timer.cancel}
           >
             <Text class="text-xs font-medium leading-4">取消</Text>
@@ -193,7 +194,7 @@ export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
 
           <View class="flex-row items-start gap-2">
             <View
-              class={`h-8 min-w-0 flex-1 flex-row items-center rounded-lg border bg-black/15 px-2.5 focus-within:ring-2 focus-within:ring-ring ${
+              class={`${isMobile ? "h-12" : "h-8"} min-w-0 flex-1 flex-row items-center rounded-lg border bg-black/15 px-2.5 focus-within:ring-2 focus-within:ring-ring ${
                 draftError() ? "border-destructive/60" : "border-media-controls-foreground/15"
               }`}
             >
@@ -218,7 +219,7 @@ export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
             <BaseButton
               testID="live-room-sleep-timer-start"
               accessibilityLabel="开始定时关闭"
-              class={`h-7 shrink-0 flex-row items-center justify-center rounded-[9.6px] border border-transparent bg-primary px-2.5 outline-none hover:bg-primary/85 active:bg-primary/75 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion}`}
+              class={`${isMobile ? "h-12" : "h-7"} shrink-0 flex-row items-center justify-center rounded-[9.6px] border border-transparent bg-primary px-2.5 outline-none hover:bg-primary/85 active:bg-primary/75 focus-visible:ring-2 focus-visible:ring-ring ${controlMotion}`}
               onPress={startTimer}
             >
               <Text class="text-[12.8px] font-medium leading-[19.2px] text-primary-foreground">

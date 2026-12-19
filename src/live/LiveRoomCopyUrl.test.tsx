@@ -22,6 +22,24 @@ async function feedbackForClipboardResult(
   return app.accessibility("id:live-copy-room-url-feedback")?.name;
 }
 
+test("手机房间操作收进底部面板，窄屏可展开定时工具和复制链接", async () => {
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+  });
+  await app.waitFor("id:live-room-more-actions");
+  expect(app.shows("id:live-room-link-bar")).toBe(false);
+  await app.press("id:live-room-more-actions");
+  await app.waitFor("id:live-room-more-actions-menu");
+  expect(app.layout("id:live-room-more-actions-menu")!.width).toBeLessThanOrEqual(360);
+  await app.press("id:live-room-more-sleep-timer");
+  await app.waitFor("id:live-room-sleep-timer-start");
+  expect(app.layout("id:live-room-sleep-timer-start")!.height).toBeGreaterThanOrEqual(48);
+  await app.waitUntil(() => app.enabled("id:live-room-more-copy-room-url"));
+  await app.press("id:live-room-more-copy-room-url");
+  await app.waitFor("id:live-room-more-actions-menu", { state: "gone" });
+  await app.waitFor("id:live-copy-room-url-feedback");
+}, 15_000);
+
 test("首次进房即显示底部横栏，等待房间资料不改变布局", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
     ...desktop,
