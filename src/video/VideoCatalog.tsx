@@ -16,6 +16,7 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
@@ -28,6 +29,7 @@ import { createVideoSource, ImageTransition, type VideoImage } from "../ui/image
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
+import { isMobile } from "../shell/device";
 
 export { videoErrorText } from "./videoFeed";
 
@@ -59,6 +61,7 @@ function siteLabel(site: Site): string {
 
 function videoGridColumns(): number {
   const { width } = windowSize();
+  if (isMobile) return width < 600 ? 2 : width < 900 ? 3 : 4;
   return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
 }
 
@@ -270,10 +273,20 @@ export function VideoCatalog(props: {
 
   effect(() => {
     if (view() === "search") {
-      return keymap.bind("escape", closeSearch, { scope: "window", when: "always" });
+      return keymap.bind("escape", closeSearch, { scope: isMobile ? "app" : "window", when: "always" });
     }
     if (!props.onBack) return;
     return keymap.bind("escape", props.onBack, { scope: "app" });
+  });
+
+  effect(() => {
+    if (!isMobile) return;
+    const handleBack = view() === "search" ? closeSearch : props.onBack;
+    if (!handleBack) return;
+    return BackHandler.on("press", () => {
+      handleBack();
+      return true;
+    });
   });
 
   return (
@@ -300,7 +313,7 @@ export function VideoCatalog(props: {
         ) : undefined}
         trailing={view() === "browse" ? (
           <View class="flex-row items-center gap-1">
-            <If when={catalog.site() === "bilibili"}>
+            <If when={!isMobile && catalog.site() === "bilibili"}>
               <IconButton
                 icon="smartphone"
                 label="短视频"
@@ -340,9 +353,9 @@ export function VideoCatalog(props: {
       <If when={view() === "browse"}>
         <View
           testID="video-category-bar"
-          class="mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle px-5"
+          class={`mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-3" : "px-5"}`}
         >
-          <If when={catalog.site() === "bilibili" && catalog.section() === "recommend"}><View class="w-40 shrink-0" /></If>
+          <If when={!isMobile && catalog.site() === "bilibili" && catalog.section() === "recommend"}><View class="w-40 shrink-0" /></If>
           <ChipTabs label="视频分类">
             <Each of={SECTIONS[catalog.site()]} key={(entry) => entry.id}>
               {(entry) => (
@@ -355,21 +368,21 @@ export function VideoCatalog(props: {
               )}
             </Each>
           </ChipTabs>
-          <If when={catalog.site() === "bilibili" && catalog.section() === "recommend"}>
+          <If when={!isMobile && catalog.site() === "bilibili" && catalog.section() === "recommend"}>
             <View class="w-40 shrink-0 items-end"><VideoRecommendApi /></View>
           </If>
         </View>
       </If>
 
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden pb-5 pl-5 pr-[30px] pt-4">
+      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden pt-4 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
         <If when={view() === "search"}>
           <View
             testID="video-search-bar"
             role="search"
             accessibilityLabel="视频搜索"
-            class="mx-auto w-full max-w-3xl shrink-0 flex-row items-center gap-2"
+            class={`mx-auto w-full max-w-3xl shrink-0 gap-2 ${isMobile ? "flex-col" : "flex-row items-center"}`}
           >
-            <View class="h-8 min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring">
+            <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}>
               <Input
                 testID="video-search-input"
                 ref={(node) => { searchInput = node; }}
@@ -384,12 +397,12 @@ export function VideoCatalog(props: {
                   searchArticle() ? "搜索 AcFun 文章" : "搜索视频或输入链接"
                 }
                 accessibilityLabel={`搜索${searchTarget()}`}
-                class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+                class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
               />
               <If when={catalog.input().length > 0}>
                 <IconButton
                   icon="x"
-                  size="iconXs"
+                  size={isMobile ? "iconSm" : "iconXs"}
                   iconSize={14}
                   label="清除视频搜索输入"
                   testID="video-search-clear"
@@ -398,7 +411,7 @@ export function VideoCatalog(props: {
               </If>
               <IconButton
                 icon="search"
-                size="iconXs"
+                size={isMobile ? "iconSm" : "iconXs"}
                 iconSize={16}
                 label={`搜索${searchNoun()}`}
                 testID="video-search-submit"
@@ -408,8 +421,9 @@ export function VideoCatalog(props: {
             <If when={direct()}>
               {(route) => (
                 <Button
-                  label="打开"
-                  size="sm"
+                  label={isMobile ? "打开识别到的内容" : "打开"}
+                  size={isMobile ? "md" : "sm"}
+                  class={isMobile ? "w-full" : undefined}
                   accessibilityLabel="打开识别到的内容"
                   testID="video-search-direct-open"
                   onPress={() => props.onOpen(route())}
@@ -423,7 +437,7 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View class="-mr-[30px] min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+        <View class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"
@@ -488,7 +502,7 @@ export function VideoCatalog(props: {
             {(message) => (
               <View
                 testID="video-refresh-warning"
-                class="mr-[30px] flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2"
+                class={`flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 py-2 ${isMobile ? "" : "mr-[30px]"}`}
               >
                 <Icon name="circle-alert" size={16} tone="muted" />
                 <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm text-muted-foreground">
@@ -605,7 +619,7 @@ export function VideoCardGrid(props: {
       keyExtractor={cardKey}
       numColumns={videoGridColumns()}
       estimatedItemSize={164}
-      contentStyle={{ columnGap: 12, rowGap: 16, paddingLeft: 1, paddingRight: 30, paddingTop: 1, paddingBottom: 16 }}
+      contentStyle={{ columnGap: isMobile ? 8 : 12, rowGap: isMobile ? 12 : 16, paddingLeft: 1, paddingRight: isMobile ? 0 : 30, paddingTop: 1, paddingBottom: 16 }}
       contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
       loadMoreThreshold={0.25}
       onLoadMore={props.onLoadMore}
@@ -638,7 +652,7 @@ function VideoCardSkeletonGrid() {
       testID="video-cards-loading"
       accessibilityLabel="正在加载视频"
       accessibilityLiveRegion="polite"
-      class="grid gap-x-3 gap-y-4 pl-px pr-[30px]"
+      class={`grid pl-px ${isMobile ? "gap-x-2 gap-y-3" : "gap-x-3 gap-y-4 pr-[30px]"}`}
       style={{ gridTemplateColumns: `repeat(${videoGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
@@ -724,7 +738,7 @@ function CatalogCard(props: {
         </If>
       </View>
       <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-        <Text class="truncate text-(length:--text-cover-title) font-medium leading-snug text-foreground" style={liveContentTextStyle}>
+        <Text class={`text-(length:--text-cover-title) font-medium leading-snug text-foreground ${isMobile ? "line-clamp-2" : "truncate"}`} style={liveContentTextStyle}>
           {title()}
         </Text>
         <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
@@ -769,7 +783,7 @@ function VideoAuthorPage(props: {
         <IconButton icon="arrow-left" label="返回" onPress={props.onBack} />
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{props.title} 的投稿</Text>
       </View>
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pb-5 pl-5 pt-4">
+      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pt-4 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5"}`}>
         <If when={showSkeleton()}>
           <VideoCardSkeletonGrid />
         </If>

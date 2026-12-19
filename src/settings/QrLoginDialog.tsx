@@ -1,6 +1,7 @@
-import { cleanup, Image, signal, Text, View } from "nsh";
+import { cleanup, Image, Scroll, signal, Text, View } from "nsh";
 import type { WebAccountQr } from "rlive-native";
 import { Button, Dialog } from "../ui";
+import { isMobile } from "../shell/device";
 
 type QrPhase =
   | "loading"
@@ -175,6 +176,59 @@ export function QrLoginDialog(props: {
 
   void startQr();
 
+  const body = (
+    <View class="gap-3 p-4">
+      <Text
+        role="header"
+        accessibilityLevel={2}
+        class="text-base font-medium leading-6 text-foreground"
+      >
+        {props.title}
+      </Text>
+      <Text class="text-sm leading-5 text-muted-foreground">{props.description}</Text>
+      <View class="items-center gap-3">
+        <If when={image()}>
+          {(current) => (
+            <Image
+              testID={props.imageTestID}
+              src={current().imageSrc}
+              accessibilityLabel={`${props.title}二维码`}
+              class="size-52 object-contain"
+              fadeDuration={0}
+              onError={() => {
+                resetQr();
+                image.set(null);
+                phase.set("unavailable");
+                error.set("未能显示二维码，请换一张二维码。");
+              }}
+            />
+          )}
+        </If>
+        <If when={qrMessage()}>
+          <Text
+            testID={props.statusTestID}
+            accessibilityLiveRegion="polite"
+            class="text-sm leading-5 text-muted-foreground"
+          >
+            {qrMessage()}
+          </Text>
+        </If>
+      </View>
+      <If when={props.note}>
+        <Text class="text-sm leading-5 text-muted-foreground">{props.note}</Text>
+      </If>
+      <If when={error()}>
+        <Text
+          role="alert"
+          accessibilityLiveRegion="polite"
+          class="text-sm leading-5 text-destructive"
+        >
+          {error()}
+        </Text>
+      </If>
+    </View>
+  );
+
   return (
     <Dialog
       open
@@ -182,64 +236,19 @@ export function QrLoginDialog(props: {
       role="dialog"
       accessibilityLabel={props.title}
       backdropClass="bg-overlay backdrop-blur-xs"
-      class="m-auto w-[416px] max-w-full overflow-hidden rounded-[16.8px]"
+      class={`m-auto w-[416px] max-w-full flex-col overflow-hidden rounded-[16.8px] ${isMobile ? "h-[544px] max-h-[90%] max-w-[92%]" : ""}`}
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {
         if (!open) close();
       }}
     >
-      <View class="gap-3 p-4">
-        <Text
-          role="header"
-          accessibilityLevel={2}
-          class="text-base font-medium leading-6 text-foreground"
-        >
-          {props.title}
-        </Text>
-        <Text class="text-sm leading-5 text-muted-foreground">{props.description}</Text>
-        <View class="items-center gap-3">
-          <If when={image()}>
-            {(current) => (
-              <Image
-                testID={props.imageTestID}
-                src={current().imageSrc}
-                accessibilityLabel={`${props.title}二维码`}
-                class="size-52 object-contain"
-                fadeDuration={0}
-                onError={() => {
-                  resetQr();
-                  image.set(null);
-                  phase.set("unavailable");
-                  error.set("未能显示二维码，请换一张二维码。");
-                }}
-              />
-            )}
-          </If>
-          <If when={qrMessage()}>
-            <Text
-              testID={props.statusTestID}
-              accessibilityLiveRegion="polite"
-              class="text-sm leading-5 text-muted-foreground"
-            >
-              {qrMessage()}
-            </Text>
-          </If>
-        </View>
-        <If when={props.note}>
-          <Text class="text-sm leading-5 text-muted-foreground">{props.note}</Text>
-        </If>
-        <If when={error()}>
-          <Text
-            role="alert"
-            accessibilityLiveRegion="polite"
-            class="text-sm leading-5 text-destructive"
-          >
-            {error()}
-          </Text>
-        </If>
-      </View>
-      <View class="flex-row justify-end gap-2 border-t border-border bg-muted/50 p-4">
+      <If when={isMobile} else={body}>
+        <Scroll class="min-h-0 flex-1">{body}</Scroll>
+      </If>
+      <View
+        class="flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4"
+      >
         <Button
           label="取消"
           size="sm"

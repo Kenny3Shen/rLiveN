@@ -1,6 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { drawerPan, shouldCloseDrawer } from "../player/mobileLayout";
 import { Icon, IconButton } from "../ui";
 import { colorMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
@@ -22,6 +23,7 @@ type FollowControl = { label: string; selected: boolean; disabled: boolean; onPr
 
 export function LiveRoomSidebar(props: {
   visible: boolean;
+  mode?: "sidebar" | "stacked" | "drawer";
   tab: LiveRoomSideTab;
   onSelect: (tab: LiveRoomSideTab) => void;
   host: JSX.Element;
@@ -29,7 +31,9 @@ export function LiveRoomSidebar(props: {
   overlay?: LiveRoomSidebarOverlay | null;
   onClose?: () => void;
 }) {
+  const mode = () => props.mode ?? (isMobile ? "drawer" : "sidebar");
   const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
+  const canSwipe = () => mode() === "drawer" && !overlayOpen() && props.tab !== "settings";
   const reveal = createSidebarReveal(() => props.visible);
   const transition = RoomTransition();
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
@@ -37,15 +41,19 @@ export function LiveRoomSidebar(props: {
   return (
     <View
       testID="live-room-sidebar"
-      role="group"
-      accessibilityLabel="直播间右栏"
+      role={mode() === "sidebar" ? "group" : mode() === "drawer" ? "dialog" : "region"}
+      accessibilityLabel={mode() === "sidebar" ? "直播间右栏" : "直播间面板"}
       accessibilityElementsHidden={!props.visible}
       importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       style={{ ...reveal, display: props.visible ? "flex" : "none" }}
-      class={`flex-col ${clip()} border-l border-border/80 bg-sidebar ${
-        isMobile
-          ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] shadow-xl"
-          : "relative min-h-0 w-80 shrink-0 xl:w-[340px]"
+      panActivation={canSwipe() ? drawerPan : undefined}
+      onPanEnd={canSwipe() ? (event) => { if (shouldCloseDrawer(event)) props.onClose?.(); } : undefined}
+      class={`flex-col ${clip()} bg-sidebar ${
+        mode() === "drawer"
+          ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border/80 shadow-xl"
+          : mode() === "stacked"
+            ? "relative min-h-0 w-full flex-1 border-t border-border/80"
+            : "relative min-h-0 w-80 shrink-0 border-l border-border/80 xl:w-[340px]"
       }`}
     >
       <View
@@ -55,7 +63,7 @@ export function LiveRoomSidebar(props: {
         importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
       >
         {props.host}
-        <View class={`${isMobile ? "h-12" : "h-11"} shrink-0 flex-row items-stretch border-b border-border/80 px-2`}>
+        <View class={`${mode() !== "sidebar" ? "h-12" : "h-11"} shrink-0 flex-row items-stretch border-b border-border/80 px-2`}>
           <Tabs
             testID="live-room-side-tabs"
             accessibilityLabel="直播间面板"
@@ -77,7 +85,7 @@ export function LiveRoomSidebar(props: {
               </Tab>
             ))}
           </Tabs>
-          <If when={isMobile && props.onClose}>
+          <If when={mode() === "drawer" && props.onClose}>
             <IconButton
               icon="x"
               label="关闭直播间侧栏"

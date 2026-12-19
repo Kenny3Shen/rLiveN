@@ -1,0 +1,77 @@
+import { expect, open, test } from "nsh/test";
+
+const modules = {
+  "rlive-native": {
+    "Video.detail": async (_kind: string, id: string) => ({
+      id, kind: "ugc", siteId: "bilibili", title: "竖屏测试视频", cover: "", author: "测试作者", duration: 120,
+      description: "",
+      parts: [{ id: "1", cid: 1, title: "正片", duration: 120 }],
+      related: [],
+      descriptionSpans: [],
+    }),
+    "Video.open": async () => ({ sessionId: "test", url: "https://example.test/test.mp4", qualities: [], quality: "0" }),
+    "ImageCache.source": async (url: string) => url,
+    "Video.close": () => undefined,
+    "Video.playerMeta": async () => ({ subtitles: [], chapters: [] }),
+    "Video.danmaku": async () => ({ items: [] }),
+    "Video.comments": async () => ({ items: [], hasMore: false }),
+    "Video.sidebarStats": async () => ({}),
+    "VideoLibrary.videoHistoryGet": async () => null,
+  },
+};
+
+test("手机竖屏把视频详情放在画面下方，旋转后收起并在返回时恢复", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, modules,
+  });
+  await app.waitFor("id:seekable-player");
+  await app.waitFor("id:video-playback-sidebar");
+  const player = app.layout("id:seekable-player")!;
+  const sidebar = app.layout("id:video-playback-sidebar")!;
+  expect(sidebar.y).toBeGreaterThanOrEqual(player.y + player.height);
+  expect(sidebar.width).toBe(412);
+  expect(app.layout("id:video-playback-actions")).toBe(null);
+
+  await app.setViewport(850, 412);
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  expect(app.layout("id:seekable-player")?.width).toBe(850);
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:video-playback-sidebar");
+  expect(app.layout("id:seekable-player")?.width).toBe(850);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+
+  await app.setViewport(412, 850);
+  await app.waitFor("id:video-playback-sidebar");
+  await app.press("id:video-sidebar-toggle");
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  expect(app.layout("id:seekable-player")?.height).toBe(850);
+  await app.press("label:返回");
+  await app.waitFor("id:video-playback-sidebar");
+  expect(app.layout("id:seekable-player")?.height).toBe(player.height);
+  expect(app.shows("id:seekable-player")).toBe(true);
+}, 15_000);
+
+test("横屏详情覆盖画面，关闭键、右滑和系统返回逐层收起", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 850, height: 412, clock: {}, modules,
+  });
+  await app.waitFor("id:seekable-player");
+  expect(app.layout("id:video-playback-sidebar")).toBe(null);
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:video-playback-sidebar");
+  expect(app.layout("id:seekable-player")?.width).toBe(850);
+  await app.press("id:video-sidebar-close");
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  expect(app.layout("id:seekable-player")?.width).toBe(850);
+
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:video-playback-sidebar");
+  await app.drag("id:video-playback-sidebar", { x: 240, y: 0 });
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:video-playback-sidebar");
+  await app.back();
+  await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  expect(app.layout("id:seekable-player")?.width).toBe(850);
+}, 15_000);

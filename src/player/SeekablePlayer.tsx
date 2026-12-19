@@ -4,13 +4,16 @@ import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
 import { EntryImage, ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
-import { MediaTimeline } from "../ui/MediaTimeline";
+import { formatMediaTime, MediaTimeline } from "../ui/MediaTimeline";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
 import { createPlayerFullscreen } from "./fullscreen";
 import { PlayerAudioControls } from "./PlayerAudioControls";
 import { PlayerAudioOnlyIndicator } from "./PlayerAudioOnly";
 import { PlayerFailureCard } from "./PlayerFailureCard";
+import { PlayerTouchFeedback } from "./PlayerTouchFeedback";
+import { PlayerTouchSurface } from "./PlayerTouchSurface";
+import { createStageTap } from "./touch";
 import { playerAudioMuted, playerAudioVolume, playerAudioVolumePercent, setPlayerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
 
 export type PlaybackClock = { position: number; duration: number; rate: number; advanced: boolean; running: boolean; seeking: boolean };
@@ -56,6 +59,7 @@ export function SeekablePlayer(props: {
   active?: boolean;
 }) {
   const mobile = !platform.desktop;
+  const mobileVideo = mobile && props.controls === "video";
   const position = linkedSignal(() => { props.src; return 0; });
   const length = linkedSignal(() => { props.src; return 0; });
   const preview = linkedSignal<number | null>(() => { props.src; return null; });
@@ -113,7 +117,9 @@ export function SeekablePlayer(props: {
   }
   const chrome = createPlayerChrome({
     canAutoHide: () => !shorts && running() && !popupOpen() && preview() === null,
+    canHide: mobileVideo ? () => advanced() && available() && !buffering() && !popupOpen() && preview() === null : undefined,
   });
+  const tap = createStageTap(chrome.toggle, togglePause);
   holdDisplayAwake(running);
 
   let video: VideoRef | undefined;
@@ -337,7 +343,22 @@ export function SeekablePlayer(props: {
       <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
       </If>
-      <If when={shorts} else={<View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />}>
+      <If when={mobileVideo}>
+        <PlayerTouchSurface
+          testID="video-touch-surface"
+          onPress={(event) => { if (!popupOpen()) tap(event); }}
+          canSeek={() => isActive() && available() && loaded() && duration() > 0 && !popupOpen()}
+          canHold={() => running() && !popupOpen()}
+          position={position} duration={duration} onPreview={preview.set} onSeek={seek}
+          onHold={accelerated.set} onActivity={chrome.reveal}
+        />
+        <PlayerTouchFeedback testID="video-touch-feedback" message={() => accelerated() ? "3 倍速播放中"
+          : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null} />
+      </If>
+      <If when={!mobileVideo && !shorts}>
+        <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
+      </If>
+      <If when={shorts}>
         <ShortsGestures onPress={pressStage} onStep={step} onHold={(held) => accelerated.set(held && running() && !popupOpen())} />
         <If when={accelerated()}>
           <View class="absolute inset-x-0 top-14 items-center" style={{ pointerEvents: "none" }}>
@@ -359,7 +380,7 @@ export function SeekablePlayer(props: {
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-media-controls-foreground">{props.title}</Text>
         {props.hudActions}
       </PlayerChromeBand>
-      <PlayerChromeBand edge="bottom" inFlow={shorts} visible={chrome.visible()} onHoverChange={chrome.setHovered}>
+      <PlayerChromeBand edge="bottom" inFlow={shorts} visible={chrome.visible() && !(mobileVideo && failure())} onHoverChange={chrome.setHovered}>
         <View class={shorts ? "mx-auto min-w-0 max-w-xl flex-1 gap-1" : "min-w-0 flex-1 gap-1"}>
           {props.mediaInfo}
           <MediaTimeline

@@ -82,7 +82,7 @@ function SettingsUrlField(props: {
         <Button
           variant="secondary"
           size="compact"
-          class={`mr-0.5 gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${isMobile ? "min-h-12" : "h-[30px]"} ${props.withPlayIcon ? "w-[72px]" : ""}`}
+          class={`mr-0.5 gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${isMobile ? "min-h-12 shrink-0" : "h-[30px]"} ${props.withPlayIcon ? (isMobile ? "min-w-[72px]" : "w-[72px]") : ""}`}
           loading={props.saving}
           disabled={props.disabled}
           accessibilityLabel={props.actionAccessibilityLabel}
@@ -90,7 +90,7 @@ function SettingsUrlField(props: {
           onPress={props.onSubmit}
         >
           {props.withPlayIcon ? <Icon name="play" size={16} tone="foreground" /> : null}
-          <Text class="text-sm font-medium text-foreground">{props.actionLabel}</Text>
+          <Text class={`${isMobile ? "text-base" : "text-sm"} font-medium text-foreground`}>{props.actionLabel}</Text>
         </Button>
       </View>
     </View>
@@ -182,7 +182,7 @@ function ProxySettingsSection(props: {
           status={edited() ? "有未保存的更改" : undefined}
           last={mode() !== "custom"}
           control={
-            <View class="flex-row items-center gap-1">
+            <View class="flex-row flex-wrap items-center justify-end gap-1">
               {proxyModes.map(({ value, label }) => (
                 <SettingsChoiceButton
                   label={label}
@@ -224,7 +224,7 @@ function ProxySettingsSection(props: {
               readonly={saving()}
               maxLength={2048}
               accessibilityLabel="代理地址"
-              class="h-8 w-full rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              class={`w-full rounded-(--radius) border border-input bg-background px-2.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
             />
           </View>
         </If>

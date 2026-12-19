@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { visibleMobileTabs } from "./mobileTabs";
 
 test("移动端避开刘海和侧边栏，键盘替代底部导航且不叠加手势区", async () => {
   const app = await open("./AppShell.test-entry.tsx", {
@@ -44,3 +45,11 @@ test("从主播关注进房后，live-back 返回原来的主播列表", async (
   expect(app.texts()).toContain("anchors");
   expect(app.accessibility("id:nav-follow")?.selected).toBe(true);
 }, 15_000);
+
+test("移动端视频和 IPTV 入口按各自设置显示，其他页签顺序不变", () => {
+  const titles = (video: boolean, iptv: boolean) => visibleMobileTabs(video, iptv).map((tab) => tab.title);
+  expect(titles(true, true)).toEqual(["直播", "关注", "视频", "IPTV", "设置"]);
+  expect(titles(false, true)).toEqual(["直播", "关注", "IPTV", "设置"]);
+  expect(titles(true, false)).toEqual(["直播", "关注", "视频", "设置"]);
+  expect(titles(false, false)).toEqual(["直播", "关注", "设置"]);
+});

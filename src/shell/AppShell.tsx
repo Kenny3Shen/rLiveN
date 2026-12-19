@@ -18,7 +18,7 @@ import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
 import { isMobile } from "./device";
 import type { StartupRead } from "../settings/startupPreferences";
-import { mobileTabIcons, mobileTabs } from "./mobileTabs";
+import { mobileTabIcons, visibleMobileTabs } from "./mobileTabs";
 
 function RouteEnter(props: { children?: JSX.Element }) {
   const entrance = createEntrance("fade");
@@ -65,6 +65,7 @@ export function AppShell(props: {
     onWindowFillChange: (filled: boolean) => void;
   }) => JSX.Element;
   video?: (actions: {
+    onMobilePlayerChange?: (active: boolean) => void;
     entry: () => VideoRoute | null;
     hasBack: () => boolean;
     back: () => void;
@@ -98,12 +99,10 @@ export function AppShell(props: {
   const playerWindowFilled = signal(false);
   const mobilePagePlayerActive = signal(false);
   const homeEntry = createHomeEntryControls(Boolean(props.video), props.startup);
-  const visibleMobileTabs = computed(() => mobileTabs.filter(
-    (tab) => tab.destination !== "iptv" || homeEntry.iptv.visible(),
-  ));
+  const tabs = computed(() => visibleMobileTabs(homeEntry.video?.visible() ?? false, homeEntry.iptv.visible()));
   const mobileSelectedIndex = computed(() => {
-    const index = visibleMobileTabs().findIndex((tab) => tab.destination === destination());
-    return index < 0 ? visibleMobileTabs().length : index;
+    const index = tabs().findIndex((tab) => tab.destination === destination());
+    return index < 0 ? tabs().length : index;
   });
   const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !playerWindowFilled() &&
     !roomTarget() && !mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
@@ -204,6 +203,7 @@ export function AppShell(props: {
   function backFromVideo() {
     navigate(() => {
       transition.back();
+      mobilePagePlayerActive.set(false);
       playerWindowFilled.set(false);
       destination.set(videoOrigin());
       videoEntry.set(null);
@@ -284,6 +284,7 @@ export function AppShell(props: {
           <If when={destination() === "video"}>
             <RouteEnter>
               {props.video?.({
+                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
                 entry: videoEntry,
                 hasBack: () => videoOrigin() !== "video",
                 back: backFromVideo,
@@ -322,13 +323,13 @@ export function AppShell(props: {
           <TabBar
             testID="mobile-tabs"
             class="shrink-0 bg-background"
-            items={visibleMobileTabs().map((tab) => ({
+            items={tabs().map((tab) => ({
               title: tab.title,
               icon: <TabBarIcon svg={mobileTabIcons[tab.icon]} />,
             }))}
             selectedIndex={mobileSelectedIndex()}
             onChange={({ index }) => {
-              const tab = visibleMobileTabs()[index];
+              const tab = tabs()[index];
               if (tab) select(tab.destination);
             }}
           />

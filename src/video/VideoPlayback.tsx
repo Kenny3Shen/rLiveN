@@ -4,6 +4,7 @@ import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioOnlyButton } from "../player/PlayerAudioOnly";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerSidebar, drawerPan, mobilePortrait, portraitStageHeight, shouldCloseDrawer } from "../player/mobileLayout";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
@@ -19,6 +20,7 @@ import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
 import { VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
 import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
 import { isVideoFinished, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
+import { isMobile } from "../shell/device";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
 
@@ -72,7 +74,7 @@ export function VideoPlayback(props: {
   const preferredQuality = signal<string | null>(null);
   const autoNext = signal(true);
   const repeat = signal(false);
-  const sidebar = signal(true);
+  const { open: sidebar, set: setSidebar, defaultOpen: defaultSidebar } = createPlayerSidebar();
   const showDanmaku = signal(true);
   const audioOnly = signal(false);
   const panel = signal<SidebarTab>("related");
@@ -83,10 +85,16 @@ export function VideoPlayback(props: {
   const fullscreen = createPlayerFullscreen({
     canEnter: isActive,
     popupOpen: () => !isActive() || popupOpen(),
-    onEscape: () => windowFill() ? setWindowFill(false) : props.onBack(),
+    onEscape: () => windowFill() ? setWindowFill(false) : back(),
     canEscapeWindowed: isActive,
   });
   const immersive = () => fullscreen.fullScreen() || windowFill();
+  const sidebarVisible = () => sidebar() && !immersive();
+
+  function back() {
+    if (isMobile && sidebar() !== defaultSidebar()) setSidebar(defaultSidebar());
+    else props.onBack();
+  }
 
   function setWindowFill(filled: boolean) {
     windowFill.set(filled);
@@ -135,35 +143,37 @@ export function VideoPlayback(props: {
     >
       <If when={!currentPart().length}>
         <View class="min-h-0 flex-1 bg-background">
-          <View class="min-h-0 flex-1 flex-row">
-            <SeekablePlayer
-              controls="video"
-              title=""
-              active={isActive()}
-              loadingLabel="正在加载视频资料"
-              error={detail.state() === "errored" ? videoErrorText(detail.error(), "无法获取视频资料。") : null}
-              onBack={props.onBack} onRetry={() => void detail.refetch()}
-              fullscreen={fullscreen} windowFill={windowFill()} onWindowFillChange={setWindowFill}
-              hudLeading={<VideoHomeButton onPress={props.onHome} />}
-              hudActions={<VideoHudActions kind={activeWork().kind} audioOnly={audioOnly()} />}
-              centerAction={activeWork().kind !== "acfun" ? <VideoDanmakuComposer /> : undefined}
-              overlayAction={<VideoOverlayActions bilibili={activeWork().kind !== "acfun"} showDanmaku={showDanmaku()} />}
-              panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => sidebar.update((value) => !value)} /></If>}
-            />
-            <If when={sidebar() && !immersive()}>
-              <VideoSidebarFrame>
+          <View class={mobilePortrait() ? "min-h-0 flex-1 flex-col" : "min-h-0 flex-1 flex-row"}>
+            <VideoStageFrame stacked={sidebarVisible() && mobilePortrait() && detail.state() !== "errored"}>
+              <SeekablePlayer
+                controls="video"
+                title=""
+                active={isActive()}
+                loadingLabel="正在加载视频资料"
+                error={detail.state() === "errored" ? videoErrorText(detail.error(), "无法获取视频资料。") : null}
+                onBack={back} onRetry={() => void detail.refetch()}
+                fullscreen={fullscreen} windowFill={windowFill()} onWindowFillChange={setWindowFill}
+                hudLeading={<VideoHomeButton onPress={props.onHome} />}
+                hudActions={<VideoHudActions kind={activeWork().kind} audioOnly={audioOnly()} />}
+                centerAction={activeWork().kind !== "acfun" ? <VideoDanmakuComposer /> : undefined}
+                overlayAction={<VideoOverlayActions bilibili={activeWork().kind !== "acfun"} showDanmaku={showDanmaku()} />}
+                panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => setSidebar(!sidebar())} /></If>}
+              />
+            </VideoStageFrame>
+            <If when={sidebarVisible() && (!isMobile || detail.state() !== "errored")}>
+              <VideoSidebarFrame onClose={() => setSidebar(false)}>
                 <If when={detail.state() !== "errored"}><VideoSidebarSkeleton /></If>
               </VideoSidebarFrame>
             </If>
           </View>
-          <If when={!immersive()}><VideoPlaybackActions kind={props.route.kind} /></If>
+          <If when={!isMobile && !immersive()}><VideoPlaybackActions kind={props.route.kind} /></If>
         </View>
       </If>
       <Each of={currentPart()} key={(entry) => `${entry.work.kind}:${entry.work.id}:${entry.part.id}`}>
         {(data) => <VideoPartPlayback
           detail={data().work} part={data().part} kind={props.route.kind} resume={data().resume}
           active={isActive()} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
-          onBack={props.onBack} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
+          onBack={back} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
           onPopupChange={popupOpen.set}
           onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
           onSelectPart={selectPartById} onSelectCollectionPart={selectCollectionPart}
@@ -173,8 +183,8 @@ export function VideoPlayback(props: {
           repeat={repeat()} onRepeat={() => repeat.update((value) => !value)}
           autoNext={autoNext()} onAutoNext={() => autoNext.update((value) => !value)}
           showDanmaku={showDanmaku()} onDanmaku={() => showDanmaku.update((value) => !value)}
-          sidebar={sidebar() && !immersive()} onSidebar={() => sidebar.update((value) => !value)}
-          onDanmakuSettings={() => batch(() => { sidebar.set(true); panel.set("settings"); })}
+          sidebar={sidebarVisible()} onSidebar={() => setSidebar(!sidebar())}
+          onDanmakuSettings={() => batch(() => { setSidebar(true); panel.set("settings"); })}
           audioOnly={audioOnly()} onAudioOnly={() => audioOnly.update((value) => !value)}
           panel={panel()} onPanel={panel.set}
         />}
@@ -184,6 +194,7 @@ export function VideoPlayback(props: {
 }
 
 function VideoHomeButton(props: { onPress: () => void }) {
+  if (isMobile) return null;
   return <IconButton icon="home" label="返回视频首页" placement="bottom" size="media" tone="media" onPress={props.onPress} />;
 }
 
@@ -196,7 +207,7 @@ function VideoHudActions(props: {
 }) {
   return <>
     <PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />
-    <If when={props.kind === "ugc"}>
+    <If when={!isMobile && props.kind === "ugc"}>
       <IconButton icon="smartphone" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
     </If>
     {props.children ?? <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" disabled testID="video-more-actions" />}
@@ -219,12 +230,43 @@ function VideoOverlayActions(props: {
 }
 
 function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
+  if (isMobile) return (
+    <IconButton
+      icon={mobilePortrait() ? (props.visible ? "maximize-2" : "minimize-2") : (props.visible ? "panel-right-close" : "panel-right-open")}
+      label={mobilePortrait() ? (props.visible ? "全屏观看" : "退出全屏") : (props.visible ? "隐藏视频详情" : "显示视频详情")}
+      testID="video-sidebar-toggle" size="media" tone="media" onPress={props.onPress}
+    />
+  );
   return <IconButton icon={props.visible ? "panel-right-close" : "panel-right-open"} label={props.visible ? "隐藏侧栏" : "显示侧栏"} testID="video-sidebar-toggle" size="media" tone="media" selected={props.visible} onPress={props.onPress} />;
 }
 
-function VideoSidebarFrame(props: { children: JSX.Element }) {
+function VideoSidebarFrame(props: { children: JSX.Element; onClose: () => void; settings?: boolean }) {
   const reveal = createEntrance("forward");
-  return <View role="region" accessibilityLabel="视频侧栏" testID="video-playback-sidebar" style={reveal} class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]">{props.children}</View>;
+  const drawer = () => isMobile && !mobilePortrait();
+  const canSwipe = () => drawer() && !props.settings;
+  return (
+    <View class={drawer() ? "absolute inset-0 z-30 flex-row justify-end" : mobilePortrait() ? "min-h-0 flex-1" : "shrink-0"}>
+      <If when={drawer()}>
+        <View testID="video-sidebar-backdrop" class="absolute inset-0 bg-media-stage/45" accessible={false} onPress={props.onClose} />
+      </If>
+      <View role={drawer() ? "dialog" : "region"} accessibilityLabel={isMobile ? "视频详情" : "视频侧栏"} testID="video-playback-sidebar"
+        style={isMobile ? undefined : reveal}
+        panActivation={canSwipe() ? drawerPan : undefined}
+        onPanEnd={canSwipe() ? (event) => { if (shouldCloseDrawer(event)) props.onClose(); } : undefined}
+        class={`min-h-0 border-border-subtle bg-sidebar ${drawer() ? "w-[88%] max-w-[360px] rounded-l-2xl border-l shadow-xl" : mobilePortrait() ? "w-full flex-1 border-t" : "w-80 flex-1 border-l xl:w-[340px]"}`}>
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+function VideoStageFrame(props: { stacked: boolean; children: JSX.Element }) {
+  return (
+    <View class={props.stacked ? "relative w-full shrink-0" : "relative min-h-0 min-w-0 flex-1"}
+      style={props.stacked ? { height: portraitStageHeight() } : undefined}>
+      {props.children}
+    </View>
+  );
 }
 
 function VideoPlaybackActions(props: {
@@ -463,7 +505,8 @@ function VideoPartPlayback(props: {
 
   return (
     <View class="min-h-0 flex-1 bg-background">
-      <View class="relative min-h-0 flex-1 flex-row">
+      <View class={mobilePortrait() ? "relative min-h-0 flex-1 flex-col" : "relative min-h-0 flex-1 flex-row"}>
+        <VideoStageFrame stacked={mobilePortrait() && props.sidebar}>
         <SeekablePlayer
           controls="video"
           title={work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title}
@@ -486,13 +529,13 @@ function VideoPartPlayback(props: {
             <MediaPopover open={actionsOpen()} onClose={finishAction} onOpenChange={({ open }) => {
               if (open) afterActionsClose = undefined;
               actionsOpen.set(open);
-            }} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass="w-[512px] p-1.5"
+            }} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass={isMobile ? "w-72 p-2" : "w-[512px] p-1.5"}
               trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" />}>
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
                 <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text>
-                <View role="group" accessibilityLabel="播放操作" class="mt-2 grid w-full grid-cols-4 gap-1.5">
+                <View role="group" accessibilityLabel="播放操作" class={isMobile ? "mt-2 grid w-full grid-cols-3 gap-1" : "mt-2 grid w-full grid-cols-4 gap-1.5"}>
                   <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
-                  <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
+                  <If when={!isMobile && kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
                   <MediaActionTile icon="link-2" label="复制链接" accessibleName="复制链接" testID="video-more-copy-link" onPress={() => moreAction(copyLink)} />
                   <MediaActionTile icon="external-link" label="在浏览器中打开" accessibleName="在浏览器中打开" testID="video-more-open-link" onPress={() => moreAction(openLink)} />
                 </View>
@@ -553,14 +596,15 @@ function VideoPartPlayback(props: {
             </If>
           }
         />
-        <If when={props.immersive && notice()}>
+        </VideoStageFrame>
+        <If when={(isMobile || props.immersive) && notice()}>
           {(message) => <View class="absolute right-3 top-14 max-w-80 rounded-lg bg-media-popover px-3 py-2" style={{ pointerEvents: "none" }}>
             <Text accessibilityLiveRegion="polite" class="text-sm text-media-controls-foreground">{message()}</Text>
           </View>}
         </If>
         <If when={props.sidebar}>
-          <VideoSidebarFrame>
-            <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
+          <VideoSidebarFrame onClose={props.onSidebar} settings={props.panel === "settings"}>
+            <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
             <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
               <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
             </View>
@@ -584,7 +628,7 @@ function VideoPartPlayback(props: {
           </VideoSidebarFrame>
         </If>
       </View>
-      <If when={!props.immersive}>
+      <If when={!isMobile && !props.immersive}>
         <VideoPlaybackActions kind={kind} notice={notice()} onDownload={canDownload() ? chooseDownload : undefined} onCopy={copyLink} onOpenLink={openLink} />
       </If>
       <DownloadDialog open={download() !== null} target={download()} onOpenChange={(open) => { if (!open) download.set(null); }} onStarted={() => notice.set("已加入下载队列，可到关注页查看。")} />

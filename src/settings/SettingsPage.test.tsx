@@ -656,6 +656,40 @@ test("320 宽直播侧栏可访问全部字幕设置，热词样式与设置页�
   }
 }, 15_000);
 
+test("手机账号操作与状态分行，横屏键盘避让且滚动时返回栏固定", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android", width: 360, height: 800,
+    modules: nativeModules({
+      "BilibiliTv.getProfile": async () => ({ status: "none", hasToken: false }),
+      "Accounts.getProfile": async () => ({ status: "none", hasCookie: false }),
+    }),
+  });
+  await app.press("id:settings-open-account");
+  await app.waitFor("text:Web 未登录");
+  const manual = app.layout("id:account-bilibili-manual")!;
+  expect(manual.height).toBeGreaterThanOrEqual(48);
+  for (const id of ["account-bilibili-app-status", "account-bilibili-status"]) {
+    const badge = app.layout(`id:${id}`)!;
+    expect(manual.y).toBeGreaterThanOrEqual(badge.y + badge.height);
+  }
+  await app.press("id:account-bilibili-manual");
+  await app.waitFor("id:account-bilibili-cookie-input");
+  await app.setViewport(800, 360);
+  await app.setKeyboardHeight(230);
+  for (const id of ["account-bilibili-cookie-input", "account-dialog-cancel", "account-dialog-submit"]) {
+    const bounds = app.layout(`id:${id}`)!;
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(130);
+  }
+  await app.press("id:account-dialog-cancel");
+  await app.setKeyboardHeight(0);
+  const back = app.layout("id:settings-account-back")!;
+  await app.scroll("id:settings-account-scroll", 320);
+  expect(app.layout("id:settings-account-back")?.y).toBe(back.y);
+  await app.press("id:settings-account-back");
+  await app.waitFor("id:settings-search");
+}, 15_000);
+
 test("哔哩哔哩共用一个扫码入口，同排展示两端登录状态", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",

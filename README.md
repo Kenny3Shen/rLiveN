@@ -61,7 +61,7 @@ rLive 通过 Playwright 读取 WebView2 视频帧统计，rLiveN 通过原生窗
 
 ## 在 Android 调试
 
-Android 使用 NSH 原生移动界面，支持直播、关注、IPTV、历史、设置和录制回放。在 Linux 或 WSL 连接模拟器后运行 `scripts/run-android.sh`。环境准备、测试和对比方法见 [Android 调试](docs/zh/Android调试.md)。
+Android 使用 NSH 原生移动界面，支持直播、关注、视频、IPTV、历史、设置和录制回放。在 Linux 或 WSL 连接模拟器后运行 `scripts/run-android.sh`。环境准备、测试和对比方法见 [Android 调试](docs/zh/Android调试.md)。
 
 ## 在 Windows 调试
 

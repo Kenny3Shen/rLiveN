@@ -28,6 +28,7 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
   const ready = () => open() && positioned();
   const glassVisible = linkedSignal(() => ready() && reduceMotion());
   const fitsWindow = () => {
+    if (!platform.desktop) return false;
     const frame = bounds();
     if (!frame) return false;
     const { width, height } = hostWindow.state()?.contentBounds.size ?? windowSize();

@@ -2,6 +2,7 @@ import { effect, keymap, List, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { Button, Icon, Input, Sheet, type IconName } from "../ui";
+import { isMobile } from "../shell/device";
 
 export function SettingsEntryListManageButton(props: {
   id: string;
@@ -13,14 +14,14 @@ export function SettingsEntryListManageButton(props: {
   return (
     <Button
       size="compact"
-      class="w-[47.6px] rounded-[9.6px] bg-background px-0"
+      class={`${isMobile ? "min-w-12 px-3" : "w-[47.6px] px-0"} rounded-[9.6px] bg-background`}
       testID={`${props.id}-manage`}
       accessibilityLabel={`管理${props.title}`}
       disabled={props.disabled}
       viewRef={props.viewRef}
       onPress={props.onPress}
     >
-      <Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">管理</Text>
+      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>管理</Text>
     </Button>
   );
 }
@@ -36,11 +37,11 @@ function EntryAction(props: {
   return (
     <Button
       variant="ghost" size="iconXs"
-      class={props.compact ? "size-6 rounded-[9px]" : "size-7 rounded-[9.6px]"}
+      class={`${isMobile ? "size-12" : props.compact ? "size-6" : "size-7"} rounded-[9.6px]`}
       accessibilityLabel={props.label} testID={props.testID}
       disabled={props.disabled} onPress={props.onPress}
     >
-      <Icon name={props.icon} size={16} tone="foreground" />
+      <Icon name={props.icon} size={isMobile ? 20 : 16} tone="foreground" />
     </Button>
   );
 }
@@ -58,12 +59,12 @@ function EntryInput(props: {
   children?: JSX.Element;
 }) {
   return (
-    <View testID={`${props.id}-group`} class="h-8 min-w-0 flex-row items-center rounded-(--radius) border border-border bg-background pr-1">
+    <View testID={`${props.id}-group`} class={`${isMobile ? "min-h-12" : "h-8"} min-w-0 flex-row items-center rounded-(--radius) border border-border bg-background pr-1`}>
       <Input
         testID={props.id} accessibilityLabel={props.label} value={props.value} placeholder={props.placeholder}
         readonly={props.pending} autoFocus={props.editing || props.autoFocus} selectTextOnFocus={props.editing}
         autoComplete="off" autoCorrect={false} submitBehavior="submit"
-        class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 text-sm leading-5 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 leading-5 text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
         onChange={({ value }) => props.onChange(value)} onSubmit={props.onSubmit}
       />
       {props.children}
@@ -143,10 +144,11 @@ export function SettingsEntryListEditor(props: {
   const content = (
     <View
       testID={`${id}-drawer`}
-      class={`h-full min-h-0 flex-col gap-3 p-4 ${props.inline ? "bg-popover" : ""}`}
+      class={`h-full min-h-0 flex-col gap-3 ${isMobile && !props.inline ? "px-4 pt-2" : "p-4"} ${props.inline ? "bg-popover" : ""}`}
+      style={isMobile && !props.inline ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 16px)" } : undefined}
     >
       <View
-        class="h-7 shrink-0 flex-row items-center justify-between gap-2"
+        class={`${isMobile ? "min-h-12" : "h-7"} shrink-0 flex-row items-center justify-between gap-2`}
         style={props.inline ? undefined : { paddingRight: window.titleBar().right }}
       >
         <Text role="header" class="text-base font-medium leading-6 text-popover-foreground">{config.title}</Text>
@@ -175,15 +177,15 @@ export function SettingsEntryListEditor(props: {
       </If>
       <If when={props.entries.length > 0}>
         <List
-          testID={`${id}-entries`} each={props.entries} keyExtractor={(entry) => entry} estimatedItemSize={36}
-          class={`overflow-hidden rounded-(--radius) border border-border-subtle ${props.inline ? "min-h-0 flex-1" : "shrink-0"}`}
-          style={props.inline ? undefined : { height: Math.min(props.entries.length * 36 + 2, 288) }}
+          testID={`${id}-entries`} each={props.entries} keyExtractor={(entry) => entry} estimatedItemSize={isMobile ? 48 : 36}
+          class={`overflow-hidden rounded-(--radius) border border-border-subtle ${props.inline || isMobile ? "min-h-0 flex-1" : "shrink-0"}`}
+          style={props.inline || isMobile ? undefined : { height: Math.min(props.entries.length * 36 + 2, 288) }}
         >
           {(entry) => (
-            <View class={`h-9 flex-row items-center gap-2 px-2 ${props.entries[0] !== entry() ? "border-t border-border-subtle" : ""}`}>
+            <View class={`${isMobile ? "min-h-12" : "h-9"} flex-row items-center gap-2 px-2 ${props.entries[0] !== entry() ? "border-t border-border-subtle" : ""}`}>
               <If when={editing() === entry()} else={
                 <>
-                  <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-popover-foreground">{entry()}</Text>
+                  <Text class={`min-w-0 flex-1 truncate ${isMobile ? "text-base" : "text-sm"} leading-5 text-popover-foreground`}>{entry()}</Text>
                   <EntryAction icon="pencil" label={`编辑${entry()}`} disabled={props.saving} onPress={() => startEdit(entry())} />
                   <EntryAction icon="trash" label={`删除${entry()}`} disabled={props.saving} onPress={() => {
                     error.set(null);
@@ -212,9 +214,15 @@ export function SettingsEntryListEditor(props: {
 
   return (
     <Sheet
-      side="right" open
+      side={isMobile ? "bottom" : "right"} open
+      closeOnSwipe={isMobile}
+      grabber={isMobile}
+      grabberAccessibilityLabel={`调整${config.title}面板高度`}
+      detents={isMobile ? [{ fraction: 0.72 }, "large"] : undefined}
       accessibilityLabel={config.title}
-      popupClass="w-[448px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover"
+      popupClass={isMobile
+        ? "max-h-full overflow-hidden rounded-t-[21.6px] border border-border bg-popover"
+        : "w-[448px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover"}
       backdropClass="bg-overlay"
       closeOnEscape={editing() === null}
       onCancel={cancelEdit}

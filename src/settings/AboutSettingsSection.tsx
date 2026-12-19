@@ -1,4 +1,4 @@
-import { appInfo, openUrl, signal, Text, View } from "nsh";
+import { appInfo, openUrl, Scroll, signal, Text, View } from "nsh";
 import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
@@ -8,6 +8,7 @@ import { Badge, Button, Dialog, Icon } from "../ui";
 import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 const UPDATE_UNAVAILABLE = "当前版本不支持检查更新。";
 
@@ -105,14 +106,16 @@ export function AboutSettingsSection(props: {
         accessibilityLabel="免责声明"
         accessibilityDescription={DISCLAIMER_SUMMARY}
         backdropClass="bg-overlay backdrop-blur-xs"
-        class="absolute left-1/2 top-1/2 w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+        class={isMobile
+          ? "m-auto h-[448px] flex-col max-h-[90%] w-[352px] max-w-[92%] overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+          : "absolute left-1/2 top-1/2 flex-col w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"}
         closeOnBackdropPress={false}
         closeOnEscape
         onOpenChange={({ open }) => {
           if (!open) setDialog(null);
         }}
       >
-        <View class="gap-4 p-4">
+        <Scroll class={isMobile ? "min-h-0 flex-1" : "shrink"} contentClass="gap-4 p-4">
           <View class="flex-row items-start gap-4">
             <View class="size-10 shrink-0 items-center justify-center rounded-[9.6px] bg-muted">
               <Icon name="shield-alert" size={24} tone="foreground" />
@@ -131,8 +134,10 @@ export function AboutSettingsSection(props: {
               )}
             </Each>
           </View>
-        </View>
-        <View class="flex-row justify-end border-t border-border bg-muted/50 p-4">
+        </Scroll>
+        <View
+          class="flex-row justify-end border-t border-border bg-muted/50 p-4"
+        >
           <Button
             testID="about-disclaimer-close"
             label="我已了解"

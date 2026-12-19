@@ -4,6 +4,7 @@ import { AppDiagnostics, type LogSnapshot } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { Button, Dialog, Icon, RefreshList } from "../ui";
 import { SettingsActionButton } from "./SettingsActionButton";
+import { isMobile } from "../shell/device";
 
 const tabLabels = { current: "当前日志", previous: "上一份日志" } as const;
 type LogTab = keyof typeof tabLabels;
@@ -80,28 +81,36 @@ export function AppLogDrawer(props: { onClose: () => void }) {
       testID="app-log-drawer"
       accessibilityLabel="运行日志"
       backdropClass="bg-transparent"
-      class="absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"
+      class={isMobile
+        ? "absolute inset-0 h-full w-full overflow-hidden border border-border bg-popover"
+        : "absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
     >
-      <View class="h-full min-h-0 flex-col gap-3 p-4">
-        <View class="h-7 shrink-0 flex-row items-center justify-between gap-2" style={{ paddingRight: window.titleBar().right }}>
+      <View
+        class="h-full min-h-0 flex-col gap-3 p-4"
+        style={isMobile ? {
+          paddingTop: "calc(env(safe-area-inset-top) + 16px)",
+          paddingBottom: "calc(env(safe-area-inset-bottom) + 16px)",
+        } : undefined}
+      >
+        <View class={`${isMobile ? "min-h-12" : "h-7"} shrink-0 flex-row items-center justify-between gap-2`} style={{ paddingRight: window.titleBar().right }}>
           <Text testID="app-log-title" role="header" class="text-base font-medium leading-6 text-popover-foreground">运行日志</Text>
           <Button
             testID="app-log-close"
             variant="ghost"
             size="iconSm"
-            class="size-7 rounded-[9.6px]"
+            class={`${isMobile ? "size-12" : "size-7"} rounded-[9.6px]`}
             accessibilityLabel="关闭"
             onPress={props.onClose}
           >
-            <Icon name="chevron-right" size={16} tone="foreground" />
+            <Icon name="chevron-right" size={isMobile ? 20 : 16} tone="foreground" />
           </Button>
         </View>
         <Text testID="app-log-directory" class="shrink-0 text-sm leading-5 text-muted-foreground">
           {snapshot()?.directory ?? (pending() ? "正在读取日志目录…" : "日志目录不可用")}
         </Text>
         <If when={snapshot()?.previous.exists}>
-          <View role="group" accessibilityLabel="选择要查看的日志文件" class="shrink-0 flex-row gap-1">
+          <View role="group" accessibilityLabel="选择要查看的日志文件" class="shrink-0 flex-row flex-wrap gap-1">
             <Each of={Object.keys(tabLabels) as LogTab[]} key={(item) => item}>
               {(item) => (
                 <Button
@@ -112,7 +121,7 @@ export function AppLogDrawer(props: { onClose: () => void }) {
                   selected={tab() === item()}
                   onPress={() => { resetCopied(); tab.set(item()); }}
                 >
-                  <Text class="text-[12.8px] font-medium leading-[19.2px] text-foreground">{tabLabels[item()]}</Text>
+                  <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>{tabLabels[item()]}</Text>
                 </Button>
               )}
             </Each>
@@ -153,18 +162,18 @@ export function AppLogDrawer(props: { onClose: () => void }) {
             </Text>
           )}
         </If>
-        <View class="shrink-0 flex-row gap-2">
+        <View class="shrink-0 flex-row flex-wrap gap-2">
           <SettingsActionButton
             testID="app-log-copy" label={copied() ? "已复制" : "复制"} icon={copied() ? "clipboard-check" : "clipboard-copy"}
-            appearance="compact" class={copied() ? "w-[74.4px]" : "w-[61.6px]"}
+            appearance="compact" class={isMobile ? "min-w-0 flex-1" : copied() ? "w-[74.4px]" : "w-[61.6px]"}
             disabled={!text() || pending() !== null} onPress={() => void run("copy")}
           />
           <SettingsActionButton
-            testID="app-log-reveal" label="显示目录" icon="folder-open" appearance="compact" class="w-[87.2px]"
+            testID="app-log-reveal" label="显示目录" icon="folder-open" appearance="compact" class={isMobile ? "min-w-0 flex-1" : "w-[87.2px]"}
             disabled={!snapshot() || pending() !== null} onPress={() => void run("reveal")}
           />
           <SettingsActionButton
-            testID="app-log-clear" label="清空" icon="trash" appearance="compact" class="w-[61.6px]"
+            testID="app-log-clear" label="清空" icon="trash" appearance="compact" class={isMobile ? "min-w-0 flex-1" : "w-[61.6px]"}
             disabled={pending() !== null} onPress={() => void run("clear")}
           />
         </View>

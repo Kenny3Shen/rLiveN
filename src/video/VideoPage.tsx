@@ -1,15 +1,18 @@
-import { computed, effect, keymap, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { VideoArticlePage } from "./VideoArticlePage";
 import { createVideoCatalog, VideoAuthorRoute, VideoCatalog } from "./VideoCatalog";
 import { VideoShorts } from "./VideoShorts";
 import type { VideoRoute } from "./routes";
 import { VideoPlayback } from "./VideoPlayback";
+import { isMobile } from "../shell/device";
 
 export function VideoPage(props: {
   entry: VideoRoute | null;
   catalog?: ReturnType<typeof createVideoCatalog>;
   onExit?: () => void;
+  onMobilePlayerChange?: (active: boolean) => void;
   onWindowFillChange: (filled: boolean) => void;
 }) {
   const stack = signal<VideoRoute[]>(props.entry ? [props.entry] : []);
@@ -47,7 +50,27 @@ export function VideoPage(props: {
   effect(() => {
     const current = active();
     if (!current || (current.kind !== "author" && current.kind !== "acfun-article")) return;
-    return keymap.bind("escape", back, { when: "notEditing", scope: "window" });
+    return keymap.bind("escape", back, { when: "notEditing", scope: isMobile ? "app" : "window" });
+  });
+
+  if (isMobile) {
+    const nested = computed(() => Boolean(active()) || catalog.view() === "search" || Boolean(props.onExit));
+    effect(() => {
+      const hidden = nested();
+      untracked(() => props.onMobilePlayerChange?.(hidden));
+    });
+    cleanup(() => props.onMobilePlayerChange?.(false));
+  }
+
+  effect(() => {
+    if (!isMobile) return;
+    const current = active();
+    if (current?.kind !== "author" && current?.kind !== "acfun-article") return;
+    return BackHandler.on("press", () => {
+      if (active() === undefined) return false;
+      back();
+      return true;
+    });
   });
 
   return (

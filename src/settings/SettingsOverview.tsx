@@ -225,7 +225,7 @@ export function SettingsOverview(props: {
               placeholder="搜索设置项"
               accessibilityLabel="搜索设置项"
               autoCorrect={false}
-              class="min-h-0 min-w-0 flex-1 border-0 bg-transparent px-0 py-0 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+              class={`min-h-0 min-w-0 flex-1 border-0 bg-transparent px-0 py-0 ${isMobile ? "text-base" : "text-sm"} text-foreground placeholder:text-muted-foreground focus-visible:outline-none`}
             />
             <If when={props.query.length > 0}>
               <Button

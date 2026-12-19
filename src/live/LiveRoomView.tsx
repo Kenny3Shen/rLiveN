@@ -29,6 +29,7 @@ import { RoomEntryImage, RoomTransition } from "./roomTransition";
 import type { AnchorFollowApi } from "../follow/types";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
@@ -290,7 +291,8 @@ export function LiveRoomView(props: {
   const copyToastAnchor = signal<ViewRef | null>(null);
   const copyPending = signal(false);
   const mobile = !platform.desktop;
-  const sidebarOpen = signal(!mobile);
+  const { open: sidebarOpen, set: setSidebarOpen, defaultOpen: defaultSidebar } = createPlayerSidebar();
+  const stackedPortrait = () => mobilePortrait() && sidebarOpen();
   const sideTab = signal<LiveRoomSideTab>("chat");
   const sidebarDialogOpen = signal(false);
   const sidebarOverlay = signal<LiveRoomSidebarOverlay | null>(null);
@@ -381,20 +383,18 @@ export function LiveRoomView(props: {
     canEscapeWindowed: windowFill,
     onEscape: () => setWindowFill(false),
   });
-  effect(() => {
-    if (platform.os !== "android") return;
-    return BackHandler.on("press", () => {
+  if (mobile) {
+    effect(() => BackHandler.on("press", () => {
       if (exiting()) return true;
       if (popupOpen()) return false;
-      if (mobile && sidebarOpen()) {
-        toggleSidebar();
-        return true;
-      }
       handlePlayerBack();
       return true;
+    }));
+    effect(() => {
+      if (!popupOpen()) return keymap.bind("escape", handlePlayerBack, { scope: "app", when: "notEditing" });
     });
-  });
-  const immersive = () => fullScreen() || windowFill();
+  }
+  const immersive = () => fullScreen() || windowFill() || (mobilePortrait() && !sidebarOpen());
   const sleepTimer = createLiveRoomSleepTimer({
     roomKey,
     onExpire: () => void closeForSleepTimer(),
@@ -547,7 +547,13 @@ export function LiveRoomView(props: {
 
   function toggleSidebar() {
     closeSidebarOverlays();
-    sidebarOpen.update((open) => !open);
+    setSidebarOpen(!sidebarOpen());
+  }
+
+  function restoreMobileLayout() {
+    closeSidebarOverlays();
+    setSidebarOpen(defaultSidebar());
+    chrome.reveal();
   }
 
   function setWindowFill(filled: boolean) {
@@ -559,7 +565,7 @@ export function LiveRoomView(props: {
   }
 
   function handlePlayerBack() {
-    if (mobile) leaveRoom();
+    if (mobile && sidebarOpen() !== defaultSidebar()) restoreMobileLayout();
     else if (fullScreen()) restoreWindowMode(true);
     else if (windowFill()) setWindowFill(false);
     else leaveRoom();
@@ -912,7 +918,7 @@ export function LiveRoomView(props: {
         currentTargetKey = key;
         status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
       });
-      sidebarOpen.set(!mobile);
+      setSidebarOpen(defaultSidebar());
       requestError.set(null);
       switchError.set(null);
       failedQuality.set(null);
@@ -945,7 +951,7 @@ export function LiveRoomView(props: {
     followWriteSequence++;
     copySequence++;
     sidebarOverlay.set(null);
-    sidebarOpen.set(false);
+    setSidebarOpen(false);
     danmakuOpen.set(false);
     captionConsent.reset();
     clearDanmakuMessages();
@@ -1037,7 +1043,7 @@ export function LiveRoomView(props: {
     requestSequence++;
     copySequence++;
     sidebarOverlay.set(null);
-    sidebarOpen.set(false);
+    setSidebarOpen(false);
     danmakuOpen.set(false);
     captionConsent.reset();
     clearDanmakuMessages();
@@ -1236,6 +1242,8 @@ export function LiveRoomView(props: {
     };
   };
   const sidebarVisible = () => sidebarOpen() && !immersive();
+  const sidebarMode = (): "sidebar" | "stacked" | "drawer" =>
+    !mobile ? "sidebar" : stackedPortrait() ? "stacked" : "drawer";
   const followControl = () => props.follows ? {
     label: followAccessibilityLabel(),
     selected: followed() === true,
@@ -1305,7 +1313,6 @@ export function LiveRoomView(props: {
   effect(() => {
     if (immersive()) untracked(closeSidebarOverlays);
   });
-
   const playbackUnavailable = () => !playableUrl() || playerError() !== null;
   const pressStage = createStageTap(chrome.toggle, togglePlaybackPause);
 
@@ -1333,7 +1340,8 @@ export function LiveRoomView(props: {
           chrome.reveal();
         },
         f: () => {
-          toggleFullScreen();
+          if (mobile) toggleSidebar();
+          else toggleFullScreen();
           chrome.reveal();
         },
       },
@@ -1354,7 +1362,9 @@ export function LiveRoomView(props: {
 
   const transition = RoomTransition();
   const stageWithSidebar = (
-    <View class="relative min-h-0 min-w-0 flex-1 flex-row">
+    <View
+      class={stackedPortrait() ? "relative min-h-0 min-w-0 flex-1 flex-col" : "relative min-h-0 min-w-0 flex-1 flex-row"}
+    >
       <View
         testID="live-player-stage"
         accessibilityLabel="直播画面"
@@ -1363,7 +1373,8 @@ export function LiveRoomView(props: {
         onMouseMove={chrome.reveal}
         onMouseLeave={chrome.leaveStage}
         onMouseUp={() => chrome.setFocused(false)}
-        class={`relative min-h-0 min-w-0 flex-1 bg-media-stage ${transition?.moving() && !transition.current()?.avatar ? "" : "overflow-hidden"}`}
+        class={`relative min-w-0 bg-media-stage ${stackedPortrait() ? "w-full shrink-0" : "min-h-0 flex-1"} ${transition?.moving() && !transition.current()?.avatar ? "" : "overflow-hidden"}`}
+        style={stackedPortrait() ? { height: portraitStageHeight() } : undefined}
       >
         <If when={status() === "request-error"}>
           <EmptyState
@@ -1817,7 +1828,7 @@ export function LiveRoomView(props: {
                   onPress={toggleFullScreen}
                 />
               </If>
-              <If when={!immersive()}>
+              <If when={!immersive() && !mobilePortrait()}>
                 <IconButton
                   icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"}
                   label={sidebarButtonLabel()}
@@ -1827,15 +1838,34 @@ export function LiveRoomView(props: {
                   onPress={toggleSidebar}
                 />
               </If>
+              <If when={mobilePortrait()}>
+                <IconButton
+                  icon={sidebarOpen() ? "maximize-2" : "minimize-2"}
+                  label={sidebarOpen() ? "全屏观看" : "退出全屏"}
+                  size="media"
+                  disabled={sidebarOpen() && !playableUrl()}
+                  testID="live-mobile-fullscreen"
+                  onPress={toggleSidebar}
+                />
+              </If>
             </View>
           </View>
         </PlayerChromeBand>
       </View>
+        <If when={mobile && sidebarVisible() && !stackedPortrait()}>
+          <View
+            testID="live-room-sidebar-backdrop"
+            class="absolute inset-0 z-20 bg-media-stage/45"
+            accessible={false}
+            onPress={restoreMobileLayout}
+          />
+        </If>
         <LiveRoomSidebar
           visible={sidebarVisible()}
+          mode={sidebarMode()}
           tab={sideTab()}
           onSelect={selectSideTab}
-          onClose={() => sidebarOpen.set(false)}
+          onClose={restoreMobileLayout}
           overlay={sidebarOverlay()}
           host={
             <LiveRoomHostCard

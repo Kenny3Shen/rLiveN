@@ -1,8 +1,10 @@
 import { computed, Image, List, Scroll, signal, Text, View } from "nsh";
 import type { VideoCard, VideoDetail, VideoDescriptionSpan, VideoPart, VideoSidebarStats } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { isMobile } from "../shell/device";
+import { mobilePortrait } from "../player/mobileLayout";
 import { formatOnline } from "../live/liveModel";
-import { Button, Icon, PageTab, PageTabs } from "../ui";
+import { Button, Icon, IconButton, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import {
   mediaSidebarCoverCardHeight,
@@ -77,12 +79,14 @@ function displayCount(count: number | undefined): string | undefined {
 export function VideoSidebarTabs(props: {
   panel: SidebarTab;
   onPanel: (panel: SidebarTab) => void;
+  onClose?: () => void;
   commentCount?: number | null;
   danmakuCount?: number | null;
 }) {
   return (
-    <View class="relative h-11 shrink-0" testID="video-sidebar-tabs">
+    <View class={`relative flex-row items-stretch shrink-0 ${isMobile ? "h-12" : "h-11"}`} testID="video-sidebar-tabs">
       <View class="absolute inset-x-0 bottom-0 h-px bg-border/80" />
+      <View class="min-w-0 flex-1">
       <PageTabs label="视频侧栏" equalWidth>
         <Each of={SIDEBAR_TABS} key={(tab) => tab.id}>
           {(tab) => {
@@ -92,7 +96,7 @@ export function VideoSidebarTabs(props: {
             return <PageTab
               equalWidth
               label={tab().label}
-              count={displayCount(count())}
+              count={isMobile && !mobilePortrait() ? undefined : displayCount(count())}
               accessibilityDescription={count() === undefined ? undefined : `${count()} 条${tab().label}`}
               testID={`video-sidebar-${tab().id}`}
               selected={props.panel === tab().id}
@@ -101,6 +105,12 @@ export function VideoSidebarTabs(props: {
           }}
         </Each>
       </PageTabs>
+      </View>
+      <If when={isMobile && !mobilePortrait() && props.onClose}>
+        <View class="w-12 shrink-0 justify-center">
+          <IconButton icon="x" label="关闭视频详情" size="iconSm" testID="video-sidebar-close" onPress={() => props.onClose?.()} />
+        </View>
+      </If>
     </View>
   );
 }

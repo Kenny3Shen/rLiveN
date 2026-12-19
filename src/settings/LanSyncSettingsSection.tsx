@@ -23,6 +23,7 @@ import { spinMotion } from "../ui/motion";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsLabel, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 const SYNC_HINT =
   "同步关注、分组、历史和通用设置；不包含 Cookie、ASR 本机配置或私有 M3U 地址。发送方创建一次性会话后，在另一台 rLive 设备输入同步地址和配对码接收。";
@@ -72,7 +73,7 @@ function copiedFeedback(result: ClipboardWrite, label: string): Feedback {
 
 function InputShell(props: { children?: JSX.Element }) {
   return (
-    <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background">
+    <View class={`${isMobile ? "min-h-12" : "h-8"} flex-row items-center rounded-(--radius) border border-input bg-background`}>
       {props.children}
     </View>
   );
@@ -177,7 +178,7 @@ function CopyableValue(props: {
         autoComplete="off"
         autoCorrect={false}
         accessibilityLabel={props.label}
-        class={`h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
           props.code ? "font-mono tabular-nums" : ""
         }`}
       />
@@ -186,7 +187,7 @@ function CopyableValue(props: {
         label={`复制${props.label}`}
         iconSize={16}
         size="iconSm"
-        class="mr-1"
+        class={isMobile ? "mr-0" : "mr-1"}
         testID={props.copyTestID}
         onPress={props.onCopy}
       />
@@ -417,7 +418,7 @@ export function LanSyncSettingsSection(props: {
           <SyncModeLabel />
         </View>
 
-        <View class="flex-row gap-1">
+        <View class="flex-row flex-wrap gap-1">
           <SettingsChoiceButton
             label="发送配置"
             selected={mode() === "send"}
@@ -450,12 +451,12 @@ export function LanSyncSettingsSection(props: {
 
         <If when={mode() === "send"}>
           <If when={!session()}>
-            <View class="flex-row">
+            <View class="flex-row flex-wrap">
               <SettingsActionButton
                 label={sendPending() ? "创建中…" : "创建同步会话"}
                 icon="upload"
                 variant="primary"
-                class="w-[126px]"
+                class={isMobile ? "min-w-[126px]" : "w-[126px]"}
                 disabled={lanSyncSendLock() !== null}
                 loading={sendPending()}
                 accessibilityLabel={
@@ -574,7 +575,7 @@ export function LanSyncSettingsSection(props: {
                   readonly={receivePending()}
                   maxLength={512}
                   accessibilityLabel="同步地址"
-                  class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                 />
               </InputShell>
             </SyncField>
@@ -596,17 +597,17 @@ export function LanSyncSettingsSection(props: {
                   readonly={receivePending()}
                   maxLength={6}
                   accessibilityLabel="6 位配对码"
-                  class="h-[30px] min-h-0 min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-sm text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                 />
               </InputShell>
             </SyncField>
 
-            <View class="mt-3 flex-row">
+            <View class="mt-3 flex-row flex-wrap">
               <SettingsActionButton
                 label={receivePending() ? "接收中…" : "接收并合并"}
                 icon="download"
                 variant="primary"
-                class="w-[112px]"
+                class={isMobile ? "min-w-[112px]" : "w-[112px]"}
                 disabled={lanSyncSendLock() !== null}
                 loading={receivePending()}
                 accessibilityLabel={

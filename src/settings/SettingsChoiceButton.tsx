@@ -15,9 +15,10 @@ export function SettingsChoiceButton(props: {
     <Button
       variant="secondary"
       size="compact"
-      class={`flex ${isMobile ? "min-h-12" : "h-7"} ${
-        props.grow ? "min-w-0 flex-1" : "min-w-7 shrink-0"
-      } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent px-2.5 outline-none hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:bg-muted selected:text-foreground`}
+      hitSlop={isMobile ? 0 : undefined}
+      class={`flex ${isMobile ? "min-h-12 min-w-0" : "h-7"} ${
+        props.grow ? "min-w-0 flex-1" : isMobile ? "shrink-0" : "min-w-7 shrink-0"
+      } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent ${isMobile ? "px-3" : "px-2.5"} outline-none hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:bg-muted selected:text-foreground`}
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}

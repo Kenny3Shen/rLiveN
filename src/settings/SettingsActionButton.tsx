@@ -1,5 +1,6 @@
 import { Text } from "nsh";
 import { Button, Icon, type IconName } from "../ui";
+import { isMobile } from "../shell/device";
 
 export function SettingsActionButton(props: {
   label: string;
@@ -33,11 +34,11 @@ export function SettingsActionButton(props: {
     >
       <Icon
         name={props.icon}
-        size={compact() ? 14 : 16}
+        size={isMobile ? 18 : compact() ? 14 : 16}
         tone={primary() ? "primary-foreground" : "foreground"}
       />
       <Text
-        class={`${compact() ? "text-[12.8px] leading-[19.2px]" : "text-sm leading-5"} font-medium ${
+        class={`${isMobile ? "text-base" : compact() ? "text-[12.8px] leading-[19.2px]" : "text-sm leading-5"} font-medium ${
           primary() ? "text-primary-foreground" : "text-foreground"
         }`}
       >

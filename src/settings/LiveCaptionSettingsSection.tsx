@@ -3,6 +3,7 @@ import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
 import { Button, Icon, Select, Switch } from "../ui";
 import { colorMotion } from "../ui/motion";
+import { isMobile } from "../shell/device";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
 import {
   SettingsLabel,
@@ -37,7 +38,7 @@ const PROVIDER_ITEMS = [
 const SELECT_POPUP_CLASS =
   "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  "rounded-sm px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+  `${isMobile ? "min-h-12 text-base" : "text-sm"} rounded-sm px-2.5 py-2 text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium`;
 
 function intervalTenths(value: number): number {
   return Math.round(value * 10);
@@ -73,9 +74,9 @@ function PreferenceSelect(props: PreferenceSelectProps) {
       popupClass={SELECT_POPUP_CLASS}
       itemClass={SELECT_ITEM_CLASS}
       trigger={
-        <View class={`h-8 w-40 flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}>
-          <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{title()}</Text>
-          <Icon name="chevron-down" size={14} tone="muted" />
+        <View class={`${isMobile ? "min-h-12 min-w-36 max-w-full flex-1 text-base" : "h-8 w-40 text-sm"} flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}>
+          <Text class="min-w-0 flex-1 truncate text-foreground">{title()}</Text>
+          <Icon name="chevron-down" size={isMobile ? 18 : 14} tone="muted" />
         </View>
       }
     />

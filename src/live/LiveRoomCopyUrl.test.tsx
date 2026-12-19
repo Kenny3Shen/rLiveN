@@ -40,6 +40,35 @@ test("手机房间操作收进底部面板，窄屏可展开定时工具和复�
   await app.waitFor("id:live-copy-room-url-feedback");
 }, 15_000);
 
+test("手机直播竖屏面板可收起，横屏抽屉可右滑或返回关闭", async () => {
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, reducedMotion: true,
+  });
+  await app.waitFor("id:live-room-sidebar");
+  expect(app.layout("id:live-room-sidebar")?.width).toBe(412);
+  expect(app.layout("id:live-room-sidebar-close")).toBe(null);
+  await app.press("id:live-mobile-fullscreen");
+  await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  await app.press("id:live-mobile-fullscreen");
+  await app.waitFor("id:live-room-sidebar");
+
+  await app.setViewport(850, 412);
+  await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  await app.press("id:live-chat-toggle");
+  await app.waitFor("id:live-room-sidebar");
+  expect(app.layout("id:live-room-sidebar")?.width).toBeLessThan(850);
+  await app.press("id:live-room-sidebar-close");
+  await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  await app.press("id:live-chat-toggle");
+  await app.waitFor("id:live-room-sidebar");
+  await app.drag("id:live-room-sidebar", { x: 220, y: 0 });
+  await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  await app.press("id:live-chat-toggle");
+  await app.waitFor("id:live-room-sidebar");
+  await app.back();
+  await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+}, 15_000);
+
 test("首次进房即显示底部横栏，等待房间资料不改变布局", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
     ...desktop,

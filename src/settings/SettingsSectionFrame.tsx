@@ -15,12 +15,14 @@ const settingsScrollbar: ScrollbarTheme = {
 export function SettingsScroll(props: {
   testID: string;
   frameTestID?: string;
+  header?: JSX.Element;
   contentClass?: string;
   style?: StyleProp<ViewStyle>;
   children?: JSX.Element;
 }) {
   return (
-    <View testID={props.frameTestID} style={props.style} class={`min-h-0 flex-1 ${isMobile ? "p-4" : "p-5"}`}>
+    <View testID={props.frameTestID} style={props.style} class={`min-h-0 flex-1 ${isMobile ? props.header ? "px-4" : "p-4" : "p-5"}`}>
+      {props.header}
       <Scroll
         testID={props.testID}
         class="mx-auto min-h-0 w-full max-w-6xl flex-1"
@@ -35,8 +37,10 @@ export function SettingsScroll(props: {
 }
 
 export const settingsSwitchStyle = {
-  class: "shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
-  hitSlop: { left: 12, right: 12, top: 8, bottom: 8 },
+  class: `shrink-0 rounded-full ${isMobile ? "p-2" : ""} outline-none focus-visible:ring-2 focus-visible:ring-ring`,
+  hitSlop: isMobile
+    ? { left: 16, right: 16, top: 16, bottom: 16 }
+    : { left: 12, right: 12, top: 8, bottom: 8 },
   trackClass:
     `h-[18.4px] w-8 rounded-full bg-input checked:bg-primary disabled:opacity-50 ${colorMotion}`,
   thumbClass:
@@ -61,7 +65,7 @@ export function SettingsSectionFrame(props: {
         <Text
           role="header"
           accessibilityLevel={2}
-          class="text-sm font-semibold leading-5 text-foreground"
+          class={`${isMobile ? "text-base" : "text-sm"} font-semibold leading-5 text-foreground`}
         >
           {props.title}
         </Text>
@@ -86,14 +90,14 @@ export function SettingsRow(props: {
     <View
       testID={props.testID}
       class={`relative w-full flex-row gap-2 px-4 ${
-        isMobile ? "min-h-14 flex-wrap items-center py-2" : props.compact
+        isMobile ? "min-h-14 flex-wrap items-center justify-between py-2" : props.compact
           ? "min-h-14 items-center"
           : props.status === undefined
             ? "h-14 items-center"
             : "min-h-[67px] items-center py-3"
       } ${props.class ?? ""}`}
     >
-      <View class={`${isMobile ? "min-w-28" : "min-w-0"} flex-1 flex-col gap-0.5`}>
+      <View class={`flex-1 flex-col gap-0.5 ${isMobile ? "min-w-28" : "min-w-0"}`}>
         {typeof props.title === "string" ? (
           <SettingsLabel title={props.title} hint={props.hint} compact={props.compact} />
         ) : (

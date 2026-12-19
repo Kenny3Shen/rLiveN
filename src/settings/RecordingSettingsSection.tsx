@@ -4,6 +4,7 @@ import { formatByteSize } from "../shared/formatByteSize";
 import { Button, Input, Switch } from "../ui";
 import { recordingMessage } from "../recording/recordingController";
 import { SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
+import { isMobile } from "../shell/device";
 
 const fields = [
   { key: "maxConcurrent", title: "最大同时录制路数", min: 1, max: 6 },
@@ -13,7 +14,7 @@ const fields = [
   { key: "hlsRetries", title: "HLS 分片重试次数", min: 0, max: 20 },
 ] as const;
 
-const inputClass = "h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
+const inputClass = `rounded-lg border border-border bg-background px-3 text-foreground outline-none focus:ring-2 focus:ring-ring ${isMobile ? "min-h-12 text-base" : "h-9 text-sm"}`;
 
 export function RecordingSettingsSection() {
   const preferences = resource(() => Recording.preferences());
@@ -89,7 +90,7 @@ export function RecordingSettingsSection() {
             {(field) => (
               <SettingsRow title={field().title} last={field().key === "hlsRetries"} control={
                 <Input
-                  class={`${inputClass} w-24`}
+                  class={`${inputClass} ${isMobile ? "w-28" : "w-24"}`}
                   value={draft()[field().key] ?? ""}
                   disabled={busy()}
                   accessibilityLabel={field().title}
@@ -118,7 +119,7 @@ export function RecordingSettingsSection() {
               <View class="flex-row flex-wrap justify-end gap-2">
                 <Button label="打开目录" size="sm" disabled={busy()} onPress={() => void Recording.revealStorage().catch((error) => feedback.set({ text: recordingMessage(error), error: true }))} />
                 <Button label="恢复默认" size="sm" disabled={busy() || current().isDefault} onPress={() => changeStorage(null)} />
-                <Button label="移动录制到此目录" size="sm" variant="primary" disabled={busy() || !path().trim() || path().trim() === current().path} onPress={() => changeStorage(path().trim())} />
+                <Button label="移动录制到此目录" size="sm" variant="primary" class={isMobile ? "w-full" : undefined} disabled={busy() || !path().trim() || path().trim() === current().path} onPress={() => changeStorage(path().trim())} />
               </View>
             </View>
           )}

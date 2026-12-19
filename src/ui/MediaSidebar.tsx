@@ -3,6 +3,7 @@ import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Icon, SwapIcon, type IconName } from "./Icon";
 import { colorMotion, controlMotion, iconMotion, revealSpring, skeletonMotion, spinMotion, thumbMotion } from "./motion";
 import { TooltipHint } from "./Tooltip";
+import { isMobile } from "../shell/device";
 
 const CARD_SHAPE = "min-w-0 shrink-0 overflow-hidden rounded-[16.8px]";
 const DETAIL_CARD_CLASS = `${CARD_SHAPE} border border-border-subtle bg-card/75 shadow-sm`;
@@ -82,7 +83,7 @@ export function SidebarDisclosure(props: {
 }
 
 function sidebarRowHeight() {
-  return Math.max(36, Math.ceil(fontScale() * 20) + 12);
+  return Math.max(isMobile ? 48 : 36, Math.ceil(fontScale() * 20) + (isMobile ? 20 : 12));
 }
 
 export function SidebarSelectionList<Item>(props: {
@@ -169,7 +170,7 @@ export function SidebarFollowButton(props: { followed: boolean; disabled: boolea
       disabled={props.disabled || props.busy}
       accessibilityLabel={label()}
       tooltip={<TooltipHint label={label()} placement="left" />}
-      class={`size-7 shrink-0 items-center justify-center rounded-md selected:bg-primary/12 hover:bg-muted/70 active:bg-muted disabled:opacity-40 ${FOCUS_CLASS} ${iconMotion}`}
+      class={`${isMobile ? "size-12" : "size-7"} shrink-0 items-center justify-center rounded-md selected:bg-primary/12 hover:bg-muted/70 active:bg-muted disabled:opacity-40 ${FOCUS_CLASS} ${iconMotion}`}
       onPress={props.onPress}
     >
       <SwapIcon

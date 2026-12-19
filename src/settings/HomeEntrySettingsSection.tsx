@@ -24,7 +24,7 @@ function HomeEntrySetting(props: {
         title={
           <View class="flex-row items-center gap-2">
             <Icon name={props.id} size={20} tone="muted" />
-            <Text class="text-sm font-medium leading-5 text-foreground">{props.label}</Text>
+            <Text class={`${isMobile ? "text-base" : "text-sm"} font-medium leading-5 text-foreground`}>{props.label}</Text>
           </View>
         }
         control={
@@ -85,7 +85,9 @@ function HomeEntrySetting(props: {
 export function HomeEntrySettingsSection(props: { homeEntry: HomeEntryControls }) {
   return (
     <SettingsSectionFrame title="主页入口" testID="home-entry-settings">
-      <If when={!isMobile}><HomeEntrySetting id="video" label="视频" entry={props.homeEntry.video} /></If>
+      <If when={props.homeEntry.video}>
+        {(entry) => <HomeEntrySetting id="video" label="视频" entry={entry()} />}
+      </If>
       <HomeEntrySetting id="iptv" label="IPTV" entry={props.homeEntry.iptv} last />
     </SettingsSectionFrame>
   );

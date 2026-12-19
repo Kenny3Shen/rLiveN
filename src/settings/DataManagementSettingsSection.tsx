@@ -16,6 +16,7 @@ import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { reloadThemePreference } from "./themePreference";
 import { reloadVideoRecommendApi } from "./VideoRecommendApi";
+import { isMobile } from "../shell/device";
 
 type Feedback = ProfileImportFeedback;
 
@@ -189,12 +190,12 @@ export function DataManagementSettingsSection(props: {
         <SettingsRow
           title="配置档案"
           control={
-            <View class="flex-row items-center gap-2">
+            <View class="flex-row flex-wrap items-center justify-end gap-2">
               <SettingsActionButton
                 label={busy() === "export" ? "导出中…" : "导出配置"}
                 icon="download"
                 variant="primary"
-                class="w-[98px]"
+                class={isMobile ? "min-w-[98px]" : "w-[98px]"}
                 disabled={busy() !== null}
                 loading={busy() === "export"}
                 accessibilityLabel={busy() === "export" ? "正在导出配置档案" : "导出配置档案"}
@@ -204,7 +205,7 @@ export function DataManagementSettingsSection(props: {
               <SettingsActionButton
                 label={busy() === "import" ? "导入中…" : "导入配置"}
                 icon="upload"
-                class="w-[98px]"
+                class={isMobile ? "min-w-[98px]" : "w-[98px]"}
                 disabled={busy() !== null}
                 loading={busy() === "import"}
                 accessibilityLabel={busy() === "import" ? "正在导入配置档案" : "导入配置档案"}
@@ -260,7 +261,7 @@ export function DataManagementSettingsSection(props: {
             readonly
             placeholder={cacheLoading() ? "正在读取缓存目录…" : "缓存目录读取失败"}
             accessibilityLabel="缓存目录"
-            class="mx-px mt-2.5 h-8 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground"
+            class={`mx-px mt-2.5 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-foreground ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
           />
 
           <Text
@@ -273,7 +274,7 @@ export function DataManagementSettingsSection(props: {
             {cacheStatusText()}
           </Text>
 
-          <View class="mt-2 flex-row gap-2">
+          <View class="mt-2 flex-row flex-wrap gap-2">
             <If when={cacheLoadError()}>
               <SettingsActionButton
                 label="重试"
@@ -290,7 +291,7 @@ export function DataManagementSettingsSection(props: {
                 label={cacheAction() === "reveal" ? "正在打开…" : "显示目录"}
                 icon="folder-open"
                 appearance="compact"
-                class="w-[87.2px]"
+                class={isMobile ? "min-w-[87.2px]" : "w-[87.2px]"}
                 disabled={cacheBusy() || cacheLoading() || !cacheUsage()?.path}
                 loading={cacheAction() === "reveal"}
                 accessibilityLabel="显示图片缓存目录"
@@ -301,7 +302,7 @@ export function DataManagementSettingsSection(props: {
                 label={cacheAction() === "clear" ? "正在清除…" : "清除缓存"}
                 icon="trash"
                 appearance="compact"
-                class="w-[87.2px]"
+                class={isMobile ? "min-w-[87.2px]" : "w-[87.2px]"}
                 disabled={cacheBusy() || cacheLoading() || !cacheUsage()}
                 loading={cacheAction() === "clear"}
                 accessibilityLabel="清除图片缓存"
