@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { ImageTransition, type VideoImage } from "../ui/imageTransition";
+import { createPageTransition } from "../ui/motion";
 import { VideoArticlePage } from "./VideoArticlePage";
 import { createVideoCatalog, VideoAuthorRoute, VideoCatalog } from "./VideoCatalog";
 import { VideoShorts } from "./VideoShorts";
@@ -20,6 +21,7 @@ export function VideoPage(props: {
   const catalog = props.catalog ?? createVideoCatalog();
 
   const transition = ImageTransition();
+  const navigation = isMobile ? createPageTransition() : undefined;
 
   function open(target: VideoRoute, image?: VideoImage) {
     const current = active();
@@ -29,6 +31,7 @@ export function VideoPage(props: {
       return;
     }
     transition?.reset(image);
+    if (!image) navigation?.play("forward");
     stack.update((routes) => [...routes, target]);
   }
 
@@ -37,6 +40,7 @@ export function VideoPage(props: {
     if ((routes.length === 0 || (routes.length === 1 && routes[0] === props.entry)) && props.onExit) props.onExit();
     else {
       transition?.back();
+      if (!transition?.returning()) navigation?.play("back");
       stack.set(routes.slice(0, -1));
     }
   }
@@ -74,7 +78,7 @@ export function VideoPage(props: {
   });
 
   return (
-    <View class="min-h-0 flex-1 bg-background">
+    <View class="min-h-0 flex-1 bg-background" style={navigation?.style}>
       <If when={!active()}><VideoCatalog catalog={catalog} onOpen={open} onBack={props.onExit ? back : undefined} /></If>
       <Each of={stack()}>
         {(route) => {

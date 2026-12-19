@@ -1852,14 +1852,6 @@ export function LiveRoomView(props: {
           </View>
         </PlayerChromeBand>
       </View>
-        <If when={mobile && sidebarVisible() && !stackedPortrait()}>
-          <View
-            testID="live-room-sidebar-backdrop"
-            class="absolute inset-0 z-20 bg-media-stage/45"
-            accessible={false}
-            onPress={restoreMobileLayout}
-          />
-        </If>
         <LiveRoomSidebar
           visible={sidebarVisible()}
           mode={sidebarMode()}

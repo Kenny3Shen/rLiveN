@@ -58,20 +58,55 @@ test("横屏详情覆盖画面，关闭键、右滑和系统返回逐层收起",
   });
   await app.waitFor("id:seekable-player");
   expect(app.layout("id:video-playback-sidebar")).toBe(null);
+  expect(app.layout("id:video-sidebar-backdrop")).toBe(null);
   await app.press("id:video-sidebar-toggle");
   await app.waitFor("id:video-playback-sidebar");
+  await app.waitFor("id:video-sidebar-backdrop");
   expect(app.layout("id:seekable-player")?.width).toBe(850);
+  await app.dragAndHold("id:video-playback-sidebar", { x: 30, y: 0 });
+  await app.drop();
+  await app.waitFor("id:video-sidebar-close");
+  await app.press("id:video-sidebar-settings");
+  await app.drag("id:video-playback-sidebar", { x: 120, y: 0 });
+  expect(app.shows("id:video-sidebar-backdrop")).toBe(true);
+  await app.press("id:video-sidebar-related");
   await app.press("id:video-sidebar-close");
   await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  await app.waitUntil(() => app.layout("id:video-sidebar-backdrop") === null);
   expect(app.layout("id:seekable-player")?.width).toBe(850);
 
   await app.press("id:video-sidebar-toggle");
   await app.waitFor("id:video-playback-sidebar");
   await app.drag("id:video-playback-sidebar", { x: 240, y: 0 });
   await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
+  await app.waitUntil(() => app.layout("id:video-sidebar-backdrop") === null);
   await app.press("id:video-sidebar-toggle");
   await app.waitFor("id:video-playback-sidebar");
   await app.back();
   await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
   expect(app.layout("id:seekable-player")?.width).toBe(850);
+}, 15_000);
+
+test("横屏抽屉退场中重新打开不被旧回调关闭，旋转不残留遮罩", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 850, height: 412, clock: {}, modules,
+  });
+  await app.waitFor("id:video-sidebar-toggle");
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:video-sidebar-close");
+  app.clock!.pause();
+  await app.press("id:video-sidebar-close");
+  await app.clock!.runFor(48);
+  expect(app.layout("id:video-sidebar-backdrop")).not.toBe(null);
+  await app.press("id:video-sidebar-toggle");
+  await app.clock!.runFor(600);
+  app.clock!.resume();
+  expect(app.shows("id:video-sidebar-close")).toBe(true);
+  await app.setViewport(412, 850);
+  await app.waitFor("id:video-playback-sidebar");
+  expect(app.layout("id:video-sidebar-backdrop")).toBe(null);
+  await app.setViewport(850, 412);
+  await app.waitFor("id:video-sidebar-backdrop");
+  await app.press("id:video-sidebar-backdrop", { position: { x: 80, y: 100 } });
+  await app.waitUntil(() => app.layout("id:video-sidebar-backdrop") === null);
 }, 15_000);

@@ -21,7 +21,7 @@ import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "r
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
-import { coverMotion, skeletonMotion } from "../ui/motion";
+import { coverMotion, createPageTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { liveContentTextStyle } from "../ui/tokens";
@@ -215,6 +215,19 @@ export function VideoCatalog(props: {
 }) {
   const catalog = props.catalog;
   const view = () => catalog.view();
+  const navigation = isMobile ? createPageTransition() : undefined;
+  const results = isMobile ? createPageTransition() : undefined;
+  if (results) {
+    let initial = true;
+    effect(() => {
+      catalog.site();
+      catalog.section();
+      catalog.query();
+      catalog.filters();
+      if (!initial) untracked(() => results.play("fade"));
+      initial = false;
+    });
+  }
   const feed = () => catalog.feed();
   const state = () => feed().state();
   const items = () => state().items;
@@ -248,12 +261,14 @@ export function VideoCatalog(props: {
   cleanup(() => { restoreFocus = null; });
 
   function openSearch() {
+    navigation?.play("forward");
     catalog.openSearch();
   }
 
   function closeSearch() {
     if (props.onSearchBack) return props.onSearchBack();
     restoreFocus = "search";
+    navigation?.play("back");
     catalog.closeSearch();
   }
 
@@ -290,7 +305,7 @@ export function VideoCatalog(props: {
   });
 
   return (
-    <View testID="video-catalog" class="relative min-h-0 flex-1 bg-background">
+    <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1 bg-background">
       <PageHeader
         leading={view() === "search" ? (
           <IconButton
@@ -437,7 +452,7 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
+        <View style={results?.style} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"

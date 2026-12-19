@@ -1,9 +1,8 @@
 import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
-import { drawerPan, shouldCloseDrawer } from "../player/mobileLayout";
 import { Icon, IconButton } from "../ui";
-import { colorMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
+import { colorMotion, createDrawerMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
@@ -33,77 +32,96 @@ export function LiveRoomSidebar(props: {
 }) {
   const mode = () => props.mode ?? (isMobile ? "drawer" : "sidebar");
   const overlayOpen = () => props.overlay !== undefined && props.overlay !== null;
-  const canSwipe = () => mode() === "drawer" && !overlayOpen() && props.tab !== "settings";
-  const reveal = createSidebarReveal(() => props.visible);
+  const reveal = isMobile ? undefined : createSidebarReveal(() => props.visible);
+  const drawerMotion = isMobile ? createDrawerMotion({
+    enabled: () => mode() === "drawer",
+    visible: () => props.visible,
+    canSwipe: () => !overlayOpen() && props.tab !== "settings",
+    onClose: () => props.onClose?.(),
+  }) : undefined;
   const transition = RoomTransition();
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
 
   return (
-    <View
-      testID="live-room-sidebar"
-      role={mode() === "sidebar" ? "group" : mode() === "drawer" ? "dialog" : "region"}
-      accessibilityLabel={mode() === "sidebar" ? "直播间右栏" : "直播间面板"}
-      accessibilityElementsHidden={!props.visible}
-      importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
-      style={{ ...reveal, display: props.visible ? "flex" : "none" }}
-      panActivation={canSwipe() ? drawerPan : undefined}
-      onPanEnd={canSwipe() ? (event) => { if (shouldCloseDrawer(event)) props.onClose?.(); } : undefined}
-      class={`flex-col ${clip()} bg-sidebar ${
-        mode() === "drawer"
-          ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border/80 shadow-xl"
-          : mode() === "stacked"
-            ? "relative min-h-0 w-full flex-1 border-t border-border/80"
-            : "relative min-h-0 w-80 shrink-0 border-l border-border/80 xl:w-[340px]"
-      }`}
-    >
-      <View
-        class={`min-h-0 flex-1 flex-col ${clip()}`}
-        disabled={overlayOpen()}
-        accessibilityElementsHidden={overlayOpen()}
-        importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
-      >
-        {props.host}
-        <View class={`${mode() !== "sidebar" ? "h-12" : "h-11"} shrink-0 flex-row items-stretch border-b border-border/80 px-2`}>
-          <Tabs
-            testID="live-room-side-tabs"
-            accessibilityLabel="直播间面板"
-            orientation="horizontal"
-            class="min-w-0 flex-1 flex-row items-stretch gap-1"
-            indicatorClass="bottom-0 h-0.5 bg-foreground"
-          >
-            {roomTabs.map((tab) => (
-              <Tab
-                selected={props.tab === tab.id}
-                accessibilityLabel={tab.label}
-                testID={`live-room-tab-${tab.id}`}
-                class={`group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] hover:bg-muted/45 active:bg-muted/75 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
-                onPress={() => props.onSelect(tab.id)}
-              >
-                <Text class={`text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
-                  {tab.label}
-                </Text>
-              </Tab>
-            ))}
-          </Tabs>
-          <If when={mode() === "drawer" && props.onClose}>
-            <IconButton
-              icon="x"
-              label="关闭直播间侧栏"
-              size="iconSm"
-              testID="live-room-sidebar-close"
-              onPress={() => props.onClose?.()}
-            />
-          </If>
-        </View>
-        <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
-      </View>
-      <If when={overlayOpen()}>
-        {() => {
-          const overlay = props.overlay;
-          return overlay ? overlay() : null;
-        }}
+    <>
+      <If when={drawerMotion?.rendered()}>
+        <View
+          testID="live-room-sidebar-backdrop"
+          class="absolute inset-0 z-20 bg-media-stage/45"
+          style={{ ...drawerMotion?.backdropStyle(), pointerEvents: props.visible ? "auto" : "none" }}
+          accessible={false}
+          onPress={() => props.onClose?.()}
+        />
       </If>
-    </View>
+      <View
+        testID="live-room-sidebar"
+        role={mode() === "sidebar" ? "group" : mode() === "drawer" ? "dialog" : "region"}
+        accessibilityLabel={mode() === "sidebar" ? "直播间右栏" : "直播间面板"}
+        accessibilityElementsHidden={!props.visible}
+        importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
+        style={mode() === "drawer"
+          ? { ...drawerMotion?.style(), display: drawerMotion?.rendered() ? "flex" : "none", pointerEvents: props.visible ? "auto" : "none" }
+          : { ...reveal, display: props.visible ? "flex" : "none" }}
+        pan={drawerMotion?.pan()}
+        panActivation={drawerMotion?.panActivation()}
+        onPanEnd={drawerMotion?.onPanEnd()}
+        class={`flex-col ${clip()} bg-sidebar ${
+          mode() === "drawer"
+            ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border/80 shadow-xl"
+            : mode() === "stacked"
+              ? "relative min-h-0 w-full flex-1 border-t border-border/80"
+              : "relative min-h-0 w-80 shrink-0 border-l border-border/80 xl:w-[340px]"
+        }`}
+      >
+        <View
+          class={`min-h-0 flex-1 flex-col ${clip()}`}
+          disabled={overlayOpen()}
+          accessibilityElementsHidden={overlayOpen()}
+          importantForAccessibility={overlayOpen() ? "no-hide-descendants" : "auto"}
+        >
+          {props.host}
+          <View class={`${mode() !== "sidebar" ? "h-12" : "h-11"} shrink-0 flex-row items-stretch border-b border-border/80 px-2`}>
+            <Tabs
+              testID="live-room-side-tabs"
+              accessibilityLabel="直播间面板"
+              orientation="horizontal"
+              class="min-w-0 flex-1 flex-row items-stretch gap-1"
+              indicatorClass="bottom-0 h-0.5 bg-foreground"
+            >
+              {roomTabs.map((tab) => (
+                <Tab
+                  selected={props.tab === tab.id}
+                  accessibilityLabel={tab.label}
+                  testID={`live-room-tab-${tab.id}`}
+                  class={`group relative min-w-0 flex-1 items-center justify-center rounded-[9.6px] hover:bg-muted/45 active:bg-muted/75 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
+                  onPress={() => props.onSelect(tab.id)}
+                >
+                  <Text class={`text-sm font-medium leading-5 text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}>
+                    {tab.label}
+                  </Text>
+                </Tab>
+              ))}
+            </Tabs>
+            <If when={mode() === "drawer" && props.onClose}>
+              <IconButton
+                icon="x"
+                label="关闭直播间侧栏"
+                size="iconSm"
+                testID="live-room-sidebar-close"
+                onPress={() => props.onClose?.()}
+              />
+            </If>
+          </View>
+          <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+        </View>
+        <If when={overlayOpen()}>
+          {() => {
+            const overlay = props.overlay;
+            return overlay ? overlay() : null;
+          }}
+        </If>
+      </View>
+    </>
   );
 }
 

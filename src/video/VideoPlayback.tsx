@@ -4,12 +4,12 @@ import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioOnlyButton } from "../player/PlayerAudioOnly";
 import { createPlayerFullscreen } from "../player/fullscreen";
-import { createPlayerSidebar, drawerPan, mobilePortrait, portraitStageHeight, shouldCloseDrawer } from "../player/mobileLayout";
+import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
 import { Button, IconButton, MediaActionTile, SwapIcon } from "../ui";
-import { createEntrance } from "../ui/motion";
+import { createDrawerMotion, createEntrance } from "../ui/motion";
 import { ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPopover } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
@@ -160,8 +160,8 @@ export function VideoPlayback(props: {
                 panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => setSidebar(!sidebar())} /></If>}
               />
             </VideoStageFrame>
-            <If when={sidebarVisible() && (!isMobile || detail.state() !== "errored")}>
-              <VideoSidebarFrame onClose={() => setSidebar(false)}>
+            <If when={(!isMobile || detail.state() !== "errored") && (sidebarVisible() || (isMobile && !mobilePortrait()))}>
+              <VideoSidebarFrame visible={sidebarVisible()} onClose={() => setSidebar(false)}>
                 <If when={detail.state() !== "errored"}><VideoSidebarSkeleton /></If>
               </VideoSidebarFrame>
             </If>
@@ -240,23 +240,39 @@ function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
   return <IconButton icon={props.visible ? "panel-right-close" : "panel-right-open"} label={props.visible ? "隐藏侧栏" : "显示侧栏"} testID="video-sidebar-toggle" size="media" tone="media" selected={props.visible} onPress={props.onPress} />;
 }
 
-function VideoSidebarFrame(props: { children: JSX.Element; onClose: () => void; settings?: boolean }) {
-  const reveal = createEntrance("forward");
+function VideoSidebarFrame(props: { visible: boolean; children: JSX.Element; onClose: () => void; settings?: boolean }) {
+  const reveal = isMobile ? undefined : createEntrance("forward");
   const drawer = () => isMobile && !mobilePortrait();
-  const canSwipe = () => drawer() && !props.settings;
+  const motion = isMobile ? createDrawerMotion({
+    enabled: drawer,
+    visible: () => props.visible,
+    canSwipe: () => !props.settings,
+    onClose: () => props.onClose(),
+  }) : undefined;
   return (
-    <View class={drawer() ? "absolute inset-0 z-30 flex-row justify-end" : mobilePortrait() ? "min-h-0 flex-1" : "shrink-0"}>
-      <If when={drawer()}>
-        <View testID="video-sidebar-backdrop" class="absolute inset-0 bg-media-stage/45" accessible={false} onPress={props.onClose} />
-      </If>
-      <View role={drawer() ? "dialog" : "region"} accessibilityLabel={isMobile ? "视频详情" : "视频侧栏"} testID="video-playback-sidebar"
-        style={isMobile ? undefined : reveal}
-        panActivation={canSwipe() ? drawerPan : undefined}
-        onPanEnd={canSwipe() ? (event) => { if (shouldCloseDrawer(event)) props.onClose(); } : undefined}
-        class={`min-h-0 border-border-subtle bg-sidebar ${drawer() ? "w-[88%] max-w-[360px] rounded-l-2xl border-l shadow-xl" : mobilePortrait() ? "w-full flex-1 border-t" : "w-80 flex-1 border-l xl:w-[340px]"}`}>
-        {props.children}
+    <If when={!drawer() || motion?.rendered()}>
+      <View style={{ pointerEvents: props.visible ? "auto" : "none" }} class={drawer() ? "absolute inset-0 z-30 flex-row justify-end" : mobilePortrait() ? "min-h-0 flex-1" : "shrink-0"}>
+        <If when={drawer()}>
+          <View
+            testID="video-sidebar-backdrop"
+            class="absolute inset-0 bg-media-stage/45"
+            style={{ ...motion?.backdropStyle(), pointerEvents: props.visible ? "auto" : "none" }}
+            accessible={false}
+            onPress={props.onClose}
+          />
+        </If>
+        <View role={drawer() ? "dialog" : "region"} accessibilityLabel={isMobile ? "视频详情" : "视频侧栏"} testID="video-playback-sidebar"
+          style={drawer() ? { ...motion?.style(), pointerEvents: props.visible ? "auto" : "none" } : mobilePortrait() ? undefined : reveal}
+          accessibilityElementsHidden={drawer() && !props.visible}
+          importantForAccessibility={drawer() && !props.visible ? "no-hide-descendants" : "auto"}
+          pan={motion?.pan()}
+          panActivation={motion?.panActivation()}
+          onPanEnd={motion?.onPanEnd()}
+          class={`min-h-0 border-border-subtle bg-sidebar ${drawer() ? "w-[88%] max-w-[360px] rounded-l-2xl border-l shadow-xl" : mobilePortrait() ? "w-full flex-1 border-t" : "w-80 flex-1 border-l xl:w-[340px]"}`}>
+          {props.children}
+        </View>
       </View>
-    </View>
+    </If>
   );
 }
 
@@ -602,8 +618,8 @@ function VideoPartPlayback(props: {
             <Text accessibilityLiveRegion="polite" class="text-sm text-media-controls-foreground">{message()}</Text>
           </View>}
         </If>
-        <If when={props.sidebar}>
-          <VideoSidebarFrame onClose={props.onSidebar} settings={props.panel === "settings"}>
+        <If when={(isMobile && !mobilePortrait()) || props.sidebar}>
+          <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"}>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
             <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
               <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />

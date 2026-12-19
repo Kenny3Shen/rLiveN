@@ -523,6 +523,37 @@ test("热词在管理抽屉逐条编辑，Escape 先取消编辑再关闭并归�
   expect(app.shows("id:settings-live-captions-save")).toBe(false);
 }, 15_000);
 
+test("手机热词面板关闭动画结束后可重开，返回先取消编辑", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {},
+    modules: nativeModules({
+      "Settings.getLiveCaptionPreferences": async () => ({
+        model: "qwen3", provider: "auto", vadEnabled: true, punctuationEnabled: true,
+        speakerEnabled: false, hotwords: ["主播名"], windowSeconds: 0.2, fontSize: 20,
+        translationEnabled: false, translationFrom: "auto", translationTo: "zh-CN",
+      }),
+    }),
+  });
+  const hotwords = "id:settings-live-captions-hotwords";
+  await app.press("id:settings-open-playback");
+  await app.scroll("id:settings-playback-scroll", 760);
+  await app.press(hotwords + "-manage");
+  await app.waitFor("role:button[编辑主播名]");
+  await app.press("role:button[编辑主播名]");
+  await app.back();
+  await app.waitFor("role:button[编辑主播名]");
+  app.clock!.pause();
+  await app.press(hotwords + "-close");
+  expect(app.layout(hotwords + "-drawer")).not.toBe(null);
+  app.clock!.resume();
+  await app.waitFor(hotwords + "-drawer", { state: "gone" });
+  await app.press(hotwords + "-manage");
+  await app.waitFor(hotwords + "-input");
+  await app.back();
+  await app.waitFor(hotwords + "-drawer", { state: "gone" });
+  expect(app.shows("id:settings-playback-back")).toBe(true);
+}, 15_000);
+
 test("字幕设置自动保存，失败后可重试并应用原生返回值", async () => {
   let preferences: LiveCaptionPreferences = {
     model: "qwen3",

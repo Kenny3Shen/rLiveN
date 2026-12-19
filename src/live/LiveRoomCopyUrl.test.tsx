@@ -54,11 +54,14 @@ test("手机直播竖屏面板可收起，横屏抽屉可右滑或返回关闭",
 
   await app.setViewport(850, 412);
   await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  expect(app.layout("id:live-room-sidebar-backdrop")).toBe(null);
   await app.press("id:live-chat-toggle");
   await app.waitFor("id:live-room-sidebar");
+  await app.waitFor("id:live-room-sidebar-backdrop");
   expect(app.layout("id:live-room-sidebar")?.width).toBeLessThan(850);
   await app.press("id:live-room-sidebar-close");
   await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
+  await app.waitUntil(() => app.layout("id:live-room-sidebar-backdrop") === null);
   await app.press("id:live-chat-toggle");
   await app.waitFor("id:live-room-sidebar");
   await app.drag("id:live-room-sidebar", { x: 220, y: 0 });

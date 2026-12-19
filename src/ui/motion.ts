@@ -1,4 +1,4 @@
-import { createAnimatedValue, createMotion, Easing, effect, reduceMotion, type ViewStyle } from "nsh";
+import { computed, createAnimatedValue, createMotion, Easing, effect, reduceMotion, safeArea, signal, windowSize, type PanEvent, type ViewStyle } from "nsh";
 
 export const motionDuration = { press: 80, instant: 120, fast: 180, base: 240, slow: 320 } as const;
 export const motionDistance = { small: 4, medium: 8, large: 16 } as const;
@@ -29,16 +29,31 @@ export function chromeMotion(edge: "top" | "bottom", visible: boolean, grouped =
     : `transition ${instant} opacity-0 motion-safe:${shift} ${reveal}`;
 }
 
-export function createEntrance(direction: "forward" | "back" | "up" | "fade") {
+type Entrance = "forward" | "back" | "up" | "fade";
+
+function entranceSpec(direction: Entrance) {
   const translateX = direction === "forward" ? motionDistance.medium : direction === "back" ? -motionDistance.medium : 0;
   const translateY = direction === "up" ? motionDistance.small : 0;
-  return createMotion({
-    enter: {
-      duration: motionDuration.base,
-      easing: Easing.out(Easing.cubic),
-      keyframes: [{ opacity: 0, translateX, translateY }, { opacity: 1, translateX: 0, translateY: 0 }],
+  return {
+    duration: motionDuration.base,
+    easing: Easing.out(Easing.cubic),
+    keyframes: [{ opacity: 0, translateX, translateY }, { opacity: 1, translateX: 0, translateY: 0 }],
+  };
+}
+
+export function createEntrance(direction: Entrance) {
+  return createMotion({ enter: entranceSpec(direction) }).style;
+}
+
+export function createPageTransition() {
+  const motion = createMotion();
+  return {
+    style: motion.style,
+    play(direction: Entrance) {
+      if (reduceMotion()) motion.reset();
+      else void motion.play(entranceSpec(direction));
     },
-  }).style;
+  };
 }
 
 export function createSidebarReveal(visible: () => boolean): ViewStyle {
@@ -49,4 +64,68 @@ export function createSidebarReveal(visible: () => boolean): ViewStyle {
     else void progress.timing(1, { duration: motionDuration.base, easing: "easeOut" });
   });
   return { opacity: progress, translate: [offset, 0] };
+}
+
+const drawerPan = { activeOffsetX: 18, failOffsetY: 12, direction: "right" } as const;
+
+export function createDrawerMotion(options: {
+  enabled: () => boolean;
+  visible: () => boolean;
+  canSwipe: () => boolean;
+  onClose: () => void;
+}) {
+  const width = computed(() => {
+    const { left, right } = safeArea();
+    return Math.max(1, Math.min(360, (windowSize().width - left - right) * 0.88));
+  });
+  const open = computed(() => options.enabled() && options.visible());
+  const offset = createAnimatedValue(open() ? 0 : width());
+  const moving = computed(() => {
+    const span = width();
+    const translate = offset.interpolate({ inputRange: [0, span], outputRange: [0, span] });
+    const opacity = offset.interpolate({ inputRange: [0, span], outputRange: [1, 0] });
+    return { style: { translate: [translate, 0] } satisfies ViewStyle, backdropStyle: { opacity } };
+  });
+  type Change = { open: boolean; enabled: boolean; animate: boolean; width: number };
+  const change = computed<Change>((previous: Change | undefined) => {
+    const enabled = options.enabled();
+    const span = width();
+    const visible = open();
+    const animate = !reduceMotion() && enabled && previous?.enabled === true && previous.width === span && previous.open !== visible;
+    return { open: visible, enabled, animate, width: span };
+  });
+  const finishedExit = signal<Change>();
+  let releaseVelocity = 0;
+  effect(() => {
+    const state = change();
+    const target = state.open ? 0 : state.width;
+    const velocity = releaseVelocity;
+    releaseVelocity = 0;
+    if (!state.animate) return offset.set(target);
+    let active = true;
+    void offset.spring(target, { ...revealSpring, velocity }).then(({ finished }) => {
+      if (active && finished && !state.open) finishedExit.set(state);
+    });
+    return () => { active = false; };
+  });
+
+  function onPanEnd({ cancelled, translation, velocity }: PanEvent) {
+    if (!open()) return;
+    if (!cancelled && options.canSwipe() && translation.x > Math.abs(translation.y) * 1.25 &&
+        (translation.x > 40 || (translation.x > drawerPan.activeOffsetX && velocity.x > 650))) {
+      releaseVelocity = velocity.x;
+      options.onClose();
+    } else if (reduceMotion()) offset.set(0);
+    else void offset.spring(0, { ...revealSpring, velocity: cancelled ? 0 : velocity.x });
+  }
+
+  const swipe = () => open() && options.canSwipe();
+  return {
+    rendered: () => open() || (change().animate && finishedExit() !== change()),
+    style: () => moving().style,
+    backdropStyle: () => moving().backdropStyle,
+    pan: () => swipe() && !reduceMotion() ? { x: offset } : undefined,
+    panActivation: () => swipe() ? drawerPan : undefined,
+    onPanEnd: () => swipe() ? onPanEnd : undefined,
+  };
 }

@@ -2,6 +2,7 @@ import { effect, keymap, List, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { Button, Icon, Input, Sheet, type IconName } from "../ui";
+import { createEntrance } from "../ui/motion";
 import { isMobile } from "../shell/device";
 
 export function SettingsEntryListManageButton(props: {
@@ -97,6 +98,14 @@ export function SettingsEntryListEditor(props: {
   const editing = signal<string | null>(null);
   const revision = signal("");
   const error = signal<string | null>(null);
+  const inlineEntrance = isMobile && props.inline ? createEntrance("forward") : undefined;
+  const sheetOpen = signal(true);
+  const canDismiss = () => editing() === null && !draft().trim() && !props.saving;
+
+  function close() {
+    if (isMobile && !props.inline) sheetOpen.set(false);
+    else props.onClose();
+  }
 
   function cancelEdit() {
     editing.set(null);
@@ -145,14 +154,16 @@ export function SettingsEntryListEditor(props: {
     <View
       testID={`${id}-drawer`}
       class={`h-full min-h-0 flex-col gap-3 ${isMobile && !props.inline ? "px-4 pt-2" : "p-4"} ${props.inline ? "bg-popover" : ""}`}
-      style={isMobile && !props.inline ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 16px)" } : undefined}
+      style={props.inline
+        ? inlineEntrance
+        : isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 16px)" } : undefined}
     >
       <View
         class={`${isMobile ? "min-h-12" : "h-7"} shrink-0 flex-row items-center justify-between gap-2`}
         style={props.inline ? undefined : { paddingRight: window.titleBar().right }}
       >
         <Text role="header" class="text-base font-medium leading-6 text-popover-foreground">{config.title}</Text>
-        <EntryAction icon="chevron-right" label="关闭" testID={`${id}-close`} onPress={props.onClose} />
+        <EntryAction icon={isMobile && !props.inline ? "x" : "chevron-right"} label="关闭" testID={`${id}-close`} onPress={close} />
       </View>
       <EntryInput
         id={`${id}-input`} value={draft()} label={`添加${config.noun}`} placeholder={config.placeholder}
@@ -214,8 +225,9 @@ export function SettingsEntryListEditor(props: {
 
   return (
     <Sheet
-      side={isMobile ? "bottom" : "right"} open
-      closeOnSwipe={isMobile}
+      side={isMobile ? "bottom" : "right"} open={sheetOpen()}
+      closeOnSwipe={isMobile && canDismiss()}
+      closeOnBackdropPress={!isMobile || canDismiss()}
       grabber={isMobile}
       grabberAccessibilityLabel={`调整${config.title}面板高度`}
       detents={isMobile ? [{ fraction: 0.72 }, "large"] : undefined}
@@ -226,7 +238,8 @@ export function SettingsEntryListEditor(props: {
       backdropClass="bg-overlay"
       closeOnEscape={editing() === null}
       onCancel={cancelEdit}
-      onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+      onOpenChange={({ open }) => { if (!open) close(); }}
+      onClose={isMobile ? props.onClose : undefined}
     >
       {content}
     </Sheet>

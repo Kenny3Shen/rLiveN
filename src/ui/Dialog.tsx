@@ -1,5 +1,6 @@
 import { reduceMotion, split } from "nsh";
 import { Dialog as BaseDialog, type DialogProps } from "nsh/base";
+import { isMobile } from "../shell/device";
 import { backdropClass, popupClass } from "./styles";
 
 export type { DialogProps, DialogChangeReason } from "nsh/base";
@@ -10,7 +11,7 @@ export function Dialog(props: DialogProps) {
   return (
     <BaseDialog
       {...native}
-      animation={reduceMotion() ? "none" : own.animation ?? "fade"}
+      animation={reduceMotion() ? "none" : own.animation ?? (isMobile ? "slide" : "fade")}
       class={`${popupClass} ${own.class ?? ""}`}
       backdropClass={`${backdropClass} ${own.backdropClass ?? ""}`}
     />
