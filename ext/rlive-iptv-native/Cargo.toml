@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "=0.10.0"
+nsh-core = "=0.10.1"
 rlive-iptv = { path = "../../crates/rlive-iptv" }
 rlive-native = { path = "../rlive-native" }
 rlive-stream-proxy = { path = "../../crates/rlive-stream-proxy" }
@@ -19,5 +19,5 @@ rlive-history = { path = "../../crates/rlive-history", features = ["test-support
 rlive-settings = { path = "../../crates/rlive-settings" }
 serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
-nsh-core = { version = "=0.10.0", features = ["declarations"] }
+nsh-core = { version = "=0.10.1", features = ["declarations"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }

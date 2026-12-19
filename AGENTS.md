@@ -10,7 +10,7 @@
 
 ## NSH 开发
 
-- 项目从 NSH mixed 脚手架展开，仅交付 Windows 桌面。CLI 与 `nsh-core` 同用 0.10.0；升级先读官方 breaking changes。
+- 项目从 NSH mixed 脚手架展开，仅交付 Windows 桌面。CLI 与 `nsh-core` 同用 0.10.1；升级先读官方 breaking changes。
 - 先读 [NSH Skill](.agents/skills/nsh/SKILL.md) 的 mixed、coding guides 和对应功能章节。改变界面前完整阅读 [NSH Design Guides](.agents/skills/nsh-design-guides/SKILL.md) 与 [DESIGN.md](DESIGN.md)。通过官方文档、Rust 源码和 `.nsh/types/` 查证 API，不猜测属性，不改生成文件。
 - `App.tsx` 组装窗口和全局会话；`src/` 分领域维护 NSH TSX，`src/ui/` 管样式组件。组件函数只运行一次，响应式读取留在绑定或 `effect` 中；每份状态只有一个所有者。不得引入 DOM、浏览器播放器或另一套前端运行时。
 - `ext/rlive-native/`、`ext/rlive-iptv-native/` 是通过 `nsh.json` 注册的 Rust 扩展，桥接类型从 Rust 生成。站点、弹幕、SQLite、FFmpeg、录制等业务在 `crates/`；优先使用已有服务与会话边界，不在 TSX 重写业务。

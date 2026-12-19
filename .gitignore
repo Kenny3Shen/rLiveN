@@ -1,6 +1,5 @@
 .nsh/
 /.cargo/config.toml
-/.cargo/rlive-nsh-0.10.0/
 target/
 node_modules/
 __pycache__/

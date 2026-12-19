@@ -666,7 +666,7 @@ function New-HlsVod {
     [System.IO.File]::WriteAllText((Join-Path $OutputDir 'master.m3u8'), $masterPlaylist, [System.Text.UTF8Encoding]::new($false))
 }
 if (-not $ReleaseWindow -and -not (Get-Command $Nsh -ErrorAction SilentlyContinue)) {
-    throw "找不到 nsh：$Nsh。请把 NSH 0.10.0 的 bin 加入 PATH，或用 -Nsh 指定 nsh.exe。"
+    throw "找不到 nsh：$Nsh。请把 NSH 0.10.1 的 bin 加入 PATH，或用 -Nsh 指定 nsh.exe。"
 }
 $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
 if (-not $pythonCommand) {

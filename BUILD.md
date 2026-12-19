@@ -4,7 +4,7 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ## 工具链
 
-- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.10.0](https://github.com/longbridge/nsh/releases/tag/v0.10.0)、Bun、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。
+- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1)、Bun、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。
 - 录制、回放需要 MSYS2 和 LLVM/Clang。可设置 `MSYS2_ROOT` 到 MSYS2 根目录，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。首次准备时脚本会通过 `pacman` 补齐 MinGW-w64 工具，并下载、校验和编译 FFmpeg 9.0.2 官方源码。
 - FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；CI 便携包只带录制的 FFmpeg 动态库，不带此工具。
 
@@ -31,7 +31,6 @@ bun install --frozen-lockfile
 本地统一用 `nsh run --target windows` 启动支持热更新的 Debug 宿主，不加 `--release`。调试前在专用会话设置隔离数据路径，结束后关闭该会话：
 
 ```powershell
-bun scripts/prepare-nsh-debug.ts
 $env:CARGO_TERM_VERBOSE = 'false'
 $env:RLIVE_DATA_DIR = Join-Path $env:TEMP ('rliven-dev-' + [guid]::NewGuid().ToString('N'))
 $env:RLIVE_DB_PATH = Join-Path $env:RLIVE_DATA_DIR 'rlive.db'
@@ -39,8 +38,6 @@ nsh run --target windows
 ```
 
 已有窗口运行时，不要关闭其他实例；用 `nsh run --target windows --port 0` 启用独立端口。
-
-`prepare-nsh-debug.ts` 在项目 `.cargo` 下为 `nsh-core 0.10.0` 创建本地副本，应用 [NSH #6408](https://github.com/longbridge/nsh/pull/6408) 的调试诊断修复。首次缺少依赖时先运行 `nsh check`。启用或撤销后需重建 Debug 宿主，已有窗口仅热更新 TSX 不会替换 Rust 代码。运行 `bun scripts/prepare-nsh-debug.ts --remove` 撤销。脚本不会改写全局 Cargo 缓存，CI 不执行此步骤。
 
 ## 聚焦检查
 

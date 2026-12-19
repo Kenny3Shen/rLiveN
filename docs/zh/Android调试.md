@@ -2,9 +2,9 @@
 
 ## 环境
 
-在 x86_64 Linux 或 WSL 上准备 NSH 0.10.0、Rust、JDK 17、Android SDK 和 NDK 29。将 adb 加入 PATH，设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。交叉编译需要 make、Perl、pkg-config、libclang、curl、tar、xz 和 sha256sum。宿主也需要能构建桌面 Rust 扩展的 FFmpeg 开发库，供 NSH 生成类型。
+在 x86_64 Linux 或 WSL 上准备 NSH 0.10.1、Rust、JDK 17、Android SDK 和 NDK 29。将 adb 加入 PATH，设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。交叉编译需要 make、Perl、pkg-config、libclang、curl、tar、xz 和 sha256sum。宿主也需要能构建桌面 Rust 扩展的 FFmpeg 开发库，供 NSH 生成类型。
 
-NSH 0.10.0 构建宿主需要 Android SDK Platform 35 的 android.jar，即使模拟器运行 API 36 也需要它。可用 `sdkmanager "platforms;android-35"` 准备。若本地已在 build/android/sdk 缓存了包含该平台及工具的 SDK，可在运行脚本时将 ANDROID_HOME 和 ANDROID_SDK_ROOT 同时指向它。
+NSH 0.10.1 构建宿主需要 Android SDK Platform 35 的 android.jar，即使模拟器运行 API 36 也需要它。可用 `sdkmanager "platforms;android-35"` 准备。若本地已在 build/android/sdk 缓存了包含该平台及工具的 SDK，可在运行脚本时将 ANDROID_HOME 和 ANDROID_SDK_ROOT 同时指向它。
 
 使用空白测试 AVD，避免导入个人数据。下面以 API 36 的 x86_64 模拟器为例。脚本根据设备主 ABI 选择 x86_64 或 arm64-v8a。
 
