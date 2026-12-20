@@ -5,7 +5,6 @@ import {
   createAnimatedValue,
   Easing,
   effect,
-  Image,
   keymap,
   linkedSignal,
   reduceMotion,
@@ -30,11 +29,9 @@ import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
 import type { PlaybackClock } from "../player/SeekablePlayer";
-import { videoCover } from "./VideoCatalog";
 
 const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
-const STEP_DURATION = 280;
 const SNAP_SPRING = { stiffness: 360, damping: 34, mass: 1 } as const;
 const RETURN_SPRING = { stiffness: 460, damping: 38, mass: 1 } as const;
 
@@ -45,6 +42,8 @@ export function ShortsStage(props: {
   nextItem?: VideoCard;
   hasPrevious: boolean;
   src?: string;
+  previousSrc?: string;
+  nextSrc?: string;
   resume?: number;
   error?: string | null;
   loadingLabel?: string;
@@ -81,6 +80,7 @@ export function ShortsStage(props: {
   const seekPending = linkedSignal(() => { props.src; return false; });
   const focused = signal(false);
   const stageHeight = signal(640);
+  const incoming = signal<VideoCard | undefined>();
 
   const drag = createAnimatedValue(0);
   const dampedDown = drag.interpolate({
@@ -124,11 +124,19 @@ export function ShortsStage(props: {
   let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let seekUntil = 0;
-  let transitioning = false;
-  let transitionToken = 0;
   let disposed = false;
 
-  const sources = () => props.src && !failure() ? [props.src] : [];
+  const sources = computed(() => [props.previousSrc, failure() ? undefined : props.src, props.nextSrc]
+    .filter((src): src is string => Boolean(src)));
+  const waiting = computed(() => isActive() && !failure() && (!props.src || buffering() || (!paused() && !advanced())));
+  const showLoading = linkedSignal(() => { waiting(); props.currentItem; return false; });
+
+  effect(() => {
+    if (!waiting()) return;
+    props.currentItem;
+    const timer = setTimeout(() => showLoading.set(true), motionDuration.slow);
+    return () => clearTimeout(timer);
+  });
 
   function toggleNativeFullScreen() {
     if (fullScreen() || available()) toggleFullScreen();
@@ -158,25 +166,24 @@ export function ShortsStage(props: {
     paused.update((value) => !value);
   }
 
-  function resetSourcePlayback() {
-    lastClock = null;
-    seeking = null;
-  }
-
   function updateLength(seconds: number) {
     if (Number.isFinite(seconds) && seconds > 0) length.set(seconds);
   }
 
   function updateClock(seconds: number, total: number) {
-    if (!loaded() || !Number.isFinite(seconds) || seconds < 0) return;
+    const item = props.currentItem;
+    const src = props.src;
+    if (!item || !src || !loaded() || !Number.isFinite(seconds) || seconds < 0) return;
     updateLength(total);
     if (seeking !== null && Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
     batch(() => {
       seeking = null;
-      if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
+      if (props.currentItem === item && props.src === src && !paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
       lastClock = seconds;
-      position.set(seconds);
-      seekPending.set(false);
+      if (props.currentItem === item && props.src === src) {
+        position.set(seconds);
+        seekPending.set(false);
+      }
     });
   }
 
@@ -186,14 +193,11 @@ export function ShortsStage(props: {
   }
 
   function animateStep(direction: -1 | 1, velocityY?: number) {
-    if (!isActive() || popupOpen() || transitioning) return;
-    if (direction === -1 && !props.hasPrevious) {
+    if (!isActive() || popupOpen() || incoming()) return;
+    const destination = direction === 1 ? props.nextItem : props.previousItem;
+    if (!destination) {
       springBack();
-      return;
-    }
-    if (direction === 1 && !props.nextItem) {
-      springBack();
-      props.onStep(1);
+      if (direction === 1) props.onStep(1);
       return;
     }
     if (reduceMotion()) {
@@ -204,24 +208,21 @@ export function ShortsStage(props: {
       return;
     }
 
-    transitioning = true;
-    const token = ++transitionToken;
+    incoming.set(destination);
     const target = direction === 1 ? -stageHeight() : stageHeight();
     const anim = velocityY !== undefined
       ? drag.spring(target, { ...SNAP_SPRING, velocity: velocityY })
-      : drag.timing(target, { duration: STEP_DURATION, easing: Easing.out(Easing.cubic) });
+      : drag.timing(target, { duration: motionDuration.base, easing: Easing.out(Easing.cubic) });
 
     void anim.then(({ finished }) => {
-      if (disposed || token !== transitionToken) return;
-      transitioning = false;
-      if (finished) {
-        batch(() => {
+      if (disposed) return;
+      batch(() => {
+        if (finished && isActive() && !popupOpen() && destination === (direction === 1 ? props.nextItem : props.previousItem)) {
           props.onStep(direction);
-          drag.set(0);
-        });
-      } else {
+        }
+        incoming.set(undefined);
         drag.set(0);
-      }
+      });
     });
   }
 
@@ -245,7 +246,8 @@ export function ShortsStage(props: {
 
   effect(() => {
     props.src;
-    resetSourcePlayback();
+    lastClock = null;
+    seeking = null;
   });
 
   effect(() => {
@@ -287,7 +289,6 @@ export function ShortsStage(props: {
 
   cleanup(() => {
     disposed = true;
-    transitionToken += 1;
     video = undefined;
     stage = undefined;
     rateTrigger = null;
@@ -314,94 +315,100 @@ export function ShortsStage(props: {
         class="absolute inset-0"
         style={{ translate: [0, props.hasPrevious ? drag : dampedDown] }}
       >
-        <If when={props.previousItem}>
-          {(item) => (
-            <View
-              testID="shorts-slot-prev"
-              class="absolute inset-x-0 overflow-hidden bg-media-stage"
-              style={{ top: -stageHeight(), height: stageHeight() }}
-              accessibilityElementsHidden
-            >
-              <ShortsCoverFrame item={item()} />
-            </View>
-          )}
-        </If>
+        <Each of={sources()} key={(url) => url}>
+          {(url) => {
+            const src = url();
+            const current = computed(() => props.src === src);
+            const offset = () => current() ? 0 : props.previousSrc === src ? -1 : 1;
+            const entering = () => Boolean(incoming() && incoming() === (offset() < 0 ? props.previousItem : props.nextItem));
+            let ref: VideoRef | undefined;
+            let metadata: number | undefined;
+            let failed = false;
+            let played = false;
+            let removed = false;
 
-        <View
-          testID="shorts-slot-current"
-          class="absolute inset-x-0 top-0 overflow-hidden bg-media-stage"
-          style={{ height: stageHeight() }}
-        >
-          <If when={props.currentItem}>
-            {(item) => <ShortsCoverFrame item={item()} hideSharp={advanced()} />}
-          </If>
+            function activate() {
+              if (removed || !current() || !ref) return;
+              if (failed) {
+                props.onRetry(0);
+                return;
+              }
+              video = ref;
+              if (metadata === undefined || loaded()) return;
+              updateLength(metadata);
+              loaded.set(true);
+              const target = pendingSeek ?? props.resume;
+              pendingSeek = null;
+              if (target && target > 0 && (duration() <= 0 || target < duration() - 1)) seek(target);
+            }
 
-          <Each of={sources()} key={(url) => url}>
-            {(url) => {
-              const src = url();
-              let didLoad = false;
-              let currentVideo: VideoRef | undefined;
-              const current = () => props.src === src && !failure();
-              cleanup(() => {
-                if (video === currentVideo) video = undefined;
-                currentVideo = undefined;
-              });
-              return (
+            effect(() => {
+              if (current()) {
+                played = true;
+                untracked(activate);
+              } else if (entering()) {
+                played = true;
+              } else if (played) {
+                played = false;
+                if (video === ref) video = undefined;
+                if (metadata !== undefined) ref?.seek(0);
+              }
+            });
+            cleanup(() => {
+              removed = true;
+              if (video === ref) video = undefined;
+              ref = undefined;
+            });
+
+            return (
+              <View
+                testID={current() ? "shorts-slot-current" : offset() < 0 ? "shorts-slot-prev" : "shorts-slot-next"}
+                class="absolute inset-x-0 overflow-hidden bg-media-stage"
+                style={{ top: offset() * stageHeight(), height: stageHeight() }}
+                accessibilityElementsHidden={!current()}
+              >
                 <Video
-                  ref={(ref) => {
-                    currentVideo = ref;
-                    if (ref || props.src === src) video = ref;
-                  }}
-                  testID="seekable-video"
-                  class={`absolute inset-0 size-full object-contain ${advanced() ? "opacity-100" : "opacity-0"}`}
+                  ref={(node) => { ref = node; }}
+                  testID={current() ? "seekable-video" : offset() < 0 ? "shorts-video-prev" : "shorts-video-next"}
+                  class="absolute inset-0 size-full object-contain"
                   src={src}
                   controls={false}
                   focusable={false}
-                  paused={effectivePaused()}
-                  muted={playerAudioMuted() || !isActive()}
+                  paused={current() ? effectivePaused() : !isActive() || !entering()}
+                  muted={!current() || !isActive() || playerAudioMuted()}
                   volume={playerAudioVolume()}
-                  rate={playbackRate()}
+                  rate={current() ? playbackRate() : 1}
+                  progressUpdateInterval={current() && !advanced() ? 80 : 250}
                   onLoad={({ duration: seconds }) => {
-                    if (!current()) return;
-                    updateLength(seconds);
-                    loaded.set(true);
-                    const requestedSeek = pendingSeek;
-                    pendingSeek = null;
-                    if (requestedSeek !== null) seek(requestedSeek);
-                    else if (!didLoad && props.resume && props.resume > 0 && (duration() <= 0 || props.resume < duration() - 1)) seek(props.resume);
-                    didLoad = true;
+                    metadata = seconds;
+                    activate();
                   }}
-                  onProgress={({ currentTime, duration: seconds }) => { if (current()) updateClock(currentTime, seconds); }}
-                  onBuffer={({ isBuffering }) => { if (current()) buffering.set(isBuffering); }}
+                  onProgress={({ currentTime, duration: seconds }) => {
+                    if (!removed && current() && !effectivePaused()) updateClock(currentTime, seconds);
+                  }}
+                  onBuffer={({ isBuffering }) => {
+                    if (!removed && current()) untracked(() => {
+                      if (current() && !effectivePaused()) buffering.set(isBuffering);
+                    });
+                  }}
                   onEnd={() => {
-                    if (!current() || !advanced()) return;
-                    if (autoNext()) {
-                      animateStep(1);
-                      return;
-                    }
-                    seek(0);
+                    if (removed || !current() || !advanced()) return;
+                    if (autoNext()) animateStep(1);
+                    else seek(0);
                   }}
-                  onError={() => { if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。"); }}
+                  onError={() => {
+                    if (removed) return;
+                    if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。");
+                    else failed = true;
+                  }}
                 />
-              );
-            }}
-          </Each>
-
+              </View>
+            );
+          }}
+        </Each>
+        <View class="absolute inset-0" style={{ pointerEvents: "none" }}>
           {props.renderOverlay?.(clock)}
         </View>
-
-        <If when={props.nextItem}>
-          {(item) => (
-            <View
-              testID="shorts-slot-next"
-              class="absolute inset-x-0 overflow-hidden bg-media-stage"
-              style={{ top: stageHeight(), height: stageHeight() }}
-              accessibilityElementsHidden
-            >
-              <ShortsCoverFrame item={item()} />
-            </View>
-          )}
-        </If>
       </View>
 
       {/* 顶部与底部柔和可读性渐变遮罩 */}
@@ -448,7 +455,7 @@ export function ShortsStage(props: {
       </If>
 
       {/* 加载与缓冲指示 */}
-      <If when={!failure() && (!props.src || buffering() || (!effectivePaused() && !advanced()))}>
+      <If when={showLoading() && waiting()}>
         <LoadingIndicator
           label={buffering() ? "正在缓冲" : props.loadingLabel ?? "正在加载短视频"}
           class="absolute inset-0"
@@ -639,36 +646,6 @@ export function ShortsStage(props: {
           </View>
         </View>
       </View>
-    </View>
-  );
-}
-
-function ShortsCoverFrame(props: { item: VideoCard; hideSharp?: boolean }) {
-  const cover = () => videoCover(props.item.cover);
-  return (
-    <View class="absolute inset-0 overflow-hidden bg-media-stage" accessibilityElementsHidden>
-      <If when={cover()}>
-        {(src) => (
-          <>
-            <Image
-              src={src()}
-              accessible={false}
-              class="absolute inset-0 size-full object-cover"
-              style={{
-                filter: "blur(36px) brightness(0.42) saturate(1.15)",
-                scale: 1.14,
-              }}
-            />
-            <If when={!props.hideSharp}>
-              <Image
-                src={src()}
-                accessible={false}
-                class="absolute inset-0 size-full object-contain"
-              />
-            </If>
-          </>
-        )}
-      </If>
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type LayoutTreeNode } from "nsh/test";
 import type { VideoSearchFilters } from "rlive-native";
 
 const desktop = { platform: "windows", width: 1280, height: 720, clock: {} } as const;
@@ -1053,10 +1053,10 @@ test("短视频默认只看竖屏，混合画幅单独取流，切回保留位�
   expect(filters).toEqual([true, false]);
 });
 
-test("短视频换片释放迟到会话，清屏保持舞台尺寸，评论停靠时可滚轮换片", async () => {
+test("短视频预载相邻画面，清屏保持舞台尺寸，评论停靠时滚轮和拖动复用会话", async () => {
   const items = [1, 2, 3].map((index) => ({
     kind: "ugc", siteId: "bilibili", id: `BV${index}`, cid: index, aid: `${index + 10}`,
-    title: `短片${index}`, author: "测试作者", cover: "", duration: 30, playCount: 50,
+    title: `短片${index}`, author: "测试作者", cover: transitionCover, duration: 30, playCount: 50,
   }));
   const opened: string[] = [];
   const closed: string[] = [];
@@ -1096,9 +1096,16 @@ test("短视频换片释放迟到会话，清屏保持舞台尺寸，评论停�
   release();
   await Promise.all([opening, moving]);
   await app.waitFor("id:seekable-video");
-  await app.waitUntil(() => closed.includes("1"));
-  expect(opened).toEqual(["BV1:1", "BV2:2"]);
+  const collectVideos = (nodes: LayoutTreeNode[]): LayoutTreeNode[] => nodes.flatMap((node) =>
+    node.type === "video" ? [node] : collectVideos(node.children));
+  await app.waitUntil(() => opened.length >= 3);
+  const videos = collectVideos(app.layoutTree());
+  expect(videos.map((node) => node.testID)).toEqual(["shorts-video-prev", "seekable-video", "shorts-video-next"]);
+  expect(opened).toEqual(["BV1:1", "BV2:2", "BV3:3"]);
+  expect(closed).toEqual([]);
   const media = app.layout("id:seekable-video")!;
+  expect(videos[0].frame.y).toBe(media.y - media.height);
+  expect(videos[2].frame.y).toBe(media.y + media.height);
   const info = app.layout("id:shorts-info")!;
   expect(info.y).toBeGreaterThan(media.y);
   expect(info.y + info.height).toBeLessThanOrEqual(app.layout("id:shorts-bottom-bar")!.y);
@@ -1117,6 +1124,8 @@ test("短视频换片释放迟到会话，清屏保持舞台尺寸，评论停�
   expect(app.layout("id:seekable-video")!.width).toBeLessThan(media.width);
   await app.wheel("id:shorts-gestures", { y: 80 });
   await app.waitFor("短片3");
+  expect(closed).toEqual(["1"]);
+  expect(opened.length).toBe(3);
   expect(app.shows("id:shorts-comments")).toBe(true);
   await app.keyboard.press("escape");
   await app.waitFor("label:下一条短视频");
@@ -1124,6 +1133,8 @@ test("短视频换片释放迟到会话，清屏保持舞台尺寸，评论停�
   await app.waitFor("短片2");
   await app.drag("id:shorts-gestures", { x: 0, y: -100 });
   await app.waitFor("短片3");
+  expect(opened).toEqual(["BV1:1", "BV2:2", "BV3:3", "BV1:1"]);
+  expect(closed).toEqual(["1", "4"]);
   await app.press("label:打开视频详情");
   await app.waitUntil(() => app.enabled("label:看短视频"));
   await app.press("label:看短视频");

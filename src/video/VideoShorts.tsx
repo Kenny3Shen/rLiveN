@@ -1,6 +1,6 @@
-import { cleanup, Clipboard, computed, effect, linkedSignal, resource, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, linkedSignal, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Video as NativeVideo, type VideoCard } from "rlive-native";
+import type { VideoCard } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { formatOnline } from "../live/liveModel";
 import { createPlayerFullscreen } from "../player/fullscreen";
@@ -8,13 +8,13 @@ import type { PlaybackClock } from "../player/SeekablePlayer";
 import { Button, Icon, IconButton, LoadingIndicator, SwapIcon, Tab, Tabs, type IconName } from "../ui";
 import { createEntrance, iconMotion } from "../ui/motion";
 import { createShortsFeed } from "./shortsFeed";
+import { createShortsPlayback } from "./shortsPlayback";
 import { ShortsStage } from "./ShortsStage";
 import { videoPageUrl, type VideoRoute } from "./routes";
 import { VideoComments } from "./VideoComments";
 import { createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
 import { VideoOverlays } from "./VideoOverlays";
-import { videoErrorText } from "./videoFeed";
 import { isVideoProgressWorthKeeping, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 
 export function VideoShorts(props: {
@@ -60,7 +60,6 @@ export function VideoShorts(props: {
 
   let seek: ((position: number) => void) | undefined;
   let commentTrigger: ViewRef | null = null;
-  let sessionId: string | undefined;
   let disposed = false;
   let lastReport: number | null = null;
   let savedPosition = -1;
@@ -132,25 +131,20 @@ export function VideoShorts(props: {
     });
   }
 
-  function closeSession() {
-    if (sessionId) NativeVideo.close(sessionId);
-    sessionId = undefined;
-  }
-
-  const lease = resource(card, async (item, { signal: abort }) => {
-    closeSession();
-    const playback = await NativeVideo.open("ugc", item.id, item.cid ? String(item.cid) : null, null);
-    if (disposed || abort.aborted || card() !== item) NativeVideo.close(playback.sessionId);
-    else sessionId = playback.sessionId;
-    return { item, playback };
+  const sessions = createShortsPlayback();
+  effect(() => {
+    const item = card();
+    const before = props.active ? prevCard() : undefined;
+    const after = props.active ? nextCard() : undefined;
+    untracked(() => sessions.sync(item, before, after));
   });
-  const playback = () => lease.state() === "ready" && lease()?.item === card() ? lease()?.playback : undefined;
-  const started = computed(() => clock().advanced && playback() ? card() : undefined);
+  const playback = computed(() => sessions.get(card()));
+  const started = computed(() => clock().advanced && playback()?.url ? card() : undefined);
 
   function onClock(current: PlaybackClock) {
     clock.set(current);
     const item = card();
-    if (!props.active || !item || !playback() || !current.advanced || current.seeking || !isVideoProgressWorthKeeping(current.position)) return;
+    if (!props.active || !item || !playback()?.url || !current.advanced || current.seeking || !isVideoProgressWorthKeeping(current.position)) return;
     watch = { item, clock: current };
     if (shouldReportVideoProgress(current.position, lastReport)) saveProgress();
   }
@@ -159,7 +153,6 @@ export function VideoShorts(props: {
   effect(() => {
     const item = card();
     if (previous === item) return;
-    if (!item) closeSession();
     previous = item;
     saveProgress();
     lastReport = null;
@@ -170,14 +163,15 @@ export function VideoShorts(props: {
   cleanup(() => {
     disposed = true;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-    closeSession();
+    sessions.dispose();
     saveProgress();
   });
 
   function retry(position: number) {
-    if (!card()) return feed().retry();
+    const item = card();
+    if (!item) return feed().retry();
     if (clock().advanced) resume.set(position);
-    void lease.refetch();
+    sessions.retry(item);
   }
 
   function openDetail() {
@@ -262,9 +256,11 @@ export function VideoShorts(props: {
         nextItem={nextCard()}
         hasPrevious={feed().hasPrevious()}
         src={playback()?.url}
+        previousSrc={sessions.get(prevCard())?.url}
+        nextSrc={sessions.get(nextCard())?.url}
         resume={resume()}
         loadingLabel="正在加载短视频"
-        error={!card() ? feed().error() : lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}
+        error={!card() ? feed().error() : playback()?.error}
         clean={clean()}
         onToggleClean={() => clean.update((value) => !value)}
         fullscreen={fullscreen}
