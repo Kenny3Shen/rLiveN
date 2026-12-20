@@ -46,6 +46,23 @@ async function openFollowTab(app: TestApp) {
   await app.waitFor("id:live-room-follow-open:twitch:200");
 }
 
+test("手机长按直播间关注项打开操作菜单，返回不切房", async () => {
+  const app = await open("./LiveRoomFollow.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, reducedMotion: true,
+    host: { params: { hoverPreparation: true } },
+  });
+  await app.waitFor("id:live-room-tab-follow");
+  await app.press("id:live-room-tab-follow");
+  const row = "id:live-room-follow-open:twitch:200";
+  await app.waitFor(row);
+  await app.longPress(row);
+  await app.waitFor("text:移至分组");
+  await app.back();
+  await app.waitFor("text:移至分组", { state: "gone" });
+  expect(app.shows(row)).toBe(true);
+  expect(callLog(app)).not.toContain("play:hover-token-200");
+}, 15_000);
+
 test("直播间关注列表使用 F5 刷新，不再占用浮动刷新按钮", async () => {
   const app = await openPage();
   await app.waitFor("label:取消关注 主播甲");

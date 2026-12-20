@@ -1,4 +1,3 @@
-import type { MenuItem } from "nsh/desktop";
 import type { AnchorFollowItem } from "../follow/types";
 import { type RecordingController, recordingMessage } from "./recordingController";
 
@@ -7,7 +6,7 @@ export function anchorRecordingMenu(
   item: AnchorFollowItem,
   busy: boolean,
   reload: () => void,
-): MenuItem[] {
+) {
   const target = controller?.targetForFollow(item);
   if (!controller || !target) return [];
   const active = controller.activeFor(target);

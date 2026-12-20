@@ -21,6 +21,8 @@ import {
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
 import { SITE_LABELS } from "../shared/siteId";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { AnchorActions } from "../follow/AnchorActions";
+import { isMobile } from "../shell/device";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import {
@@ -599,14 +601,14 @@ function LiveRoomFollowRow(props: {
       ? `进入 ${site()} 直播间 ${name()}`
       : `${site()} 直播间 ${name()} 暂不可进入`;
 
-  return (
+  const row = (
     <View
       testID={`live-room-follow-open:${item().siteId}:${item().roomId}`}
       role="button"
       focusable
       accessibilityLabel={openLabel()}
       accessibilityHint={
-        supported()
+        isMobile ? "长按可移动分组或取消关注" : supported()
           ? "右键可移动分组或取消关注"
           : "该平台尚未迁移到原生直播，仍可右键取消关注或移动分组"
       }
@@ -619,7 +621,7 @@ function LiveRoomFollowRow(props: {
       onMouseLeave={cancelWarmup}
       onFocus={startWarmup}
       onBlur={cancelWarmup}
-      onContextMenu={showMenu}
+      onContextMenu={isMobile ? undefined : showMenu}
       class={`flex-row items-center gap-2 rounded-lg border px-2 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         current()
           ? "border-primary/25 bg-primary/15 shadow-sm shadow-primary/10"
@@ -670,7 +672,19 @@ function LiveRoomFollowRow(props: {
       />
     </View>
   );
-
+  if (!isMobile) return row;
+  return (
+    <AnchorActions
+      trigger={row}
+      recording={() => anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange)}
+      groups={props.groups}
+      groupID={() => anchorFollowGroupId(item(), props.groups())}
+      busy={props.busy}
+      onOpen={cancelWarmup}
+      onMove={(groupID) => props.onMove(item(), groupID)}
+      onRemove={() => props.onRemove(item())}
+    />
+  );
 }
 
 function FollowStatusBadge(props: { status: boolean | null; testID?: string }) {

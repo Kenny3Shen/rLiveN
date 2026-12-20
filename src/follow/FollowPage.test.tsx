@@ -358,6 +358,22 @@ test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分�
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
 }, 15_000);
 
+test("手机长按关注卡打开底部菜单，选择分组不进房", async () => {
+  const app = await open("./FollowPage.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, reducedMotion: true,
+    modules: settingsModule(async () => []),
+  });
+  await app.press("id:follow-tab-anchors");
+  const card = "id:anchor-follow-open:twitch:alpha";
+  await app.waitFor(card);
+  await app.longPress(card);
+  await app.waitFor("text:移至分组");
+  await app.press("text:移至分组");
+  await app.press("text:音乐");
+  await app.waitFor("text:已将 主播甲 移至音乐");
+  expect(app.shows(card)).toBe(true);
+}, 15_000);
+
 test("移动主播写回单个分组，失败保留原分组并可刷新", async () => {
   const app = await openPage();
 

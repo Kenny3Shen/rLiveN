@@ -45,6 +45,7 @@ import {
   type AnchorFollowStatusFilter,
 } from "./anchorFollowModel";
 import { AnchorAvatar } from "./AnchorAvatar";
+import { AnchorActions } from "./AnchorActions";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
@@ -881,7 +882,7 @@ function AnchorFollowRow(props: {
   let roomSource: RoomSource | undefined;
   cleanup(cancelPrefetch);
 
-  return (
+  const card = (
     <View
       class="min-w-0"
       onMouseEnter={(event) => {
@@ -916,13 +917,13 @@ function AnchorFollowRow(props: {
         live={liveStatus() === true}
         openDisabled={!supported() || props.busy()}
         openLabel={openLabel()}
-        openHint={supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"}
+        openHint={isMobile ? "长按打开关注操作" : supported() ? undefined : "该平台尚未迁移到原生直播，仍可取消关注"}
         removeDisabled={props.busy() || props.checking()}
         removeLabel={`取消关注 ${name()}`}
         removing={removing()}
         onOpen={() => props.onOpen(item(), roomSource?.image())}
         onRemove={() => props.onRemove(item())}
-        onContextMenu={(event) => {
+        onContextMenu={isMobile ? undefined : (event) => {
           cancelPrefetch();
           const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
           if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
@@ -978,5 +979,18 @@ function AnchorFollowRow(props: {
         <If when={props.recording && item().autoRecord}><Badge label="自动录制" tone="outline" class="pointer-events-none shrink-0" pill /></If>
       </FollowCard>
     </View>
+  );
+  if (!isMobile) return card;
+  return (
+    <AnchorActions
+      trigger={card}
+      recording={() => anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange)}
+      groups={props.groups}
+      groupID={groupID}
+      busy={() => props.busy() || props.checking()}
+      onOpen={cancelPrefetch}
+      onMove={(next) => props.onMove(item(), next)}
+      onRemove={() => props.onRemove(item())}
+    />
   );
 }
