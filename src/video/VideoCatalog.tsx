@@ -753,9 +753,11 @@ function CatalogCard(props: {
         </If>
       </View>
       <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-        <Text class={`text-(length:--text-cover-title) font-medium leading-snug text-foreground ${isMobile ? "line-clamp-2" : "truncate"}`} style={liveContentTextStyle}>
-          {title()}
-        </Text>
+        <View class={isMobile ? "min-h-9" : undefined}>
+          <Text class={`text-(length:--text-cover-title) font-medium leading-snug text-foreground ${isMobile ? "line-clamp-2" : "truncate"}`} style={liveContentTextStyle}>
+            {title()}
+          </Text>
+        </View>
         <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
       </View>
     </Button>
