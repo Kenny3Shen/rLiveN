@@ -5,7 +5,18 @@
   "build": 1,
   "theme": "./theme.json",
   "appearance": "dark",
-  "icon": "assets/rlive.png",
+  "icon": {
+    "windows": "assets/rlive.png",
+    "macos": "assets/rlive.png",
+    "linux": "assets/rlive.png",
+    "ios": "assets/rlive.png",
+    "web": "assets/rlive.png",
+    "android": {
+      "foreground": "assets/android/foreground.png",
+      "background": "assets/android/background.png",
+      "monochrome": "assets/android/monochrome.png"
+    }
+  },
   "dependencies": {
     "rlive-native": { "path": "ext/rlive-native" },
     "rlive-iptv-native": { "path": "ext/rlive-iptv-native" }

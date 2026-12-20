@@ -17,6 +17,12 @@ scripts/run-android.sh --port 18879
 
 首次启动会下载并核对 OpenSSL 源码包与 FFmpeg 9.0.2 源码，使用 NDK API 26 编译静态库，缓存到 build/android 下。更换 NDK 后应清除相应 ABI 的构建缓存。脚本将依赖路径限定到 Android 目标，最后启动 NSH Debug 宿主。保持进程运行，adb reverse 将模拟器连接到开发服务。
 
+### 启动图标验收
+
+`nsh.json` 的 `icon.android` 使用 `assets/android/` 下的前景、不透明背景和单色图层。三层均为 864 × 864 像素，对应 108 dp 画布。标志放在中央直径 66 dp 的安全圆内，外形交给系统裁切。NSH 构建时生成从 mdpi 到 xxxhdpi 的五档资源，其他平台仍使用 `assets/rlive.png`。
+
+替换图层后重新运行 Android 脚本安装宿主，热更新不会替换启动图标。检查应用列表与系统应用信息页的图标，在支持主题图标的 Android 13 及以上启动器中检查单色轮廓。若使用上例的 18879 端口，从桌面点图标冷启动前执行 `adb reverse tcp:8790 tcp:18879`，将调试宿主的默认端口转发至当前开发服务。
+
 ## 存储与验收
 
 AppStorage.initialize 在引擎线程取得应用私有目录。数据库、录制、日志放在数据目录，封面和 FLV 转封装临时文件放在缓存目录。卸载 Debug 宿主会移除这些数据。
