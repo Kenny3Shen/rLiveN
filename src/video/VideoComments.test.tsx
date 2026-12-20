@@ -33,6 +33,7 @@ function openComments(
   page = PAGE,
   loadReplies = async () => ({ ...page, items: page.items[0].replies }),
   imageSource: (url: string) => Promise<string | null> = async () => null,
+  loadComments: (kind: string, id: string, pageNumber: number, order: string) => Promise<typeof PAGE> = async () => page,
 ) {
   return open("./VideoComments.test-entry.tsx", {
     platform: "windows",
@@ -40,13 +41,36 @@ function openComments(
     height: 700,
     modules: {
       "rlive-native": {
-        "Video.comments": async () => page,
+        "Video.comments": loadComments,
         "Video.commentReplies": loadReplies,
         "ImageCache.source": imageSource,
       },
     },
   });
 }
+
+test("评论排序用同一个按钮往返切换，标题和按钮同步更新", async () => {
+  const orders: string[] = [];
+  const app = await openComments(PAGE, undefined, undefined, async (_kind, _id, _page, order) => {
+    orders.push(order);
+    return PAGE;
+  });
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.waitFor("text:最热评论");
+  const toggle = "id:comment-sort-toggle";
+  const title = app.layout("id:comment-sort-title")!;
+  expect(app.layout(toggle)!.x).toBeGreaterThan(title.x + title.width);
+  expect(app.texts().includes("最新")).toBe(true);
+  await app.press("role:button[切换到最新]");
+  await app.waitFor("text:最新评论");
+  expect(app.texts().includes("最热")).toBe(true);
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.press("role:button[切换到最热]");
+  await app.waitFor("text:最热评论");
+  await app.waitFor("role:button[切换到最新]");
+  await app.waitUntil(() => orders.length === 3);
+  expect(orders).toEqual(["hot", "time", "hot"]);
+});
 
 test("评论配图可用箭头、方向键和缩略图切换，边界不越界，并可打开原图和关闭", async () => {
   const pictures = [

@@ -2,7 +2,7 @@ import { batch, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, sign
 import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
-import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
+import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator, SwapIcon } from "../ui";
 import { InlineAction, InlineLink } from "../ui/InlineLink";
 import { colorMotion, controlMotion, createEntrance } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
@@ -109,6 +109,7 @@ export function VideoComments(props: {
   onDialogOpenChange?: (open: boolean) => void;
 }) {
   const order = signal<Sort>("hot");
+  const sortTarget = () => order() === "hot" ? "最新" : "最热";
   const threads = signal<VideoComment | null>(null);
   const viewer = signal<ImageViewerState | null>(null);
   let rootOffset = 0;
@@ -135,10 +136,12 @@ export function VideoComments(props: {
     untracked(() => props.onDialogOpenChange?.(open));
   });
 
-  function selectSort(sort: Sort) {
-    if (sort === order()) return;
+  function toggleSort() {
     rootOffset = 0;
-    batch(() => { order.set(sort); root.invalidate(); });
+    batch(() => {
+      order.update((current) => current === "hot" ? "time" : "hot");
+      root.invalidate();
+    });
   }
 
   function openReplies(comment: VideoComment) {
@@ -153,11 +156,22 @@ export function VideoComments(props: {
 
   return (
     <View class="min-h-0 flex-1" testID="video-comments">
-      <View class="shrink-0 gap-2 border-b border-border-subtle px-3 py-2">
+      <View class="shrink-0 gap-2 border-b border-border-subtle px-3 py-1">
         <If when={threads()} else={
-          <View class="flex-row items-center gap-1.5">
-            <Button size="compact" variant="ghost" label="最热" selected={order() === "hot"} onPress={() => selectSort("hot")} />
-            <Button size="compact" variant="ghost" label="最新" selected={order() === "time"} onPress={() => selectSort("time")} />
+          <View class="flex-row items-center justify-between gap-2">
+            <Text testID="comment-sort-title" class="min-w-0 truncate text-sm font-semibold text-foreground">
+              {order() === "hot" ? "最热评论" : "最新评论"}
+            </Text>
+            <Button
+              testID="comment-sort-toggle"
+              size="compact"
+              class="gap-1"
+              accessibilityLabel={`切换到${sortTarget()}`}
+              onPress={toggleSort}
+            >
+              <SwapIcon name={order() === "hot" ? "clock-3" : "flame"} size={14} tone="foreground" />
+              <Text class="text-sm font-medium text-foreground">{sortTarget()}</Text>
+            </Button>
           </View>
         }>{(comment) => (
           <View class="flex-row items-center justify-between gap-2">
