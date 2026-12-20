@@ -20,6 +20,68 @@ const modules = {
   },
 };
 
+test("手机播放操作从底部打开，返回不离开播放器，横屏选择设置后只留详情抽屉", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, modules, reducedMotion: true,
+  });
+  const trigger = "id:video-more-actions";
+  const panel = "id:video-more-actions-menu";
+  await app.waitUntil(() => app.enabled(trigger));
+  await app.press(trigger);
+  await app.waitFor(panel);
+  expect(app.layout(panel)!.y).toBeGreaterThan(390);
+  expect(app.layout(panel)!.width).toBeGreaterThan(300);
+  expect(app.shows("id:video-more-download")).toBe(false);
+  await app.back();
+  await app.waitFor(panel, { state: "gone" });
+  await app.press(trigger);
+  await app.press("label:关闭播放操作");
+  await app.waitFor(panel, { state: "gone" });
+  await app.setViewport(780, 360);
+  await app.press(trigger);
+  await app.press("id:video-more-danmaku-settings");
+  await app.waitFor(panel, { state: "gone" });
+  await app.waitFor("id:video-sidebar-close");
+  expect(app.accessibility("id:video-sidebar-settings")?.selected).toBe(true);
+  await app.back();
+  await app.waitFor("id:video-sidebar-close", { state: "gone" });
+  expect(app.shows("id:seekable-player")).toBe(true);
+}, 15_000);
+
+test("触屏播放设置使用宽菜单，切换倍速后关闭并保留选择", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "ios", width: 390, height: 844, clock: {}, modules, colorScheme: "light",
+    safeArea: { top: 40, bottom: 32, left: 0, right: 0 },
+  });
+  const trigger = "id:seekable-player-playback-settings";
+  const option = "role:menuitemradio[1.5 倍]";
+  await app.waitUntil(() => app.enabled(trigger));
+  await app.press(trigger);
+  await app.waitFor(option);
+  expect(app.layout("id:seekable-player-rate-options")!.width).toBeGreaterThan(320);
+  expect(app.layout(option)!.height).toBeGreaterThanOrEqual(48);
+  await app.press(option);
+  await app.waitFor(option, { state: "gone" });
+  await app.press(trigger);
+  await app.waitFor(option);
+  expect(app.accessibility(option)?.checked).toBe("true");
+  await app.keyboard.press("escape");
+  await app.waitFor(option, { state: "gone" });
+}, 15_000);
+
+test("桌面播放操作锚定在顶部，Escape 只关闭浮层", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, modules, reducedMotion: true,
+  });
+  await app.waitUntil(() => app.enabled("id:video-more-actions"));
+  await app.press("id:video-more-actions");
+  await app.waitFor("id:video-more-download");
+  expect(app.layout("id:video-more-actions-menu")!.y).toBeLessThan(360);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-more-actions-menu", { state: "gone" });
+  expect(app.shows("id:video-playback-actions")).toBe(true);
+}, 15_000);
+
 test("手机竖屏把视频详情放在画面下方，旋转后收起并在返回时恢复", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 412, height: 850, clock: {}, modules,

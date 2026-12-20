@@ -19,7 +19,7 @@ import { createStageTap } from "../player/touch";
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../ui";
-import { MediaPopover } from "../ui/MediaPopup";
+import { MediaPanel } from "../ui/MediaPopup";
 import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
@@ -100,6 +100,7 @@ export function RecordingPlayback(props: {
   const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: canControl,
     popupOpen,
+    onEscape: back,
   });
   const danmakuAppearance = resource(() => Settings.getDanmakuAppearance());
   const danmakuFilter = resource(() => Settings.getDanmakuFilter());
@@ -189,7 +190,7 @@ export function RecordingPlayback(props: {
   }
 
   function back() {
-    if (isMobile) props.onBack();
+    if (isMobile && sidebarOpen()) sidebarOpen.set(false);
     else if (fullScreen()) restoreWindowMode(true);
     else props.onBack();
   }
@@ -207,10 +208,6 @@ export function RecordingPlayback(props: {
     if (platform.os !== "android") return;
     return BackHandler.on("press", () => {
       if (popupOpen()) return false;
-      if (isMobile && sidebarOpen()) {
-        sidebarOpen.set(false);
-        return true;
-      }
       back();
       return true;
     });
@@ -580,34 +577,34 @@ function ReplayRateSettings(props: {
   onSelect: (rate: number) => void;
 }) {
   return (
-    <MediaPopover
+    <MediaPanel
+      title="倍数播放"
       open={props.open}
-      onOpenChange={({ open }) => props.onOpenChange(open)}
+      onOpenChange={props.onOpenChange}
       placement="top"
-      align="end"
-      offset={6}
-      margin={8}
-      radiusClass="rounded-xl"
       popupClass="w-[260px] gap-1.5 p-2"
-      trigger={
-        <Button variant="media" size="media" testID="recording-playback-rate" accessibilityLabel="倍数播放" disabled={props.disabled} class={props.open ? "bg-media-control-hover" : undefined}>
+      trigger={(onPress) => (
+        <Button variant="media" size="media" testID="recording-playback-rate" accessibilityLabel="倍数播放" disabled={props.disabled} class={props.open ? "bg-media-control-hover" : undefined} onPress={onPress}>
           <Icon name="media-settings" size={24} tone="media" />
         </Button>
-      }
+      )}
     >
-      <Text role="header" class="px-1 text-xs text-media-controls-foreground/70">倍数播放</Text>
+      <If when={!isMobile}><Text role="header" class="px-1 text-xs text-media-controls-foreground/70">倍数播放</Text></If>
       <RadioGroup axis="horizontal" accessibilityLabel="倍数播放" class="flex-row gap-1">
         {PLAYBACK_RATES.map((option) => (
           <Radio
             checked={option === props.rate}
-            onChange={() => props.onSelect(option)}
+            onChange={() => {
+              props.onSelect(option);
+              if (isMobile) props.onOpenChange(false);
+            }}
             class={`${isMobile ? "h-12" : "h-8"} flex-1 items-center justify-center rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
           >
             <Text class="text-xs font-medium text-media-controls-foreground">{Number.isInteger(option) ? option.toFixed(1) : option}x</Text>
           </Radio>
         ))}
       </RadioGroup>
-    </MediaPopover>
+    </MediaPanel>
   );
 }
 

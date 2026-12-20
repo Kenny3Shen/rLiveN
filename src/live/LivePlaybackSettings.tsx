@@ -20,7 +20,6 @@ export function LivePlaybackSettings(props: {
   return (
     <MediaHoverMenu
       disabled={disabled}
-      presentation="popover"
       placement="top"
       align="end"
       offset={6}

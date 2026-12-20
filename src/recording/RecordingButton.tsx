@@ -3,7 +3,8 @@ import { Switch } from "nsh/base";
 import { Recording } from "rlive-native";
 import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
 import { Button, Icon, SwapIcon } from "../ui";
-import { MediaPopover } from "../ui/MediaPopup";
+import { MediaPanel } from "../ui/MediaPopup";
+import { isMobile } from "../shell/device";
 import { type RecordingController, type RecordingTarget, recordingMessage } from "./recordingController";
 
 function sameTarget(current: RecordingTarget | null, target: RecordingTarget) {
@@ -84,21 +85,20 @@ export function RecordingButton(props: {
   }
 
   return (
-    <MediaPopover
+    <MediaPanel
+      title="开始录制"
       open={selection() !== null}
       placement="bottom"
-      align="end"
-      offset={6}
       margin={12}
-      radiusClass="rounded-xl"
       popupClass="w-80"
-      onOpenChange={({ open }) => {
+      onOpenChange={(open) => {
         if (open) void press();
         else selection.set(null);
       }}
       onClose={() => { if (!selection()) props.onDialogOpenChange(false); }}
-      trigger={
+      trigger={(onPress) => (
         <Button
+          onPress={onPress}
           variant="media"
           size="media"
           accessibilityLabel={label()}
@@ -109,10 +109,10 @@ export function RecordingButton(props: {
         >
           <SwapIcon name={active() ? "square" : "circle-dot"} size={24} tone={active() ? "destructive" : "media"} />
         </Button>
-      }
+      )}
     >
-      <View testID={`${props.testID}-dialog`} class="gap-3 p-3">
-        <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-media-controls-foreground">开始录制</Text>
+      <View testID={`${props.testID}-dialog`} class={isMobile ? "gap-3" : "gap-3 p-3"}>
+        <If when={!isMobile}><Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-media-controls-foreground">开始录制</Text></If>
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-sm text-media-controls-foreground">包含弹幕</Text>
           <Switch
@@ -142,6 +142,6 @@ export function RecordingButton(props: {
           <Text class="text-sm font-medium text-primary-foreground">开始录制</Text>
         </Button>
       </View>
-    </MediaPopover>
+    </MediaPanel>
   );
 }

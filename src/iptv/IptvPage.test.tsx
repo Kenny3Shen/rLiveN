@@ -35,6 +35,21 @@ test("手机常驻搜索与分组面板组合筛选，关闭后保留筛选并�
   expect(app.value("id:iptv-search")).toBe("");
 }, 15_000);
 
+test("手机字幕菜单优先处理返回，Escape 再回到频道列表", async () => {
+  const app = await openMobilePage();
+  await app.waitFor("id:iptv-channel-news");
+  await app.press("id:iptv-channel-news");
+  await app.waitFor("id:iptv-player-captions-toggle");
+  await app.press("id:iptv-player-captions-toggle");
+  await app.waitFor("id:iptv-player-captions-toggle-off");
+  expect(app.layout("id:iptv-player-captions-toggle-off")!.width).toBeGreaterThan(320);
+  await app.back();
+  await waitForGone(app, "id:iptv-player-captions-toggle-off");
+  expect(app.shows("id:iptv-player-back")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:iptv-channel-news");
+}, 15_000);
+
 test("手机频道结果区横滑切换频道源，首尾不循环", async () => {
   const app = await openMobilePage();
   const calls = () => app.texts().join("\n");

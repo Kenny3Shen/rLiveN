@@ -11,7 +11,7 @@ import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsS
 import { Button, IconButton, MediaActionTile, SwapIcon } from "../ui";
 import { createDrawerMotion, createEntrance } from "../ui/motion";
 import { ImageTransition } from "../ui/imageTransition";
-import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPopover } from "../ui/MediaPopup";
+import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
 import { videoErrorText } from "./videoFeed";
@@ -542,13 +542,13 @@ function VideoPartPlayback(props: {
           hudLeading={<VideoHomeButton onPress={props.onHome} />}
           hudActions={<VideoHudActions kind={kind} audioOnly={props.audioOnly}
             onAudioOnly={clock().advanced ? props.onAudioOnly : undefined} onOpenShorts={openShorts}>
-            <MediaPopover open={actionsOpen()} onClose={finishAction} onOpenChange={({ open }) => {
+            <MediaPanel title="播放操作" open={actionsOpen()} onClose={finishAction} onOpenChange={(open) => {
               if (open) afterActionsClose = undefined;
               actionsOpen.set(open);
-            }} placement="bottom" align="end" offset={6} margin={8} radiusClass="rounded-xl" popupClass={isMobile ? "w-72 p-2" : "w-[512px] p-1.5"}
-              trigger={<IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" />}>
+            }} placement="bottom" popupClass="w-[512px] p-1.5"
+              trigger={(onPress) => <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" onPress={onPress} />}>
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
-                <Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text>
+                <If when={!isMobile}><Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text></If>
                 <View role="group" accessibilityLabel="播放操作" class={isMobile ? "mt-2 grid w-full grid-cols-3 gap-1" : "mt-2 grid w-full grid-cols-4 gap-1.5"}>
                   <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
                   <If when={!isMobile && kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
@@ -556,7 +556,7 @@ function VideoPartPlayback(props: {
                   <MediaActionTile icon="external-link" label="在浏览器中打开" accessibleName="在浏览器中打开" testID="video-more-open-link" onPress={() => moreAction(openLink)} />
                 </View>
               </View>
-            </MediaPopover>
+            </MediaPanel>
           </VideoHudActions>}
           centerAction={work.siteId === "bilibili" ? (
             <VideoDanmakuComposer playback={part.aid && part.cid ? { aid: part.aid, cid: part.cid, clock, onSent: danmaku.refreshAt } : null} />
@@ -580,7 +580,7 @@ function VideoPartPlayback(props: {
           overlayAction={<VideoOverlayActions bilibili={work.siteId === "bilibili"} showDanmaku={props.showDanmaku} onDanmaku={props.onDanmaku}>
               <MediaHoverMenu
                 disabled={captionsDisabled}
-                presentation="popover" placement="top" align="end" offset={6} margin={8}
+                placement="top" align="end" offset={6} margin={8}
                 radiusClass="rounded-xl" popupClass="w-44 p-1"
                 accessibilityLabel="平台字幕菜单"
                 onCancel={() => captionTrigger?.focus()}

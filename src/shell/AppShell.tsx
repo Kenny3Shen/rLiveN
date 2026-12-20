@@ -113,23 +113,14 @@ export function AppShell(props: {
 
   if (isMobile) {
     effect(() => {
-      if (destination() === "history") return keymap.bind("escape", backFromHistory, { scope: "app" });
-    });
-    effect(() => BackHandler.on("press", () => {
-      if (roomTarget()) {
-        backFromRoom();
-        return true;
-      }
-      if (destination() === "video" && videoOrigin() !== "video") {
-        backFromVideo();
-        return true;
-      }
-      if (destination() === "history") {
+      if (destination() !== "history") return;
+      const stopEscape = keymap.bind("escape", backFromHistory, { scope: "app" });
+      const stopBack = BackHandler.on("press", () => {
         backFromHistory();
         return true;
-      }
-      return false;
-    }));
+      });
+      return () => { stopEscape(); stopBack(); };
+    });
   }
 
   function nativeFullScreen() {

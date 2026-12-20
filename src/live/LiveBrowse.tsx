@@ -1,4 +1,5 @@
-import { cleanup, effect, Image, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { cleanup, effect, Image, keymap, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import type { SearchScope } from "../shared/liveSearch";
@@ -483,6 +484,15 @@ export function LiveBrowse(props: {
     restoreFocus = searchOpen() ? "search" : "catalog";
     props.onCloseOverlay();
   }
+
+  effect(() => {
+    if (!props.active() || (isMobile && catalogOpen())) return;
+    if (props.view() === "browse" && !props.selectedCategory()) return;
+    const back = props.view() === "browse" ? () => props.onCategorySelect(null) : closeOverlay;
+    const stopEscape = keymap.bind("escape", back, { when: "always" });
+    const stopBack = isMobile ? BackHandler.on("press", () => { back(); return true; }) : undefined;
+    return () => { stopEscape(); stopBack?.(); };
+  });
 
   function clearResults() {
     props.onClearSearch();

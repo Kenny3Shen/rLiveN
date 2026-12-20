@@ -440,7 +440,6 @@ export function SeekablePlayer(props: {
                 <MediaHoverMenu
                   open={rateOpen()}
                   disabled={() => !available()}
-                  presentation="popover"
                   placement="top"
                   align="end"
                   offset={6}

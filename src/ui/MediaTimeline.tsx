@@ -81,7 +81,7 @@ export function MediaTimeline(props: {
     <If when={chapters().length}>
       <View class="self-start" testID="video-chapters">
         <MediaHoverMenu
-          presentation="popover" placement="top" align="start" offset={6} margin={8}
+          placement="top" align="start" offset={6} margin={8}
           accessibilityLabel="视频章节" radiusClass="rounded-xl" popupClass="w-72 p-1"
           onCancel={() => trigger?.focus()}
           onOpenChange={({ open }) => props.onChaptersOpenChange(open)}

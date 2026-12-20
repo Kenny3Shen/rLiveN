@@ -205,6 +205,27 @@ test("直播卡片悬停或聚焦时预取，离开、右键和进房时取消",
   );
 }, 20_000);
 
+test("桌面 Escape 先关闭房间操作，再返回原搜索页和直播列表", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])));
+  await app.waitFor("id:live-search-open");
+  await app.press("id:live-search-open");
+  await app.type("id:live-search-input", "测试");
+  await app.press("id:live-search-submit");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-room-card-bilibili-bilibili-1");
+  await app.waitUntil(() => app.enabled("id:live-room-more-actions"));
+  await app.press("id:live-room-more-actions");
+  await app.waitFor("id:live-room-more-actions-menu");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-room-more-actions-menu", { state: "gone" });
+  expect(app.shows("id:live-room-page")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-search-input");
+  expect(app.value("id:live-search-input")).toBe("测试");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-search-open");
+}, 15_000);
+
 test("直播栈保留滚动位置，后台不响应刷新，系统返回后恢复刷新", async () => {
   const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
   const calls = () => app.texts().join("\n").split("browse:bilibili::1").length - 1;
@@ -578,7 +599,9 @@ test("用原生浮层重用、删除和清空最近搜索，改变范围立即�
   await app.waitFor("id:live-search-history");
   await app.keyboard.press("escape");
   await app.waitFor("id:live-search-history", { state: "gone" });
-  await app.press("id:live-search-back");
+  expect(app.shows("id:live-search-input")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-search-open");
   await app.press("id:live-search-open");
 
   await app.press("label:删除最近搜索 体育");

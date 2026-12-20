@@ -1,4 +1,5 @@
 import { colorScheme, Text, token, View } from "nsh";
+import { isMobile } from "../shell/device";
 import { resolveDanmakuListUserColor } from "../shared/danmakuColor";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
 import { DanmakuRichText } from "./danmakuContent";
@@ -17,7 +18,7 @@ function ChatAction(props: {
 }) {
   return (
     <MenuItem
-      class="h-7 flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-muted focus:bg-muted disabled:opacity-50"
+      class={`${isMobile ? "min-h-12" : "h-7"} flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-muted focus:bg-muted disabled:opacity-50`}
       accessibilityLabel={props.accessibleName ?? props.label}
       disabled={props.disabled}
       destructive={props.destructive}
@@ -61,7 +62,9 @@ export function LiveChatRow(props: {
       placement="left"
       align="start"
       offset={5}
-      popupClass="w-40 rounded-xl border border-border bg-popover p-1"
+      presentation={isMobile ? "sheet" : "popover"}
+      grabber={isMobile}
+      popupClass={isMobile ? "rounded-t-2xl pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "w-40 rounded-xl border border-border bg-popover p-1"}
       trigger={
         <Button
           variant="card"

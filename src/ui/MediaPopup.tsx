@@ -1,7 +1,11 @@
-import { cleanup, effect, linkedSignal, Overlay, platform, reduceMotion, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { cleanup, effect, linkedSignal, Overlay, platform, reduceMotion, Scroll, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
+import { isMobile } from "../shell/device";
 import { Icon } from "./Icon";
+import { IconButton } from "./IconButton";
+import { Sheet } from "./Sheet";
+import { backdropClass, grabberClass } from "./styles";
 import { colorMotion, popupMotion } from "./motion";
 
 const glassClass = "border border-media-controls-foreground/16 bg-media-popover-glass";
@@ -122,7 +126,74 @@ export function MediaPopover(props: PopoverProps & MediaPopupProps) {
   );
 }
 
+const mediaSheetClass = "rounded-t-2xl bg-media-popover text-media-controls-foreground pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]";
+
+export function MediaPanel(props: {
+  title: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClose?: () => void;
+  trigger: (onPress?: () => void) => JSX.Element;
+  placement: "top" | "bottom";
+  popupClass: string;
+  margin?: number;
+  children?: JSX.Element;
+}) {
+  if (isMobile) {
+    return (
+      <>
+        {props.trigger(() => props.onOpenChange(true))}
+        <Sheet
+          open={props.open}
+          onOpenChange={({ open }) => props.onOpenChange(open)}
+          onClose={props.onClose}
+          accessibilityLabel={props.title}
+          closeOnSwipe
+          popupClass={mediaSheetClass}
+        >
+          <View class="shrink-0 flex-row items-center justify-between px-4">
+            <Text role="header" class="text-lg font-semibold text-media-controls-foreground">{props.title}</Text>
+            <IconButton icon="x" size="media" label={`关闭${props.title}`} onPress={() => props.onOpenChange(false)} />
+          </View>
+          <Scroll class="min-h-0 shrink" contentClass="px-4 pb-4">
+            {props.children}
+          </Scroll>
+        </Sheet>
+      </>
+    );
+  }
+  return (
+    <MediaPopover
+      open={props.open}
+      onOpenChange={({ open }) => props.onOpenChange(open)}
+      onClose={props.onClose}
+      placement={props.placement}
+      align="end"
+      offset={6}
+      margin={props.margin ?? 8}
+      radiusClass="rounded-xl"
+      popupClass={props.popupClass}
+      trigger={props.trigger()}
+    >
+      {props.children}
+    </MediaPopover>
+  );
+}
+
 export function MediaMenu(props: MenuProps & MediaPopupProps) {
+  if (isMobile) {
+    const [, native] = split(props, ["radiusClass", "popupClass"]);
+    return (
+      <Menu
+        {...native}
+        presentation="sheet"
+        popupClass={mediaSheetClass}
+        backdropClass={backdropClass}
+        grabber
+        grabberClass={grabberClass}
+      />
+    );
+  }
   const [surface, native] = split(props, [
     "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass",
     "open", "defaultOpen", "onPosition", "onOpen", "onOpenChange", "onClose",
@@ -176,6 +247,7 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupPro
     own.onOpenChange?.({ open: next, reason: "hover" });
   }
   function schedule(next: boolean) {
+    if (isMobile) return;
     cancelTimer();
     if (next && hoverDisabled(own.disabled)) return;
     timer = setTimeout(() => change(next), next ? 150 : 250);

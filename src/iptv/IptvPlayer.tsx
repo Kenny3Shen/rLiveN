@@ -251,10 +251,7 @@ export function IptvPlayer(props: {
   const fullscreen = createPlayerFullscreen({
     canEnter: canControl,
     popupOpen,
-    canEscapeWindowed: windowFill,
-    onEscape: () => {
-      if (windowFill()) setWindowFill(false);
-    },
+    onEscape: handleBack,
   });
   effect(() => {
     if (platform.os !== "android") return;

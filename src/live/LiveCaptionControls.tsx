@@ -16,7 +16,6 @@ export function LiveCaptionControls(props: {
   return (
     <View class="relative">
     <MediaHoverMenu
-      presentation="popover"
       placement="top"
       align="end"
       offset={6}

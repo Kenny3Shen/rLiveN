@@ -23,6 +23,7 @@ import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { reserveFixedTrack } from "./danmakuTracks";
 import { Icon } from "../ui";
 import { MediaMenu } from "../ui/MediaPopup";
+import { isMobile } from "../shell/device";
 import {
   danmakuCanvasFont,
   danmakuTextStyle,
@@ -376,7 +377,7 @@ export function LiveSuperChatOverlay(props: {
                 }
               >
                 <MenuItem
-                  class="h-7 flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-media-control-hover focus:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  class={`${isMobile ? "min-h-12" : "h-7"} flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-media-control-hover focus:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring`}
                   accessibilityLabel="复制醒目留言"
                   onSelect={() => void copy(current.message.text)}
                 >

@@ -1,6 +1,5 @@
-import { batch, cleanup, computed, effect, platform, resource, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, resource, signal, Text, untracked, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
-import { BackHandler } from "nsh/mobile";
 import { Settings } from "rlive-native";
 import type { StartupRead } from "../settings/startupPreferences";
 import {
@@ -333,20 +332,6 @@ export function LivePage(props: LivePageProps) {
   } = props.session ?? createLiveBrowseSession(props.api);
 
   effect(() => ensureLoaded(props.target !== null));
-  effect(() => {
-    if (platform.os !== "android" || props.target !== null) return;
-    return BackHandler.on("press", () => {
-      if (view() !== "browse") {
-        closeBrowseOverlay();
-        return true;
-      }
-      if (selectedCategory() !== null) {
-        selectCategory(null);
-        return true;
-      }
-      return false;
-    });
-  });
   cleanup(dismissLiveRoomPreview);
 
   function updateDraft(value: string) {

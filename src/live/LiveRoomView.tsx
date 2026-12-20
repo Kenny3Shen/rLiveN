@@ -380,8 +380,8 @@ export function LiveRoomView(props: {
   const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => !!playableUrl(),
     popupOpen,
-    canEscapeWindowed: windowFill,
-    onEscape: () => setWindowFill(false),
+    canEscapeWindowed: () => !mobile && !exiting() && !sidebarOverlay(),
+    onEscape: handlePlayerBack,
   });
   if (mobile) {
     effect(() => BackHandler.on("press", () => {
