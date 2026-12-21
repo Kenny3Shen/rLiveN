@@ -1,13 +1,8 @@
-import { Image, linkedSignal, signal, Text, View } from "nsh";
+import { linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Icon, Select } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
+import { DownloadCover } from "./DownloadCover";
 import type { DownloadItem, DownloadTarget } from "./types";
-
-function coverUrl(value: string | null | undefined): string | undefined {
-  const source = (value ?? "").trim();
-  if (source.startsWith("//")) return `https:${source}`;
-  return /^https?:\/\//i.test(source) ? source : undefined;
-}
 
 export function DownloadDialog(props: {
   open: boolean;
@@ -101,25 +96,14 @@ export function DownloadDialog(props: {
             testID="download-dialog-preview"
             class="flex-row items-center gap-3 rounded-(--radius) border border-border bg-muted/35 p-2.5"
           >
-            <View
+            <DownloadCover
               testID="download-dialog-cover"
-              class="relative h-[54px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted"
-            >
-              <View class="absolute inset-0 items-center justify-center">
-                <Icon name="video" size={20} tone="muted" />
-              </View>
-              <If when={coverUrl(props.target?.cover)}>
-                {(url) => (
-                  <Image
-                    src={url()}
-                    accessible={false}
-                    class="absolute inset-0 h-full w-full object-cover"
-                  />
-                )}
-              </If>
-            </View>
+              cover={props.target?.cover}
+              duration={props.target?.duration}
+              preview
+            />
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="truncate text-sm font-medium text-foreground">
+              <Text class="line-clamp-2 text-sm font-medium leading-5 text-foreground">
                 {props.target?.title ?? "未选择内容"}
               </Text>
               <Text class="truncate text-xs text-muted-foreground">
@@ -173,20 +157,24 @@ export function DownloadDialog(props: {
         <View class="flex-row justify-end gap-2 border-t border-border p-4">
           <Button
             label="取消"
+            variant="ghost"
             size="sm"
             testID="download-dialog-cancel"
             disabled={busy()}
             onPress={() => props.onOpenChange(false)}
           />
           <Button
-            label="加入下载"
+            accessibilityLabel="加入下载"
             size="sm"
-            variant="primary"
+            variant="secondary"
             testID="download-dialog-confirm"
             loading={busy()}
             disabled={!canSubmit()}
             onPress={() => void submit()}
-          />
+          >
+            <Icon name="download" size={14} tone="foreground" />
+            <Text class="text-sm font-medium text-foreground">加入下载</Text>
+          </Button>
         </View>
       </View>
     </Dialog>

@@ -35,7 +35,7 @@ export function downloadStatusTone(status: DownloadStatus): BadgeTone {
     case "paused":
       return "muted";
     default:
-      return "primary";
+      return "secondary";
   }
 }
 

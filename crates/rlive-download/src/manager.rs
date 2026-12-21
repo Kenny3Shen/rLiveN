@@ -468,12 +468,13 @@ impl DownloadManager {
             ));
         }
         let file_name = item_file_name(&item)?;
-        validated_file(
+        let path = validated_file(
             &self.root,
             &item.id,
             &self.root.join(&item.id).join(file_name),
             is_mp4_file,
-        )
+        )?;
+        Ok(PathBuf::from(rlive_fs::path_to_string(&path)))
     }
 
     pub(crate) fn report_progress(

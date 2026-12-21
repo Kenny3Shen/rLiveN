@@ -192,9 +192,9 @@ impl VideoDownloads {
     /// 打开应用数据目录下的下载根目录。
     pub async fn reveal_directory() -> Result<(), String> {
         let root = manager()?.root_path();
-        reveal_path(root)
+        open_path(root)
             .await
-            .map_err(|_| "无法打开下载保存位置".to_owned())
+            .map_err(|_| "无法打开下载文件夹。".to_owned())
     }
 }
 

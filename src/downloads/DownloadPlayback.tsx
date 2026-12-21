@@ -101,7 +101,7 @@ export function DownloadPlayback(props: {
           />
           <PlayerActionButton
             icon="folder-open"
-            label="定位文件"
+            label="在文件夹中显示"
             disabled={busy()}
             onPress={() =>
               void action(() => downloadsApi.reveal(props.item.id))
