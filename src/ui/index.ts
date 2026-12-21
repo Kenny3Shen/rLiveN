@@ -5,6 +5,7 @@ export { CollectionFilters, CollectionLayout, CollectionOption, collectionColumn
 export { EmptyState } from "./EmptyState";
 export { FeedbackToasts, useFeedback } from "./FeedbackToasts";
 export { FloatingAction } from "./FloatingAction";
+export { FollowButton } from "./FollowButton";
 export { RefreshEmpty, RefreshList } from "./RefreshList";
 export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
 export { IconButton, mediaIconSize } from "./IconButton";

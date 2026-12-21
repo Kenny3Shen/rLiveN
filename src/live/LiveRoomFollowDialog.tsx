@@ -110,7 +110,7 @@ export function LiveRoomFollowDialog(props: {
         <Button
           label={adding() ? "确认关注" : "取消关注"}
           size="sm"
-          variant={adding() ? "primary" : "danger"}
+          variant={adding() ? "follow" : "danger"}
           loading={props.pending}
           disabled={busy() || (adding() && groups.state() === "pending")}
           testID="live-room-follow-confirm"

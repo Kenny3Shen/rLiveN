@@ -19,6 +19,7 @@ const iconToneTokens = {
   accent: "accent",
   "primary-foreground": "primary-foreground",
   "control-active-foreground": "control-active-foreground",
+  "follow-foreground": "follow-foreground",
   destructive: "destructive",
   success: "success",
   media: "media-controls-foreground",

@@ -5,7 +5,7 @@ const badgeTones = {
   primary: { surface: "border-primary/25 bg-primary/12", text: "text-primary" },
   muted: { surface: "border-border bg-muted", text: "text-muted-foreground" },
   danger: { surface: "border-destructive/30 bg-destructive/10", text: "text-destructive" },
-  success: { surface: "border-transparent bg-success/15", text: "text-success" },
+  success: { surface: "border-transparent bg-success/15", text: "text-success-foreground" },
   outline: { surface: "border-border", text: "text-foreground" },
   secondary: { surface: "border-transparent bg-secondary", text: "text-secondary-foreground" },
 } as const;

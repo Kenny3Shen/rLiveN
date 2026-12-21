@@ -6,7 +6,7 @@ const cardRadius = "rounded-[16.8px]";
 
 export const followCardHeight = 96;
 export const followCardListClass = "-mt-px min-h-0 flex-1";
-export const followCardFrame = `relative min-w-0 shrink-0 gap-2 ${cardRadius} bg-card p-3 shadow-md shadow-card-shadow/30 ring-1 ring-border-subtle`;
+export const followCardFrame = `relative min-w-0 shrink-0 gap-2 ${cardRadius} bg-card p-3 ring-1 ring-border-subtle`;
 export const followCardHeader = "h-11 min-w-0 shrink-0 flex-row gap-2.5";
 export const followCardFooter = "h-5 min-w-0 shrink-0 flex-row items-center gap-1.5";
 export const followCardGroupTrigger = `rounded-md hover:bg-muted active:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`;
@@ -42,7 +42,7 @@ export function FollowCard(props: {
       </If>
       <Button
         variant="card"
-        class={`absolute inset-0 ${cardRadius} p-0`}
+        class={`absolute inset-0 ${cardRadius} p-0 active:bg-foreground/10`}
         testID={controlID("open")}
         disabled={props.openDisabled}
         accessibilityLabel={props.openLabel}

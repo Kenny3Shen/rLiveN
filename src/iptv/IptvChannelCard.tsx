@@ -1,5 +1,5 @@
 import { computed, Text, View } from "nsh";
-import { Button, Icon } from "../ui";
+import { Button, FollowButton } from "../ui";
 import { colorMotion } from "../ui/motion";
 import {
   iptvCheckIdentity,
@@ -97,20 +97,17 @@ export function IptvChannelCard(props: {
 
       <If when={favorite()}>
         {(state) => (
-          <Button
-            variant="ghost"
-            size="iconSm"
-            selected={state().favorite}
-            loading={state().pending}
+          <FollowButton
+            size="card"
+            followed={state().favorite}
+            busy={state().pending}
             disabled={state().disabled}
-            accessibilityLabel={state().favorite ? `取消关注 ${name()}` : `关注 ${name()}`}
-            accessibilityHint={state().hint}
+            label={state().favorite ? `取消关注 ${name()}` : `关注 ${name()}`}
+            hint={state().hint}
             testID={`iptv-favorite-toggle-${props.channel().id}`}
             class="relative mr-2"
             onPress={() => props.onToggleFavorite?.(props.channel())}
-          >
-            <Icon name={state().favorite ? "heart-filled" : "follow"} size={16} tone={state().favorite ? "primary" : "muted"} />
-          </Button>
+          />
         )}
       </If>
     </View>

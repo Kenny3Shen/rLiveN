@@ -342,21 +342,18 @@ export function VideoShorts(props: {
                     <AnchorAvatar class="size-11" name={() => item().author} face={() => item().authorAvatar} />
                   </BaseButton>
                   <If when={item().authorId}>
-                    <BaseButton
+                    <Button
+                      variant="follow"
+                      size="iconXs"
                       testID="shorts-follow-button"
                       accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
-                      disabled={followBusy()}
+                      selected={currentFollowed()}
+                      loading={followBusy()}
                       onPress={() => void toggleFollow(item())}
-                      class={`absolute bottom-0 size-5 items-center justify-center rounded-full border border-media-stage shadow-sm ${iconMotion} focus-visible:ring-2 focus-visible:ring-ring ${
-                        currentFollowed() ? "bg-card" : "bg-site-accent-bilibili"
-                      }`}
+                      class="absolute bottom-0 rounded-full border border-media-stage shadow-sm"
                     >
-                      <Icon
-                        name={currentFollowed() ? "check" : "plus"}
-                        size={12}
-                        tone={currentFollowed() ? "success" : "media"}
-                      />
-                    </BaseButton>
+                      <SwapIcon name={currentFollowed() ? "check" : "plus"} size={14} tone="follow-foreground" />
+                    </Button>
                   </If>
                 </View>
 

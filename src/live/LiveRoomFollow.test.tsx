@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import theme from "../../theme.json";
 
 type PrepareStepInput = {
   outcome: "success" | "fail";
@@ -44,6 +45,41 @@ async function openFollowTab(app: TestApp) {
   await app.waitFor("label:取消关注 主播甲");
   await app.press("id:live-room-tab-follow");
   await app.waitFor("id:live-room-follow-open:twitch:200");
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`直播间侧栏与关注页使用一致的在播徽章（${colorScheme}）`, async () => {
+    const options = { platform: "windows", width: 1200, height: 800, reducedMotion: true } as const;
+    const page = await open("../follow/FollowPage.test-entry.tsx", {
+      ...options,
+      host: { params: { appearance: colorScheme } },
+      modules: { "rlive-native": { "Settings.getDisabledSiteIds": async () => [] } },
+    });
+    await page.waitFor("id:follow-tab-anchors");
+    await page.press("id:follow-tab-anchors");
+    const cardBadge = "id:anchor-follow-live-status:twitch:alpha";
+    await page.waitFor(cardBadge);
+    const room = await open("./LiveRoomFollow.test-entry.tsx", {
+      ...options,
+      host: { params: { appearance: colorScheme, hoverPreparation: true } },
+    });
+    await openFollowTab(room);
+    const badge = "id:live-room-follow-status:twitch:200";
+    const offline = "id:live-room-follow-status:twitch:300";
+    expect(room.accessibility(badge)?.name).toBe("直播中");
+    expect(room.accessibility(offline)?.name).toBe("未开播");
+    expect(room.viewStyle(badge)?.backgroundColor).toBe(page.viewStyle(cardBadge)?.backgroundColor);
+    expect(room.viewStyle(badge)?.backgroundColor).not.toBe(room.viewStyle(offline)?.backgroundColor);
+    expect(room.spanStyle(badge + " >> text:直播中")?.color).toBe(page.spanStyle(cardBadge + " >> text:直播中")?.color);
+    expect(room.layout(badge)?.height).toBe(page.layout(cardBadge)?.height);
+    expect(room.layout(badge)?.width).toBe(page.layout(cardBadge)?.width);
+    const toggle = "id:live-room-follow-toggle";
+    const colors = theme.cssVars[colorScheme];
+    expect(room.viewStyle(toggle)?.backgroundColor).toBe(colors.follow.toLowerCase() + "ff");
+    expect(room.accessibility(toggle)?.selected).toBe(true);
+    await room.hover(toggle);
+    expect(room.viewStyle(toggle)?.backgroundColor).toBe(colors["follow-hover"].toLowerCase() + "ff");
+  }, 15_000);
 }
 
 test("手机长按直播间关注项打开操作菜单，返回不切房", async () => {

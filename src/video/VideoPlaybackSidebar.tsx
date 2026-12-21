@@ -4,14 +4,13 @@ import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { isMobile } from "../shell/device";
 import { mobilePortrait } from "../player/mobileLayout";
 import { formatOnline } from "../live/liveModel";
-import { Button, Icon, IconButton, PageTab, PageTabs } from "../ui";
+import { Button, FollowButton, Icon, IconButton, PageTab, PageTabs } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import {
   mediaSidebarCoverCardHeight,
   mediaSidebarStackClass,
   SidebarCoverCard,
   SidebarDisclosure,
-  SidebarFollowButton,
   SidebarInfoCard,
   SidebarMetric,
   SidebarSelectionList,
@@ -174,7 +173,15 @@ function VideoInfoCard(props: VideoInfoCardProps & VideoDescriptionParts) {
               <Button variant="card" size="compact" class="h-10 min-w-0 flex-1 shrink items-start justify-start gap-2.5 rounded-md px-0" accessibilityLabel={`查看 ${props.work.author || "作者"} 的投稿`} onPress={() => props.onOpen({ kind: "author", id: id(), title: props.work.author || id() })}>
                 {byline()}
               </Button>
-              <SidebarFollowButton followed={props.followed} disabled={props.followDisabled} busy={props.following} onPress={props.onFollow} />
+              <FollowButton
+                size="sidebar"
+                label={props.followed ? "取消关注作者" : "关注作者"}
+                followed={props.followed}
+                disabled={props.followDisabled}
+                busy={props.following}
+                testID="video-follow-author"
+                onPress={props.onFollow}
+              />
             </>}
           </If>
         </View>

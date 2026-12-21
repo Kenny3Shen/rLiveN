@@ -151,6 +151,7 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
           <If when={props.follow}>
             {(follow) => (
               <MediaActionTile
+                variant="follow"
                 label={follow().selected ? "取消关注" : "关注"}
                 accessibleName={follow().label}
                 icon={follow().selected ? "heart-filled" : "follow"}

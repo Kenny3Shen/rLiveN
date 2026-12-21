@@ -21,6 +21,7 @@ import {
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
 import { SITE_LABELS } from "../shared/siteId";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { AnchorStatusBadge } from "../follow/AnchorStatusBadge";
 import { AnchorActions } from "../follow/AnchorActions";
 import { isMobile } from "../shell/device";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
@@ -30,13 +31,13 @@ import {
   anchorFollowGroupId,
   anchorFollowKey,
   anchorFollowLiveStatus,
-  anchorFollowShortStatusLabel,
   isNativeAnchorSite,
   sortAnchorFollowsByStatus,
   visibleAnchorFollows,
 } from "../follow/anchorFollowModel";
 import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
 import { Button, EmptyState, Icon, RefreshEmpty, RefreshList } from "../ui";
+import { colorMotion } from "../ui/motion";
 import { iconToneColor } from "../ui/tokens";
 import banIcon from "../ui/icons/ban.svg";
 import folderOpenIcon from "../ui/icons/folder-open.svg";
@@ -622,9 +623,9 @@ function LiveRoomFollowRow(props: {
       onFocus={startWarmup}
       onBlur={cancelWarmup}
       onContextMenu={isMobile ? undefined : showMenu}
-      class={`flex-row items-center gap-2 rounded-lg border px-2 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`flex-row items-center gap-2 rounded-lg border p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${
         current()
-          ? "border-primary/25 bg-primary/15 shadow-sm shadow-primary/10"
+          ? "border-border bg-sidebar-active hover:border-foreground/20 active:bg-foreground/10"
           : "border-transparent hover:bg-muted/70 active:bg-muted"
       }`}
     >
@@ -636,25 +637,12 @@ function LiveRoomFollowRow(props: {
       />
 
       <View class="min-w-0 flex-1 gap-0.5">
-        <View class="min-w-0 flex-row items-center gap-1.5">
-          <Text
-            class={
-              current()
-                ? "min-w-0 truncate text-sm font-medium text-primary"
-                : "min-w-0 truncate text-sm font-medium text-foreground"
-            }
-          >
-            {name()}
-          </Text>
-          <If when={liveStatus() === true}>
-            <Icon name="radio" size={16} tone="primary" />
-          </If>
-        </View>
+        <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
         <View class="min-w-0 flex-row items-center gap-1">
-          <Text class="shrink-0 text-xs font-medium text-muted-foreground">{site()}</Text>
+          <Text class="shrink-0 text-xs leading-4 text-muted-foreground">{site()}</Text>
           <If when={liveDuration() !== null}>
-            <Icon name="clock-3" size={16} tone="muted" />
-            <Text class="min-w-0 truncate text-[12px] font-medium leading-4 text-muted-foreground">
+            <Icon name="clock-3" size={12} tone="muted" />
+            <Text class="min-w-0 truncate text-xs leading-4 tabular-nums text-muted-foreground">
               {liveDuration()}
             </Text>
           </If>
@@ -666,7 +654,7 @@ function LiveRoomFollowRow(props: {
         </View>
       </View>
 
-      <FollowStatusBadge
+      <AnchorStatusBadge
         testID={`live-room-follow-status:${item().siteId}:${item().roomId}`}
         status={liveStatus()}
       />
@@ -684,31 +672,5 @@ function LiveRoomFollowRow(props: {
       onMove={(groupID) => props.onMove(item(), groupID)}
       onRemove={() => props.onRemove(item())}
     />
-  );
-}
-
-function FollowStatusBadge(props: { status: boolean | null; testID?: string }) {
-  const surface = () =>
-    props.status === true
-      ? "border-transparent bg-primary"
-      : props.status === false
-        ? "border-transparent bg-secondary"
-        : "border-border";
-  const text = () =>
-    props.status === true
-      ? "text-primary-foreground"
-      : props.status === false
-        ? "text-secondary-foreground"
-        : "text-foreground";
-
-  return (
-    <View
-      testID={props.testID}
-      class={`h-5 shrink-0 items-center justify-center rounded-full border px-2 ${surface()}`}
-    >
-      <Text class={`text-xs font-medium ${text()}`}>
-        {anchorFollowShortStatusLabel(props.status)}
-      </Text>
-    </View>
   );
 }

@@ -1,8 +1,7 @@
 import { effect, fontScale, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
-import { Icon, SwapIcon, type IconName } from "./Icon";
-import { colorMotion, controlMotion, iconMotion, revealSpring, skeletonMotion, spinMotion, thumbMotion } from "./motion";
-import { TooltipHint } from "./Tooltip";
+import { Icon, type IconName } from "./Icon";
+import { colorMotion, controlMotion, revealSpring, skeletonMotion, thumbMotion } from "./motion";
 import { isMobile } from "../shell/device";
 
 const CARD_SHAPE = "min-w-0 shrink-0 overflow-hidden rounded-[16.8px]";
@@ -157,28 +156,6 @@ export function SidebarMetric(props: { icon: IconName; label: string; value: str
       <Icon name={props.icon} size={12} />
       <Text class="min-w-0 shrink truncate text-[11px] leading-4 tabular-nums text-muted-foreground">{props.value}</Text>
     </View>
-  );
-}
-
-export function SidebarFollowButton(props: { followed: boolean; disabled: boolean; busy: boolean; onPress: () => void }) {
-  const label = () => props.followed ? "取消关注作者" : "关注作者";
-  return (
-    <BaseButton
-      testID="video-follow-author"
-      selected={props.followed}
-      busy={props.busy}
-      disabled={props.disabled || props.busy}
-      accessibilityLabel={label()}
-      tooltip={<TooltipHint label={label()} placement="left" />}
-      class={`${isMobile ? "size-12" : "size-7"} shrink-0 items-center justify-center rounded-md selected:bg-primary/12 hover:bg-muted/70 active:bg-muted disabled:opacity-40 ${FOCUS_CLASS} ${iconMotion}`}
-      onPress={props.onPress}
-    >
-      <SwapIcon
-        name={props.busy ? "loader-circle" : props.followed ? "heart-filled" : "follow"}
-        size={16} tone={props.followed ? "primary" : "foreground"}
-        class={props.busy ? spinMotion : undefined}
-      />
-    </BaseButton>
   );
 }
 

@@ -1,4 +1,4 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { FollowPage } from "./FollowPage";
 import { IptvFollowPage } from "./IptvFollowPage";
@@ -40,6 +40,8 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 }];
 
 function TestEntry() {
+  const appearance = host.params?.appearance;
+  if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
   const { checkLiveStatus, manyLive } = host.params as {
     checkLiveStatus?: boolean;
     manyLive?: boolean;

@@ -1,6 +1,6 @@
 import { cleanup, effect, keymap, linkedSignal, platform, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Badge, Button, Icon, IconButton, type BadgeTone } from "../ui";
+import { Badge, Button, FollowButton, Icon, IconButton, type BadgeTone } from "../ui";
 import { spinMotion } from "../ui/motion";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
@@ -516,20 +516,13 @@ export function IptvPlayer(props: {
             </View>
             <If when={favoriteControl()}>
               {(currentFavorite) => (
-                <IconButton
-                  icon={currentFavorite().pending ? "refresh-cw" : "follow"}
+                <FollowButton
                   label={currentFavorite().selected ? "取消关注频道" : "关注频道"}
                   size="media"
-                  placement="bottom"
-                  selected={currentFavorite().selected}
-                  tone={currentFavorite().selected ? "primary" : "media"}
-                  disabled={currentFavorite().disabled || currentFavorite().pending}
-                  class={
-                    currentFavorite().pending
-                      ? spinMotion
-                      : undefined
-                  }
-                  accessibilityHint={currentFavorite().pending ? "正在更新关注" : undefined}
+                  followed={currentFavorite().selected}
+                  disabled={currentFavorite().disabled}
+                  busy={currentFavorite().pending}
+                  hint={currentFavorite().pending ? "正在更新关注" : undefined}
                   testID={playerTestID("favorite")}
                   onPress={currentFavorite().onPress}
                 />

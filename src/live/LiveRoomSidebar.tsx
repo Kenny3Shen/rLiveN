@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
-import { Icon, IconButton } from "../ui";
+import { FollowButton, Icon, IconButton } from "../ui";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { colorMotion, createDrawerMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
@@ -202,7 +202,7 @@ function LiveRoomHostSkeleton(props: { showFollow: boolean }) {
         </View>
       </View>
       <If when={props.showFollow}>
-        <View class="ml-1 size-7 shrink-0 rounded-[9.6px] bg-muted" />
+        <View class={`ml-1 shrink-0 rounded-lg bg-muted ${isMobile ? "size-9" : "size-7"}`} />
       </If>
     </View>
   );
@@ -230,14 +230,14 @@ function LiveRoomHostDetails(props: {
             <Text
               testID="live-room-host-id"
               accessibilityLabel={`${LIVE_SITE_LABELS[props.siteId]}房间号：${props.room().roomId}`}
-              class="min-w-0 shrink truncate text-xs font-semibold leading-4 tabular-nums text-foreground"
+              class="min-w-0 shrink truncate text-xs font-semibold leading-4 tabular-nums text-muted-foreground"
             >
               {props.room().roomId}
             </Text>
           </View>
           <View class="shrink-0 flex-row items-center gap-1">
-            <Icon name="flame" size={14} tone="accent" />
-            <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-foreground">
+            <Icon name="flame" size={14} tone="muted" />
+            <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-muted-foreground">
               {online()}
             </Text>
           </View>
@@ -245,15 +245,11 @@ function LiveRoomHostDetails(props: {
       </View>
       <If when={props.follow}>
         {(follow) => (
-          <IconButton
-            icon={follow().selected ? "heart-filled" : "follow"}
-            swap
+          <FollowButton
+            size="sidebar"
             label={follow().label}
-            placement="left"
-            size="iconSm"
-            class="ml-1 size-7 rounded-[9.6px] selected:bg-secondary selected:ring-0"
-            tone="foreground"
-            selected={follow().selected}
+            class="ml-1"
+            followed={follow().selected}
             disabled={follow().disabled}
             testID="live-room-follow-toggle"
             onPress={follow().onPress}

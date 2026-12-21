@@ -38,13 +38,13 @@ import {
   anchorFollowMatchesStatus,
   anchorFollowPlatformOptions,
   anchorFollowSiteLabel,
-  anchorFollowShortStatusLabel,
   isNativeAnchorSite,
   sortAnchorFollowsByStatus,
   visibleAnchorFollows,
   type AnchorFollowStatusFilter,
 } from "./anchorFollowModel";
 import { AnchorAvatar } from "./AnchorAvatar";
+import { AnchorStatusBadge } from "./AnchorStatusBadge";
 import { AnchorActions } from "./AnchorActions";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
@@ -929,12 +929,9 @@ function AnchorFollowRow(props: {
           if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
         }}
       >
-        <Badge
+        <AnchorStatusBadge
           testID={`anchor-follow-live-status:${itemID()}`}
-          label={anchorFollowShortStatusLabel(liveStatus())}
-          tone={liveStatus() === true ? "success" : liveStatus() === false ? "secondary" : "outline"}
-          class="pointer-events-none shrink-0"
-          pill
+          status={liveStatus()}
         />
         <If when={liveDuration() !== null}>
           <View
