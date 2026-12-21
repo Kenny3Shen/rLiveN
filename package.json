@@ -1,6 +1,7 @@
 {
   "name": "rliven",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "test:nsh": "bun scripts/test-nsh.ts",
     "test:iptv": "bun scripts/test-nsh.ts src/iptv/IptvPage.test.tsx"

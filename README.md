@@ -54,3 +54,9 @@ rLiveN 是一款适用于 Windows 和 Android 的原生直播、视频与 IPTV �
 - **发行构建**：仅由 GitHub Actions 执行。CI 产物的下载、签名和验收步骤见[发布流程](docs/zh/发布流程.md)。
 
 更多资料：[文档索引](docs/README.md) | [协作规范](AGENTS.md) | [NSH Skill](.agents/skills/nsh/SKILL.md) | [界面契约](DESIGN.md) | [架构说明](docs/zh/架构说明.md)
+
+## 许可协议
+
+rLiveN 采用 [MIT 非商业许可（MIT-NC）](LICENSE)。你可以出于非商业目的使用、修改和分发本项目，分发时须保留版权声明和许可全文。**商业使用须事先取得相关版权人的书面授权。**
+
+MIT-NC 在标准 MIT 许可的基础上增加了非商业限制，不符合开放源代码促进会（OSI）的开源定义。第三方依赖、字体、图标等仍遵循各自的许可条款。
