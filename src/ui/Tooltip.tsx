@@ -19,7 +19,6 @@ export function TooltipHint(props: {
       delay={350}
       style={motion().style}
       startingStyle={reduceMotion() ? undefined : motion().startingStyle}
-      endingStyle={reduceMotion() ? undefined : motion().endingStyle}
     >
       <View
         class={`rounded-md border border-border bg-popover px-2 py-1 shadow-md ${colorMotion}`}

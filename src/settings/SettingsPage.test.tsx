@@ -388,10 +388,14 @@ test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", as
   await app.hover(help);
   await app.waitFor(hint);
   expect(app.layout(row)?.height).toBe(56);
-  await app.hover("id:settings-room-card-preview");
-  await app.waitUntil(() => !app.shows(hint));
 
   const apiHint = "text:切换视频首页的推荐来源。短视频始终使用 App API。";
+  await app.hover("role:button[查看推荐接口说明]");
+  expect(app.shows(apiHint)).toBe(true);
+  expect(app.shows(hint)).toBe(false);
+  await app.hover("id:settings-room-card-preview");
+  expect(app.shows(apiHint)).toBe(false);
+
   for (let focusStep = 0; focusStep < 6 && !app.shows(apiHint); focusStep++) {
     await app.keyboard.press("tab");
   }
