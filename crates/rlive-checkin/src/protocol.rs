@@ -1,6 +1,6 @@
 use percent_encoding::percent_decode_str;
 use reqwest::header::{ACCEPT, HeaderValue, ORIGIN, USER_AGENT};
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -88,21 +88,31 @@ pub fn daily_checkin_account_id(cookie: &str) -> Option<String> {
 ///
 /// 请求固定使用共享 HTTP 门面构建的禁重定向客户端，因此代理、TLS、超时和
 /// 连接池策略与旧宿主一致，且任何重定向都不会重放签到凭据。
+/// 自动系统代理在签到请求发出前连接失败时改走一次直连；自定义代理不回退。
 pub async fn daily_checkin(cookie: &str, route: &ProxyRoute) -> Result<DailyCheckinOutcome> {
+    daily_checkin_at(cookie, route, SIGN_URL).await
+}
+
+async fn daily_checkin_at(
+    cookie: &str,
+    route: &ProxyRoute,
+    sign_url: &str,
+) -> Result<DailyCheckinOutcome> {
     let credentials = CheckinCredentials::from_cookie(cookie).ok_or_else(auth_required)?;
-    let client = http_client::build_no_redirect_client(route).map_err(|error| {
-        DouyuCheckinError::with_retryable(error.code, error.message, error.retryable)
-    })?;
-    let response = sign_request(&client, &credentials)?
-        .send()
-        .await
-        .map_err(|error| {
-            if error.is_connect() {
-                network_error()
-            } else {
-                unconfirmed()
-            }
+    let build_request = |route| -> Result<RequestBuilder> {
+        let client = http_client::build_no_redirect_client(route).map_err(|error| {
+            DouyuCheckinError::with_retryable(error.code, error.message, error.retryable)
         })?;
+        sign_request(&client, &credentials, sign_url)
+    };
+    let response = match build_request(route)?.send().await {
+        Err(error) if should_retry_direct(route, sign_url, &error) => {
+            tracing::warn!("斗鱼签到经系统代理连接失败，改为直连重试");
+            build_request(&ProxyRoute::Direct)?.send().await
+        }
+        result => result,
+    }
+    .map_err(request_error)?;
     let status = response.status();
     if let Some(error) = response_status_error(status) {
         return Err(error);
@@ -135,14 +145,32 @@ fn percent_decode_cookie_value(value: &str) -> String {
     }
 }
 
-fn sign_request(client: &Client, credentials: &CheckinCredentials) -> Result<RequestBuilder> {
+fn sign_request(
+    client: &Client,
+    credentials: &CheckinCredentials,
+    sign_url: &str,
+) -> Result<RequestBuilder> {
     let token = credentials.token.to_str().map_err(|_| auth_required())?;
     Ok(client
-        .post(SIGN_URL)
+        .post(sign_url)
         .header(USER_AGENT, UA)
         .header(ACCEPT, "application/json")
         .header(ORIGIN, SIGN_ORIGIN)
         .form(&[("token", token)]))
+}
+
+fn should_retry_direct(route: &ProxyRoute, sign_url: &str, error: &reqwest::Error) -> bool {
+    error.is_connect()
+        && matches!(route, ProxyRoute::System(Some(_)))
+        && Url::parse(sign_url).is_ok_and(|url| route.upstream_for_url(&url).is_some())
+}
+
+fn request_error(error: reqwest::Error) -> DouyuCheckinError {
+    if error.is_connect() {
+        network_error()
+    } else {
+        unconfirmed()
+    }
 }
 
 fn response_status_error(status: StatusCode) -> Option<DouyuCheckinError> {
@@ -413,7 +441,23 @@ fn rejected_http(status: StatusCode) -> DouyuCheckinError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rlive_settings::proxy::SystemProxy;
     use serde_json::json;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpSocket};
+    use tokio::time::timeout;
+
+    const TEST_COOKIE: &str =
+        "acf_uid=42; acf_ltkid=ticket; acf_stk=a%2Bb%3D; acf_ct=0; acf_biz=1; other=value";
+
+    fn system_proxy(address: String) -> ProxyRoute {
+        ProxyRoute::System(Some(SystemProxy {
+            http: Some(address.clone()),
+            https: Some(address),
+            bypass: Vec::new(),
+        }))
+    }
 
     #[test]
     fn checkin_token_uses_the_five_web_session_fields() {
@@ -435,11 +479,9 @@ mod tests {
 
     #[test]
     fn checkin_sends_only_the_form_encoded_token_and_url_origin() {
-        let cookie =
-            "acf_uid=42; acf_ltkid=ticket; acf_stk=a%2Bb%3D; acf_ct=0; acf_biz=1; other=value";
-        let credentials = CheckinCredentials::from_cookie(cookie).unwrap();
+        let credentials = CheckinCredentials::from_cookie(TEST_COOKIE).unwrap();
         let client = http_client::build_no_redirect_client(&ProxyRoute::Direct).unwrap();
-        let request = sign_request(&client, &credentials)
+        let request = sign_request(&client, &credentials, SIGN_URL)
             .unwrap()
             .build()
             .unwrap();
@@ -458,6 +500,110 @@ mod tests {
         assert_eq!(
             request.body().and_then(reqwest::Body::as_bytes).unwrap(),
             b"token=42_1_a%2Bb%3D_0_ticket"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_system_proxy_connection_failure_retries_direct() {
+        let proxy = TcpSocket::new_v4().unwrap();
+        proxy.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = format!("http://{}", proxy.local_addr().unwrap());
+        let direct = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/sign", direct.local_addr().unwrap());
+        let custom = ProxyRoute::Custom(address.clone());
+        let system = system_proxy(address);
+        let server = async {
+            let (mut stream, _) = direct.accept().await.unwrap();
+            read_post(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"error\":0,\"data\":[]}")
+                .await
+                .unwrap();
+        };
+        timeout(Duration::from_secs(3), async {
+            let error = daily_checkin_at(TEST_COOKIE, &custom, &url)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "douyu_checkin_network");
+            let (result, ()) = tokio::join!(daily_checkin_at(TEST_COOKIE, &system, &url), server);
+            assert_eq!(result.unwrap(), DailyCheckinOutcome::AlreadyChecked);
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn read_post(stream: &mut tokio::net::TcpStream) {
+        let mut request = Vec::new();
+        while !request.ends_with(b"token=42_1_a%2Bb%3D_0_ticket") {
+            request.push(stream.read_u8().await.unwrap());
+        }
+        assert!(request.starts_with(b"POST "));
+    }
+
+    #[tokio::test]
+    async fn interrupted_tls_tunnel_requires_an_active_system_proxy_to_retry() {
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", proxy.local_addr().unwrap());
+        let system = system_proxy(address.clone());
+        let tunnel = async {
+            let (mut stream, _) = proxy.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"CONNECT apiv2.douyucdn.cn:443 HTTP/1.1\r\n"));
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+            assert_eq!(stream.read_u8().await.unwrap(), 22);
+        };
+        let client = http_client::build_no_redirect_client(&system).unwrap();
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(client.get(SIGN_URL).send(), tunnel)
+        })
+        .await
+        .unwrap();
+        let error = result.unwrap_err();
+        assert!(should_retry_direct(&system, SIGN_URL, &error));
+        let bypass = ProxyRoute::System(Some(SystemProxy {
+            https: Some(address.clone()),
+            bypass: vec!["apiv2.douyucdn.cn".into()],
+            ..Default::default()
+        }));
+        let http_only = ProxyRoute::System(Some(SystemProxy {
+            http: Some(address.clone()),
+            ..Default::default()
+        }));
+        for route in [
+            bypass,
+            http_only,
+            ProxyRoute::Custom(address),
+            ProxyRoute::Direct,
+        ] {
+            assert!(!should_retry_direct(&route, SIGN_URL, &error));
+        }
+    }
+
+    #[tokio::test]
+    async fn sent_request_disconnect_does_not_bypass_system_proxy() {
+        let direct = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/sign", direct.local_addr().unwrap());
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let route = system_proxy(format!("http://{}", proxy.local_addr().unwrap()));
+        let disconnect = async {
+            let (mut stream, _) = proxy.accept().await.unwrap();
+            read_post(&mut stream).await;
+        };
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(daily_checkin_at(TEST_COOKIE, &route, &url), disconnect)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err().code, "douyu_checkin_unconfirmed");
+        assert_eq!(
+            direct.into_std().unwrap().accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 
