@@ -17,6 +17,7 @@ import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import type { ShellDestination } from "./navigation";
 import { isMobile } from "./device";
+import { mobileFullscreenActive } from "../player/fullscreen";
 import type { StartupRead } from "../settings/startupPreferences";
 import { mobileTabIcons, visibleMobileTabs } from "./mobileTabs";
 
@@ -104,7 +105,7 @@ export function AppShell(props: {
     const index = tabs().findIndex((tab) => tab.destination === destination());
     return index < 0 ? tabs().length : index;
   });
-  const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !playerWindowFilled() &&
+  const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !mobileFullscreenActive() && !playerWindowFilled() &&
     !roomTarget() && !mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
 
   function backFromHistory() {
@@ -203,19 +204,24 @@ export function AppShell(props: {
 
   return (
     <ImageTransition.Provider value={transition}>
-    <View class="flex-1 bg-background">
+    <View class={`flex-1 ${mobileFullscreenActive() ? "bg-media-stage" : "bg-background"}`}>
       <If when={!isMobile && !nativeFullScreen()}>
         <ShellTitleBar />
       </If>
       <View
         testID="shell-workspace"
         class={`min-h-0 flex-1 ${isMobile ? "flex-col" : "flex-row"}`}
-        style={isMobile ? {
+        style={isMobile ? (mobileFullscreenActive() ? {
+          paddingTop: 0,
+          paddingLeft: 0,
+          paddingRight: 0,
+          paddingBottom: keyboardFrame().height,
+        } : {
           paddingTop: safeArea().top,
           paddingLeft: safeArea().left,
           paddingRight: safeArea().right,
           paddingBottom: showMobileTabs() ? 0 : Math.max(safeArea().bottom, keyboardFrame().height),
-        } : undefined}
+        }) : undefined}
       >
         <If when={!isMobile && !nativeFullScreen() && !playerWindowFilled()}>
           <Sidebar

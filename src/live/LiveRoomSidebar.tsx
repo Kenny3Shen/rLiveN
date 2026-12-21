@@ -2,6 +2,7 @@ import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { Icon, IconButton } from "../ui";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { colorMotion, createDrawerMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
@@ -36,9 +37,19 @@ export function LiveRoomSidebar(props: {
   const drawerMotion = isMobile ? createDrawerMotion({
     enabled: () => mode() === "drawer",
     visible: () => props.visible,
-    canSwipe: () => !overlayOpen() && props.tab !== "settings",
+    canSwipe: () => !overlayOpen() && props.tab === "chat",
     onClose: () => props.onClose?.(),
   }) : undefined;
+  const tabSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && props.visible && !overlayOpen() && props.tab !== "settings",
+    count: () => roomTabs.length,
+    index: () => roomTabs.findIndex((tab) => tab.id === props.tab),
+    direction: () => (mode() === "drawer" && props.tab === "chat" ? "left" : undefined),
+    onIndexChange: (index) => {
+      const target = roomTabs[index];
+      if (target && target.id !== props.tab) props.onSelect(target.id);
+    },
+  });
   const transition = RoomTransition();
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
 
@@ -112,7 +123,7 @@ export function LiveRoomSidebar(props: {
               />
             </If>
           </View>
-          <View class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+          <View {...tabSwipe} panActivation={tabSwipe.panActivation} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
         </View>
         <If when={overlayOpen()}>
           {() => {

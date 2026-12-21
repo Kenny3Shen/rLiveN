@@ -130,7 +130,7 @@ export function DanmakuAppearanceSettingsSection(
   }
 
   return (
-    <SettingsSectionFrame title={props.title ?? "直播飘屏"} testID="settings-danmaku-appearance">
+    <SettingsSectionFrame title={props.title ?? "直播飘屏"} compact={props.compact} testID="settings-danmaku-appearance">
       <If when={loaded() === undefined && loaded.state() !== "errored"}>
         <SettingsRow
           title="正在读取飘屏外观"

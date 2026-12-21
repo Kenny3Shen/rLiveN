@@ -45,7 +45,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
   }
 
   return (
-    <SettingsSectionFrame title="播放质量" testID="settings-quality">
+    <SettingsSectionFrame title="播放质量" compact={props.compact} testID="settings-quality">
       <If when={loading()}>
         <SettingsRow
           title="正在读取播放质量设置"
@@ -85,6 +85,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
                 label={qualityLevelLabel("high")}
                 selected={selected() === "high"}
                 disabled={saving()}
+                compact={props.compact}
                 accessibilityLabel={`优先清晰度：${qualityLevelLabel("high")}`}
                 testID="settings-quality-high"
                 onPress={() => void saveQuality("high")}
@@ -93,6 +94,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
                 label={qualityLevelLabel("mid")}
                 selected={selected() === "mid"}
                 disabled={saving()}
+                compact={props.compact}
                 accessibilityLabel={`优先清晰度：${qualityLevelLabel("mid")}`}
                 testID="settings-quality-mid"
                 onPress={() => void saveQuality("mid")}
@@ -101,6 +103,7 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
                 label={qualityLevelLabel("low")}
                 selected={selected() === "low"}
                 disabled={saving()}
+                compact={props.compact}
                 accessibilityLabel={`优先清晰度：${qualityLevelLabel("low")}`}
                 testID="settings-quality-low"
                 onPress={() => void saveQuality("low")}

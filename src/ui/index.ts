@@ -7,7 +7,7 @@ export { FeedbackToasts, useFeedback } from "./FeedbackToasts";
 export { FloatingAction } from "./FloatingAction";
 export { RefreshEmpty, RefreshList } from "./RefreshList";
 export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
-export { IconButton } from "./IconButton";
+export { IconButton, mediaIconSize } from "./IconButton";
 export { LoadingIndicator } from "./LoadingIndicator";
 export { MediaActionTile } from "./MediaActionTile";
 export { PageHeader, PageTab, PageTabs } from "./PageHeader";

@@ -1,6 +1,5 @@
 import { effect, Text, View } from "nsh";
 import { Button, Icon, Switch, useFeedback } from "../ui";
-import { isMobile } from "../shell/device";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import {
   SettingsRow,
@@ -35,7 +34,7 @@ function HomeEntrySetting(props: {
         title={
           <View class="flex-row items-center gap-2">
             <Icon name={props.id} size={20} tone="muted" />
-            <Text class={`${isMobile ? "text-base" : "text-sm"} font-medium leading-5 text-foreground`}>{props.label}</Text>
+            <Text class="text-sm font-medium leading-5 text-foreground">{props.label}</Text>
           </View>
         }
         control={

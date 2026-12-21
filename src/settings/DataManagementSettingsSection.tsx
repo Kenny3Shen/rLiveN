@@ -209,13 +209,14 @@ export function DataManagementSettingsSection(props: {
         </If>
         <SettingsRow
           title="配置档案"
+          wrap={isMobile}
           control={
             <View class="flex-row flex-wrap items-center justify-end gap-2">
               <SettingsActionButton
                 label={busy() === "export" ? "导出中…" : "导出配置"}
                 icon="download"
                 variant="primary"
-                class={isMobile ? "min-w-[98px]" : "w-[98px]"}
+                class={isMobile ? "min-w-[88px]" : "w-[98px]"}
                 disabled={busy() !== null}
                 loading={busy() === "export"}
                 accessibilityLabel={busy() === "export" ? "正在导出配置档案" : "导出配置档案"}
@@ -225,7 +226,7 @@ export function DataManagementSettingsSection(props: {
               <SettingsActionButton
                 label={busy() === "import" ? "导入中…" : "导入配置"}
                 icon="upload"
-                class={isMobile ? "min-w-[98px]" : "w-[98px]"}
+                class={isMobile ? "min-w-[88px]" : "w-[98px]"}
                 disabled={busy() !== null}
                 loading={busy() === "import"}
                 accessibilityLabel={busy() === "import" ? "正在导入配置档案" : "导入配置档案"}
@@ -287,7 +288,7 @@ export function DataManagementSettingsSection(props: {
             readonly
             placeholder={cacheLoading() ? "正在读取缓存目录…" : "缓存目录读取失败"}
             accessibilityLabel="缓存目录"
-            class={`mx-px mt-2.5 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-foreground ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
+            class={`mx-px mt-2.5 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground ${isMobile ? "h-10" : "h-8"}`}
           />
 
           <Text

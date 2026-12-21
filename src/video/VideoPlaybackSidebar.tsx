@@ -23,7 +23,7 @@ import { workRoute, type VideoRoute, type VideoWorkKind } from "./routes";
 import { videoCover } from "./VideoCatalog";
 import { VideoDescriptionBody } from "./VideoDescription";
 
-const SIDEBAR_TABS = [
+export const SIDEBAR_TABS = [
   { id: "related", label: "相关视频" },
   { id: "comments", label: "评论" },
   { id: "danmaku", label: "弹幕" },

@@ -197,6 +197,7 @@ export function DanmakuFilterSettingsContent(props: {
     <SettingsSectionFrame
       testID="settings-danmaku-filter"
       title="消息过滤"
+      compact={props.compact}
     >
       <If when={!loaded()}>
         <SettingsRow
@@ -281,6 +282,7 @@ export function DanmakuFilterSettingsContent(props: {
                   </View>}
                   control={<SettingsEntryListManageButton
                     id={listId(key)} title={lists[key].title}
+                    compact={props.compact}
                     viewRef={(node) => props.state.registerManageRef(key, node)}
                     disabled={saving()} onPress={() => props.state.show(key)}
                   />}

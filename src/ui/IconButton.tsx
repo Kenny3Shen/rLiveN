@@ -1,8 +1,10 @@
-import type { ViewRef } from "nsh";
+import { platform, type ViewRef } from "nsh";
 import { Button } from "./Button";
 import { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
 import { TooltipHint, type TooltipPlacement } from "./Tooltip";
 import type { IconTone } from "./tokens";
+
+export const mediaIconSize = () => (platform.desktop ? 24 : 18) as IconSize;
 
 const iconSizes = { icon: 20, iconSm: 16, iconXs: 16, media: 24, mediaCompact: 16 } as const;
 
@@ -33,6 +35,11 @@ export function IconButton(props: {
     if (props.selected) return "primary";
     return props.tone ?? "muted";
   };
+  const resolvedIconSize = () => {
+    if (props.iconSize !== undefined) return props.iconSize;
+    const size = props.size ?? "icon";
+    return size === "media" ? mediaIconSize() : iconSizes[size];
+  };
   return (
     <Button
       variant={media() ? "media" : "ghost"}
@@ -55,8 +62,8 @@ export function IconButton(props: {
       onMouseLeave={props.onMouseLeave}
     >
       <If when={props.swap ?? media()}
-        else={<Icon name={props.icon} size={props.iconSize ?? iconSizes[props.size ?? "icon"]} tone={tone()} class={props.iconClass} />}>
-        <SwapIcon name={props.icon} size={props.iconSize ?? iconSizes[props.size ?? "icon"]} tone={tone()} class={props.iconClass} />
+        else={<Icon name={props.icon} size={resolvedIconSize()} tone={tone()} class={props.iconClass} />}>
+        <SwapIcon name={props.icon} size={resolvedIconSize()} tone={tone()} class={props.iconClass} />
       </If>
     </Button>
   );

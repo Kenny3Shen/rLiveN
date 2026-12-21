@@ -6,6 +6,7 @@ import type { LiveRoomTarget } from "../live/types";
 import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
 import { Icon, PageHeader, PageTab, PageTabs } from "../ui";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { AnchorFollowPage } from "./AnchorFollowPage";
 import type { AnchorFollowApi, AnchorFollowPageState, FollowView } from "./types";
 import { isMobile } from "../shell/device";
@@ -31,6 +32,16 @@ export function FollowPage(props: {
   const iptvPlaying = signal(false);
   const recordingPlaying = signal(false);
   const downloadPlaying = signal(false);
+  const mobileViews = (): readonly FollowView[] => (props.recording ? ["anchors", "iptv", "recording"] : ["anchors", "iptv"]);
+  const tabSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && !iptvPlaying() && !recordingPlaying() && !downloadPlaying(),
+    count: () => mobileViews().length,
+    index: () => mobileViews().indexOf(props.view),
+    onIndexChange: (index) => {
+      const target = mobileViews()[index];
+      if (target && target !== props.view) props.onViewChange(target);
+    },
+  });
 
   return (
     <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
@@ -84,28 +95,30 @@ export function FollowPage(props: {
         </PageHeader>
       </If>
 
-      <If when={props.view === "anchors"}>
-        <AnchorFollowPage
-          api={props.follows}
-          recording={props.recording}
-          prefetch={props.prefetch}
-          onOpenRoom={props.onOpenRoom}
-          initialState={props.initialState}
-          onBrowse={props.onBrowseLive}
-        />
-      </If>
-      <If when={!isMobile && props.view === "video"}>{() => props.video?.()}</If>
-      <If when={!isMobile && props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
-      <If when={props.view === "iptv"}>{() => props.iptv((active) => {
-        iptvPlaying.set(active);
-        props.onMobilePlayerChange?.(active);
-      })}</If>
-      <If when={props.view === "recording" ? props.recording : undefined}>
-        {(recording) => <RecordingsPage controller={recording()} onPlayingChange={(active) => {
-          recordingPlaying.set(active);
+      <View {...tabSwipe} panActivation={tabSwipe.panActivation} class="min-h-0 flex-1 flex-col">
+        <If when={props.view === "anchors"}>
+          <AnchorFollowPage
+            api={props.follows}
+            recording={props.recording}
+            prefetch={props.prefetch}
+            onOpenRoom={props.onOpenRoom}
+            initialState={props.initialState}
+            onBrowse={props.onBrowseLive}
+          />
+        </If>
+        <If when={!isMobile && props.view === "video"}>{() => props.video?.()}</If>
+        <If when={!isMobile && props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
+        <If when={props.view === "iptv"}>{() => props.iptv((active) => {
+          iptvPlaying.set(active);
           props.onMobilePlayerChange?.(active);
-        }} />}
-      </If>
+        })}</If>
+        <If when={props.view === "recording" ? props.recording : undefined}>
+          {(recording) => <RecordingsPage controller={recording()} onPlayingChange={(active) => {
+            recordingPlaying.set(active);
+            props.onMobilePlayerChange?.(active);
+          }} />}
+        </If>
+      </View>
     </View>
   );
 }

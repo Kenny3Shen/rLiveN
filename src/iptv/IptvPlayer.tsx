@@ -5,7 +5,7 @@ import { spinMotion } from "../ui/motion";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController } from "../recording/recordingController";
-import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { holdDisplayAwake } from "../player/displayAwake";
@@ -223,13 +223,10 @@ export function IptvPlayer(props: {
   }
 
   function handleBack() {
-    if (mobile) {
-      if (props.recording) props.recording.guardLeave(props.onBack);
-      else props.onBack();
-    } else if (fullScreen()) {
+    if (fullScreen()) {
       fullscreen.restoreWindowMode(true);
       chrome.reveal();
-    } else if (windowFill()) {
+    } else if (!mobile && windowFill()) {
       setWindowFill(false);
     } else {
       if (props.recording) props.recording.guardLeave(props.onBack);
@@ -248,10 +245,15 @@ export function IptvPlayer(props: {
     else change();
   }
 
+  const mediaSize = linkedSignal<{ width: number; height: number } | null>(() => {
+    playback.media()?.id;
+    return null;
+  });
   const fullscreen = createPlayerFullscreen({
     canEnter: canControl,
     popupOpen,
     onEscape: handleBack,
+    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
   effect(() => {
     if (platform.os !== "android") return;
@@ -362,8 +364,9 @@ export function IptvPlayer(props: {
                   paused={paused()}
                   muted={playerAudioMuted()}
                   volume={playerAudioVolume()}
-                  onLoad={({ duration }) => {
+                  onLoad={({ duration, size }) => {
                     if (!isCurrent()) return;
+                    mediaSize.set(size);
                     current.onLoad();
                     if (!didSeek && duration > 0 && Number.isFinite(duration) && node.resumePosition !== null && node.resumePosition > 0) {
                       videoRef?.seek(Math.min(node.resumePosition, duration));
@@ -395,8 +398,8 @@ export function IptvPlayer(props: {
             focusable={false}
             onPress={(event) => {
               if (event.clickCount === 0 || popupOpen()) return;
-              stageRef?.focus();
               if (mobile) return pressStage(event);
+              stageRef?.focus();
               if (event.clickCount === 2) fullscreen.toggleFullScreen();
               chrome.reveal();
             }}
@@ -604,16 +607,14 @@ export function IptvPlayer(props: {
                   onPress={toggleWindowFill}
                 />
               </If>
-              <If when={!mobile}>
-                <IconButton
-                  icon={fullScreen() ? "minimize-2" : "maximize-2"}
-                  label={fullScreen() ? "退出全屏" : "全屏"}
-                  size="media"
-                  disabled={!fullScreen() && !canControl()}
-                  testID={playerTestID("fullscreen")}
-                  onPress={() => fullscreen.toggleFullScreen()}
-                />
-              </If>
+              <IconButton
+                icon={fullScreen() ? "minimize-2" : "maximize-2"}
+                label={fullScreen() ? "退出全屏" : "全屏"}
+                size="media"
+                disabled={!fullScreen() && !canControl()}
+                testID={playerTestID("fullscreen")}
+                onPress={() => fullscreen.toggleFullScreen()}
+              />
             </View>
           </PlayerChromeBand>
         </View>

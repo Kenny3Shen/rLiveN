@@ -34,11 +34,11 @@ export function SettingsActionButton(props: {
     >
       <Icon
         name={props.icon}
-        size={isMobile ? 18 : compact() ? 14 : 16}
+        size={compact() ? 14 : isMobile ? 15 : 16}
         tone={primary() ? "control-active-foreground" : "foreground"}
       />
       <Text
-        class={`${isMobile ? "text-base" : compact() ? "text-[12.8px] leading-[19.2px]" : "text-sm leading-5"} font-medium ${
+        class={`${compact() ? "text-[12.8px] leading-[19.2px]" : isMobile ? "text-[13px] leading-[18px]" : "text-sm leading-5"} font-medium ${
           primary() ? "text-control-active-foreground" : "text-foreground"
         }`}
       >

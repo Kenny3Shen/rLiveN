@@ -42,7 +42,7 @@ export const settingsSwitchStyle = {
     ? { left: 16, right: 16, top: 16, bottom: 16 }
     : { left: 12, right: 12, top: 8, bottom: 8 },
   trackClass:
-    `h-[18.4px] w-8 rounded-full bg-input checked:bg-control-active disabled:opacity-50 ${colorMotion}`,
+    `h-[18.4px] w-8 justify-center rounded-full bg-input p-0 checked:bg-control-active disabled:opacity-50 ${colorMotion}`,
   thumbClass:
     `size-4 translate-x-[1.2px] rounded-full bg-background checked:translate-x-[15px] ${thumbMotion}`,
 };
@@ -50,6 +50,7 @@ export const settingsSwitchStyle = {
 export function SettingsSectionFrame(props: {
   title: string;
   hint?: string;
+  compact?: boolean;
   children?: JSX.Element;
   testID?: string;
   class?: string;
@@ -61,15 +62,15 @@ export function SettingsSectionFrame(props: {
       accessibilityLabel={props.title}
       class={`overflow-hidden rounded-[16.8px] border border-border/80 bg-card/80 ${props.class ?? ""}`}
     >
-      <View class="flex-row items-center gap-2 border-b border-border-subtle bg-muted/20 px-4 py-2.5">
+      <View class={`flex-row items-center gap-2 border-b border-border-subtle bg-muted/20 ${isMobile && props.compact ? "px-3 py-2" : "px-4 py-2.5"}`}>
         <Text
           role="header"
           accessibilityLevel={2}
-          class={`${isMobile ? "text-base" : "text-sm"} font-semibold leading-5 text-foreground`}
+          class={`${isMobile && props.compact ? "text-[13px]" : "text-sm"} font-semibold leading-5 text-foreground`}
         >
           {props.title}
         </Text>
-        <SettingsHelp title={props.title} hint={props.hint} />
+        <SettingsHelp title={props.title} hint={props.hint} compact={props.compact} />
       </View>
       <View class="flex-col">{props.children}</View>
     </View>
@@ -85,26 +86,30 @@ export function SettingsRow(props: {
   last?: boolean;
   class?: string;
   compact?: boolean;
+  wrap?: boolean;
 }) {
+  const mobileCompact = () => isMobile && Boolean(props.compact);
   return (
     <View
       testID={props.testID}
-      class={`relative w-full flex-row gap-2 px-4 ${
-        isMobile ? "min-h-14 flex-wrap items-center justify-between py-2" : props.compact
-          ? "min-h-14 items-center"
-          : props.status === undefined
-            ? "h-14 items-center"
-            : "min-h-[67px] items-center py-3"
+      class={`relative w-full flex-row gap-2 ${mobileCompact() ? "px-3" : "px-4"} ${
+        isMobile
+          ? `${mobileCompact() ? "min-h-11 py-1.5" : "min-h-12 py-2"} ${props.wrap ? "flex-wrap" : ""} items-center justify-between`
+          : props.compact
+            ? "min-h-14 items-center"
+            : props.status === undefined
+              ? "h-14 items-center"
+              : "min-h-[67px] items-center py-3"
       } ${props.class ?? ""}`}
     >
-      <View class={`flex-1 flex-col gap-0.5 ${isMobile ? "min-w-28" : "min-w-0"}`}>
+      <View class={`min-w-0 flex-1 flex-col gap-0.5 ${isMobile && props.wrap ? "min-w-24" : ""}`}>
         {typeof props.title === "string" ? (
           <SettingsLabel title={props.title} hint={props.hint} compact={props.compact} />
         ) : (
           props.title
         )}
         <If when={props.status}>
-          <Text class="text-sm font-normal leading-[21px] text-muted-foreground">{props.status}</Text>
+          <Text class={`${mobileCompact() ? "text-xs leading-4" : "text-sm leading-[21px]"} font-normal text-muted-foreground`}>{props.status}</Text>
         </If>
       </View>
       {props.control}
@@ -116,29 +121,30 @@ export function SettingsRow(props: {
 }
 
 export function SettingsLabel(props: { title: string; hint?: string; compact?: boolean }) {
+  const mobileCompact = () => isMobile && Boolean(props.compact);
   return (
-    <View class={`flex-row items-center ${isMobile ? "min-w-0" : "gap-2"} ${props.compact ? "min-w-0" : ""}`}>
+    <View class={`flex-row items-center ${isMobile ? "min-w-0 gap-1" : "gap-2"} ${props.compact ? "min-w-0" : ""}`}>
       <Text
-        class={`${isMobile ? "min-w-0 shrink text-base" : "text-sm"} font-medium leading-5 text-foreground ${
+        class={`${mobileCompact() ? "min-w-0 shrink text-[13px] leading-[18px]" : isMobile ? "min-w-0 shrink text-sm leading-5" : "text-sm leading-5"} font-medium text-foreground ${
           props.compact && !isMobile ? "min-w-0 shrink truncate whitespace-nowrap" : ""
         }`}
       >
         {props.title}
       </Text>
-      <SettingsHelp title={props.title} hint={props.hint} />
+      <SettingsHelp title={props.title} hint={props.hint} compact={props.compact} />
     </View>
   );
 }
 
-function SettingsHelp(props: { title: string; hint?: string }) {
+function SettingsHelp(props: { title: string; hint?: string; compact?: boolean }) {
   return (
     <If when={props.hint}>
       {(hint) => (
         <IconButton
           icon="info"
-          iconSize={isMobile ? 18 : 14}
-          size={isMobile ? "icon" : "iconXs"}
-          class={isMobile ? undefined : "size-4 rounded-full hover:bg-transparent"}
+          iconSize={isMobile ? (props.compact ? 14 : 16) : 14}
+          size="iconXs"
+          class={isMobile ? "rounded-full hover:bg-transparent" : "size-4 rounded-full hover:bg-transparent"}
           onPress={isMobile ? () => void AlertDialog.show({
             title: props.title,
             description: hint(),

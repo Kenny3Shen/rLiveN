@@ -3,13 +3,14 @@ import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type Vid
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioOnlyButton } from "../player/PlayerAudioOnly";
-import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
-import { Button, IconButton, MediaActionTile, SwapIcon } from "../ui";
+import { Button, FeedbackToasts, IconButton, MediaActionTile, mediaIconSize, SwapIcon } from "../ui";
 import { createDrawerMotion, createEntrance } from "../ui/motion";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
@@ -17,7 +18,7 @@ import { VideoComments } from "./VideoComments";
 import { videoErrorText } from "./videoFeed";
 import { VideoDanmakuList, createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
-import { VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
+import { SIDEBAR_TABS, VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
 import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
 import { isVideoFinished, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 import { isMobile } from "../shell/device";
@@ -82,17 +83,21 @@ export function VideoPlayback(props: {
   const collectionOpen = signal<boolean | null>(null);
   const windowFill = signal(false);
   const popupOpen = signal(false);
+  const mediaSize = signal<{ width: number; height: number } | null>(null);
   const fullscreen = createPlayerFullscreen({
     canEnter: isActive,
     popupOpen: () => !isActive() || popupOpen(),
     onEscape: () => windowFill() ? setWindowFill(false) : back(),
     canEscapeWindowed: isActive,
+    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
   const immersive = () => fullscreen.fullScreen() || windowFill();
-  const sidebarVisible = () => sidebar() && !immersive();
+  const sidebarVisible = () => sidebar() && (!immersive() || (isMobile && !mobilePortrait()));
 
   function back() {
-    if (isMobile && sidebar() !== defaultSidebar()) setSidebar(defaultSidebar());
+    if (isMobile && !mobilePortrait() && sidebar()) setSidebar(false);
+    else if (fullscreen.fullScreen()) fullscreen.restoreWindowMode(true);
+    else if (isMobile && sidebar() !== defaultSidebar()) setSidebar(defaultSidebar());
     else props.onBack();
   }
 
@@ -157,7 +162,7 @@ export function VideoPlayback(props: {
                 hudActions={<VideoHudActions kind={activeWork().kind} audioOnly={audioOnly()} />}
                 centerAction={activeWork().kind !== "acfun" ? <VideoDanmakuComposer /> : undefined}
                 overlayAction={<VideoOverlayActions bilibili={activeWork().kind !== "acfun"} showDanmaku={showDanmaku()} />}
-                panelAction={<If when={!immersive()}><VideoSidebarToggle visible={sidebar()} onPress={() => setSidebar(!sidebar())} /></If>}
+                panelAction={<If when={isMobile || !immersive()}><VideoSidebarToggle visible={sidebar()} fullScreen={fullscreen.fullScreen()} onPress={() => setSidebar(!sidebar())} onToggleFullScreen={fullscreen.toggleFullScreen} /></If>}
               />
             </VideoStageFrame>
             <If when={(!isMobile || detail.state() !== "errored") && (sidebarVisible() || (isMobile && !mobilePortrait()))}>
@@ -174,7 +179,7 @@ export function VideoPlayback(props: {
           detail={data().work} part={data().part} kind={props.route.kind} resume={data().resume}
           active={isActive()} fullscreen={fullscreen} windowFill={windowFill()} immersive={immersive()}
           onBack={back} onHome={props.onHome} onOpen={props.onOpen} onWindowFillChange={setWindowFill}
-          onPopupChange={popupOpen.set}
+          onPopupChange={popupOpen.set} onMediaSize={mediaSize.set}
           onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
           onSelectPart={selectPartById} onSelectCollectionPart={selectCollectionPart}
           partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? data().work.parts.length <= 1}
@@ -229,24 +234,32 @@ function VideoOverlayActions(props: {
   </>;
 }
 
-function VideoSidebarToggle(props: { visible: boolean; onPress: () => void }) {
+function VideoSidebarToggle(props: { visible: boolean; fullScreen: boolean; onPress: () => void; onToggleFullScreen: () => void }) {
   if (isMobile) return (
-    <IconButton
-      icon={mobilePortrait() ? (props.visible ? "maximize-2" : "minimize-2") : (props.visible ? "panel-right-close" : "panel-right-open")}
-      label={mobilePortrait() ? (props.visible ? "全屏观看" : "退出全屏") : (props.visible ? "隐藏视频详情" : "显示视频详情")}
-      testID="video-sidebar-toggle" size="media" tone="media" onPress={props.onPress}
-    />
+    <If when={mobilePortrait()} else={
+      <IconButton
+        icon={props.visible ? "panel-right-close" : "panel-right-open"}
+        label={props.visible ? "隐藏视频详情" : "显示视频详情"}
+        testID="video-sidebar-toggle" size="media" tone="media" onPress={props.onPress}
+      />
+    }>
+      <IconButton
+        icon={props.fullScreen ? "minimize-2" : "maximize-2"}
+        label={props.fullScreen ? "退出全屏" : "全屏观看"}
+        testID="video-sidebar-toggle" size="media" tone="media" onPress={props.onToggleFullScreen}
+      />
+    </If>
   );
   return <IconButton icon={props.visible ? "panel-right-close" : "panel-right-open"} label={props.visible ? "隐藏侧栏" : "显示侧栏"} testID="video-sidebar-toggle" size="media" tone="media" selected={props.visible} onPress={props.onPress} />;
 }
 
-function VideoSidebarFrame(props: { visible: boolean; children: JSX.Element; onClose: () => void; settings?: boolean }) {
+function VideoSidebarFrame(props: { visible: boolean; children: JSX.Element; onClose: () => void; settings?: boolean; canCloseSwipe?: boolean }) {
   const reveal = isMobile ? undefined : createEntrance("forward");
   const drawer = () => isMobile && !mobilePortrait();
   const motion = isMobile ? createDrawerMotion({
     enabled: drawer,
     visible: () => props.visible,
-    canSwipe: () => !props.settings,
+    canSwipe: () => !props.settings && props.canCloseSwipe !== false,
     onClose: () => props.onClose(),
   }) : undefined;
   return (
@@ -316,6 +329,7 @@ function VideoPartPlayback(props: {
   windowFill: boolean;
   onWindowFillChange: (filled: boolean) => void;
   onPopupChange: (open: boolean) => void;
+  onMediaSize?: (size: { width: number; height: number } | null) => void;
   onBack: () => void;
   onHome: () => void;
   onOpen: (route: VideoRoute) => void;
@@ -509,6 +523,16 @@ function VideoPartPlayback(props: {
   }
 
   const canDownload = () => kind !== "acfun" && lease.state() === "ready";
+  const sidebarSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && props.sidebar && props.panel !== "settings" && !commentDialogOpen() && !filterOpen(),
+    count: () => SIDEBAR_TABS.length,
+    index: () => SIDEBAR_TABS.findIndex((tab) => tab.id === props.panel),
+    direction: () => (isMobile && !mobilePortrait() && props.panel === "related" ? "left" : undefined),
+    onIndexChange: (index) => {
+      const target = SIDEBAR_TABS[index];
+      if (target && target.id !== props.panel) props.onPanel(target.id);
+    },
+  });
 
   cleanup(() => {
     closed = true;
@@ -532,7 +556,7 @@ function VideoPartPlayback(props: {
           resume={resume()} duration={part.duration}
           chapters={playerMeta()?.chapters}
           timelinePreview={timelinePreview() && timelinePreview.state() === "ready" ? timelinePreview() : null}
-          onBack={props.onBack} onRetry={retry} onClock={onClock} onEnded={onEnded}
+          onBack={props.onBack} onRetry={retry} onClock={onClock} onMediaSize={props.onMediaSize} onEnded={onEnded}
           onSeekReady={(jump) => { seek = jump; }} repeat={props.repeat}
           fullscreen={props.fullscreen} windowFill={props.windowFill} onWindowFillChange={props.onWindowFillChange}
           onNext={props.onNextPart} audioOnly={props.audioOnly}
@@ -590,7 +614,7 @@ function VideoPartPlayback(props: {
                     viewRef={(node) => { captionTrigger = node; }}
                     selected={selectedCaption() !== null} testID="video-captions-toggle"
                     class={captionOpen() ? "bg-media-control-hover" : undefined}>
-                    <SwapIcon name={selectedCaption() ? "captions" : "captions-off"} size={24} tone="media" />
+                    <SwapIcon name={selectedCaption() ? "captions" : "captions-off"} size={mediaIconSize()} tone="media" />
                   </Button>
                 )}
               >
@@ -607,8 +631,8 @@ function VideoPartPlayback(props: {
               </MediaHoverMenu>
           </VideoOverlayActions>}
           panelAction={
-            <If when={!props.immersive}>
-              <VideoSidebarToggle visible={props.sidebar} onPress={props.onSidebar} />
+            <If when={isMobile || !props.immersive}>
+              <VideoSidebarToggle visible={props.sidebar} fullScreen={props.fullscreen.fullScreen()} onPress={props.onSidebar} onToggleFullScreen={props.fullscreen.toggleFullScreen} />
             </If>
           }
         />
@@ -619,28 +643,32 @@ function VideoPartPlayback(props: {
           </View>}
         </If>
         <If when={(isMobile && !mobilePortrait()) || props.sidebar}>
-          <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"}>
+          <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"} canCloseSwipe={props.panel === "related"}>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
-            <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
-              <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} class="min-h-0 flex-1 flex-col">
+              <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
+                <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
+              </View>
+              <If when={props.panel === "danmaku"}>
+                <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
+              </If>
+              <If when={props.panel === "settings"}>
+                <FeedbackToasts>
+                  <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-3">
+                    <DanmakuAppearanceSettingsSection title="视频飘屏" compact onSaved={danmaku.setAppearance} />
+                    <DanmakuFilterSettingsSection compact video onSaved={danmaku.setFilter} onDialogOpenChange={filterOpen.set} />
+                  </Scroll>
+                </FeedbackToasts>
+              </If>
+              <If when={props.panel === "related"}>
+                <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
+                  followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
+                  onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
+                  onSeek={(seconds) => seek?.(seconds)} onOpenUrl={openDescriptionLink}
+                  partsOpen={props.partsOpen} collectionOpen={props.collectionOpen}
+                  onPartsOpenChange={props.onPartsOpenChange} onCollectionOpenChange={props.onCollectionOpenChange} />
+              </If>
             </View>
-            <If when={props.panel === "danmaku"}>
-              <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
-            </If>
-            <If when={props.panel === "settings"}>
-              <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-3">
-                <DanmakuAppearanceSettingsSection title="视频飘屏" compact onSaved={danmaku.setAppearance} />
-                <DanmakuFilterSettingsSection compact video onSaved={danmaku.setFilter} onDialogOpenChange={filterOpen.set} />
-              </Scroll>
-            </If>
-            <If when={props.panel === "related"}>
-              <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
-                followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
-                onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
-                onSeek={(seconds) => seek?.(seconds)} onOpenUrl={openDescriptionLink}
-                partsOpen={props.partsOpen} collectionOpen={props.collectionOpen}
-                onPartsOpenChange={props.onPartsOpenChange} onCollectionOpenChange={props.onCollectionOpenChange} />
-            </If>
           </VideoSidebarFrame>
         </If>
       </View>

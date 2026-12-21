@@ -43,7 +43,7 @@ function SettingsUrlField(props: {
   return (
     <View class="gap-[7.25px]">
       <SettingsLabel title={props.label} hint={props.hint} />
-      <View class={`flex-row items-center rounded-(--radius) border border-input bg-background ${isMobile ? "min-h-12" : "h-8"}`}>
+      <View class={`flex-row items-center rounded-(--radius) border border-input bg-background ${isMobile ? "h-10" : "h-8"}`}>
         <Input
           testID={props.inputTestID}
           value={props.value}
@@ -57,20 +57,20 @@ function SettingsUrlField(props: {
           readonly={props.saving}
           maxLength={2048}
           accessibilityLabel={props.label}
-          class={`min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "min-h-12 text-base" : "min-h-0 h-[30px] text-sm"}`}
+          class={`min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-9" : "min-h-0 h-[30px]"}`}
         />
         <Button
           variant="secondary"
           size="compact"
-          class={`mr-0.5 gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${isMobile ? "min-h-12 shrink-0" : "h-[30px]"} ${props.withPlayIcon ? (isMobile ? "min-w-[72px]" : "w-[72px]") : ""}`}
+          class={`mr-0.5 gap-1.5 rounded-(--radius) border-0 bg-secondary px-2.5 ${isMobile ? "h-8 shrink-0" : "h-[30px]"} ${props.withPlayIcon ? (isMobile ? "min-w-[68px]" : "w-[72px]") : ""}`}
           loading={props.saving}
           disabled={props.disabled}
           accessibilityLabel={props.actionAccessibilityLabel}
           testID={props.actionTestID}
           onPress={props.onSubmit}
         >
-          {props.withPlayIcon ? <Icon name="play" size={16} tone="foreground" /> : null}
-          <Text class={`${isMobile ? "text-base" : "text-sm"} font-medium text-foreground`}>{props.actionLabel}</Text>
+          {props.withPlayIcon ? <Icon name="play" size={14} tone="foreground" /> : null}
+          <Text class="text-sm font-medium text-foreground">{props.actionLabel}</Text>
         </Button>
       </View>
     </View>
@@ -160,6 +160,7 @@ function ProxySettingsSection(props: {
           title="代理模式"
           hint={`${proxyModeDescription(mode(), address().trim().length > 0)}。保存后用于后续请求，已连接的播放需重新打开；切换模式不清除地址。`}
           status={edited() ? "有未保存的更改" : undefined}
+          wrap={isMobile && (edited() || saving())}
           last={mode() !== "custom"}
           control={
             <View class="flex-row flex-wrap items-center justify-end gap-1">
@@ -204,7 +205,7 @@ function ProxySettingsSection(props: {
               readonly={saving()}
               maxLength={2048}
               accessibilityLabel="代理地址"
-              class={`w-full rounded-(--radius) border border-input bg-background px-2.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
+              class={`w-full rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-10" : "h-8"}`}
             />
           </View>
         </If>

@@ -1,5 +1,5 @@
 import { signal, type ViewRef } from "nsh";
-import { Button, Icon } from "../ui";
+import { Button, Icon, mediaIconSize } from "../ui";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import type { LiveRoomSession } from "./types";
 
@@ -43,7 +43,7 @@ export function LivePlaybackSettings(props: {
           testID="live-playback-settings"
           viewRef={(node) => { trigger = node; }}
         >
-          <Icon name="media-settings" size={24} tone="media" />
+          <Icon name="media-settings" size={mediaIconSize()} tone="media" />
         </Button>
       )}
     >

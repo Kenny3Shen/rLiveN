@@ -80,7 +80,7 @@ function copiedFeedback(result: ClipboardWrite, label: string): Feedback {
 
 function InputShell(props: { children?: JSX.Element }) {
   return (
-    <View class={`${isMobile ? "min-h-12" : "h-8"} flex-row items-center rounded-(--radius) border border-input bg-background`}>
+    <View class={`${isMobile ? "h-10" : "h-8"} flex-row items-center rounded-(--radius) border border-input bg-background`}>
       {props.children}
     </View>
   );
@@ -166,7 +166,7 @@ function CopyableValue(props: {
         autoComplete="off"
         autoCorrect={false}
         accessibilityLabel={props.label}
-        class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`${isMobile ? "h-9 text-sm" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent pl-2.5 pr-1.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${
           props.code ? "font-mono tabular-nums" : ""
         }`}
       />
@@ -594,7 +594,7 @@ export function LanSyncSettingsSection(props: {
                   readonly={receivePending()}
                   maxLength={512}
                   accessibilityLabel="同步地址"
-                  class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
+                  class={`${isMobile ? "h-9 text-sm" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                 />
               </InputShell>
             </SyncField>
@@ -617,7 +617,7 @@ export function LanSyncSettingsSection(props: {
                   maxLength={64}
                   masked={code().length > 6}
                   accessibilityLabel="局域网配对码"
-                  class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
+                  class={`${isMobile ? "h-9 text-sm" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                 />
               </InputShell>
             </SyncField>

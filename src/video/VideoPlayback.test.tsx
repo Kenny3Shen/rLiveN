@@ -108,7 +108,7 @@ test("手机竖屏把视频详情放在画面下方，旋转后收起并在返�
   await app.press("id:video-sidebar-toggle");
   await app.waitUntil(() => app.layout("id:video-playback-sidebar") === null);
   expect(app.layout("id:seekable-player")?.height).toBe(850);
-  await app.press("label:返回");
+  await app.press("id:seekable-player-hud >> label:退出全屏");
   await app.waitFor("id:video-playback-sidebar");
   expect(app.layout("id:seekable-player")?.height).toBe(player.height);
   expect(app.shows("id:seekable-player")).toBe(true);

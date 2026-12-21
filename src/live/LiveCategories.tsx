@@ -19,6 +19,9 @@ export function LiveCategoryBar(props: Props & {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
     <View testID="live-category-bar" class={`mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-3" : "px-5"}`}>
+      <If when={!isMobile && strip().hasCatalog && props.directory.status !== "error"}>
+        <View accessible={false} class="w-8 shrink-0" />
+      </If>
       <ChipTabs label="直播分类">
         <ChipTab
           label="推荐"

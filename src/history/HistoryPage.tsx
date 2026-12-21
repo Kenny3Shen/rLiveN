@@ -21,6 +21,7 @@ import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMo
 import { Icon } from "../ui/Icon";
 import { createEntrance, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import {
   buildHistoryTimeline,
   DANMAKU_CARD_ESTIMATE,
@@ -457,6 +458,16 @@ export function HistoryPage(props: HistoryPageProps) {
   }
 
   const activeViewLabel = () => VIEW_LABELS[activeView()];
+  const historyViews = ["watch", "video", "danmaku"] as const;
+  const tabSwipe = createHorizontalSwipe({
+    enabled: () => isMobile,
+    count: () => historyViews.length,
+    index: () => historyViews.indexOf(activeView()),
+    onIndexChange: (index) => {
+      const target = historyViews[index];
+      if (target && target !== activeView()) selectView(target);
+    },
+  });
 
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
@@ -466,14 +477,14 @@ export function HistoryPage(props: HistoryPageProps) {
         <Button
           variant="secondary"
           size="compact"
-          class={isMobile ? "size-12 rounded-[9.6px] border-input bg-background p-0" : "size-7 rounded-[9.6px] border-input bg-background p-0"}
+          class={isMobile ? "size-9 rounded-[9.6px] border-input bg-background p-0" : "size-7 rounded-[9.6px] border-input bg-background p-0"}
           loading={clearing()}
           disabled={activeCount() === 0}
           accessibilityLabel={`清空${activeViewLabel()}`}
           testID="history-clear"
           onPress={() => void clearActiveHistory()}
         >
-          <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
+          <Icon name="trash" size={isMobile ? 16 : 14} tone="muted" />
         </Button>
       }>
         <PageTabs label="历史记录类型" equalWidth={isMobile}>
@@ -523,7 +534,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View class={`mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5 ${isMobile ? "px-4" : ""}`}>
+      <View {...tabSwipe} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5 ${isMobile ? "px-4" : ""}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"

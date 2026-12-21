@@ -29,6 +29,7 @@ import { createVideoSource, ImageTransition, type VideoImage } from "../ui/image
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { isMobile } from "../shell/device";
 
 export { videoErrorText } from "./videoFeed";
@@ -304,6 +305,16 @@ export function VideoCatalog(props: {
     });
   });
 
+  const siteSwipe = createHorizontalSwipe({
+    enabled: () => isMobile,
+    count: () => SITES.length,
+    index: () => SITES.indexOf(catalog.site()),
+    onIndexChange: (index) => {
+      const target = SITES[index];
+      if (target && target !== catalog.site()) catalog.selectSite(target);
+    },
+  });
+
   return (
     <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1 bg-background">
       <PageHeader
@@ -452,7 +463,7 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View style={results?.style} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
+        <View {...siteSwipe} style={results?.style} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"

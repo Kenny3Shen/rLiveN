@@ -1,6 +1,6 @@
 import { cleanup, platform, signal, View } from "nsh";
 import { Slider } from "nsh/base";
-import { Button, SwapIcon } from "../ui";
+import { Button, mediaIconSize, SwapIcon } from "../ui";
 import { colorMotion } from "../ui/motion";
 import { MediaPopover } from "../ui/MediaPopup";
 import {
@@ -135,7 +135,7 @@ export function PlayerAudioControls(props: {
           >
             <SwapIcon
               name={playerAudioMuted() ? "volume-x" : "volume-2"}
-              size={24}
+              size={mediaIconSize()}
               tone="media"
             />
           </Button>
@@ -173,7 +173,7 @@ export function PlayerAudioControls(props: {
               accessibilityHint={toggleHint()}
               onPress={togglePlayerAudioMute}
             >
-              <SwapIcon name={playerAudioMuted() ? "volume-x" : "volume-2"} size={24} tone="media" />
+              <SwapIcon name={playerAudioMuted() ? "volume-x" : "volume-2"} size={mediaIconSize()} tone="media" />
             </Button>
           </If>
         </View>

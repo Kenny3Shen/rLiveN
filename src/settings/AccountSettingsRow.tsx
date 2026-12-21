@@ -28,7 +28,7 @@ export function AccountSettingsRow(props: {
       testID={`${props.id}-row`}
       compact
       last={props.last}
-      class="items-start py-3.5"
+      class={isMobile ? "flex-col items-stretch gap-2 py-3" : "items-start py-3"}
       title={
         <View class="min-w-0 gap-0.5">
           <View class={`min-h-7 min-w-0 flex-row items-center gap-2 ${isMobile ? "flex-wrap" : ""}`}>
@@ -65,7 +65,7 @@ export function AccountSettingsRow(props: {
           {props.children}
         </View>
       }
-      control={<View class={`shrink-0 flex-row items-center gap-2 ${isMobile ? "w-full flex-wrap justify-end" : ""}`}>{props.control}</View>}
+      control={<View class={`shrink-0 flex-row items-center gap-1.5 ${isMobile ? "w-full flex-wrap justify-end" : ""}`}>{props.control}</View>}
     />
   );
 }
@@ -92,7 +92,7 @@ export function AccountSettingsAction(props: {
     <Button
       size="compact"
       variant={variant() === "primary" ? "commit" : variant()}
-      class={`rounded-[9.6px] ${isMobile ? "min-h-12" : ""} ${variant() === "secondary" ? "bg-background" : ""}`}
+      class={`rounded-[9.6px] ${variant() === "secondary" ? "bg-background" : ""}`}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.hint}
@@ -102,7 +102,7 @@ export function AccountSettingsAction(props: {
       loading={props.loading}
       onPress={props.onPress}
     >
-      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium ${tone()}`}>{props.label}</Text>
+      <Text class={`text-[12.8px] font-medium leading-[19.2px] ${tone()}`}>{props.label}</Text>
     </Button>
   );
 }

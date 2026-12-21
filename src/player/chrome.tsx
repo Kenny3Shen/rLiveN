@@ -1,6 +1,7 @@
-import { cleanup, computed, effect, linkedSignal, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, safeArea, View, type JSX } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { chromeMotion } from "../ui/motion";
+import { mobileFullscreenActive } from "./fullscreen";
 
 type ChromeEdge = "top" | "bottom";
 const CHROME_IDLE_MS = 2_000;
@@ -118,7 +119,16 @@ export function PlayerChromeBand(props: {
             ? "flex-row items-center gap-2 pb-3 pl-3 pr-1.5 pt-[3px]"
             : "flex-row items-center justify-between gap-2 px-3 py-1"
         }
-        style={{ pointerEvents: "box-none" }}
+        style={mobileFullscreenActive()
+          ? {
+            pointerEvents: "box-none",
+            paddingLeft: Math.max(12, safeArea().left),
+            paddingRight: Math.max(top() ? 6 : 12, safeArea().right),
+            ...(top()
+              ? { paddingTop: Math.max(3, safeArea().top) }
+              : { paddingBottom: Math.max(4, safeArea().bottom) }),
+          }
+          : { pointerEvents: "box-none" }}
       >
         {props.children}
       </View>

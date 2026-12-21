@@ -8,7 +8,7 @@ import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../fe
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
-import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
@@ -19,10 +19,11 @@ import { createPlayerTouchFeedback } from "../player/touchFeedback";
 import { createStageTap } from "../player/touch";
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
-import { Badge, Button, EmptyState, Icon, IconButton, PageTab, PageTabs, type BadgeTone } from "../ui";
+import { Badge, Button, EmptyState, Icon, IconButton, mediaIconSize, PageTab, PageTabs, type BadgeTone } from "../ui";
 import { MediaPanel } from "../ui/MediaPopup";
 import { mediaSidebarStackClass, SidebarInfoCard, SidebarMetric } from "../ui/MediaSidebar";
 import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
+import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { isMobile } from "../shell/device";
@@ -73,6 +74,7 @@ export function RecordingPlayback(props: {
   const failure = signal<string | null>(null);
   const failureDismissed = signal(false);
   const viewportFocused = signal(false);
+  const mediaSize = signal<{ width: number; height: number } | null>(null);
   const popupOpen = () => audioOpen() || rateOpen();
   const touchFeedback = createPlayerTouchFeedback();
   const media = resource(async ({ signal: abortSignal }) => {
@@ -103,6 +105,7 @@ export function RecordingPlayback(props: {
     canEnter: canControl,
     popupOpen,
     onEscape: back,
+    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
   const danmakuAppearance = resource(() => Settings.getDanmakuAppearance());
   const danmakuFilter = resource(() => Settings.getDanmakuFilter());
@@ -277,6 +280,12 @@ export function RecordingPlayback(props: {
   const face = () => props.item.userAvatar?.trim() || props.item.cover;
   const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;
   const danmakuCount = () => track.state() === "ready" ? String(track()?.length ?? 0) : undefined;
+  const sidebarSwipe = createHorizontalSwipe({
+    enabled: () => isMobile && sidebarOpen(),
+    count: () => 2,
+    index: () => (showTrack() ? 1 : 0),
+    onIndexChange: (index) => showTrack.set(index === 1),
+  });
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
@@ -313,8 +322,9 @@ export function RecordingPlayback(props: {
                   rate={effectiveRate()}
                   muted={playerAudioMuted()}
                   volume={playerAudioVolume()}
-                  onLoad={({ duration: seconds }) => {
+                  onLoad={({ duration: seconds, size }) => {
                     if (!current()) return;
+                    mediaSize.set(size);
                     setDuration(seconds);
                     if (!loaded && (entry.retry || (entry.resume >= 3 && entry.resume < duration() - 5))) seek(entry.resume);
                     loaded = true;
@@ -459,11 +469,9 @@ export function RecordingPlayback(props: {
                 </View>
                 <View class="flex-row items-center gap-1">
                   <ReplayRateSettings rate={rate()} open={rateOpen()} disabled={!canControl()} onOpenChange={rateOpen.set} onSelect={rate.set} />
-                  <If when={!isMobile}>
-                    <IconButton size="media" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
-                    <If when={!fullScreen()}>
-                      <IconButton size="media" icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"} label={sidebarOpen() ? "收起侧栏" : "打开侧栏"} selected={sidebarOpen()} testID="recording-playback-sidebar-toggle" onPress={() => sidebarOpen.update((open) => !open)} />
-                    </If>
+                  <IconButton size="media" icon={fullScreen() ? (isMobile ? "minimize-2" : "shrink") : (isMobile ? "maximize-2" : "expand")} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
+                  <If when={!isMobile && !fullScreen()}>
+                    <IconButton size="media" icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"} label={sidebarOpen() ? "收起侧栏" : "打开侧栏"} selected={sidebarOpen()} testID="recording-playback-sidebar-toggle" onPress={() => sidebarOpen.update((open) => !open)} />
                   </If>
                 </View>
               </View>
@@ -473,7 +481,7 @@ export function RecordingPlayback(props: {
         <If when={isMobile && sidebarOpen()}>
           <View testID="recording-playback-sidebar-backdrop" class="absolute inset-0 z-20 bg-media-stage/45" accessible={false} onPress={() => sidebarOpen.set(false)} />
         </If>
-        <If when={sidebarOpen() && !fullScreen()}>
+        <If when={sidebarOpen() && (!fullScreen() || isMobile)}>
           <View role={isMobile ? "dialog" : "region"} accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border-subtle shadow-xl" : "w-80 shrink-0 border-l border-border-subtle xl:w-[340px]"}`}>
             <View class={`relative shrink-0 flex-row items-stretch border-b border-border-subtle ${isMobile ? "h-12" : "h-11"}`} testID="recording-playback-sidebar-tabs">
               <View class="min-w-0 flex-1">
@@ -502,7 +510,7 @@ export function RecordingPlayback(props: {
                 </View>
               </If>
             </View>
-            <View class="min-h-0 min-w-0 flex-1">
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} class="min-h-0 min-w-0 flex-1">
               <If when={!showTrack()}>
                 <Scroll testID="recording-info-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
                   <SidebarInfoCard testID="recording-info-card">
@@ -627,7 +635,7 @@ function ReplayRateSettings(props: {
       popupClass="w-[260px] gap-1.5 p-2"
       trigger={(onPress) => (
         <Button variant="media" size="media" testID="recording-playback-rate" accessibilityLabel="倍数播放" disabled={props.disabled} class={props.open ? "bg-media-control-hover" : undefined} onPress={onPress}>
-          <Icon name="media-settings" size={24} tone="media" />
+          <Icon name="media-settings" size={mediaIconSize()} tone="media" />
         </Button>
       )}
     >

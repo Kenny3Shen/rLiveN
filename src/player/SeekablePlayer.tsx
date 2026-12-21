@@ -1,13 +1,14 @@
 import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
-import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
+import { Button, Icon, IconButton, LoadingIndicator, mediaIconSize } from "../ui";
 import { EntryImage, ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { formatMediaTime, MediaTimeline } from "../ui/MediaTimeline";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
-import { createPlayerFullscreen } from "./fullscreen";
+import { createPlayerFullscreen, isPortraitMediaSize } from "./fullscreen";
+import { mobilePortrait } from "./mobileLayout";
 import { PlayerAudioControls } from "./PlayerAudioControls";
 import { PlayerAudioOnlyIndicator } from "./PlayerAudioOnly";
 import { PlayerFailureCard } from "./PlayerFailureCard";
@@ -36,6 +37,7 @@ export function SeekablePlayer(props: {
   onBack: () => void;
   onRetry: (position: number) => void;
   onClock?: (clock: PlaybackClock) => void;
+  onMediaSize?: (size: { width: number; height: number } | null) => void;
   onEnded?: () => void;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
   hudLeading?: JSX.Element;
@@ -67,6 +69,7 @@ export function SeekablePlayer(props: {
   const ended = linkedSignal(() => { props.src; return false; });
   const advanced = linkedSignal(() => { props.src; return false; });
   const loaded = linkedSignal(() => { props.src; return false; });
+  const mediaSize = linkedSignal<{ width: number; height: number } | null>(() => { props.src; return null; });
   const buffering = linkedSignal(() => { props.src; return false; });
   const nativeFailure = linkedSignal<string | null>(() => { props.src; return null; });
   const rate = signal(1);
@@ -105,13 +108,17 @@ export function SeekablePlayer(props: {
     popupOpen: () => !isActive() || popupOpen(),
     onEscape: () => props.onBack(),
     canEscapeWindowed: isActive,
+    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
   function toggleNativeFullScreen() {
-    if (!mobile && (fullScreen() || available())) toggleFullScreen();
+    if (fullScreen() || available()) toggleFullScreen();
   }
   function back() {
-    if (mobile) props.onBack();
-    else if (fullScreen()) restoreWindowMode(true);
+    if (mobile) {
+      if (props.fullscreen) props.onBack();
+      else if (fullScreen()) restoreWindowMode(true);
+      else props.onBack();
+    } else if (fullScreen()) restoreWindowMode(true);
     else if (props.windowFill) props.onWindowFillChange?.(false);
     else props.onBack();
   }
@@ -315,8 +322,10 @@ export function SeekablePlayer(props: {
               muted={playerAudioMuted() || !isActive()}
               volume={playerAudioVolume()}
               rate={playbackRate()}
-              onLoad={({ duration: seconds }) => {
+              onLoad={({ duration: seconds, size }) => {
                 if (!current()) return;
+                mediaSize.set(size);
+                props.onMediaSize?.(size);
                 updateLength(seconds);
                 loaded.set(true);
                 const requestedSeek = pendingSeek;
@@ -421,7 +430,7 @@ export function SeekablePlayer(props: {
                     <Button
                       {...events}
                       variant="media"
-                      size={mobile ? "media" : "compact"}
+                      size="compact"
                       label={`${rate()} 倍`}
                       accessibilityLabel="播放倍速"
                       disabled={!available()}
@@ -460,7 +469,7 @@ export function SeekablePlayer(props: {
                       testID="seekable-player-playback-settings"
                       viewRef={(node) => { playbackSettingsTrigger = node; }}
                     >
-                      <Icon name="media-settings" size={24} tone="media" />
+                      <Icon name="media-settings" size={mediaIconSize()} tone="media" />
                     </Button>
                   )}
                 >
@@ -480,8 +489,8 @@ export function SeekablePlayer(props: {
               <If when={!mobile && props.onWindowFillChange && !fullScreen()}>
                 <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />
               </If>
-              <If when={!mobile}>
-                <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
+              <If when={!mobile || (!shorts && (!mobileVideo || !mobilePortrait()))}>
+                <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" testID="seekable-player-fullscreen" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
               </If>
               {props.panelAction}
             </View>

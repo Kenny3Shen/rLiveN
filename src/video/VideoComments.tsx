@@ -159,19 +159,19 @@ export function VideoComments(props: {
     <View class="min-h-0 flex-1" testID="video-comments">
       <View class="shrink-0 gap-2 border-b border-border-subtle px-3 py-1">
         <If when={threads()} else={
-          <View class="flex-row items-center justify-between gap-2">
+          <View class="h-9 flex-row items-center justify-between gap-2">
             <Text testID="comment-sort-title" class="min-w-0 truncate text-sm font-semibold text-foreground">
               {order() === "hot" ? "最热评论" : "最新评论"}
             </Text>
             <Button
               testID="comment-sort-toggle"
               size="compact"
-              class="gap-1"
+              class="h-7 gap-1 px-2"
               accessibilityLabel={`切换到${sortTarget()}`}
               onPress={toggleSort}
             >
               <SwapIcon name={order() === "hot" ? "clock-3" : "flame"} size={14} tone="foreground" />
-              <Text class="text-sm font-medium text-foreground">{sortTarget()}</Text>
+              <Text class="text-xs font-medium text-foreground">{sortTarget()}</Text>
             </Button>
           </View>
         }>{(comment) => (

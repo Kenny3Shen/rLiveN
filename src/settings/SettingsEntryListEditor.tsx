@@ -8,6 +8,7 @@ import { isMobile } from "../shell/device";
 export function SettingsEntryListManageButton(props: {
   id: string;
   title: string;
+  compact?: boolean;
   disabled?: boolean;
   viewRef?: (view: ViewRef | null) => void;
   onPress: () => void;
@@ -15,14 +16,14 @@ export function SettingsEntryListManageButton(props: {
   return (
     <Button
       size="compact"
-      class={`${isMobile ? "min-w-12 px-3" : "w-[47.6px] px-0"} rounded-[9.6px] bg-background`}
+      class={`${isMobile ? (props.compact ? "h-7 min-w-11 px-2" : "min-w-12 px-2.5") : "w-[47.6px] px-0"} rounded-[9.6px] bg-background`}
       testID={`${props.id}-manage`}
       accessibilityLabel={`管理${props.title}`}
       disabled={props.disabled}
       viewRef={props.viewRef}
       onPress={props.onPress}
     >
-      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>管理</Text>
+      <Text class={`${isMobile && props.compact ? "text-xs leading-4" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>管理</Text>
     </Button>
   );
 }
@@ -38,11 +39,11 @@ function EntryAction(props: {
   return (
     <Button
       variant="ghost" size="iconXs"
-      class={`${isMobile ? "size-12" : props.compact ? "size-6" : "size-7"} rounded-[9.6px]`}
+      class={`${isMobile ? "size-8" : props.compact ? "size-6" : "size-7"} rounded-[9.6px]`}
       accessibilityLabel={props.label} testID={props.testID}
       disabled={props.disabled} onPress={props.onPress}
     >
-      <Icon name={props.icon} size={isMobile ? 20 : 16} tone="foreground" />
+      <Icon name={props.icon} size={16} tone="foreground" />
     </Button>
   );
 }

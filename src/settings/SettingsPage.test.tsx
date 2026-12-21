@@ -707,7 +707,7 @@ test("手机账号操作与状态分行，横屏键盘避让且滚动时返回�
   await app.press("id:settings-open-account");
   await app.waitFor("text:Web 未登录");
   const manual = app.layout("id:account-bilibili-manual")!;
-  expect(manual.height).toBeGreaterThanOrEqual(48);
+  expect(manual.height).toBeGreaterThanOrEqual(32);
   for (const id of ["account-bilibili-app-status", "account-bilibili-status"]) {
     const badge = app.layout(`id:${id}`)!;
     expect(manual.y).toBeGreaterThanOrEqual(badge.y + badge.height);

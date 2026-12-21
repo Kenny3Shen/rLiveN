@@ -19,11 +19,11 @@ export function SettingsDetail(props: {
 
   const header = (
     <View class={`${isMobile ? "h-14 shrink-0" : "-mr-2.5 pb-4"} flex-row items-center gap-3 border-b border-border-subtle`}>
-      <View class={`${isMobile ? "size-12" : "size-11"} shrink-0 justify-center`}>
+      <View class="size-11 shrink-0 justify-center">
         <Button
           variant="ghost"
-          size={isMobile ? "icon" : "iconSm"}
-          class={isMobile ? "size-12" : "size-9"}
+          size="iconSm"
+          class="size-9"
           accessibilityLabel="返回设置首页"
           testID={`${prefix()}-back`}
           onPress={props.onBack}

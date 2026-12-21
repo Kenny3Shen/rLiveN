@@ -19,6 +19,7 @@ type PreferenceSelectProps = {
   items: { value: string; title: string }[];
   value: string;
   disabled: boolean;
+  compact?: boolean;
   onChange: (value: string) => void;
 };
 
@@ -34,7 +35,7 @@ const PROVIDER_ITEMS = [
 const SELECT_POPUP_CLASS =
   "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
 const SELECT_ITEM_CLASS =
-  `${isMobile ? "min-h-12 text-base" : "text-sm"} rounded-sm px-2.5 py-2 text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium`;
+  `${isMobile ? "min-h-10 text-sm" : "text-sm"} rounded-sm px-2.5 py-2 text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium`;
 
 function intervalTenths(value: number): number {
   return Math.round(value * 10);
@@ -70,9 +71,9 @@ function PreferenceSelect(props: PreferenceSelectProps) {
       popupClass={SELECT_POPUP_CLASS}
       itemClass={SELECT_ITEM_CLASS}
       trigger={
-        <View class={`${isMobile ? "min-h-12 min-w-36 max-w-full flex-1 text-base" : "h-8 w-40 text-sm"} flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}>
-          <Text class="min-w-0 flex-1 truncate text-foreground">{title()}</Text>
-          <Icon name="chevron-down" size={isMobile ? 18 : 14} tone="muted" />
+        <View class={`${isMobile ? (props.compact ? "h-8 min-w-28 max-w-full text-xs" : "h-9 min-w-32 max-w-full text-sm") : "h-8 w-40 text-sm"} flex-row items-center gap-1.5 rounded-(--radius) border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}>
+          <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile && props.compact ? "text-xs" : "text-sm"}`}>{title()}</Text>
+          <Icon name="chevron-down" size={14} tone="muted" />
         </View>
       }
     />
@@ -152,7 +153,7 @@ export function LiveCaptionSettingsSection(props: {
   }
 
   return (
-    <SettingsSectionFrame title="语音字幕" testID="settings-live-captions">
+    <SettingsSectionFrame title="语音字幕" compact={props.compact} testID="settings-live-captions">
       <If when={loading()}>
         <SettingsRow testID="settings-live-captions-loading" title="正在读取语音字幕设置" compact={props.compact} last />
       </If>
@@ -191,6 +192,7 @@ export function LiveCaptionSettingsSection(props: {
                   items={MODEL_ITEMS}
                   value={preferences().model}
                   disabled={saving()}
+                  compact={props.compact}
                   onChange={(model) => update({ model })}
                 />
               }
@@ -213,6 +215,7 @@ export function LiveCaptionSettingsSection(props: {
                   items={PROVIDER_ITEMS}
                   value={preferences().provider}
                   disabled={saving()}
+                  compact={props.compact}
                   onChange={(provider) => update({ provider })}
                 />
               }

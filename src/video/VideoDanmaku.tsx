@@ -120,7 +120,9 @@ export function VideoDanmakuList(props: {
     <View class="min-h-0 flex-1" testID="video-danmaku-list">
       <View class="h-10 shrink-0 flex-row items-center justify-between border-b border-border-subtle px-3">
         <Text class="text-xs font-medium text-muted-foreground">时间</Text>
-        <Button size="compact" variant="ghost" label="跟随播放" selected={following()} onPress={() => following.update((value) => !value)} />
+        <Button size="compact" variant="ghost" class="h-7 px-2" accessibilityLabel="跟随播放" selected={following()} onPress={() => following.update((value) => !value)}>
+          <Text class="text-xs font-medium text-foreground">跟随播放</Text>
+        </Button>
       </View>
       <List ref={list.set} each={items()} estimatedItemSize={32} keyExtractor={danmakuKey} class="min-h-0 flex-1" contentClass="px-2 py-1"
         onWheel={({ delta }) => { if (delta.y && following()) following.set(false); }}

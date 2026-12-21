@@ -73,6 +73,7 @@ export function CaptionHotwordsSetting(props: {
           <SettingsEntryListManageButton
             id={id}
             title={hotwords.title}
+            compact={props.compact}
             disabled={disabled()}
             viewRef={(view) => { manageButton = view; }}
             onPress={show}

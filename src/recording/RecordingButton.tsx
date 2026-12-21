@@ -2,7 +2,7 @@ import { cleanup, computed, linkedSignal, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Recording } from "rlive-native";
 import { settingsSwitchStyle } from "../settings/SettingsSectionFrame";
-import { Button, Icon, SwapIcon } from "../ui";
+import { Button, Icon, mediaIconSize, SwapIcon } from "../ui";
 import { MediaPanel } from "../ui/MediaPopup";
 import { isMobile } from "../shell/device";
 import { type RecordingController, type RecordingTarget, recordingMessage } from "./recordingController";
@@ -107,7 +107,7 @@ export function RecordingButton(props: {
           disabled={!props.target || busy()}
           testID={props.testID}
         >
-          <SwapIcon name={active() ? "square" : "circle-dot"} size={24} tone={active() ? "destructive" : "media"} />
+          <SwapIcon name={active() ? "square" : "circle-dot"} size={mediaIconSize()} tone={active() ? "destructive" : "media"} />
         </Button>
       )}
     >

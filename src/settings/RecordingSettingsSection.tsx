@@ -14,7 +14,7 @@ const fields = [
   { key: "hlsRetries", title: "HLS 分片重试次数", min: 0, max: 20 },
 ] as const;
 
-const inputClass = `rounded-lg border border-border bg-background px-3 text-foreground outline-none focus:ring-2 focus:ring-ring ${isMobile ? "min-h-12 text-base" : "h-9 text-sm"}`;
+const inputClass = "h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
 
 export function RecordingSettingsSection() {
   const preferences = resource(() => Recording.preferences());

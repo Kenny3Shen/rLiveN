@@ -28,7 +28,7 @@ import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
 import type { AnchorFollowApi } from "../follow/types";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
-import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
@@ -279,6 +279,7 @@ export function LiveRoomView(props: {
   const audioOnly = signal(false);
   const buffering = signal(false);
   const mediaLoaded = signal(false);
+  const mediaSize = signal<{ width: number; height: number } | null>(null);
   const playbackConfirmed = signal(false);
   const mediaPosition = signal<number | null>(null);
   const followed = signal<boolean | null>(null);
@@ -292,7 +293,6 @@ export function LiveRoomView(props: {
   const copyPending = signal(false);
   const mobile = !platform.desktop;
   const { open: sidebarOpen, set: setSidebarOpen, defaultOpen: defaultSidebar } = createPlayerSidebar();
-  const stackedPortrait = () => mobilePortrait() && sidebarOpen();
   const sideTab = signal<LiveRoomSideTab>("chat");
   const sidebarDialogOpen = signal(false);
   const sidebarOverlay = signal<LiveRoomSidebarOverlay | null>(null);
@@ -382,7 +382,9 @@ export function LiveRoomView(props: {
     popupOpen,
     canEscapeWindowed: () => !mobile && !exiting() && !sidebarOverlay(),
     onEscape: handlePlayerBack,
+    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
+  const stackedPortrait = () => mobilePortrait() && sidebarOpen() && !fullScreen();
   if (mobile) {
     effect(() => BackHandler.on("press", () => {
       if (exiting()) return true;
@@ -426,6 +428,7 @@ export function LiveRoomView(props: {
     rememberSourceOnProgress = false;
     playbackConfirmed.set(false);
     mediaLoaded.set(false);
+    mediaSize.set(null);
     buffering.set(false);
     playerError.set(null);
     mediaPosition.set(null);
@@ -1135,6 +1138,7 @@ export function LiveRoomView(props: {
       playableUrl() !== null;
     playbackConfirmed.set(false);
     mediaLoaded.set(false);
+    mediaSize.set(null);
     buffering.set(false);
     lastProgressTime = null;
     progressAdvanceSeconds = 0;
@@ -1241,7 +1245,7 @@ export function LiveRoomView(props: {
       sourceId: current.selectedSourceId,
     };
   };
-  const sidebarVisible = () => sidebarOpen() && !immersive();
+  const sidebarVisible = () => sidebarOpen() && (!immersive() || (mobile && !mobilePortrait()));
   const sidebarMode = (): "sidebar" | "stacked" | "drawer" =>
     !mobile ? "sidebar" : stackedPortrait() ? "stacked" : "drawer";
   const followControl = () => props.follows ? {
@@ -1340,8 +1344,7 @@ export function LiveRoomView(props: {
           chrome.reveal();
         },
         f: () => {
-          if (mobile) toggleSidebar();
-          else toggleFullScreen();
+          toggleFullScreen();
           chrome.reveal();
         },
       },
@@ -1440,7 +1443,11 @@ export function LiveRoomView(props: {
                     muted={playerAudioMuted()}
                     volume={playerAudioVolume()}
                     onLoadStart={() => { if (current()) handleLoadStart(epoch); }}
-                    onLoad={() => { if (current()) handleLoad(epoch); }}
+                    onLoad={({ size }) => {
+                      if (!current()) return;
+                      mediaSize.set(size);
+                      handleLoad(epoch);
+                    }}
                     onProgress={(event) => { if (current()) handleProgress(event, epoch); }}
                     onEnd={() => { if (current()) handlePlaybackStop("直播播放已结束。", epoch); }}
                     onError={(event) => {
@@ -1721,7 +1728,7 @@ export function LiveRoomView(props: {
         </If>
 
         <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-controls">
-          <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
+          <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${mobile ? "justify-between" : ""}`} style={{ pointerEvents: "box-none" }}>
             <View
               class={mobile ? "shrink-0 flex-row items-center gap-1" : "flex-1 flex-row items-center gap-[3.6px]"}
               style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
@@ -1779,7 +1786,7 @@ export function LiveRoomView(props: {
               </If>
             </View></If>
             <View
-              class={mobile ? "min-w-0 flex-1 flex-row flex-wrap items-center justify-end gap-1" : "flex-1 flex-row items-center justify-end gap-[3.6px]"}
+              class={mobile ? "shrink-0 flex-row items-center justify-end gap-1" : "flex-1 flex-row items-center justify-end gap-[3.6px]"}
               style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
             >
               <LivePlaybackSettings
@@ -1828,7 +1835,7 @@ export function LiveRoomView(props: {
                   onPress={toggleFullScreen}
                 />
               </If>
-              <If when={!immersive() && !mobilePortrait()}>
+              <If when={(!mobile && !immersive()) || (mobile && !mobilePortrait())}>
                 <IconButton
                   icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"}
                   label={sidebarButtonLabel()}
@@ -1838,14 +1845,14 @@ export function LiveRoomView(props: {
                   onPress={toggleSidebar}
                 />
               </If>
-              <If when={mobilePortrait()}>
+              <If when={mobile}>
                 <IconButton
-                  icon={sidebarOpen() ? "maximize-2" : "minimize-2"}
-                  label={sidebarOpen() ? "全屏观看" : "退出全屏"}
+                  icon={fullScreen() ? "minimize-2" : "maximize-2"}
+                  label={fullScreen() ? "退出全屏" : "全屏观看"}
                   size="media"
-                  disabled={sidebarOpen() && !playableUrl()}
+                  disabled={!fullScreen() && !playableUrl()}
                   testID="live-mobile-fullscreen"
-                  onPress={toggleSidebar}
+                  onPress={toggleFullScreen}
                 />
               </If>
             </View>

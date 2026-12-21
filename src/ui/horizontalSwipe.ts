@@ -4,6 +4,7 @@ import {
   safeArea,
   windowSize,
   type PanActivation,
+  type PanDirection,
   type TouchProps,
 } from "nsh";
 
@@ -19,7 +20,7 @@ const SWIPE_ACTIVE_OFFSET = 18;
 const SWIPE_FAIL_OFFSET_Y = 12;
 
 export type HorizontalSwipeHandlers = TouchProps & {
-  panActivation: PanActivation;
+  panActivation?: PanActivation;
 };
 
 export function horizontalSwipeStep(options: {
@@ -68,6 +69,7 @@ export function createHorizontalSwipe(options: {
   count: () => number;
   index: () => number;
   onIndexChange: (index: number) => void;
+  direction?: () => PanDirection | undefined;
 }): Partial<HorizontalSwipeHandlers> {
   if (platform.desktop) return {};
 
@@ -109,6 +111,9 @@ export function createHorizontalSwipe(options: {
         surfaceWidth: windowSize().width,
       });
       if (step === null) return;
+      const allowedDirection = options.direction?.();
+      if (allowedDirection === "left" && step !== 1) return;
+      if (allowedDirection === "right" && step !== -1) return;
       const next = adjacentSwipeIndex(options.index(), options.count(), step);
       if (next !== null) options.onIndexChange(next);
     },
@@ -120,11 +125,17 @@ export function createHorizontalSwipe(options: {
     onShouldBlockNativeResponder: () => granted,
   });
 
+  const baseActivation: PanActivation = {
+    activeOffsetX: SWIPE_ACTIVE_OFFSET,
+    failOffsetY: SWIPE_FAIL_OFFSET_Y,
+  };
+
   return {
     ...responder.panHandlers,
-    panActivation: {
-      activeOffsetX: SWIPE_ACTIVE_OFFSET,
-      failOffsetY: SWIPE_FAIL_OFFSET_Y,
+    get panActivation(): PanActivation | undefined {
+      if (!options.enabled()) return undefined;
+      const dir = options.direction?.();
+      return dir ? { ...baseActivation, direction: dir } : baseActivation;
     },
     onTouchStartCapture: (event) => {
       granted = false;
