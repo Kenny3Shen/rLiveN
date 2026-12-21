@@ -1,9 +1,12 @@
-import { cleanup, computed, reduceMotion, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, Image, linkedSignal, reduceMotion, resource, signal, Text, View } from "nsh";
 import { Dialog, Select, Tab, Tabs } from "nsh/base";
 import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { LIVE_SITE_IDS, SITE_LABELS } from "../shared/siteId";
-import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, Icon, RefreshList, Separator } from "../ui";
+import { isSiteId, LIVE_SITE_IDS, SITE_LABELS, type SiteId } from "../shared/siteId";
+import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
+import { createLiveCoverSource } from "../live/liveCoverSource";
+import { PlayerActionButton } from "../player/PlayerActionBar";
+import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
 import { AssExportDialog } from "./AssExportDialog";
@@ -25,6 +28,35 @@ const platforms = [
   { value: "iptv", title: "IPTV" },
 ];
 
+function LiveRecordingCover(props: { site: () => SiteId; cover: () => string }) {
+  const source = linkedSignal(createLiveCoverSource(props.site, props.cover));
+  return (
+    <If when={source()} else={<Icon name="live" size={24} />}>
+      {(url) => <Image src={url()} accessibilityElementsHidden class="size-full object-cover" onError={() => source.set(null)} />}
+    </If>
+  );
+}
+
+function RecordingCover(props: { item: () => NativeRecordingItem }) {
+  const site = computed(() => {
+    const id = props.item().siteId;
+    return isSiteId(id) ? id : null;
+  });
+  const cover = computed(() => props.item().cover.trim());
+  return (
+    <View class="relative aspect-video w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-border-subtle">
+      <If when={site()} else={
+        <IptvChannelLogo url={() => cover() || null} class="size-full items-center justify-center" iconSize={20} imageClass="size-full object-contain p-2" />
+      }>
+        {(id) => <LiveRecordingCover site={id} cover={cover} />}
+      </If>
+      <View class="absolute bottom-1 right-1 rounded-sm bg-media-stage/80 px-1.5 py-0.5">
+        <Text class="text-xs font-medium tabular-nums text-media-controls-foreground">{formatRecordingTime(props.item().durationMs)}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function RecordingsPage(props: {
   controller: RecordingController;
   onPlayingChange?: (playing: boolean) => void;
@@ -45,11 +77,15 @@ export function RecordingsPage(props: {
     return selectedPlatform === "all" ? byScope : byScope.filter((item) => (item.siteId ?? "iptv") === selectedPlatform);
   });
   const groups = computed(() => {
-    const rows = new Map<string, { label: string; count: number }>();
+    const rows = new Map<string, { label: string; count: number; icon: "user-round" | "iptv" }>();
     for (const item of scopedItems()) {
       const existing = rows.get(item.sourceKey);
       if (existing) existing.count += 1;
-      else rows.set(item.sourceKey, { label: item.userName || item.title || "未命名频道", count: 1 });
+      else rows.set(item.sourceKey, {
+        label: item.siteId ? item.userName || item.title || "未知主播" : item.title || "未命名频道",
+        icon: item.siteId ? "user-round" : "iptv",
+        count: 1,
+      });
     }
     return [...rows].map(([key, entry]) => ({ key, ...entry }));
   });
@@ -135,16 +171,26 @@ export function RecordingsPage(props: {
             </Each>
           </Tabs>
           <Separator class="my-1" />
+          <If when={!isMobile}>
+            <Button
+              variant="secondary"
+              size="compact"
+              class="w-full justify-start"
+              accessibilityLabel="打开录制文件夹"
+              onPress={() => void Recording.revealStorage().catch((error) => props.controller.notify(recordingMessage(error), true))}
+            >
+              <Icon name="folder-open" size={16} tone="foreground" />
+              <Text class="text-sm font-medium text-foreground">打开录制文件夹</Text>
+            </Button>
+            <Separator class="my-1" />
+          </If>
           <View class="mb-1 flex-row items-center justify-between px-2">
-            <Text class="text-sm text-muted-foreground">用户</Text>
+            <Text class="text-sm text-muted-foreground">主播与频道</Text>
             <Text class="text-xs tabular-nums text-muted-foreground">{groups().length}</Text>
           </View>
           <Each of={groups()} key={(entry) => entry.key}>
-            {(entry) => <CollectionOption label={entry().label} count={entry().count} icon="user-round" selected={selectedGroup() === entry().key} onPress={() => group.set(selectedGroup() === entry().key ? null : entry().key)} />}
+            {(entry) => <CollectionOption label={entry().label} count={entry().count} icon={entry().icon} selected={selectedGroup() === entry().key} onPress={() => group.set(selectedGroup() === entry().key ? null : entry().key)} />}
           </Each>
-          <If when={!isMobile}>
-            <Button label="打开保存位置" size="compact" variant="ghost" class="justify-start" onPress={() => void Recording.revealStorage().catch((error) => props.controller.notify(recordingMessage(error), true))} />
-          </If>
         </>}
       >
       <If when={saved.state() === "errored" && scope() !== "active"}>
@@ -158,7 +204,7 @@ export function RecordingsPage(props: {
         contentClass="gap-3 px-px pt-px pb-px"
         each={items()}
         keyExtractor={(item) => item.id}
-        estimatedItemSize={isMobile ? 148 : 92}
+        estimatedItemSize={isMobile ? 176 : 108}
         refreshing={saved.state() === "refreshing"}
         refreshDisabled={saved.loading()}
         onRefresh={() => void saved.refetch()}
@@ -176,20 +222,34 @@ export function RecordingsPage(props: {
       >
           {(read, index) => (
             <CollectionRevealItem reveal={reveal} index={index}>
-            <View testID="recording-row" class={`min-h-[92px] gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle ${isMobile ? "flex-col items-stretch" : "flex-row items-center"}`}>
-              <View class={`min-w-0 flex-row items-center gap-3 ${isMobile ? "w-full" : "flex-1"}`}>
-                <View class="relative h-14 w-[98px] shrink-0 items-center justify-center rounded-[16.8px] bg-muted">
-                  <Icon name={read().siteId ? "live" : "iptv"} size={24} />
-                  <Text class="absolute bottom-1 right-1 rounded-full bg-popover px-1.5 text-xs tabular-nums text-foreground">{formatRecordingTime(read().durationMs)}</Text>
-                </View>
+            <View testID="recording-row" class="relative min-w-0 flex-row flex-wrap items-center gap-3 rounded-[16.8px] bg-card p-3 ring-1 ring-border-subtle">
+              <If when={read().status !== "recording" && read().sizeBytes > 0}>
+                <Button
+                  variant="card"
+                  class="absolute inset-0 rounded-[16.8px] p-0 hover:bg-card-elevated active:bg-muted"
+                  testID="recording-play"
+                  accessibilityLabel={`回放 ${read().title}`}
+                  accessibilityDescription={formatRecordingDate(read().startedAt)}
+                  disabled={busy() !== null}
+                  onPress={() => changePlayback(read())}
+                />
+              </If>
+              <View class="pointer-events-none min-w-0 grow basis-80 flex-row items-center gap-3">
+                <RecordingCover item={read} />
                 <View class="min-w-0 flex-1 gap-1">
-                  <Text class="truncate text-sm font-medium text-foreground">{read().title}</Text>
-                  <Text class="truncate text-xs text-muted-foreground">{read().siteId ? SITE_LABELS[read().siteId ?? ""] ?? read().siteId : "IPTV"}，{formatRecordingDate(read().startedAt)}</Text>
+                  <Text class="line-clamp-2 text-sm font-medium leading-5 text-foreground">{read().title}</Text>
+                  <View class="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <If when={read().siteId && read().userName}>
+                      <Text class="max-w-full truncate text-xs text-muted-foreground">{read().userName}</Text>
+                    </If>
+                    <Text class="text-xs text-muted-foreground">{read().siteId ? SITE_LABELS[read().siteId ?? ""] ?? read().siteId : "IPTV"}</Text>
+                    <Text class="text-xs tabular-nums text-muted-foreground">{formatRecordingDate(read().startedAt)}</Text>
+                  </View>
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text class="text-xs tabular-nums text-muted-foreground">{formatByteSize(read().sizeBytes)}</Text>
                     <Badge label={recordingStatusLabel(read().status)} tone={read().status === "recording" ? "primary" : "secondary"} pill />
                     <If when={read().includeDanmaku}>
-                      <Text class="text-sm text-muted-foreground">{read().danmakuCount} 条弹幕</Text>
+                      <Text class="text-xs tabular-nums text-muted-foreground">{read().danmakuCount} 条弹幕</Text>
                     </If>
                   </View>
                   <If when={read().error}>
@@ -197,21 +257,21 @@ export function RecordingsPage(props: {
                   </If>
                 </View>
               </View>
-              <View class={`flex-row items-center ${isMobile ? "w-full flex-wrap gap-2" : "shrink-0 gap-3"}`}>
+              <View class="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-1.5" style={{ pointerEvents: "box-none" }}>
                 <If when={read().status === "recording"}>
-                  <Button label="停止并保存" size="sm" testID="recording-stop" disabled={props.controller.pending().has(read().sourceKey)} onPress={() => void props.controller.stop(read())} />
+                  <Button variant="primary" size="sm" accessibilityLabel="停止并保存" testID="recording-stop" disabled={props.controller.pending().has(read().sourceKey)} onPress={() => void props.controller.stop(read())}>
+                    <Icon name="square" size={14} tone="primary-foreground" />
+                    <Text class="text-sm font-medium text-primary-foreground">停止并保存</Text>
+                  </Button>
                 </If>
                 <If when={read().status !== "recording"}>
-                  <If when={read().sizeBytes > 0}>
-                    <Button label="回放" size="sm" testID="recording-play" disabled={busy() !== null} onPress={() => changePlayback(read())} />
-                    <If when={!isMobile}>
-                      <Button label="定位文件" size="sm" disabled={busy() !== null} onPress={() => void action(read(), () => Recording.reveal(read().id))} />
-                    </If>
+                  <If when={!isMobile && read().sizeBytes > 0}>
+                    <PlayerActionButton icon="folder-open" label="在文件夹中显示" disabled={busy() !== null} onPress={() => void action(read(), () => Recording.reveal(read().id))} />
                   </If>
                   <If when={read().includeDanmaku && read().danmakuCount > 0}>
-                    <Button label="导出 ASS" size="sm" testID="recording-export-ass" disabled={busy() !== null} onPress={() => assItem.set(read())} />
+                    <PlayerActionButton icon="captions" label="导出弹幕字幕" testID="recording-export-ass" disabled={busy() !== null} onPress={() => assItem.set(read())} />
                   </If>
-                  <Button label="删除" variant="danger" size="sm" disabled={busy() !== null} onPress={() => deleting.set(read())} />
+                  <IconButton icon="trash" label="删除录制" placement="left" tone="destructive" size="iconSm" disabled={busy() !== null} onPress={() => deleting.set(read())} />
                 </If>
               </View>
             </View>
@@ -230,7 +290,7 @@ export function RecordingsPage(props: {
         closeOnEscape={!busy()}
         onOpenChange={({ open }) => { if (!open && !busy()) deleting.set(null); }}
       >
-        <Text class="p-4 text-sm text-foreground">确定删除「{deleting()?.title}」？媒体和弹幕文件都将删除，无法恢复。</Text>
+        <Text class="p-4 text-sm text-foreground">删除「{deleting()?.title}」？{deleting()?.includeDanmaku ? "录制文件和弹幕将被永久删除。" : "录制文件将被永久删除。"}</Text>
         <View class="flex-row justify-end gap-2 border-t border-border p-4">
           <Button label="取消" size="sm" disabled={busy() !== null} onPress={() => deleting.set(null)} />
           <Button label="删除录制" size="sm" variant="danger" loading={busy() !== null} onPress={() => void remove()} />

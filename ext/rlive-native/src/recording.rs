@@ -488,10 +488,17 @@ impl Recording {
 
     /// 在资源管理器中打开当前录制保存目录。
     pub async fn reveal_storage() -> Result<(), String> {
-        let path = with_library(|manager| Ok(PathBuf::from(manager.storage_info().path))).await?;
-        reveal_path(path)
+        let path = with_library(|manager| {
+            let path = PathBuf::from(manager.storage_info().path);
+            if !path.is_dir() {
+                return Err("录制文件夹不存在，请检查录制设置中的保存位置。".into());
+            }
+            Ok(path)
+        })
+        .await?;
+        open_path(path)
             .await
-            .map_err(|_| "无法打开录制保存位置".into())
+            .map_err(|_| "无法打开录制文件夹。".into())
     }
 
     /// 返回新建直播录制时是否默认采集弹幕。

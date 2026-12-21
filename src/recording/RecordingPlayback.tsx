@@ -1,11 +1,12 @@
-import { batch, cleanup, effect, keymap, List, platform, resource, signal, Text, Video, View } from "nsh";
+import { batch, cleanup, effect, keymap, List, platform, resource, Scroll, signal, Text, Video, View } from "nsh";
 import type { PressEvent, VideoRef, ViewRef } from "nsh";
-import { Radio, RadioGroup, Slider, Tab, Tabs } from "nsh/base";
+import { Radio, RadioGroup, Slider } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
 import { DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT } from "../shared/danmakuAggregation";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
+import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen } from "../player/fullscreen";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -18,8 +19,9 @@ import { createPlayerTouchFeedback } from "../player/touchFeedback";
 import { createStageTap } from "../player/touch";
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
-import { Badge, Button, EmptyState, Icon, IconButton, type BadgeTone } from "../ui";
+import { Badge, Button, EmptyState, Icon, IconButton, PageTab, PageTabs, type BadgeTone } from "../ui";
 import { MediaPanel } from "../ui/MediaPopup";
+import { mediaSidebarStackClass, SidebarInfoCard, SidebarMetric } from "../ui/MediaSidebar";
 import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
@@ -110,7 +112,7 @@ export function RecordingPlayback(props: {
     const response = await fetch(url, { signal: abortSignal });
     const size = Number(response.headers.get("content-length"));
     if (!response.ok || !Number.isFinite(size) || size > TRACK_BYTE_LIMIT) {
-      throw new Error("无法在应用内读取这段弹幕，可从录制库导出 ASS。");
+      throw new Error("无法在应用内读取这段弹幕，可从录制库导出弹幕字幕。");
     }
     return filterRecordedDanmakuEntries(parseRecordedDanmakuSidecar(await response.text()), {
       filterGifts: filter.filterGifts,
@@ -199,9 +201,10 @@ export function RecordingPlayback(props: {
   const displayedEndTime = () => showTotal()
     ? formatPlaybackTime(duration())
     : `-${formatPlaybackTime(duration() - visiblePosition())}`;
+  const canHideControls = () => advanced() && !error() && !popupOpen() && dragging() === null && !(isMobile && sidebarOpen()) && !holdingSpeed();
   const chrome = createPlayerChrome({
-    canAutoHide: () => advanced() && !paused() && !buffering() && !error() && !popupOpen() && dragging() === null && !sidebarOpen() && !holdingSpeed(),
-    canHide: () => advanced() && !error() && !popupOpen() && dragging() === null && !sidebarOpen() && !holdingSpeed(),
+    canAutoHide: () => canHideControls() && !paused() && !buffering(),
+    canHide: canHideControls,
   });
 
   effect(() => {
@@ -270,9 +273,10 @@ export function RecordingPlayback(props: {
 
   const hudUser = () => props.item.userName.trim() || "本地录制";
   const siteLabel = () => props.item.siteId ? SITE_LABELS[props.item.siteId] ?? props.item.siteId : "IPTV";
-  const user = () => props.item.userName.trim() || siteLabel();
+  const user = () => props.item.siteId ? props.item.userName.trim() || siteLabel() : props.item.title;
   const face = () => props.item.userAvatar?.trim() || props.item.cover;
   const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;
+  const danmakuCount = () => track.state() === "ready" ? String(track()?.length ?? 0) : undefined;
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
@@ -457,6 +461,9 @@ export function RecordingPlayback(props: {
                   <ReplayRateSettings rate={rate()} open={rateOpen()} disabled={!canControl()} onOpenChange={rateOpen.set} onSelect={rate.set} />
                   <If when={!isMobile}>
                     <IconButton size="media" icon={fullScreen() ? "shrink" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
+                    <If when={!fullScreen()}>
+                      <IconButton size="media" icon={sidebarOpen() ? "panel-right-close" : "panel-right-open"} label={sidebarOpen() ? "收起侧栏" : "打开侧栏"} selected={sidebarOpen()} testID="recording-playback-sidebar-toggle" onPress={() => sidebarOpen.update((open) => !open)} />
+                    </If>
                   </If>
                 </View>
               </View>
@@ -464,79 +471,116 @@ export function RecordingPlayback(props: {
           </PlayerChromeBand>
         </View>
         <If when={isMobile && sidebarOpen()}>
-          <View testID="recording-playback-sidebar-backdrop" class="absolute inset-0 z-20 bg-overlay/40" accessible={false} onPress={() => sidebarOpen.set(false)} />
+          <View testID="recording-playback-sidebar-backdrop" class="absolute inset-0 z-20 bg-media-stage/45" accessible={false} onPress={() => sidebarOpen.set(false)} />
         </If>
         <If when={sidebarOpen() && !fullScreen()}>
-          <View role="region" accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col border-l border-border-subtle bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] shadow-xl" : "w-[300px] shrink-0 lg:w-80"}`}>
-            <View class="h-[77px] shrink-0 justify-center border-b border-border-subtle px-2.5">
-              <View class="flex-row items-center gap-2.5 rounded-[16.8px] border border-border-subtle bg-card/75 px-2.5 py-2 shadow-sm">
-                <AnchorAvatar name={user} face={face} class="size-11" />
-                <View class="min-w-0 flex-1 gap-1">
-                  <Text class="truncate text-sm font-semibold leading-5 text-foreground">{user()}</Text>
-                  <View class="flex-row items-center gap-1.5">
-                    <If when={isSiteId(props.item.siteId) ? props.item.siteId : null} else={<Icon name="iptv" size={14} tone="muted" />}>
-                      {(site) => <SiteLogo siteId={site()} className="size-3.5" />}
-                    </If>
-                    <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                      {siteLabel()}{props.item.roomId ? ` 房间 ${props.item.roomId}` : ""}
-                    </Text>
-                  </View>
-                </View>
-                <If when={isMobile}>
-                  <IconButton icon="x" label="关闭录制信息" size="iconSm" testID="recording-playback-sidebar-close" onPress={() => sidebarOpen.set(false)} />
-                </If>
+          <View role={isMobile ? "dialog" : "region"} accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border-subtle shadow-xl" : "w-80 shrink-0 border-l border-border-subtle xl:w-[340px]"}`}>
+            <View class={`relative shrink-0 flex-row items-stretch border-b border-border-subtle ${isMobile ? "h-12" : "h-11"}`} testID="recording-playback-sidebar-tabs">
+              <View class="min-w-0 flex-1">
+                <PageTabs label="回放侧栏" equalWidth>
+                  <PageTab
+                    equalWidth
+                    label="录制信息"
+                    testID="recording-sidebar-info"
+                    selected={!showTrack()}
+                    onPress={() => showTrack.set(false)}
+                  />
+                  <PageTab
+                    equalWidth
+                    label="弹幕"
+                    count={danmakuCount()}
+                    accessibilityDescription={danmakuCount() ? `${danmakuCount()} 条弹幕` : undefined}
+                    testID="recording-sidebar-danmaku"
+                    selected={showTrack()}
+                    onPress={() => showTrack.set(true)}
+                  />
+                </PageTabs>
               </View>
+              <If when={isMobile}>
+                <View class="w-12 shrink-0 justify-center">
+                  <IconButton icon="x" label="关闭录制信息" size="iconSm" testID="recording-playback-sidebar-close" onPress={() => sidebarOpen.set(false)} />
+                </View>
+              </If>
             </View>
-            <Tabs orientation="horizontal" accessibilityLabel="回放侧栏页签" class={`${isMobile ? "h-12" : "h-11"} shrink-0 flex-row border-b border-border-subtle px-2`} indicatorClass="bottom-0 h-0.5 bg-primary">
-              <Tab selected={!showTrack()} class={replayTabClass} onPress={() => showTrack.set(false)}>
-                <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">录制信息</Text>
-              </Tab>
-              <Tab selected={showTrack()} class={replayTabClass} onPress={() => showTrack.set(true)}>
-                <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">弹幕</Text>
-              </Tab>
-            </Tabs>
             <View class="min-h-0 min-w-0 flex-1">
               <If when={!showTrack()}>
-                <View class="px-3">
-                  <ReplayDetail label="开始时间" value={formatRecordingDate(props.item.startedAt)} />
-                  <ReplayDetail label="时长" value={formatPlaybackTime(props.item.durationMs / 1000)} />
-                  <ReplayDetail label="文件大小" value={formatByteSize(props.item.sizeBytes)} />
-                  <ReplayDetail label="格式" value={protocolLabels[props.item.protocol] ?? "未知"} badge="outline" />
-                  <ReplayDetail label="弹幕" value={props.item.includeDanmaku ? `${props.item.danmakuCount} 条` : "未录制"} />
-                  <ReplayDetail label="状态" value={recordingStatusLabel(props.item.status)} badge={props.item.status === "failed" ? "danger" : "secondary"} last />
-                  <If when={props.item.error}>
-                    <View class="gap-1 py-3">
-                      <Text class="text-sm font-medium text-foreground">{props.item.status === "failed" ? "录制失败" : "录制过程中断"}</Text>
-                      <Text class="text-xs text-muted-foreground">{props.item.error}</Text>
+                <Scroll testID="recording-info-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
+                  <SidebarInfoCard testID="recording-info-card">
+                    <View class="mb-1.5 min-h-10 min-w-0 flex-row items-center gap-2.5">
+                      <View class="shrink-0" accessibilityElementsHidden>
+                        <If when={props.item.siteId} else={
+                          <IptvChannelLogo url={() => props.item.cover || null} class="size-10 items-center justify-center rounded-lg bg-muted" iconSize={20} imageClass="size-full object-contain p-1" />
+                        }>
+                          <AnchorAvatar name={user} face={face} class="size-10" />
+                        </If>
+                      </View>
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text class="truncate text-sm font-semibold leading-5 text-foreground">{user()}</Text>
+                        <View class="min-h-4 min-w-0 flex-row items-center gap-1.5">
+                          <If when={isSiteId(props.item.siteId) ? props.item.siteId : null} else={<Icon name="iptv" size={14} tone="muted" />}>
+                            {(site) => <SiteLogo siteId={site()} className="size-3.5" />}
+                          </If>
+                          <Text class="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">
+                            {siteLabel()}{props.item.roomId ? ` 房间 ${props.item.roomId}` : ""}
+                          </Text>
+                        </View>
+                      </View>
                     </View>
-                  </If>
-                </View>
+                    <If when={props.item.title !== user()}>
+                      <Text role="header" class="text-sm font-medium leading-5 text-foreground">{props.item.title}</Text>
+                    </If>
+                    <View class="mt-0.5 min-h-4 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+                      <SidebarMetric icon="clock-3" label="时长" value={formatPlaybackTime(props.item.durationMs / 1000)} />
+                      <View class="h-2.5 w-px shrink-0 bg-border-subtle" />
+                      <SidebarMetric icon="inbox" label="文件大小" value={formatByteSize(props.item.sizeBytes)} />
+                      <If when={props.item.includeDanmaku}>
+                        <View class="h-2.5 w-px shrink-0 bg-border-subtle" />
+                        <SidebarMetric icon="message-square-text" label="弹幕" value={`${props.item.danmakuCount} 条`} />
+                      </If>
+                    </View>
+                  </SidebarInfoCard>
+                  <SidebarInfoCard>
+                    <ReplayDetail label="开始时间" value={formatRecordingDate(props.item.startedAt)} />
+                    <ReplayDetail label="来源协议" value={protocolLabels[props.item.protocol] ?? "未知"} badge="outline" />
+                    <ReplayDetail label="状态" value={recordingStatusLabel(props.item.status)} badge={props.item.status === "failed" ? "danger" : "secondary"} last={!props.item.error} />
+                    <If when={props.item.error}>
+                      <View class="gap-1 py-3">
+                        <Text class="text-sm font-medium text-foreground">{props.item.status === "failed" ? "录制失败" : "录制过程中断"}</Text>
+                        <Text class="text-xs leading-4 text-muted-foreground">{props.item.error}</Text>
+                      </View>
+                    </If>
+                  </SidebarInfoCard>
+                </Scroll>
               </If>
               <If when={showTrack()}>
                 <If when={!props.item.includeDanmaku}>
-                  <Text class="px-3 py-6 text-center text-sm text-muted-foreground">这段录制未包含弹幕轨。</Text>
+                  <EmptyState title="这段录制未包含弹幕" description={props.item.siteId ? "开始录制时勾选「包含弹幕」，即可回放和导出。" : "IPTV 录制不支持弹幕。"} icon="message-square-text" collection />
                 </If>
-                <If when={track.loading()}>
-                  <Text accessibilityLiveRegion="polite" class="px-3 py-6 text-center text-sm text-muted-foreground">正在加载录制弹幕…</Text>
-                </If>
-                <If when={track.state() === "errored"}>
-                  <View class="items-start gap-2 p-3">
-                    <Text role="alert" class="text-sm text-destructive">录制弹幕加载失败：{recordingMessage(track.error())}</Text>
-                    <Button label="重试" size="sm" onPress={track.refetch} />
+                <If when={props.item.includeDanmaku}>
+                  <View class="min-h-0 flex-1" testID="recording-danmaku-panel">
+                    <If when={track.loading()}>
+                      <Text accessibilityLiveRegion="polite" class="px-3 py-6 text-center text-sm text-muted-foreground">正在加载录制弹幕…</Text>
+                    </If>
+                    <If when={track.state() === "errored"}>
+                      <View class="items-start gap-2 p-3">
+                        <Text role="alert" class="text-sm leading-5 text-destructive">录制弹幕加载失败：{recordingMessage(track.error())}</Text>
+                        <Button label="重试" size="sm" onPress={track.refetch} />
+                      </View>
+                    </If>
+                    <If when={track.state() === "ready" && !track()?.length}>
+                      <EmptyState title="这段录制没有可显示的弹幕" description={props.item.danmakuCount > 0 ? "弹幕可能被当前过滤规则隐藏。" : undefined} icon="message-square-text" collection />
+                    </If>
+                    <If when={track.state() === "ready" && Boolean(track()?.length)}>
+                      <List class="min-h-0 flex-1" contentClass="p-2" each={track() ?? []} keyExtractor={(entry) => String(entry.sequence)} estimatedItemSize={isMobile ? 48 : 28} accessibilityLabel="录制弹幕">
+                        {(entry) => (
+                          <Button variant="row" size="compact" class="w-full justify-start" accessibilityLabel={`跳到 ${formatPlaybackTime(entry().offsetMs / 1000)}：${entry().event.user}：${entry().text}`} disabled={!canControl()} onPress={() => seek(entry().offsetMs / 1000)}>
+                            <Text class="w-14 shrink-0 font-mono text-xs text-muted-foreground">{formatPlaybackTime(entry().offsetMs / 1000)}</Text>
+                            <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{entry().event.user}：{entry().text}</Text>
+                          </Button>
+                        )}
+                      </List>
+                    </If>
                   </View>
-                </If>
-                <If when={track.state() === "ready" && !track()?.length}>
-                  <EmptyState title="这段录制没有可显示的弹幕" icon="message-square-text" />
-                </If>
-                <If when={track.state() === "ready" && Boolean(track()?.length)}>
-                  <List class="min-h-0 flex-1 p-2" each={track() ?? []} keyExtractor={(entry) => String(entry.sequence)} estimatedItemSize={36} accessibilityLabel="录制弹幕">
-                    {(entry) => (
-                      <Button variant="ghost" size="compact" class="w-full justify-start" disabled={!canControl()} onPress={() => seek(entry().offsetMs / 1000)}>
-                        <Text class="shrink-0 text-sm tabular-nums text-muted-foreground">{formatPlaybackTime(entry().offsetMs / 1000)}</Text>
-                        <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{entry().event.user}：{entry().text}</Text>
-                      </Button>
-                    )}
-                  </List>
                 </If>
               </If>
             </View>
@@ -556,14 +600,12 @@ export function RecordingPlayback(props: {
           <If when={canExport()}>
             <PlayerActionButton icon="captions" label="导出弹幕字幕" disabled={props.busy} onPress={props.onExportAss} />
           </If>
-          <PlayerActionButton icon="folder-open" label="打开文件位置" disabled={props.busy} onPress={props.onReveal} />
+          <PlayerActionButton icon="folder-open" label="在文件夹中显示" disabled={props.busy} onPress={props.onReveal} />
         </PlayerActionBar>
       </If>
     </View>
   );
 }
-
-const replayTabClass = "group h-full min-w-0 flex-1 items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 function formatPlaybackTime(seconds: number) {
   return formatRecordingTime(seconds * 1000).replace(/^0(?=\d:)/, "");
