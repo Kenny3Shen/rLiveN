@@ -25,6 +25,8 @@ scripts/run-android.sh --port 18879
 
 ## 存储与验收
 
+Android 系统播放器通过 `http://127.0.0.1:<端口>` 读取应用内媒体中继。NSH 0.10.1 仅在 Debug 宿主默认放行回环 HTTP，正式包需在 `nsh.json` 设置 `android.usesCleartextTraffic`。该开关允许应用级明文 HTTP，不只限于回环地址；中继仍只监听本机，外部源优先使用 HTTPS。验收时必须测试正式 APK 的实际播放时钟，不能只看频道清单是否加载成功。
+
 AppStorage.initialize 在引擎线程取得应用私有目录。数据库、录制、日志放在数据目录，封面和 FLV 转封装临时文件放在缓存目录。卸载 Debug 宿主会移除这些数据。
 
 Android 冷启动通过 `Settings.getStartupPreferences` 一次读取主题、直播平台、直播间预取、开播通知和两个主页入口。读取失败时各项独立读取，后续手动刷新重新读库。每次开库仍校验版本和必需字段，每张表只查询一次结构。
