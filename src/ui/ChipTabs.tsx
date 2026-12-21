@@ -1,15 +1,15 @@
 import { fontScale, platform, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
-import { colorMotion, controlMotion } from "./motion";
+import { colorMotion } from "./motion";
 
 export function ChipTabs(props: { label: string; align?: "start" | "center"; children?: JSX.Element }) {
   return (
-    <Scroll horizontal class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+    <Scroll horizontal fadingEdgeLength={12} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
       <Tabs
         accessibilityLabel={props.label}
         orientation="horizontal"
-        class={`h-full shrink-0 flex-row items-center gap-1 px-0.5 ${props.align === "start" ? "" : "mx-auto"}`}
-        indicatorClass="inset-y-2.5 rounded-(--radius) bg-accent/20 ring-1 ring-accent/45"
+        class={`h-full shrink-0 flex-row items-center gap-1 ${props.align === "start" ? "px-px" : "mx-auto px-0.5"}`}
+        indicatorClass="inset-y-2.5 rounded-lg bg-selection"
       >
         {props.children}
       </Tabs>
@@ -28,6 +28,7 @@ export function ChipTab(props: {
   let anchor: ViewRef | null = null;
   const reveal = () => anchor?.reveal({ horizontal: "nearest", animated: false });
   const sizing = () => {
+    if (!platform.desktop && props.fitLabel) return { minWidth: 56 };
     const width = props.compact ? Math.ceil(56 * fontScale()) + 16 : Math.max(88, Math.ceil(70 * fontScale()) + 16);
     return props.fitLabel ? { minWidth: width } : { width };
   };
@@ -44,7 +45,7 @@ export function ChipTab(props: {
         selected={props.selected}
         accessibilityLabel={props.label}
         testID={props.testID}
-        class={`group ${platform.desktop ? "h-7" : "h-12"} flex-row items-center justify-center rounded-(--radius) px-2 hover:bg-muted/60 active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${controlMotion}`}
+        class={`group ${platform.desktop ? "h-7" : "h-12"} ${!platform.desktop && props.fitLabel ? "px-3" : "px-2"} flex-row items-center justify-center rounded-lg hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${colorMotion}`}
         onPress={() => {
           reveal();
           props.onPress();
@@ -52,7 +53,7 @@ export function ChipTab(props: {
       >
         <Text
           testID={props.testID && `${props.testID}-label`}
-          class={`${props.fitLabel ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"} text-center text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-foreground ${colorMotion}`}
+          class={`${props.fitLabel ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"} text-center text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-selection-foreground ${colorMotion}`}
         >
           {props.label}
         </Text>

@@ -319,7 +319,7 @@ export function AppShell(props: {
         <If when={showMobileTabs()}>
           <TabBar
             testID="mobile-tabs"
-            class="shrink-0 bg-background"
+            class="shrink-0 bg-card"
             items={tabs().map((tab) => ({
               title: tab.title,
               icon: <TabBarIcon svg={mobileTabIcons[tab.icon]} />,

@@ -7,7 +7,8 @@ export const liveContentTextStyle = { fontFamily: theme.cssVars.theme["font-live
 export const layout = {
   sidebarWidth: 68,
   titleBarHeight: 36,
-  navItemSize: 40,
+  navItemSize: 52,
+  navItemGap: 8,
   navIconSize: 20,
   appearanceButtonSize: 32,
 } as const;
@@ -27,6 +28,7 @@ const iconToneTokens = {
   "media-heat": "media-heat",
   popover: "popover-foreground",
   sidebar: "sidebar-foreground",
+  "selection-foreground": "selection-foreground",
 } as const;
 
 export type IconTone = keyof typeof iconToneTokens;

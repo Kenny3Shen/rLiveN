@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, keymap, reduceMotion, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { cleanup, effect, fontScale, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, Video, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
@@ -19,7 +19,7 @@ import {
   type LiveSearchForm,
   type LiveSiteOption,
 } from "./liveModel";
-import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, RefreshEmpty, RefreshList, Sheet } from "../ui";
+import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, RefreshEmpty, RefreshList, Sheet } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
@@ -54,10 +54,10 @@ function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: stri
   return (
     <View
       testID={props.testID}
-      class="absolute bottom-2 right-2 flex-row items-center gap-0.5 rounded-md bg-media-stage/65 px-1.5 py-0.5"
+      class="absolute bottom-2 right-2 flex-row items-center gap-1 rounded-md bg-media-badge px-2 py-0.5"
     >
       <If when={!props.offline}><Icon name="flame" tone="media-heat" size={12} /></If>
-      <Text class={`text-[11px] font-medium leading-4 ${props.offline ? "text-media-controls-foreground/85" : "text-media-controls-foreground"}`}>
+      <Text class="text-xs font-medium leading-4 text-media-controls-foreground tabular-nums">
         {props.label}
       </Text>
     </View>
@@ -66,7 +66,10 @@ function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: stri
 
 function roomGridColumns(): number {
   const { width } = windowSize();
-  if (isMobile) return width < 600 ? 2 : width < 900 ? 3 : 4;
+  if (isMobile) {
+    const available = width - safeArea().left - safeArea().right;
+    return available < 600 ? 2 : available < 900 ? 3 : 4;
+  }
   return width >= 1280 ? 6 : width >= 1024 ? 5 : 4;
 }
 
@@ -99,6 +102,9 @@ function browseEmptyState(snapshot: BrowseSnapshot, category: LiveSubCategory | 
   };
 }
 
+const roomDetailsClass = isMobile ? "gap-1 px-2.5 py-2" : "gap-1 px-3 pb-2.5 pt-2";
+const roomTitleHeight = () => isMobile ? Math.ceil(40 * fontScale()) : undefined;
+
 function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string }) {
   return (
     <View
@@ -110,11 +116,17 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
     >
       <Each of={SKELETON_ITEMS}>
         {() => (
-          <View class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}>
+          <View class={`${skeletonMotion} flex-col overflow-hidden bg-card ring-1 ring-border-subtle rounded-(--radius-card)`}>
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
-            <View class="gap-2 px-2 pb-2.5 pt-2">
-              <View class="h-3.5 w-4/5 rounded-full bg-muted" />
-              <View class="h-3 w-1/2 rounded-full bg-muted" />
+            <View class={roomDetailsClass}>
+              <View class="justify-center gap-1" style={{ minHeight: roomTitleHeight() }}>
+                <View class={isMobile ? "h-3.5 rounded-full bg-muted" : "h-4.5 w-4/5 rounded-full bg-muted"} />
+                <If when={isMobile}><View class="h-3.5 w-3/5 rounded-full bg-muted" /></If>
+              </View>
+              <View class="min-h-4 flex-row items-center gap-1">
+                <View class="size-3 shrink-0 rounded-full bg-muted" />
+                <View class="h-3 w-1/2 rounded-full bg-muted" />
+              </View>
             </View>
           </View>
         )}
@@ -253,7 +265,7 @@ function LiveRoomResults(props: {
         each={props.rooms}
         keyExtractor={roomKey}
         numColumns={roomGridColumns()}
-        estimatedItemSize={164}
+        estimatedItemSize={isMobile ? 182 : 164}
         class="min-h-0 flex-1"
         contentStyle={{
           columnGap: isMobile ? 8 : 12,
@@ -307,7 +319,7 @@ function LiveRoomResults(props: {
           <View
             accessible={false}
             accessibilityElementsHidden
-            class="absolute z-10 overflow-hidden rounded-t-[16.8px]"
+            class="absolute z-10 overflow-hidden rounded-t-(--radius-card)"
             style={{
               left: layer().left,
               top: layer().top,
@@ -375,7 +387,7 @@ function LiveSearchPager(props: {
     <View class="flex-row items-center justify-center gap-3 border-t border-border-subtle pt-3">
       <Button
         label="上一页"
-        size="sm"
+        size={isMobile ? "touch" : "sm"}
         disabled={props.loading || props.page <= 1}
         accessibilityLabel="上一页直播结果"
         testID="live-search-page-prev"
@@ -384,7 +396,7 @@ function LiveSearchPager(props: {
       <Text class="text-sm font-medium text-foreground">第 {props.page} 页</Text>
       <Button
         label="下一页"
-        size="sm"
+        size={isMobile ? "touch" : "sm"}
         disabled={props.loading || !props.hasMore}
         accessibilityLabel="下一页直播结果"
         testID="live-search-page-next"
@@ -406,7 +418,7 @@ function LiveFeedFooter(props: { snapshot: BrowseSnapshot; onRetry: () => void }
           <LoadingIndicator label="正在加载更多直播" testID="live-feed-loading" />
         </If>
         <If when={props.snapshot.status === "more-error"}>
-          <Button label="重试" accessibilityLabel="重试加载更多直播" size="sm" variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
+          <Button label="重试" accessibilityLabel="重试加载更多直播" size={isMobile ? "touch" : "sm"} variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
         </If>
       </View>
     </If>
@@ -461,6 +473,8 @@ export function LiveBrowse(props: {
   const snapshot = () => props.state();
   const searchOpen = () => props.view() === "search";
   const catalogOpen = () => props.view() === "catalog";
+  const compactSearch = () => isMobile && searchOpen() && keyboardFrame().height > 0 &&
+    windowSize().height - safeArea().top - keyboardFrame().height < 180;
   const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
   const loading = () => snapshot().status === "loading";
   const showingResults = () => (!catalogOpen() || isMobile) && (!searchOpen() || (
@@ -475,6 +489,16 @@ export function LiveBrowse(props: {
     snapshot().status === "ready" &&
     !showList() &&
     (snapshot().hasMore || snapshot().page > 1);
+  const pagerInList = () => isMobile && windowSize().height < 500 && showList();
+  const searchPager = () => (
+    <LiveSearchPager
+      page={snapshot().page}
+      hasMore={snapshot().hasMore}
+      loading={loading()}
+      onPrevious={() => { if (props.active()) props.onPreviousPage(); }}
+      onNext={() => { if (props.active()) props.onNextPage(); }}
+    />
+  );
   const reveal = createCollectionMotion(roomGridColumns, !showList());
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | "catalog" | null = null;
@@ -524,35 +548,35 @@ export function LiveBrowse(props: {
 
   return (
     <View testID="live-browse" class="relative min-h-0 flex-1 bg-background">
-      <PageHeader
-        leading={props.view() !== "browse" && !(isMobile && catalogOpen()) ? (
-          <IconButton
-            icon="arrow-left"
-            label="返回直播列表"
-            size="iconSm"
-            tone="foreground"
-            class="rounded-(--radius)"
-            testID={searchOpen() ? "live-search-back" : "live-category-back"}
-            onPress={closeOverlay}
-          />
-        ) : undefined}
-        trailing={hasBrowsableSites() && (props.view() === "browse" || (isMobile && catalogOpen())) ? (
-          <IconButton
-            icon="search"
-            label="搜索主播、房间号、标题"
-            size="iconSm"
-            tone="foreground"
-            class="rounded-(--radius)"
-            testID="live-search-open"
-            viewRef={(node) => attachEntry(node, "search")}
-            onPress={props.onOpenSearch}
-          />
-        ) : undefined}
-      >
-        <If when={hasBrowsableSites()}>
-          <LiveSiteSwitcher sites={props.sites} selected={props.siteId} onSelect={props.onSiteChange} />
-        </If>
-      </PageHeader>
+      <If when={!compactSearch()}>
+        <PageHeader
+          leading={props.view() !== "browse" && !(isMobile && catalogOpen()) ? (
+            <IconButton
+              icon="arrow-left"
+              label="返回直播列表"
+              size={isMobile ? "touchIcon" : "iconSm"}
+              tone="foreground"
+              class="rounded-(--radius)"
+              testID={searchOpen() ? "live-search-back" : "live-category-back"}
+              onPress={closeOverlay}
+            />
+          ) : undefined}
+          trailing={hasBrowsableSites() && (props.view() === "browse" || (isMobile && catalogOpen())) ? (
+            <PageAction
+              icon="search"
+              label="搜索"
+              accessibilityLabel={capabilities().keywordSearch ? "搜索主播、房间号、标题" : "搜索房间号或链接"}
+              testID="live-search-open"
+              viewRef={(node) => attachEntry(node, "search")}
+              onPress={props.onOpenSearch}
+            />
+          ) : undefined}
+        >
+          <If when={hasBrowsableSites()}>
+            <LiveSiteSwitcher sites={props.sites} selected={props.siteId} onSelect={props.onSiteChange} />
+          </If>
+        </PageHeader>
+      </If>
 
       <If when={(props.view() === "browse" || (isMobile && catalogOpen())) && hasBrowsableSites() && capabilities().categories}>
         <Each of={[props.siteId()]} key={(site) => site}>
@@ -607,12 +631,16 @@ export function LiveBrowse(props: {
       </If>
 
       <View
-        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
+        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
         classList={{ hidden: !isMobile && catalogOpen() }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>
-          <View class="mx-auto w-full max-w-3xl pt-1">
+          <View class="mx-auto w-full max-w-3xl flex-row items-start gap-1 pt-1">
+            <If when={compactSearch()}>
+              <IconButton icon="arrow-left" label="返回直播列表" size="touchIcon" tone="foreground" testID="live-search-back" onPress={closeOverlay} />
+            </If>
             <LiveSearchBar
+              compact={compactSearch()}
               active={props.active}
               siteId={props.siteId}
               draft={() => props.search().draft}
@@ -666,7 +694,7 @@ export function LiveBrowse(props: {
                 <Button
                   label="重试"
                   variant="ghost"
-                  size="sm"
+                  size={isMobile ? "touch" : "sm"}
                   accessibilityLabel="重试刷新直播列表"
                   testID="live-browse-warning-retry"
                   onPress={refresh}
@@ -682,9 +710,9 @@ export function LiveBrowse(props: {
         {...siteSwipe}
         testID="live-swipe-area"
         class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}
-        classList={{ hidden: !isMobile && catalogOpen() && hasBrowsableSites() }}
+        classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}
       >
-        <If when={hasBrowsableSites() && searchOpen() && !hasQuery()}>
+        <If when={!isMobile && hasBrowsableSites() && searchOpen() && !hasQuery()}>
           <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
             <View class="mb-2 size-8 items-center justify-center rounded-(--radius) bg-muted">
               <Icon name="search" size={16} tone="foreground" />
@@ -704,21 +732,24 @@ export function LiveBrowse(props: {
 
           <If when={snapshot().status === "error" && !showList() && snapshot().error}>
             {(message) => (
-              <EmptyState
-                testID="live-browse-error"
-                title="无法加载直播列表"
-                description={`${message()} 请检查网络或平台状态后重试。`}
-                icon="live"
-                action={
-                  <Button
-                    label="重试"
-                    size="sm"
-                    accessibilityLabel="重试加载直播列表"
-                    testID="live-browse-retry"
-                    onPress={refresh}
-                  />
-                }
-              />
+              <RefreshEmpty refreshing={loading()} onRefresh={refresh} refreshDisabled={!props.active()}>
+                <EmptyState
+                  testID="live-browse-error"
+                  title="无法加载直播列表"
+                  description={`${message()} 请检查网络或平台状态后重试。`}
+                  icon="live"
+                  class={isMobile ? "flex-none grow px-3 py-3" : undefined}
+                  action={
+                    <Button
+                      label="重试"
+                      size={isMobile ? "touch" : "sm"}
+                      accessibilityLabel="重试加载直播列表"
+                      testID="live-browse-retry"
+                      onPress={refresh}
+                    />
+                  }
+                />
+              </RefreshEmpty>
             )}
           </If>
 
@@ -733,13 +764,14 @@ export function LiveBrowse(props: {
                 >
                   <EmptyState
                     testID="live-browse-empty"
+                    class={isMobile ? "flex-none grow px-3 py-3" : undefined}
                     title={empty().title}
                     description={empty().description}
                     icon="live"
                     action={empty().action === "clear" ? (
                       <Button
                         label="清除搜索"
-                        size="sm"
+                        size={isMobile ? "touch" : "sm"}
                         accessibilityLabel="清除搜索结果"
                         testID="live-browse-empty-clear"
                         onPress={clearResults}
@@ -777,7 +809,9 @@ export function LiveBrowse(props: {
                     refreshing={loading()}
                     onRefresh={refresh}
                     refreshDisabled={snapshot().status === "loading-more" || !props.active()}
-                    footer={kind === "search" ? undefined : (
+                    footer={kind === "search" ? (
+                      <If when={pagerInList() && capabilities().pagination}>{searchPager()}</If>
+                    ) : (
                       <LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />
                     )}
                   />
@@ -788,19 +822,13 @@ export function LiveBrowse(props: {
 
           <If
             when={
-              searchOpen() && capabilities().pagination &&
+              searchOpen() && capabilities().pagination && !pagerInList() &&
               (showList() ||
                 (snapshot().status === "loading" && snapshot().page > 1) ||
                 paginateEmptyPage())
             }
           >
-            <LiveSearchPager
-              page={snapshot().page}
-              hasMore={snapshot().hasMore}
-              loading={loading()}
-              onPrevious={() => { if (props.active()) props.onPreviousPage(); }}
-              onNext={() => { if (props.active()) props.onNextPage(); }}
-            />
+            {searchPager()}
           </If>
 
         </If>
@@ -819,7 +847,7 @@ export function LiveBrowse(props: {
               action={
                 <Button
                   label="重试"
-                  size="sm"
+                  size={isMobile ? "touch" : "sm"}
                   accessibilityLabel="重试读取直播平台设置"
                   testID="live-sites-retry"
                   onPress={props.onRetrySites}
@@ -844,7 +872,7 @@ export function LiveBrowse(props: {
             action={
               <Button
                 label="重新读取"
-                size="sm"
+                size={isMobile ? "touch" : "sm"}
                 accessibilityLabel="重新读取直播平台设置"
                 testID="live-sites-empty-retry"
                 onPress={props.onRetrySites}
@@ -898,7 +926,7 @@ function LiveRoomCard(props: {
   };
   const owner = () => {
     const room = props.room();
-    return room.title.trim() ? room.userName.trim() || "未知主播" : offline() ? "未开播" : "";
+    return room.title.trim() ? room.userName.trim() || "未知主播" : "";
   };
   const online = () => {
     const room = props.room();
@@ -924,7 +952,7 @@ function LiveRoomCard(props: {
       accessibilityLabel={accessibilityLabel()}
       accessibilityHint={isMobile ? "长按查看复制、关注或浏览器打开等操作" : "右键或按 Shift+F10 查看房间操作"}
       testID={`live-room-card-${props.siteId}-${props.room().roomId}`}
-      class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+      class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated rounded-(--radius-card) active:bg-interactive-pressed"
       onPress={() => {
         leave();
         const src = !props.failed() && !reduceMotion() && coverSource()?.trim();
@@ -946,7 +974,7 @@ function LiveRoomCard(props: {
         ref={(node) => { coverRef = node; }}
         testID={`live-room-cover-${props.siteId}-${props.room().roomId}`}
         sharedElement={reduceMotion() || props.failed() || !coverSource() ? undefined : coverKey()}
-        class="relative w-full overflow-hidden rounded-t-[16.8px] bg-muted"
+        class="relative w-full overflow-hidden bg-muted rounded-t-(--radius-card)"
         style={{ aspectRatio: "16 / 9", opacity: transition?.returningKey() === coverKey() ? 0 : 1 }}
         onMouseEnter={(event) => {
           if (event.pointerType === "mouse" && coverRef) {
@@ -969,7 +997,7 @@ function LiveRoomCard(props: {
               src={src()}
               accessible={false}
               accessibilityElementsHidden
-              class={`size-full rounded-t-[16.8px] object-cover ${coverMotion}`}
+              class={`size-full object-cover ${coverMotion} rounded-t-(--radius-card)`}
               onError={props.onCoverError}
             />
           )}
@@ -984,11 +1012,23 @@ function LiveRoomCard(props: {
           )}
         </If>
       </View>
-      <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-        <Text class="truncate text-(length:--text-cover-title) font-medium leading-snug text-foreground" style={liveContentTextStyle}>
+      <View class={`min-w-0 w-full flex-col ${roomDetailsClass}`}>
+        <Text
+          class={`font-medium text-foreground ${isMobile ? "line-clamp-2 text-sm leading-5" : "truncate text-(length:--text-cover-title) leading-snug"}`}
+          style={{ ...liveContentTextStyle, minHeight: roomTitleHeight() }}
+        >
           {title()}
         </Text>
-        <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
+        <View class="min-h-4 min-w-0 flex-row items-center gap-1">
+          <If when={owner()}>
+            {(name) => (
+              <>
+                <Icon name="user-round" size={12} tone="muted" />
+                <Text class={`min-w-0 flex-1 truncate leading-4 text-muted-foreground ${isMobile ? "text-(length:--text-cover-title)" : "text-xs"}`}>{name()}</Text>
+              </>
+            )}
+          </If>
+        </View>
       </View>
     </Button>
   );

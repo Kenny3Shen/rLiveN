@@ -3,24 +3,24 @@ import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/b
 import { colorMotion, controlMotion, iconMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "commit" | "follow" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
-export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
+export type ButtonSize = "touch" | "touchIcon" | "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
 
 function variantClass(variant: ButtonVariant) {
   switch (variant) {
     case "primary":
-      return "bg-primary text-primary-foreground hover:bg-primary/85 active:bg-primary/75";
+      return "bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-pressed";
     case "commit":
       return "bg-control-active text-control-active-foreground hover:bg-control-active/85 active:bg-control-active/75";
     case "follow":
       return "bg-follow text-follow-foreground hover:bg-follow-hover active:bg-follow-pressed";
     case "secondary":
-      return "border border-border bg-card text-foreground hover:bg-muted active:bg-muted/80";
+      return "border border-border bg-card text-foreground hover:bg-interactive-hover active:bg-interactive-pressed";
     case "danger":
       return "border border-destructive/35 bg-destructive/10 text-destructive hover:bg-destructive/15 active:bg-destructive/20";
     case "ghost":
-      return "text-muted-foreground hover:bg-muted/70 hover:text-foreground active:bg-muted active:text-foreground selected:bg-primary/12 selected:text-primary selected:ring-1 selected:ring-primary/15";
+      return "text-muted-foreground hover:bg-interactive-hover hover:text-foreground active:bg-interactive-pressed active:text-foreground selected:bg-selection selected:text-selection-foreground";
     case "row":
-      return "border border-transparent text-foreground hover:bg-muted/65 active:bg-muted selected:bg-secondary selected:text-secondary-foreground";
+      return "border border-transparent text-foreground hover:bg-interactive-hover active:bg-interactive-pressed selected:bg-selection selected:text-selection-foreground";
     case "media":
       return "bg-transparent text-media-controls-foreground hover:bg-media-control-hover active:bg-media-controls-foreground/25";
     case "card":
@@ -30,6 +30,10 @@ function variantClass(variant: ButtonVariant) {
 
 function sizeClass(size: ButtonSize) {
   switch (size) {
+    case "touch":
+      return "min-h-12 min-w-12 rounded-(--radius) px-4";
+    case "touchIcon":
+      return "size-12 rounded-(--radius) p-0";
     case "compact":
       return platform.desktop ? "h-7 rounded-lg px-2.5" : "h-8 rounded-lg px-2.5";
     case "sm":
@@ -53,6 +57,9 @@ function sizeClass(size: ButtonSize) {
 
 function mobileHitSlop(size: ButtonSize) {
   switch (size) {
+    case "touch":
+    case "touchIcon":
+      return 0;
     case "compact":
       return { top: 8, bottom: 8, left: 4, right: 4 };
     case "sm":
@@ -74,23 +81,23 @@ function mobileHitSlop(size: ButtonSize) {
   }
 }
 
-function labelClass(variant: ButtonVariant) {
+function labelColor(variant: ButtonVariant) {
   switch (variant) {
     case "primary":
-      return "text-sm font-medium text-primary-foreground";
+      return "text-primary-foreground";
     case "commit":
-      return "text-sm font-medium text-control-active-foreground";
+      return "text-control-active-foreground";
     case "follow":
-      return "text-sm font-medium text-follow-foreground";
+      return "text-follow-foreground";
     case "danger":
-      return "text-sm font-medium text-destructive";
+      return "text-destructive";
     case "media":
-      return "text-sm font-medium text-media-controls-foreground";
+      return "text-media-controls-foreground";
     case "secondary":
     case "ghost":
     case "row":
     case "card":
-      return "text-sm font-medium text-foreground";
+      return "text-foreground";
   }
 }
 
@@ -115,7 +122,7 @@ export function Button(props: ButtonProps) {
   const size = () => own.size ?? "md";
   const motion = () => {
     if (variant() === "row" || variant() === "card") return colorMotion;
-    return size() === "compact" || size() === "sm" || size() === "md" ? controlMotion : iconMotion;
+    return size() === "compact" || size() === "sm" || size() === "md" || size() === "touch" ? controlMotion : iconMotion;
   };
   return (
     <BaseButton
@@ -126,7 +133,7 @@ export function Button(props: ButtonProps) {
       disabled={own.loading ? true : native.disabled}
       busy={own.loading ? true : native.busy}
     >
-      {own.label ? <Text class={labelClass(variant())}>{own.label}</Text> : own.children}
+      {own.label ? <Text class={`${size() === "touch" ? "text-base" : "text-sm"} font-medium ${labelColor(variant())}`}>{own.label}</Text> : own.children}
     </BaseButton>
   );
 }

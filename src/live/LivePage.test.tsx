@@ -56,6 +56,70 @@ async function openMobilePage(
   });
 }
 
+test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操作", async () => {
+  const app = await open("./LivePage.test-entry.tsx", {
+    modules: settingsModule(async () => preferences("bilibili", [])),
+    storage: { live_search_history: '["原神","英雄联盟"]' },
+    clock: {},
+    reducedMotion: true,
+    platform: "android",
+    width: 411,
+    height: 891,
+  });
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-search-open");
+  await app.waitFor("id:live-search-history");
+
+  const search = app.layout("role:search[直播搜索]")!;
+  const history = app.layout("id:live-search-history")!;
+  expect(search.x).toBeGreaterThanOrEqual(0);
+  expect(search.x + search.width).toBeLessThanOrEqual(411);
+  expect(Math.abs(history.width - search.width)).toBeLessThanOrEqual(2);
+
+  const reuse = app.layout("label:复用最近搜索 原神")!;
+  const remove = app.layout("label:删除最近搜索 原神")!;
+  expect(app.layout("id:live-search-history-clear")!.height).toBeGreaterThanOrEqual(48);
+  expect(reuse.height).toBeGreaterThanOrEqual(48);
+  expect(remove).toMatchObject({ width: 48, height: 48 });
+  expect(reuse.x + reuse.width).toBeLessThanOrEqual(remove.x);
+  expect(app.spanStyle("label:复用最近搜索 原神 >> text:原神").fontSize).toBe(16);
+
+  await app.press("label:删除最近搜索 英雄联盟");
+  await app.waitFor("label:复用最近搜索 英雄联盟", { state: "gone" });
+  expect(app.shows("label:复用最近搜索 原神")).toBe(true);
+
+  await app.press("label:复用最近搜索 原神");
+  await app.waitFor("id:live-search-history", { state: "gone" });
+  await app.waitUntil(() => app.texts().join("\n").includes("browse:bilibili:原神:1"));
+  expect(app.value("id:live-search-input")).toBe("原神");
+
+  const scope = app.layout("id:live-search-scope")!;
+  const direct = app.layout("id:live-direct-submit")!;
+  const clear = app.layout("id:live-search-clear")!;
+  const submit = app.layout("id:live-search-submit")!;
+  const field = app.layout("role:search[直播搜索]")!;
+  expect(scope.height).toBeGreaterThanOrEqual(48);
+  expect(direct.height).toBeGreaterThanOrEqual(48);
+  expect(scope.y).toBe(direct.y);
+  expect(scope.x + scope.width).toBeLessThanOrEqual(direct.x);
+  expect(direct.x + direct.width).toBeLessThanOrEqual(field.x + field.width);
+  expect(clear).toMatchObject({ width: 48, height: 48 });
+  expect(submit).toMatchObject({ width: 48, height: 48 });
+  expect(clear.y).toBe(submit.y);
+  expect(clear.x + clear.width).toBeLessThanOrEqual(submit.x);
+  expect(submit.x + submit.width).toBeLessThanOrEqual(field.x + field.width);
+  expect(app.spanStyle("id:live-search-scope >> text:全部").fontSize).toBe(16);
+
+  await app.press("id:live-search-scope");
+  await app.waitFor("role:option[主播]");
+  expect(app.layout("role:option[主播]")!.height).toBeGreaterThanOrEqual(48);
+  expect(app.spanStyle("role:option[主播] >> text:主播").fontSize).toBe(16);
+  await app.press("role:option[主播]");
+  await app.waitFor("role:option[主播]", { state: "gone" });
+  expect(app.spanStyle("id:live-search-scope >> text:主播").fontSize).toBe(16);
+}, 15_000);
+
 test("手机长按房间打开操作菜单，不进入播放器", async () => {
   const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
   const card = "id:live-room-card-bilibili-bilibili-1";
@@ -67,6 +131,81 @@ test("手机长按房间打开操作菜单，不进入播放器", async () => {
   expect(app.shows(card)).toBe(true);
   expect(app.shows("id:live-room")).toBe(false);
 }, 15_000);
+
+test("手机窄屏保留两列、两行标题和独立的触屏入口", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
+  await app.setViewport(360, 780);
+  const card = "id:live-room-card-bilibili-bilibili-1";
+  await app.waitFor(card);
+  expect(app.layout(card)!.width).toBeGreaterThan(150);
+  expect(app.layout(card)!.width).toBeLessThan(165);
+  expect(app.layout(card + " >> text:B站 直播 1")!.height).toBeGreaterThanOrEqual(40);
+  expect(app.spanStyle(card + " >> text:B站 直播 1").fontSize).toBe(14);
+  expect(app.spanStyle(card + " >> text:B站 主播").fontSize).toBe(13);
+  expect(app.layout("id:live-category-recommend")!.height).toBeGreaterThanOrEqual(48);
+  expect(app.layout("id:live-category-recommend")!.width).toBeLessThan(80);
+  for (const entry of ["id:live-category-open", "id:live-search-open"]) {
+    expect(app.layout(entry)).toMatchObject({ width: 48, height: 48 });
+  }
+  await app.press("id:live-search-open");
+  expect(app.layout("id:live-search-back")).toMatchObject({ width: 48, height: 48 });
+});
+
+test("手机横屏键盘弹出时保留搜索动作，收起后恢复平台栏和输入", async () => {
+  const app = await open("./LivePage.test-entry.tsx", {
+    modules: settingsModule(async () => preferences("bilibili", [])),
+    platform: "android", width: 780, height: 360, fontScale: 1.3, reducedMotion: true,
+  });
+  await app.waitFor("id:live-search-open");
+  await app.press("id:live-search-open");
+  await app.setKeyboardHeight(240);
+  await app.type("id:live-search-input", "游戏");
+  const field = app.layout("id:live-search-input")!;
+  expect(app.shows("id:live-site-bilibili")).toBe(false);
+  for (const action of ["live-search-back", "live-search-submit", "live-search-scope", "live-direct-submit"]) {
+    const bounds = app.layout("id:" + action)!;
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(120);
+    expect(bounds.y).toBeLessThan(field.y + field.height);
+  }
+  await app.setKeyboardHeight(0);
+  await app.waitFor("id:live-site-bilibili");
+  expect(app.value("id:live-search-input")).toBe("游戏");
+});
+
+test("手机横屏搜索可在列表末尾翻页，竖屏恢复固定翻页栏", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
+  await app.setViewport(780, 360);
+  await app.waitFor("id:live-search-open");
+  await app.press("id:live-search-open");
+  await app.type("id:live-search-input", "游戏");
+  await app.press("id:live-search-submit");
+  await app.waitFor("id:live-room-list");
+  await app.scroll("id:live-room-list", 10000);
+  await app.waitFor("id:live-room-list >> id:live-search-page-next");
+  await app.press("id:live-search-page-next");
+  await app.waitUntil(() => app.texts().join(" ").includes("browse:bilibili:游戏:2"));
+  await app.setViewport(360, 780);
+  await app.waitFor("id:live-search-page-prev");
+  expect(app.shows("id:live-room-list >> id:live-search-page-prev")).toBe(false);
+});
+
+test("手机大字号分类目录按可用宽度重排，旋转后同组可显示更多列", async () => {
+  const app = await open("./LivePage.test-entry.tsx", {
+    modules: settingsModule(async () => preferences("bilibili", [])),
+    host: { params: { categoryNames: Array.from({ length: 42 }, (_, index) => "游戏分类" + index) } },
+    platform: "android", width: 360, height: 780, fontScale: 1.3, reducedMotion: true,
+  });
+  await app.waitFor("id:live-category-open");
+  await app.press("id:live-category-open");
+  const first = "id:live-catalog-option-game-1";
+  const fourth = "id:live-catalog-option-game-4";
+  await app.waitFor(fourth);
+  expect(app.layout("id:live-category-close")).toMatchObject({ width: 48, height: 48 });
+  expect(app.layout(fourth)!.y).toBeGreaterThan(app.layout(first)!.y);
+  await app.setViewport(780, 360);
+  await app.waitUntil(() => app.layout(fourth)?.y === app.layout(first)?.y);
+  expect(app.layout(fourth)!.x).toBeGreaterThan(app.layout(first)!.x);
+});
 
 test("手机关闭分类面板保留推荐，选择分类后收起面板并更新列表", async () => {
   const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
@@ -354,6 +493,8 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
     "Geist, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif",
   );
   expect(app.texts()).toContain("1.2万");
+  expect(app.spanStyle("id:live-room-audience-bilibili-bilibili-1 >> text:1.2万").fontSize).toBe(12);
+  expect(app.spanStyle("id:live-room-card-bilibili-bilibili-1 >> text:B站 主播").lineHeight).toBe(16);
   expect(app.texts()).not.toContain("1.2万 人观看");
   expect(app.accessibility("id:live-room-card-bilibili-bilibili-1")?.name).toContain("热度 1.2万");
   expect(app.shows("id:live-site-bilibili")).toBe(true);
@@ -376,6 +517,7 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
     app.texts().join("\n").includes("category:bilibili:0:1"),
   );
   expect(app.accessibility("id:live-category-chip-game-0")?.selected).toBe(true);
+  expect(app.shows("id:live-category-open >> text:全部分类")).toBe(true);
   await app.press("id:live-category-open");
   await app.waitFor("id:live-category-catalog");
   const strategy = "id:live-catalog-option-game-strategy";

@@ -6,7 +6,7 @@ import type { IconTone } from "./tokens";
 
 export const mediaIconSize = () => (platform.desktop ? 24 : 18) as IconSize;
 
-const iconSizes = { icon: 20, iconSm: 16, iconXs: 16, media: 24, mediaCompact: 16 } as const;
+const iconSizes = { touchIcon: 20, icon: 20, iconSm: 16, iconXs: 16, media: 24, mediaCompact: 16 } as const;
 
 export function IconButton(props: {
   icon: IconName;

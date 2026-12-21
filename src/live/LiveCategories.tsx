@@ -1,6 +1,6 @@
-import { computed, Image, List, resource, signal, Text, View, type ViewRef } from "nsh";
+import { computed, fontScale, Image, List, resource, safeArea, signal, Text, View, windowSize, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction } from "../ui";
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 import { isMobile } from "../shell/device";
@@ -18,13 +18,11 @@ export function LiveCategoryBar(props: Props & {
 }) {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
-    <View testID="live-category-bar" class={`mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-3" : "px-5"}`}>
-      <If when={!isMobile && strip().hasCatalog && props.directory.status !== "error"}>
-        <View accessible={false} class="w-8 shrink-0" />
-      </If>
-      <ChipTabs label="直播分类">
+    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-13 pl-4 pr-1" : "h-12 px-5"}`}>
+      <ChipTabs label="直播分类" align="start">
         <ChipTab
           label="推荐"
+          fitLabel={isMobile}
           selected={props.selected === null}
           testID="live-category-recommend"
           onPress={() => props.onSelect(null)}
@@ -45,13 +43,13 @@ export function LiveCategoryBar(props: Props & {
         </If>
       </ChipTabs>
       <If when={props.directory.status === "error"}>
-        <Button label="重试加载分类" size="sm" variant="ghost" onPress={props.onRetry} />
+        <Button label="重试加载分类" size={isMobile ? "touch" : "sm"} variant="ghost" onPress={props.onRetry} />
       </If>
       <If when={strip().hasCatalog}>
-        <IconButton
+        <PageAction
           icon="layout-grid"
           label="全部分类"
-          size="iconSm"
+          quiet
           testID="live-category-open"
           viewRef={props.catalogRef}
           onPress={props.onOpenCatalog}
@@ -78,12 +76,12 @@ function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean;
   return (
     <Button
       variant="row"
-      size="compact"
+      size={isMobile ? "touch" : "compact"}
       selected={props.selected}
       accessibilityLabel={category().name}
       testID={`live-catalog-option-${tileId()}`}
       onPress={props.onPress}
-      class="h-auto w-[74px] flex-col justify-start rounded-xl px-1 py-1.5"
+      class={`h-auto flex-col justify-start rounded-xl px-1 py-1.5 ${isMobile ? "min-w-0" : "w-[74px]"}`}
     >
       <View class={`relative size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ${props.selected ? "ring-primary" : "ring-border-subtle"}`}>
         <If when={image()} else={<Icon name="layout-grid" size={20} testID={`live-catalog-icon-${tileId()}`} />}>
@@ -99,7 +97,12 @@ function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean;
           )}
         </If>
       </View>
-      <Text class="h-8 w-full text-center text-xs font-medium leading-4 text-foreground" style={{ numberOfLines: 2 }}>{category().name}</Text>
+      <Text
+        class={`w-full text-center font-medium text-foreground ${isMobile ? "text-(length:--text-cover-title) leading-snug" : "h-8 text-xs leading-4"}`}
+        style={{ numberOfLines: 2, minHeight: isMobile ? Math.ceil(36 * fontScale()) : undefined }}
+      >
+        {category().name}
+      </Text>
     </Button>
   );
 }
@@ -108,6 +111,10 @@ export function LiveCategoryCatalog(props: Props & {
   inSheet?: boolean;
   onClose?: () => void;
 }) {
+  const columns = computed(() => {
+    const available = Math.min(1600, windowSize().width - safeArea().left - safeArea().right) - 32;
+    return Math.max(1, Math.floor((available + 8) / (74 * Math.max(1, fontScale()) + 8)));
+  });
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
   const waiting = () => props.directory.status === "idle" || props.directory.status === "loading";
   return (
@@ -118,7 +125,7 @@ export function LiveCategoryCatalog(props: Props & {
           <IconButton
             icon="x"
             label="关闭全部分类"
-            size="iconSm"
+            size="touchIcon"
             testID="live-category-close"
             onPress={props.onClose}
           />
@@ -137,7 +144,10 @@ export function LiveCategoryCatalog(props: Props & {
           {(group) => (
             <View role="group" testID={`live-catalog-group-${group().id}`} accessibilityLabel={group().name} class="gap-3">
               <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-foreground">{group().name}</Text>
-              <View class="flex-row flex-wrap gap-x-5 gap-y-4">
+              <View
+                class={isMobile ? "grid gap-2" : "flex-row flex-wrap gap-x-5 gap-y-4"}
+                style={isMobile ? { gridTemplateColumns: `repeat(${columns()}, minmax(0, 1fr))` } : undefined}
+              >
                 <Each of={group().children} key={liveCategoryKey}>
                   {(child) => (
                     <LiveCategoryTile
@@ -160,7 +170,7 @@ export function LiveCategoryCatalog(props: Props & {
           title={props.directory.error ? "无法加载直播分类" : "暂无直播分类"}
           description={props.directory.error ?? undefined}
           icon="live"
-          action={props.directory.error ? <Button label="重试" size="sm" onPress={props.onRetry} /> : undefined}
+          action={props.directory.error ? <Button label="重试" size={isMobile ? "touch" : "sm"} onPress={props.onRetry} /> : undefined}
         />
       </If>
     </View>

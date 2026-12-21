@@ -12,7 +12,7 @@ export function WindowTitleBar(props: {
     <TitleBar
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
-      class={`shrink-0 border-b border-border-subtle bg-sidebar/95 ${props.class ?? ""}`}
+      class={`shrink-0 border-b border-border-subtle bg-sidebar ${props.class ?? ""}`}
     >
       {props.children}
     </TitleBar>

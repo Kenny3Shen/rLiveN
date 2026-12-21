@@ -1,6 +1,6 @@
 import { effect, fontScale, Keyboard, keymap, linkedSignal, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { InputRef, ViewRef } from "nsh";
-import { Input, Select } from "nsh/base";
+import { Input } from "nsh/base";
 import {
   SEARCH_SCOPES,
   searchScopeLabel,
@@ -13,14 +13,10 @@ import {
   removeLiveSearch,
 } from "./liveSearchHistory";
 import type { LiveSiteId } from "./types";
-import { Button, Icon, IconButton } from "../ui";
+import { Button, Icon, IconButton, Select } from "../ui";
 import { Popover } from "../ui/Popover";
+import { colorMotion } from "../ui/motion";
 import { isMobile } from "../shell/device";
-
-const SELECT_POPUP_CLASS =
-  "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 
 function isSearchScope(value: string): value is SearchScope {
   return SEARCH_SCOPES.some((scope) => scope.value === value);
@@ -28,6 +24,7 @@ function isSearchScope(value: string): value is SearchScope {
 
 export function LiveSearchBar(props: {
   active: () => boolean;
+  compact: boolean;
   siteId: () => LiveSiteId;
   draft: () => string;
   scope: () => SearchScope;
@@ -54,11 +51,11 @@ export function LiveSearchBar(props: {
   const inputFocused = signal(false);
   const composing = signal(false);
   const history = () => liveSearchHistoryEntries();
-  const showHistory = () => props.active() && props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
+  const showHistory = () => !props.compact && props.active() && props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
   const scopeItems = () =>
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
   const historyItems = new Map<string, ViewRef>();
-  const phoneLayout = () => isMobile && (windowSize().width < 600 || fontScale() > 1.25);
+  const phoneLayout = () => isMobile && windowSize().width < (props.compact ? 500 : 600);
   let input: InputRef | null = null;
   let suppressHistoryFocus = false;
 
@@ -105,13 +102,13 @@ export function LiveSearchBar(props: {
     <View
       role="search"
       accessibilityLabel="直播搜索"
-      class="flex-row flex-wrap items-center gap-2"
+      class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2"
     >
       <View
         ref={(node) => anchor.set(node)}
         onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
         onFocusOut={() => closeHistory(false)}
-        class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12" : "h-8"}`}
+        class={`min-w-0 flex-row items-center rounded-(--radius) border border-input bg-background pl-3 pr-1 focus-within:ring-2 focus-within:ring-ring ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2" : "h-8 gap-1"}`}
       >
         <Input
           testID="live-search-input"
@@ -146,9 +143,10 @@ export function LiveSearchBar(props: {
         <If when={props.draft().length > 0}>
           <IconButton
             icon="x"
-            size={isMobile ? "icon" : "iconXs"}
-            iconSize={14}
+            size={isMobile ? "touchIcon" : "iconXs"}
+            iconSize={isMobile ? 20 : 14}
             label="清除直播搜索输入"
+            placement="top"
             testID="live-search-clear"
             onPress={() => { props.onDraftChange(""); focusInput(); }}
           />
@@ -156,10 +154,11 @@ export function LiveSearchBar(props: {
         <If when={props.keywordSearch()}>
           <IconButton
             icon="search"
-            size={isMobile ? "icon" : "iconXs"}
-            iconSize={16}
+            size={isMobile ? "touchIcon" : "iconXs"}
+            iconSize={isMobile ? 20 : 16}
             label={`按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播`}
             testID="live-search-submit"
+            placement="top"
             onPress={submitKeyword}
           />
         </If>
@@ -177,14 +176,14 @@ export function LiveSearchBar(props: {
           }}
         >
           <View testID="live-search-history" role="group" accessibilityLabel="最近搜索">
-            <View class="flex-row items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5">
+            <View class={`flex-row items-center justify-between gap-2 border-b border-border-subtle ${isMobile ? "min-h-12 pl-3 pr-1" : "px-3 py-1.5"}`}>
               <Text role="header" accessibilityLevel={2} class="text-xs text-muted-foreground">
                 最近搜索
               </Text>
               <Button
                 label="清空"
                 variant="ghost"
-                size="compact"
+                size={isMobile ? "touch" : "compact"}
                 accessibilityLabel="清空最近搜索"
                 testID="live-search-history-clear"
                 onPress={() => { clearLiveSearchHistory(); closeHistory(true); }}
@@ -193,10 +192,10 @@ export function LiveSearchBar(props: {
             <Scroll class="max-h-60" contentClass="px-1 py-1">
               <Each of={history()} key={(keyword) => keyword}>
                 {(keyword) => (
-                  <View class="flex-row items-center gap-1">
+                  <View class={`flex-row items-center ${isMobile ? "gap-2" : "gap-1"}`}>
                     <Button
                       variant="row"
-                      size="sm"
+                      size={isMobile ? "touch" : "sm"}
                       class="min-w-0 flex-1 justify-start px-2"
                       accessibilityLabel={`复用最近搜索 ${keyword()}`}
                       viewRef={(node) => {
@@ -209,16 +208,16 @@ export function LiveSearchBar(props: {
                         if (isMobile) Keyboard.dismiss();
                       }}
                     >
-                      <Icon name="search" size={14} />
-                      <Text class="min-w-0 flex-1 truncate text-left text-sm text-foreground">
+                      <Icon name="search" size={isMobile ? 16 : 14} />
+                      <Text class={`min-w-0 flex-1 truncate text-left text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
                         {keyword()}
                       </Text>
                     </Button>
                     <IconButton
                       icon="trash"
                       label={`删除最近搜索 ${keyword()}`}
-                      size={isMobile ? "icon" : "iconXs"}
-                      class="mr-1"
+                      size={isMobile ? "touchIcon" : "iconXs"}
+                      class={isMobile ? undefined : "mr-1"}
                       onPress={() => removeHistory(keyword())}
                     />
                   </View>
@@ -231,24 +230,28 @@ export function LiveSearchBar(props: {
       <If when={props.keywordSearch()}>
         <View class={phoneLayout() ? "min-w-0 flex-1" : "shrink-0"}>
           <Select
+            class={phoneLayout() ? "w-full" : undefined}
             items={scopeItems()}
             value={props.scope()}
+            onOpenChange={({ open }) => { if (isMobile && open) Keyboard.dismiss(); }}
             onChange={({ value }) => {
               if (value !== null && isSearchScope(value)) props.onScopeChange(value);
             }}
             accessibilityLabel={`搜索范围，当前 ${searchScopeLabel(props.scope())}`}
             testID="live-search-scope"
             offset={4}
-            popupClass={SELECT_POPUP_CLASS}
-            backdropClass="bg-background/45"
-            itemClass={SELECT_ITEM_CLASS}
+            popupClass={isMobile ? undefined : "min-w-40"}
+            itemClass={isMobile ? "text-base" : undefined}
             trigger={
-              <View class={`flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}>
-                <Icon name="list-filter" size={14} tone="foreground" />
-                <Text class="text-sm text-foreground">
+              <View
+                class={`flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-3 text-foreground outline-none hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}
+                style={isMobile && !phoneLayout() ? { minWidth: Math.ceil(72 + 48 * fontScale()) } : undefined}
+              >
+                <Icon name="list-filter" size={isMobile ? 16 : 14} tone="foreground" />
+                <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
                   {searchScopeLabel(props.scope())}
                 </Text>
-                <Icon name="chevron-down" size={14} />
+                <Icon name="chevron-down" size={14} tone="muted" />
               </View>
             }
           />
@@ -258,7 +261,8 @@ export function LiveSearchBar(props: {
         <Button
           label="打开"
           variant="secondary"
-          size="sm"
+          size={isMobile ? "touch" : "sm"}
+          class={phoneLayout() && !props.keywordSearch() ? "w-full" : undefined}
           accessibilityLabel={`打开 ${props.siteLabel()} 直播间`}
           testID="live-direct-submit"
           onPress={submitDirect}

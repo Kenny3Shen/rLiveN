@@ -1,5 +1,8 @@
-import { effect, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { effect, fontScale, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
+import { Button } from "./Button";
+import { Icon, type IconName } from "./Icon";
+import { IconButton } from "./IconButton";
 import { colorMotion } from "./motion";
 import { isMobile } from "../shell/device";
 
@@ -8,25 +11,59 @@ export function PageHeader(props: {
   leading?: JSX.Element;
   trailing?: JSX.Element;
 }) {
-  const mobilePadding = () => {
-    if (!isMobile) return "";
+  const actionPadding = () => {
+    if (!isMobile) return fontScale() > 1.25 ? "px-36" : "px-28";
     const left = Boolean(props.leading);
     const right = Boolean(props.trailing);
-    if (left && right) return "px-12";
-    if (left) return "pl-12 pr-3";
-    if (right) return "pl-3 pr-12";
+    if (left && right) return "px-14";
+    if (left) return "pl-14 pr-3";
+    if (right) return "pl-3 pr-14";
     return "";
   };
   return (
-    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle ${mobilePadding()}`}>
+    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle bg-card ${actionPadding()}`}>
       {props.children}
       <If when={props.leading}>
-        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "left-2" : "left-5"}`}>{props.leading}</View>
+        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "left-1" : "left-5"}`}>{props.leading}</View>
       </If>
       <If when={props.trailing}>
-        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "right-2" : "right-5"}`}>{props.trailing}</View>
+        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "right-1" : "right-5"}`}>{props.trailing}</View>
       </If>
     </View>
+  );
+}
+
+export function PageAction(props: {
+  icon: IconName;
+  label: string;
+  accessibilityLabel?: string;
+  quiet?: boolean;
+  testID: string;
+  viewRef: (node: ViewRef | null) => void;
+  onPress: () => void;
+}) {
+  return isMobile ? (
+    <IconButton
+      icon={props.icon}
+      size="touchIcon"
+      tone="foreground"
+      label={props.accessibilityLabel ?? props.label}
+      testID={props.testID}
+      viewRef={props.viewRef}
+      onPress={props.onPress}
+    />
+  ) : (
+    <Button
+      variant={props.quiet ? "ghost" : "secondary"}
+      size="sm"
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      testID={props.testID}
+      viewRef={props.viewRef}
+      onPress={props.onPress}
+    >
+      <Icon name={props.icon} size={16} tone="foreground" />
+      <Text maxFontSizeMultiplier={2} class="text-sm font-medium leading-5 text-foreground">{props.label}</Text>
+    </Button>
   );
 }
 
@@ -41,15 +78,15 @@ export function PageTabs(props: {
     <Tabs
       accessibilityLabel={props.label}
       orientation="horizontal"
-      class={`h-full min-w-0 flex-row items-stretch justify-center ${isMobile && !props.equalWidth ? "mx-auto shrink-0" : ""} ${props.equalWidth ? "w-full px-2" : "gap-1"}`}
+      class={`h-full min-w-0 flex-row items-stretch justify-center ${props.equalWidth ? "w-full px-2" : "mx-auto shrink-0 gap-1"}`}
       indicatorClass={`bottom-0 h-0.5 ${props.equalWidth ? "bg-foreground" : `rounded-full bg-primary ${props.compact ? "mx-2" : "mx-3"}`}`}
       indicatorStyle={props.indicatorColor ? { backgroundColor: props.indicatorColor } : undefined}
     >
       {props.children}
     </Tabs>
   );
-  return isMobile && !props.equalWidth ? (
-    <Scroll horizontal class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+  return !props.equalWidth ? (
+    <Scroll horizontal fadingEdgeLength={12} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
       {tabs}
     </Scroll>
   ) : tabs;
@@ -68,12 +105,15 @@ export function PageTab(props: {
   testID?: string;
   onPress?: () => void;
 }) {
+  const spacing = () => {
+    if (props.equalWidth) return "flex-1 gap-1.5 px-1";
+    if (props.compact) return "gap-1.5 px-2";
+    return isMobile ? "gap-1.5 px-2.5" : "gap-2 px-4";
+  };
   let tab: ViewRef | null = null;
-  if (isMobile) {
-    effect(() => {
-      if (props.selected && !props.equalWidth) tab?.reveal({ horizontal: "nearest", animated: false });
-    });
-  }
+  effect(() => {
+    if (props.selected && !props.equalWidth) tab?.reveal({ horizontal: "nearest", animated: false });
+  });
   return (
     <Tab
       ref={(node) => { tab = node; }}
@@ -82,7 +122,7 @@ export function PageTab(props: {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityDescription={props.accessibilityDescription}
       testID={props.testID}
-      class={`group h-full min-w-0 flex-row items-center justify-center hover:bg-muted/45 active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${props.equalWidth ? "flex-1 gap-1.5 px-1" : isMobile ? `gap-1.5 ${props.compact ? "px-2" : "px-2.5"}` : `gap-2 ${props.compact ? "px-3" : "px-4"}`} ${colorMotion}`}
+      class={`group h-full min-w-0 flex-row items-center justify-center hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${spacing()} ${colorMotion}`}
       onPress={props.onPress}
     >
       {props.icon}

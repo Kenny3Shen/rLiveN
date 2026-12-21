@@ -824,6 +824,33 @@ test("启动自动检测主播状态，切页复用结果并在失败后定时�
   expect(checks).toBe(3);
 }, 15_000);
 
+test("最小窗口放大文字后可用键盘切到最后一个直播平台，搜索入口不遮挡页签", async () => {
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    fontScale: 1.5,
+    reducedMotion: true,
+    modules: { "rlive-native": baseNativeModules, "rlive-iptv-native": emptyIptv },
+  });
+  await app.waitFor("id:live-search-open");
+  expect(app.shows("id:live-search-open >> text:搜索")).toBe(true);
+  expect(app.layout("id:nav-settings")?.clipped).toBe(false);
+  expect(app.layout("id:nav-multi-room >> text:多画面")?.clipped).toBe(false);
+  for (let step = 0; step < 9; step++) await app.keyboard.press("tab");
+  await app.keyboard.press("end");
+  await app.waitUntil(() => app.accessibility("id:live-site-acfun")?.selected === true);
+  const last = app.layout("id:live-site-acfun")!;
+  expect(last.clipped).toBe(false);
+  expect(last.x + last.width).toBeLessThan(app.layout("id:live-search-open")!.x);
+  await app.keyboard.press("home");
+  await app.waitUntil(() => app.accessibility("id:live-site-bilibili")?.selected === true);
+  expect(app.layout("id:live-site-bilibili")?.clipped).toBe(false);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("return");
+  await app.waitFor("id:live-search-input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:live-search-open");
+});
+
 test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   let playlistRequests = 0;
   let favoriteRequests = 0;
@@ -848,6 +875,15 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.waitFor("id:live-route");
   expect(app.layout("id:shell-titlebar")).toMatchObject({ height: 36 });
   expect(app.layout("id:app-sidebar")).toMatchObject({ width: 68 });
+  expect(app.layout("id:nav-live")).toMatchObject({ width: 52, height: 52 });
+  expect(app.layout("id:nav-live-icon")).toMatchObject({ width: 20, height: 20 });
+  expect(app.spanStyle("id:nav-live >> text:直播")).toMatchObject({ fontSize: 12, fontWeight: 500, lineHeight: 16 });
+  expect(app.shows("id:nav-follow >> text:关注")).toBe(true);
+  expect(app.shows("id:nav-video >> text:视频")).toBe(true);
+  expect(app.shows("id:nav-iptv >> text:IPTV")).toBe(true);
+  expect(app.shows("id:nav-multi-room >> text:多画面")).toBe(true);
+  expect(app.shows("id:nav-history >> text:历史")).toBe(true);
+  expect(app.shows("id:nav-settings >> text:设置")).toBe(true);
   expect(app.layout("id:shell-workspace")).toMatchObject({ height: 684 });
   expect(app.layout("id:live-route")).toMatchObject({ width: 1212, height: 684 });
   expect(app.shows("text:rLiveN")).toBe(true);

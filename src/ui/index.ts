@@ -11,7 +11,7 @@ export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
 export { IconButton, mediaIconSize } from "./IconButton";
 export { LoadingIndicator } from "./LoadingIndicator";
 export { MediaActionTile } from "./MediaActionTile";
-export { PageHeader, PageTab, PageTabs } from "./PageHeader";
+export { PageAction, PageHeader, PageTab, PageTabs } from "./PageHeader";
 export { Separator } from "./Separator";
 export { Surface } from "./Surface";
 export { TooltipHint, type TooltipPlacement } from "./Tooltip";

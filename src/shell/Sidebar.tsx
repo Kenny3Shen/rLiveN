@@ -11,6 +11,7 @@ import {
 } from "nsh";
 import type { HomeEntryControls } from "../settings/homeEntryPreference";
 import { IconButton, layout } from "../ui";
+import { NavigationButton } from "../ui/NavigationButton";
 import { motionDuration } from "../ui/motion";
 import { setThemePreference } from "../settings/themePreference";
 import {
@@ -21,28 +22,23 @@ import {
   type SidebarNavigationItem,
 } from "./navigation";
 
-const NAV_GAP = 8;
+const itemStep = layout.navItemSize + layout.navItemGap;
 const footerHeight =
   layout.appearanceButtonSize +
-  (1 + footerNavigation.length) * (layout.navItemSize + NAV_GAP);
+  (1 + footerNavigation.length) * itemStep;
 
 function SidebarItem(props: {
   item: SidebarNavigationItem;
   selected: boolean;
   onPress: () => void;
 }) {
-  const tooltip = () =>
-    props.item.available ? props.item.label : `${props.item.label}，尚未迁移`;
   return (
-    <IconButton
+    <NavigationButton
       icon={props.item.icon}
       label={props.item.label}
-      tooltip={tooltip()}
-      placement="right"
       selected={props.selected}
       disabled={!props.item.available}
-      accessibilityHint={props.item.available ? undefined : "尚未迁移"}
-      class="selected:bg-transparent selected:ring-0"
+      disabledReason={props.item.available ? undefined : `${props.item.label}，尚未迁移`}
       testID={`nav-${props.item.id}`}
       onPress={props.onPress}
     />
@@ -95,18 +91,18 @@ export function Sidebar(props: {
     const primaryIndex = primaryItems().findIndex(
       (item) => item.available && item.destination === destination,
     );
-    if (primaryIndex >= 0) return primaryIndex * (layout.navItemSize + NAV_GAP);
+    if (primaryIndex >= 0) return primaryIndex * itemStep;
 
-    let offset = layout.appearanceButtonSize + NAV_GAP;
+    let offset = layout.appearanceButtonSize + layout.navItemGap;
     if (historyNavigation.available && historyNavigation.destination === destination) {
       return height - footerHeight + offset;
     }
-    offset += layout.navItemSize + NAV_GAP;
+    offset += itemStep;
     for (const item of footerNavigation) {
       if (item.available && item.destination === destination) {
         return height - footerHeight + offset;
       }
-      offset += layout.navItemSize + NAV_GAP;
+      offset += itemStep;
     }
     return null;
   });
@@ -142,20 +138,21 @@ export function Sidebar(props: {
     <View
       testID="app-sidebar"
       style={{ width: layout.sidebarWidth }}
-      class="h-full shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar/95 py-3"
+      class="h-full shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-3"
     >
       <View
         role="navigation"
         accessibilityLabel="主导航"
         testID="sidebar-primary"
-        class="relative flex w-full flex-1 flex-col items-center gap-2"
+        class="relative flex w-full flex-1 flex-col items-center"
+        style={{ rowGap: layout.navItemGap }}
         onLayout={({ bounds }) => {
           if (bounds.size.height !== navHeight()) navHeight.set(bounds.size.height);
         }}
       >
         <View
           accessible={false}
-          class="pointer-events-none absolute rounded-xl bg-primary/12 ring-1 ring-primary/15"
+          class="pointer-events-none absolute rounded-(--radius) bg-selection"
           style={{
             left: "50%",
             marginLeft: -layout.navItemSize / 2,
@@ -178,7 +175,7 @@ export function Sidebar(props: {
             />
           )}
         </Each>
-        <View testID="sidebar-footer" class="mt-auto flex flex-col items-center gap-2">
+        <View testID="sidebar-footer" class="mt-auto flex flex-col items-center" style={{ rowGap: layout.navItemGap }}>
           <AppearanceToggle />
           <SidebarItem
             item={historyNavigation}
