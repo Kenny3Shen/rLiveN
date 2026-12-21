@@ -1,0 +1,80 @@
+name: Android 发行版
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      NSH_VERSION: '0.10.1'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 核对发行标签
+        if: github.ref_type == 'tag'
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(jq -r .version nsh.json)"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: 准备 Android SDK、Rust 和 NSH
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev libavcodec-dev libavformat-dev libavutil-dev libssl-dev
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          curl -fsSL --retry 3 "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/nsh.tar.gz"
+          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+          bun install --frozen-lockfile
+
+      - name: 编译原生依赖和发行 APK
+        run: |
+          nsh component add android
+          source scripts/prepare-android.sh arm64-v8a
+          source scripts/prepare-android.sh x86_64
+          nsh package --target android --abi arm64-v8a,x86_64 --out "$RUNNER_TEMP/package"
+
+      - name: 使用发行密钥重新签名并检查 APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?缺少 ANDROID_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?缺少 ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?缺少 ANDROID_KEY_ALIAS}"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD \
+            --out rLiveN.apk "$RUNNER_TEMP/package/rLiveN.apk"
+          "$tools/apksigner" verify --verbose rLiveN.apk
+          metadata=$("$tools/aapt" dump badging rLiveN.apk)
+          grep -F "package: name='$(jq -r .id nsh.json)' versionCode='$(jq -r .build nsh.json)' versionName='$(jq -r .version nsh.json)'" <<< "$metadata"
+          grep -F "native-code: 'arm64-v8a' 'x86_64'" <<< "$metadata"
+          if grep -q '^application-debuggable' <<< "$metadata"; then exit 1; fi
+
+      - name: 上传正式签名 APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: rLiveN-android
+          path: rLiveN.apk
+          if-no-files-found: error
