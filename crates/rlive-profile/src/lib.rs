@@ -12,7 +12,7 @@ use rlive_iptv::favorites as iptv_favorite;
 use rlive_iptv::favorites::{IptvFavoriteGroupRecord, IptvFavoriteRecord};
 use rlive_settings::model::AppSettings;
 use rlive_settings::store;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 mod error;
 
@@ -341,7 +341,20 @@ pub fn merge_into_db(
     // 使重复的标签或磁盘错误不会留下"关注/历史导入了一半、
     // 设置却还是旧的"这种状态。
     let transaction = conn.transaction().map_err(map_db_err)?;
-    let local_tags: HashMap<String, String> = follow::list_tags(&transaction)?
+    let result = merge_into_transaction(&transaction, package, known_site_ids)?;
+    transaction.commit().map_err(map_db_err)?;
+    Ok(result)
+}
+
+/// 在调用方拥有的事务中合并配置，不自行提交。
+///
+/// 供需要把配置与其它本机数据作为一个整体提交或回滚的导入入口使用。
+pub fn merge_into_transaction(
+    transaction: &Transaction<'_>,
+    package: &ProfilePackage,
+    known_site_ids: &[&str],
+) -> Result<ProfileImportResult> {
+    let local_tags: HashMap<String, String> = follow::list_tags(transaction)?
         .into_iter()
         .map(|tag| (tag.name, tag.id))
         .collect();
@@ -351,7 +364,7 @@ pub fn merge_into_db(
         .map(|tag| (tag.id.clone(), tag.name.clone()))
         .collect();
     let effective_tag_ids = merge_imported_names(&local_tags, &tag_records, |index| {
-        follow::upsert_tag(&transaction, package.tags[index].clone()).map_err(ProfileError::from)
+        follow::upsert_tag(transaction, package.tags[index].clone()).map_err(ProfileError::from)
     })?;
     for f in &package.follows {
         let mut f = f.clone();
@@ -365,7 +378,7 @@ pub fn merge_into_db(
                     .unwrap_or_else(|| id.clone())
             })
             .collect();
-        follow::upsert(&transaction, f)?;
+        follow::upsert(transaction, f)?;
     }
     // 视频关注分组必须先于 UP 主写入，后续引用才能在同一事务内解析。
     let mut video_groups = std::collections::BTreeMap::new();
@@ -387,12 +400,12 @@ pub fn merge_into_db(
         .iter()
         .map(|group| (group.id.clone(), group.name.clone()))
         .collect();
-    let local_group_ids: HashMap<String, String> = video_follow::list_groups(&transaction)?
+    let local_group_ids: HashMap<String, String> = video_follow::list_groups(transaction)?
         .into_iter()
         .map(|group| (group.name, group.id))
         .collect();
     let effective_group_ids = merge_imported_names(&local_group_ids, &group_records, |index| {
-        video_follow::upsert_group(&transaction, video_groups[index].clone())
+        video_follow::upsert_group(transaction, video_groups[index].clone())
             .map(|_| ())
             .map_err(ProfileError::from)
     })?;
@@ -403,7 +416,7 @@ pub fn merge_into_db(
         if let Some(group_id) = follow.group_id.as_deref() {
             if let Some(effective_id) = effective_group_ids.get(group_id) {
                 follow.group_id = Some(effective_id.clone());
-            } else if !video_follow::group_exists(&transaction, group_id)? {
+            } else if !video_follow::group_exists(transaction, group_id)? {
                 // 未知分组不产生孤儿引用；UP 主仍导入到未分组。
                 follow.group_id = None;
             }
@@ -411,9 +424,9 @@ pub fn merge_into_db(
         video_follows.insert((follow.site_id.clone(), follow.mid.clone()), follow);
     }
     for follow in video_follows.values() {
-        video_follow::upsert(&transaction, follow.clone())?;
+        video_follow::upsert(transaction, follow.clone())?;
     }
-    let local_iptv_group_ids: HashMap<String, String> = iptv_favorite::list_groups(&transaction)?
+    let local_iptv_group_ids: HashMap<String, String> = iptv_favorite::list_groups(transaction)?
         .into_iter()
         .map(|group| (group.name, group.id))
         .collect();
@@ -424,7 +437,7 @@ pub fn merge_into_db(
         .collect();
     let effective_iptv_group_ids =
         merge_imported_names(&local_iptv_group_ids, &iptv_group_records, |index| {
-            iptv_favorite::upsert_group(&transaction, package.iptv_favorite_groups[index].clone())
+            iptv_favorite::upsert_group(transaction, package.iptv_favorite_groups[index].clone())
                 .map(|_| ())
                 .map_err(ProfileError::from)
         })?;
@@ -437,18 +450,18 @@ pub fn merge_into_db(
             {
                 favorite.favorite_group_id = Some(effective_id.clone());
             }
-            iptv_favorite::upsert(&transaction, favorite)?;
+            iptv_favorite::upsert(transaction, favorite)?;
             imported_iptv_favorites += 1;
         }
     }
     for h in &package.history {
-        history::upsert(&transaction, h.clone())?;
+        history::upsert(transaction, h.clone())?;
     }
     for h in &package.video_history {
-        video_history::upsert(&transaction, h.clone())?;
+        video_history::upsert(transaction, h.clone())?;
     }
 
-    let mut settings = store::get(&transaction, known_site_ids)?;
+    let mut settings = store::get(transaction, known_site_ids)?;
     // 从配置包合并非机密的设置字段
     settings.theme = package.settings.theme.clone();
     settings.default_site = package.settings.default_site.clone();
@@ -516,9 +529,7 @@ pub fn merge_into_db(
         }
     }
     settings.danmaku_blocked_users = blocked.into_iter().collect();
-    store::set(&transaction, &settings, known_site_ids)?;
-
-    transaction.commit().map_err(map_db_err)?;
+    store::set(transaction, &settings, known_site_ids)?;
 
     Ok(ProfileImportResult {
         follows: package.follows.len(),

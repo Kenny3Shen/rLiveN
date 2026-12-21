@@ -973,3 +973,255 @@ test("缺少播放质量桥接方法时显示读取失败而非成功", async ()
   expect(app.shows("id:settings-quality-high")).toBe(false);
   expect(app.shows("id:settings-quality-save-success")).toBe(false);
 }, 15_000);
+
+test("局域网发送默认不含 Cookie，开启后使用一次性加密配对，停止后复位", async () => {
+  const starts: boolean[] = [];
+  let stops = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 800,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "C:\Temp" }),
+      "Profile.startLanSync": async (cookies: boolean) => {
+        starts.push(cookies);
+        return {
+          addresses: ["192.168.1.25:45678"],
+          code: cookies ? "A_b-Cdef0123456789abcd" : "123456",
+          expiresAt: Date.now() + 120_000,
+          status: "waiting",
+        };
+      },
+      "Profile.stopLanSync": async () => { stops += 1; },
+    }),
+  });
+  await app.type("id:settings-search", "局域网");
+  await app.press("id:settings-open-data");
+  await app.waitFor("id:lan-sync-create");
+  expect(app.accessibility("id:lan-sync-include-cookies")?.checked).toBe("false");
+  await app.press("id:lan-sync-create");
+  await app.waitFor("id:lan-sync-stop");
+  await app.press("id:lan-sync-stop");
+  await app.waitFor("id:lan-sync-create");
+  await app.press("id:lan-sync-include-cookies");
+  await app.press("id:lan-sync-create");
+  await app.waitFor("id:lan-sync-stop");
+  expect(starts).toEqual([false, true]);
+  expect(app.enabled("id:lan-sync-include-cookies")).toBe(false);
+  expect(app.texts().join("\n")).toContain("加密配对码（区分大小写）");
+  await app.press("id:lan-sync-receive");
+  await app.waitFor("id:lan-sync-receive-code");
+  expect(stops).toBe(2);
+  await app.press("id:lan-sync-send");
+  expect(app.accessibility("id:lan-sync-include-cookies")?.checked).toBe("false");
+}, 15_000);
+
+test("局域网加密接收须先预览，取消不写库，确认后只按本次选择导入 Cookie", async () => {
+  const address = "192.168.1.25:45678";
+  const code = "A_b-Cdef0123456789abcd";
+  const received: string[][] = [];
+  const imports: boolean[] = [];
+  const cancelled: number[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "C:\Temp" }),
+      "Settings.getTheme": async () => "dark",
+      "ProfileQr.receiveLan": async (endpoint: string, pairingCode: string) => {
+        received.push([endpoint, pairingCode]);
+        return { id: received.length, cookieSites: ["bilibili", "huya"] };
+      },
+      "ProfileQr.cancel": (id: number) => { cancelled.push(id); },
+      "ProfileQr.confirm": async (_id: number, cookies: boolean) => {
+        imports.push(cookies);
+        return { follows: 1, videoFollows: 0, videoFollowGroups: 0, iptvFavorites: 0, iptvFavoriteGroups: 0, tags: 0, history: 0 };
+      },
+    }),
+  });
+  await app.type("id:settings-search", "局域网");
+  await app.press("id:settings-open-data");
+  await app.press("id:lan-sync-receive");
+  await app.scroll("id:settings-data-scroll", 430);
+  await app.type("id:lan-sync-receive-address", address);
+  for (const choice of ["cancel", "skip", "replace"]) {
+    await app.type("id:lan-sync-receive-code", code);
+    await app.press("id:lan-sync-receive-submit");
+    await app.waitFor("id:qr-profile-confirm");
+    expect(app.layout("id:qr-profile-confirm")?.clipped).toBe(false);
+    expect(app.texts().join("\n")).toContain("B站、虎牙");
+    expect(app.accessibility("id:qr-profile-import-cookies")?.checked).toBe("false");
+    if (choice !== "skip") await app.press("id:qr-profile-import-cookies");
+    if (choice === "cancel") {
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => cancelled.includes(1));
+      expect(imports).toEqual([]);
+    } else {
+      await app.press("id:qr-profile-confirm");
+      await app.waitFor("id:lan-sync-feedback");
+      expect(app.texts().join("\n")).toContain(choice === "skip" ? "未更改本机登录" : "已更新 2 个平台");
+    }
+    expect(app.value("id:lan-sync-receive-code")).toBe("");
+  }
+  expect(received).toEqual([[address, code], [address, code], [address, code]]);
+  expect(imports).toEqual([false, true]);
+}, 20_000);
+
+test("局域网接收保留六位配对码，错误的加密码不降级为普通同步", async () => {
+  const codes: string[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android",
+    width: 412,
+    height: 850,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "/data/tmp" }),
+      "Settings.getTheme": async () => "light",
+      "Profile.receiveLanSync": async (_address: string, code: string) => {
+        codes.push(code);
+        return { follows: 0, videoFollows: 0, videoFollowGroups: 0, iptvFavorites: 0, iptvFavoriteGroups: 0, tags: 0, history: 0 };
+      },
+      "ProfileQr.receiveLan": async () => { throw new Error("配对失败"); },
+    }),
+  });
+  await app.press("id:settings-open-data");
+  await app.press("id:lan-sync-receive");
+  await app.scroll("id:settings-data-scroll", 300);
+  await app.type("id:lan-sync-receive-address", "192.168.1.25:45678");
+  await app.type("id:lan-sync-receive-code", "123456abc");
+  await app.press("id:lan-sync-receive-submit");
+  await app.waitFor("id:lan-sync-error");
+  await app.clear("id:lan-sync-receive-code");
+  await app.type("id:lan-sync-receive-code", "A_b-Cdef0123456789abcd");
+  await app.press("id:lan-sync-receive-submit");
+  await app.waitFor("id:qr-profile-dialog-error");
+  expect(app.shows("id:qr-profile-generate")).toBe(false);
+  await app.back();
+  expect(codes).toEqual([]);
+  await app.type("id:lan-sync-receive-code", "001234");
+  await app.press("id:lan-sync-receive-submit");
+  await app.waitFor("id:lan-sync-feedback");
+  expect(codes).toEqual(["001234"]);
+}, 15_000);
+
+test("桌面端可按需生成扫码配置二维码，并关闭发送会话", async () => {
+  const starts: boolean[] = [];
+  const cancelled: number[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "C:\\Temp" }),
+      "ProfileQr.start": async (includeCookies: boolean) => {
+        starts.push(includeCookies);
+        return { id: 17, imageSrc: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+      },
+      "ProfileQr.status": () => ["waiting", "expired", "sent"][starts.length - 1],
+      "ProfileQr.cancel": (id: number) => { cancelled.push(id); },
+    }),
+  });
+  await app.type("id:settings-search", "二维码");
+  await app.press("id:settings-open-data");
+  await app.waitFor("id:qr-profile-show");
+  await app.press("id:qr-profile-show");
+  await app.waitFor("id:qr-profile-generate");
+  expect(app.accessibility("id:qr-profile-include-cookies")?.checked).toBe("false");
+  await app.press("id:qr-profile-include-cookies");
+  expect(app.accessibility("id:qr-profile-include-cookies")?.checked).toBe("true");
+  await app.press("id:qr-profile-generate");
+  await app.waitFor("id:qr-profile-image");
+  expect(app.layout("id:qr-profile-image")?.clipped).toBe(false);
+  expect(starts).toEqual([true]);
+  expect(app.accessibility("id:qr-profile-send-status")?.name).toContain("扫描二维码");
+  await app.press("id:qr-profile-close");
+  await app.waitUntil(() => cancelled.includes(17));
+  expect(app.shows("id:qr-profile-dialog")).toBe(false);
+
+  await app.press("id:qr-profile-show");
+  await app.press("id:qr-profile-generate");
+  await app.waitFor("id:qr-profile-dialog-error");
+  expect(app.texts().join("\n")).toContain("已过期");
+  expect(app.shows("id:qr-profile-image")).toBe(false);
+  await app.press("id:qr-profile-generate");
+  await app.waitUntil(() => app.texts().join("\n").includes("已发送"));
+  expect(starts).toEqual([true, false, false]);
+  expect(app.shows("id:qr-profile-image")).toBe(false);
+  await app.keyboard.press("escape");
+  expect(app.shows("id:qr-profile-dialog")).toBe(false);
+  expect(app.shows("id:qr-profile-show")).toBe(true);
+}, 15_000);
+
+test("手机端扫码先预览 Cookie 站点，未选择时不导入登录", async () => {
+  const imports: boolean[] = [];
+  let cancelled = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android",
+    width: 412,
+    height: 850,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "/data/tmp" }),
+      "Settings.getTheme": async () => "light",
+      "ProfileQr.scan": async () => ({ id: 7, cookieSites: ["bilibili", "douyu"] }),
+      "ProfileQr.confirm": async (_id: number, cookies: boolean) => {
+        imports.push(cookies);
+        return { follows: 1, videoFollows: 0, videoFollowGroups: 0, iptvFavorites: 0, iptvFavoriteGroups: 0, tags: 0, history: 2 };
+      },
+      "ProfileQr.cancel": () => { cancelled += 1; },
+    }),
+  });
+  await app.press("id:settings-open-data");
+  await app.press("id:qr-profile-scan");
+  await app.waitFor("id:qr-profile-confirm");
+  expect(app.layout("id:qr-profile-confirm")?.clipped).toBe(false);
+  expect(app.texts().join("\n")).toContain("B站、斗鱼");
+  expect(app.accessibility("id:qr-profile-import-cookies")?.checked).toBe("false");
+  await app.press("id:qr-profile-confirm");
+  await app.waitFor("id:profile-feedback");
+  expect(app.texts().join("\n")).toContain("未更改本机登录");
+  expect(imports).toEqual([false]);
+  expect(app.shows("id:qr-profile-dialog")).toBe(false);
+
+  await app.press("id:qr-profile-scan");
+  await app.waitFor("id:qr-profile-confirm");
+  await app.press("id:qr-profile-import-cookies");
+  await app.press("id:qr-profile-confirm");
+  await app.waitFor("id:profile-feedback");
+  expect(app.texts().join("\n")).toContain("已更新 2 个平台");
+  expect(imports).toEqual([false, true]);
+  expect(cancelled).toBe(0);
+}, 15_000);
+
+test("手机扫码返回丢弃预览，导入失败须重新扫码", async () => {
+  const cancelled: number[] = [];
+  let attempts = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android",
+    width: 412,
+    height: 850,
+    modules: nativeModules({
+      "ImageCache.usage": async () => ({ files: 0, bytes: 0, path: "/data/tmp" }),
+      "ProfileQr.scan": async () => ({ id: 9, cookieSites: [] }),
+      "ProfileQr.confirm": async () => {
+        attempts += 1;
+        throw new Error("数据库已锁定");
+      },
+      "ProfileQr.cancel": (id: number) => { cancelled.push(id); },
+    }),
+  });
+  await app.press("id:settings-open-data");
+  await app.press("id:qr-profile-scan");
+  await app.waitFor("id:qr-profile-confirm");
+  await app.back();
+  await app.waitUntil(() => cancelled.includes(9));
+  expect(attempts).toBe(0);
+  await app.press("id:qr-profile-scan");
+  await app.waitFor("id:qr-profile-confirm");
+  await app.press("id:qr-profile-confirm");
+  await app.waitFor("id:qr-profile-dialog-error");
+  expect(attempts).toBe(1);
+  expect(app.shows("id:qr-profile-confirm")).toBe(false);
+  expect(app.texts().join("\n")).toContain("重新扫码");
+  await app.press("id:qr-profile-close");
+  expect(app.shows("id:qr-profile-dialog")).toBe(false);
+}, 15_000);

@@ -55,6 +55,7 @@ import minimize2Icon from "./icons/minimize-2.svg";
 import monitorPlayIcon from "./icons/monitor-play.svg";
 import moonIcon from "./icons/moon.svg";
 import networkIcon from "./icons/network.svg";
+import qrCodeIcon from "./icons/qr-code.svg";
 import paletteIcon from "./icons/palette.svg";
 import panelRightCloseIcon from "./icons/panel-right-close.svg";
 import panelRightOpenIcon from "./icons/panel-right-open.svg";
@@ -147,6 +148,7 @@ const sources = {
   "monitor-play": monitorPlayIcon,
   moon: moonIcon,
   network: networkIcon,
+  "qr-code": qrCodeIcon,
   palette: paletteIcon,
   "panel-right-close": panelRightCloseIcon,
   "panel-right-open": panelRightOpenIcon,

@@ -1,4 +1,3 @@
-const LAN_SYNC_CODE_LENGTH = 6;
 const LAN_SYNC_TTL_SECONDS = 5 * 60;
 
 export type LanSyncSessionState = "waiting" | "completed" | "expired" | "locked" | "stopped";
@@ -21,13 +20,15 @@ export type ProfileImportResult = {
   settings: boolean;
 };
 
-export function normalizeLanSyncCode(value: string): string {
-  return value.replace(/\D/g, "").slice(0, LAN_SYNC_CODE_LENGTH);
+export function isSecureLanSyncCode(code: string): boolean {
+  return /^[A-Za-z0-9_-]{22}$/.test(code.trim());
 }
 
 export function validateLanSyncReceiver(address: string, code: string): string | null {
   if (!address.trim()) return "请输入发送设备显示的同步地址";
-  if (!/^\d{6}$/.test(code.trim())) return "请输入 6 位数字配对码";
+  if (!/^\d{6}$/.test(code.trim()) && !isSecureLanSyncCode(code)) {
+    return "请输入 6 位数字配对码或 22 位加密配对码";
+  }
   return null;
 }
 

@@ -1,9 +1,10 @@
 //! rLive 局域网配置同步协议。
 //!
-//! 发送端在私有局域网 IPv4 网卡上创建一次性 HTTP v2 会话，接收端读取配置包后
+//! 普通配置沿用 HTTP v2，含登录的迁移仅使用一次性加密会话。接收端读取配置包后
 //! 再交给调用方导入。这里只负责传输与配对，不处理配置解析和数据库写入。
 
 use std::collections::HashSet;
+use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 mod error;
+pub mod qr;
 
 pub use error::{LanSyncError, Result};
 
@@ -40,7 +42,7 @@ pub enum LanSyncSessionState {
     Stopped,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 pub struct LanSyncSessionInfo {
     pub addresses: Vec<String>,
     pub code: String,
@@ -48,14 +50,33 @@ pub struct LanSyncSessionInfo {
     pub status: LanSyncSessionState,
 }
 
+impl fmt::Debug for LanSyncSessionInfo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LanSyncSessionInfo")
+            .field("addresses", &self.addresses)
+            .field("code", &"[已隐藏]")
+            .field("expires_at", &self.expires_at)
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+enum SessionTask {
+    Async(JoinHandle<()>),
+    Secure(qr::Session),
+}
+
 struct ActiveSession {
-    task: JoinHandle<()>,
+    task: SessionTask,
     info: Arc<Mutex<LanSyncSessionInfo>>,
 }
 
 impl Drop for ActiveSession {
     fn drop(&mut self) {
-        self.task.abort();
+        if let SessionTask::Async(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
@@ -118,8 +139,32 @@ impl LanSyncManager {
             run_session(listeners, profile, code, task_info, deadline).await;
         });
         slot.active = Some(ActiveSession {
-            task,
+            task: SessionTask::Async(task),
             info: shared_info,
+        });
+        Ok(info)
+    }
+
+    pub fn start_secure(&self, profile: Vec<u8>) -> Result<LanSyncSessionInfo> {
+        let generation = self.slot.lock().map_err(|_| lock_error())?.invalidate();
+        let (session, addresses, code) = qr::start_manual(profile)
+            .map_err(|message| LanSyncError::new("lan_sync_start_error", message))?;
+        let mut slot = self.slot.lock().map_err(|_| lock_error())?;
+        if slot.generation != generation {
+            drop(session);
+            return Err(cancelled_error());
+        }
+
+        let info = LanSyncSessionInfo {
+            addresses,
+            code,
+            expires_at: chrono::Utc::now().timestamp_millis()
+                + qr::SESSION_LIFETIME.as_millis() as i64,
+            status: LanSyncSessionState::Waiting,
+        };
+        slot.active = Some(ActiveSession {
+            task: SessionTask::Secure(session),
+            info: Arc::new(Mutex::new(info.clone())),
         });
         Ok(info)
     }
@@ -129,11 +174,11 @@ impl LanSyncManager {
         slot.active
             .as_ref()
             .map(|session| {
-                session
-                    .info
-                    .lock()
-                    .map(|info| info.clone())
-                    .map_err(|_| lock_error())
+                let mut info = session.info.lock().map_err(|_| lock_error())?;
+                if let SessionTask::Secure(transfer) = &session.task {
+                    update_secure_session_state(&mut info, transfer.status());
+                }
+                Ok(info.clone())
             })
             .transpose()
     }
@@ -147,6 +192,22 @@ impl LanSyncManager {
 
 fn cancelled_error() -> LanSyncError {
     LanSyncError::new("lan_sync_cancelled", "局域网同步会话已被新的操作取消")
+}
+
+fn map_qr_session_state(status: &str) -> LanSyncSessionState {
+    match status {
+        "waiting" | "sending" => LanSyncSessionState::Waiting,
+        "sent" => LanSyncSessionState::Completed,
+        "expired" => LanSyncSessionState::Expired,
+        _ => LanSyncSessionState::Stopped,
+    }
+}
+
+fn update_secure_session_state(info: &mut LanSyncSessionInfo, status: &str) {
+    info.status = map_qr_session_state(status);
+    if info.status != LanSyncSessionState::Waiting {
+        info.code.clear();
+    }
 }
 
 fn lock_error() -> LanSyncError {
@@ -570,6 +631,36 @@ mod tests {
         assert!(constant_time_eq("123456", "123456"));
         assert!(!constant_time_eq("123457", "123456"));
         assert!(!constant_time_eq("12345", "123456"));
+    }
+
+    #[test]
+    fn secure_session_state_never_formats_the_pairing_code() {
+        let info = LanSyncSessionInfo {
+            addresses: vec!["192.168.1.20:43210".into()],
+            code: "secret-pairing-code".into(),
+            expires_at: 0,
+            status: LanSyncSessionState::Waiting,
+        };
+        let debug = format!("{info:?}");
+        assert!(!debug.contains("secret-pairing-code"));
+        assert!(debug.contains("[已隐藏]"));
+        assert_eq!(info.code, "secret-pairing-code");
+
+        assert_eq!(
+            map_qr_session_state("sending"),
+            LanSyncSessionState::Waiting
+        );
+        assert_eq!(map_qr_session_state("sent"), LanSyncSessionState::Completed);
+        assert_eq!(
+            map_qr_session_state("expired"),
+            LanSyncSessionState::Expired
+        );
+        assert_eq!(map_qr_session_state("failed"), LanSyncSessionState::Stopped);
+
+        let mut info = info;
+        update_secure_session_state(&mut info, "sent");
+        assert_eq!(info.status, LanSyncSessionState::Completed);
+        assert!(info.code.is_empty());
     }
 
     #[tokio::test]

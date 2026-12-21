@@ -1,4 +1,4 @@
-import { cleanup, computed, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, platform, resource, signal, Text, View } from "nsh";
 import {
   Database,
   ImageCache,
@@ -11,6 +11,7 @@ import { Input } from "../ui";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
 import { reloadLiveRoomPrefetchPreference } from "./liveRoomPrefetchPreference";
+import { ProfileQrDialog, type TransferSource } from "./ProfileQrDialog";
 import type { LiveStartNotificationControls } from "./LiveStartNotificationSettingsSection";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -62,10 +63,17 @@ async function afterImport(
 
 export function DataManagementSettingsSection(props: {
   onDialogOpenChange: (open: boolean) => void;
+  onBilibiliChange?: (appChanged: boolean) => void;
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
 }) {
   const feedback = signal<Feedback | null>(null);
+  const transfer = signal<TransferSource | null>(null);
+  function showTransfer(source: TransferSource | null) {
+    if (source) feedback.set(null);
+    transfer.set(source);
+    props.onDialogOpenChange(source !== null);
+  }
   const cacheUsage = resource(() => ImageCache.usage());
   const cacheFeedback = signal<Feedback | null>(null);
   const cacheAction = signal<"reveal" | "clear" | null>(null);
@@ -181,12 +189,24 @@ export function DataManagementSettingsSection(props: {
 
   return (
     <>
-      <LanSyncSettingsSection
-        afterImport={(result) => afterImport(importSummary(result, "合并"), props)}
-        formatError={errorMessage}
-      />
-
       <SettingsSectionFrame title="导入 / 导出" testID="profile-settings">
+        <If when={!isMobile || platform.os === "android"}>
+          <SettingsRow
+            title="扫码迁移配置"
+            hint="手机和桌面端需连接同一局域网。"
+            control={
+              <SettingsActionButton
+                label={isMobile ? "扫描二维码" : "展示二维码"}
+                icon="qr-code"
+                variant="primary"
+                disabled={busy() !== null}
+                accessibilityLabel={isMobile ? "扫描桌面端配置二维码" : "生成配置二维码"}
+                testID={isMobile ? "qr-profile-scan" : "qr-profile-show"}
+                onPress={() => showTransfer({ kind: "qr" })}
+              />
+            }
+          />
+        </If>
         <SettingsRow
           title="配置档案"
           control={
@@ -251,6 +271,31 @@ export function DataManagementSettingsSection(props: {
           )}
         </If>
       </SettingsSectionFrame>
+
+      <If when={transfer()}>
+        {(source) => (
+          <ProfileQrDialog
+            source={source()}
+            onClose={() => showTransfer(null)}
+            formatError={errorMessage}
+            onImported={async (result, sites) => {
+              if (sites.includes("bilibili")) props.onBilibiliChange?.(false);
+              const accounts = sites.length ? `已更新 ${sites.length} 个平台的 Web Cookie。` : "未更改本机登录。";
+              const message = await afterImport(importSummary(result, "合并") + accounts, props);
+              const origin = source();
+              if (origin.kind === "lan") origin.onFeedback(message);
+              else feedback.set(message);
+            }}
+          />
+        )}
+      </If>
+
+      <LanSyncSettingsSection
+        afterImport={(result) => afterImport(importSummary(result, "合并"), props)}
+        onReceiveSecure={showTransfer}
+        disabled={busy() !== null}
+        formatError={errorMessage}
+      />
 
       <SettingsSectionFrame title="本地缓存" testID="cache-settings">
         <View class="px-4 py-3">

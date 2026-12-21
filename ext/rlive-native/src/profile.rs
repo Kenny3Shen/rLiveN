@@ -11,11 +11,11 @@ use rlive_lan_sync::{LanSyncManager, LanSyncSessionInfo, LanSyncSessionState, re
 use rlive_profile::{MAX_PROFILE_BYTES, ProfileError, ProfileImportResult};
 use rlive_settings::site::LIVE_SITE_IDS;
 
-use crate::{follow, network::run_network, store};
+use crate::{follow, network::run_network, qr_transfer, store};
 
 static LAN_SYNC: LazyLock<LanSyncManager> = LazyLock::new(LanSyncManager::new);
 
-#[derive(Debug, Clone, JsObject)]
+#[derive(Clone, JsObject)]
 pub struct LanSyncSession {
     pub addresses: Vec<String>,
     pub code: String,
@@ -108,8 +108,17 @@ impl Profile {
         .map(Some)
     }
 
-    /// 建立只可传输一次的局域网发送会话。
-    pub async fn start_lan_sync() -> Result<LanSyncSession, String> {
+    /// 包含网页登录时只允许加密配对，不回退到普通档案通道。
+    pub async fn start_lan_sync(include_cookies: bool) -> Result<LanSyncSession, String> {
+        if include_cookies {
+            return run_io(|| {
+                LAN_SYNC
+                    .start_secure(qr_transfer::snapshot(true)?)
+                    .map(LanSyncSession::from)
+                    .map_err(|error| file_error(error.message()))
+            })
+            .await;
+        }
         let data = run_io(snapshot_profile).await?;
         run_network(async move {
             LAN_SYNC
@@ -153,7 +162,7 @@ fn profile_filter() -> FileFilter {
     FileFilter::new("rLive 配置档案", ["json"])
 }
 
-async fn run_io<T: Send + 'static>(
+pub(crate) async fn run_io<T: Send + 'static>(
     operation: impl FnOnce() -> StoreResult<T> + Send + 'static,
 ) -> Result<T, String> {
     blocking(operation)
@@ -220,14 +229,20 @@ fn destination_exists(path: &Path) -> StoreResult<bool> {
 
 fn import_profile(reader: impl Read) -> StoreResult<ImportedProfileSummary> {
     let package = rlive_profile::decode_package_reader(reader).map_err(profile_error)?;
+    merge_profile(move |connection| {
+        rlive_profile::merge_into_db(connection, &package, &LIVE_SITE_IDS).map_err(profile_error)
+    })
+}
+
+pub(crate) fn merge_profile(
+    merge: impl FnOnce(&mut rusqlite::Connection) -> StoreResult<ProfileImportResult>,
+) -> StoreResult<ImportedProfileSummary> {
     store::write_or_create(|connection| {
         let _tracker = follow::lock_tracker_sync();
         follow::follow_notifications()
             .reset_all()
             .map_err(|error| HistoryError::new(error.code(), error.message()))?;
-        rlive_profile::merge_into_db(connection, &package, &LIVE_SITE_IDS)
-            .map(ImportedProfileSummary::from)
-            .map_err(profile_error)
+        merge(connection).map(ImportedProfileSummary::from)
     })
 }
 

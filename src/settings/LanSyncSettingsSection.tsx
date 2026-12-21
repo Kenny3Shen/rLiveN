@@ -15,18 +15,18 @@ import {
 } from "rlive-native";
 import {
   lanSyncCountdown,
-  normalizeLanSyncCode,
+  isSecureLanSyncCode,
   validateLanSyncReceiver,
 } from "../features/settings/lanSync";
-import { Icon, IconButton, Input } from "../ui";
+import { Icon, IconButton, Input, Switch } from "../ui";
 import { spinMotion } from "../ui/motion";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
-import { SettingsLabel, SettingsSectionFrame } from "./SettingsSectionFrame";
+import { SettingsLabel, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
 
 const SYNC_HINT =
-  "同步关注、分组、历史和通用设置；不包含 Cookie、ASR 本机配置或私有 M3U 地址。发送方创建一次性会话后，在另一台 rLive 设备输入同步地址和配对码接收。";
+  "同步关注、分组、历史和通用设置，不包含本机字幕配置或私有 M3U 地址。发送方可选择加密发送 Web Cookie，接收方确认后才更新登录。";
 
 type LanSyncMode = "send" | "receive";
 
@@ -36,6 +36,13 @@ export type ProfileImportFeedback = {
 };
 
 type Feedback = ProfileImportFeedback;
+
+export type SecureLanSource = {
+  kind: "lan";
+  address: string;
+  code: string;
+  onFeedback: (message: Feedback) => void;
+};
 
 type SendLock = {
   owner: symbol;
@@ -197,9 +204,12 @@ function CopyableValue(props: {
 
 export function LanSyncSettingsSection(props: {
   afterImport: (result: ImportedProfileSummary) => Promise<ProfileImportFeedback>;
+  onReceiveSecure: (source: SecureLanSource) => void;
+  disabled: boolean;
   formatError: (cause: unknown) => string;
 }) {
   const mode = signal<LanSyncMode>("send");
+  const includeCookies = signal(false);
   const session = signal<LanSyncSession | null>(null);
   const now = signal(Date.now());
   const sendPending = signal(false);
@@ -259,7 +269,10 @@ export function LanSyncSettingsSection(props: {
 
       if (next !== null) {
         session.set(next);
-        if (next.status !== "waiting") return;
+        if (next.status !== "waiting") {
+          includeCookies.set(false);
+          return;
+        }
       }
       now.set(Date.now());
       schedule();
@@ -301,7 +314,7 @@ export function LanSyncSettingsSection(props: {
     clearFeedback();
     let next: LanSyncSession;
     try {
-      next = await Profile.startLanSync();
+      next = await Profile.startLanSync(includeCookies());
     } catch (cause) {
       if (activeSendOwner === componentOwner) activeSendOwner = null;
       if (lanSyncSendLock()?.owner === componentOwner) lanSyncSendLock.set(null);
@@ -350,6 +363,7 @@ export function LanSyncSettingsSection(props: {
       if (!disposed) {
         now.set(Date.now());
         session.set(null);
+        includeCookies.set(false);
       }
       return true;
     } catch (cause) {
@@ -378,12 +392,14 @@ export function LanSyncSettingsSection(props: {
     }
     if (sessionStatus() === "waiting" && !(await stopSession())) return;
     if (disposed) return;
+    includeCookies.set(false);
+    code.set("");
     mode.set(next);
     clearFeedback();
   }
 
   async function receiveProfile() {
-    if (receivePending() || sendPending() || stopPending()) return;
+    if (props.disabled || receivePending() || sendPending() || stopPending()) return;
 
     const endpoint = address().trim();
     const pairingCode = code().trim();
@@ -393,8 +409,14 @@ export function LanSyncSettingsSection(props: {
       return;
     }
 
-    receivePending.set(true);
     clearFeedback();
+    if (isSecureLanSyncCode(pairingCode)) {
+      code.set("");
+      props.onReceiveSecure({ kind: "lan", address: endpoint, code: pairingCode, onFeedback: feedback.set });
+      return;
+    }
+
+    receivePending.set(true);
     try {
       const imported = await Profile.receiveLanSync(endpoint, pairingCode);
       const result = await props.afterImport(imported);
@@ -450,6 +472,22 @@ export function LanSyncSettingsSection(props: {
         </View>
 
         <If when={mode() === "send"}>
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-sm font-medium leading-5 text-foreground">包含 Web Cookie</Text>
+            <Switch
+              testID="lan-sync-include-cookies"
+              checked={includeCookies()}
+              disabled={sessionStatus() === "waiting" || lanSyncSendLock() !== null}
+              accessibilityLabel="局域网发送包含 Web Cookie"
+              {...settingsSwitchStyle}
+              onChange={({ checked }) => includeCookies.set(checked)}
+            />
+          </View>
+          <If when={includeCookies()}>
+            <Text class="text-sm leading-5 text-foreground">
+              将加密发送网页登录凭据。22 位配对码两分钟内有效，仅用于自己的设备，请勿分享。
+            </Text>
+          </If>
           <If when={!session()}>
             <View class="flex-row flex-wrap">
               <SettingsActionButton
@@ -538,7 +576,7 @@ export function LanSyncSettingsSection(props: {
                       </View>
                     </SyncField>
 
-                    <SyncField title="配对码" class="mt-6">
+                    <SyncField title={includeCookies() ? "加密配对码（区分大小写）" : "配对码"} class="mt-6">
                       <CopyableValue
                         value={current().code}
                         label="配对码"
@@ -580,38 +618,42 @@ export function LanSyncSettingsSection(props: {
               </InputShell>
             </SyncField>
 
-            <SyncField title="6 位配对码" class="mt-6" divider>
+            <SyncField title="配对码" class="mt-6" divider>
               <InputShell>
                 <Input
                   testID="lan-sync-receive-code"
                   value={code()}
                   onChange={({ value }) => {
-                    code.set(normalizeLanSyncCode(value));
+                    code.set(value);
                     clearFeedback();
                   }}
                   onSubmit={() => void receiveProfile()}
-                  placeholder="000000"
-                  keyboardType="numeric"
-                  autoComplete="one-time-code"
+                  placeholder="6 位数字或 22 位加密配对码"
+                  autoCapitalize="none"
+                  autoComplete="off"
                   autoCorrect={false}
                   readonly={receivePending()}
-                  maxLength={6}
-                  accessibilityLabel="6 位配对码"
+                  maxLength={64}
+                  masked={code().length > 6}
+                  accessibilityLabel="局域网配对码"
                   class={`${isMobile ? "min-h-12 text-base" : "h-[30px] text-sm"} min-w-0 flex-1 rounded-(--radius) border-0 bg-transparent px-2.5 font-mono text-foreground tabular-nums placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                 />
               </InputShell>
             </SyncField>
 
+            <Text class="mt-2 text-sm leading-5 text-muted-foreground">
+              需要导入 Cookie 时，请在发送端开启「包含 Web Cookie」，使用 22 位加密配对码接收后确认。
+            </Text>
             <View class="mt-3 flex-row flex-wrap">
               <SettingsActionButton
-                label={receivePending() ? "接收中…" : "接收并合并"}
+                label={receivePending() ? "接收中…" : isSecureLanSyncCode(code()) ? "接收并预览" : "接收并合并"}
                 icon="download"
                 variant="primary"
                 class={isMobile ? "min-w-[112px]" : "w-[112px]"}
-                disabled={lanSyncSendLock() !== null}
+                disabled={props.disabled || lanSyncSendLock() !== null}
                 loading={receivePending()}
                 accessibilityLabel={
-                  receivePending() ? "正在接收局域网配置" : "接收并合并局域网配置"
+                  receivePending() ? "正在接收局域网配置" : isSecureLanSyncCode(code()) ? "接收并预览加密配置" : "接收并合并局域网配置"
                 }
                 testID="lan-sync-receive-submit"
                 onPress={() => void receiveProfile()}

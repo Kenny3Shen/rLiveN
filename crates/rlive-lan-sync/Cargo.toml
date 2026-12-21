@@ -5,13 +5,18 @@ edition = "2024"
 publish = false
 
 [dependencies]
+aes-gcm = "0.11"
+base64 = "0.23"
 chrono = "0.4"
 futures-util = "0.3"
+getrandom = "0.4"
+hkdf = "0.13"
 if-addrs = "0.15"
 reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 rlive-profile = { path = "../rlive-profile" }
 rlive-stream-proxy = { path = "../rlive-stream-proxy" }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
 tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
 uuid = { version = "1", features = ["v4"] }
 

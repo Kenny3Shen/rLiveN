@@ -31,6 +31,9 @@ mod live_cast;
 mod live_startup_cache;
 mod network;
 mod profile;
+mod qr_package;
+mod qr_scanner;
+mod qr_transfer;
 mod recording;
 mod settings;
 mod store;
@@ -589,6 +592,7 @@ fn native(registry: &mut Registry) {
     registry.module::<video_download::VideoDownloads>();
     registry.module::<images::ImageCache>();
     registry.module::<profile::Profile>();
+    registry.module::<qr_transfer::ProfileQr>();
     registry.module::<recording::Recording>();
     registry.module::<Settings>();
     registry.module::<Live>();

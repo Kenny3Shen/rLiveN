@@ -38,7 +38,7 @@ impl WebAccountQr {
     pub(crate) fn from_png(handle: String, image: &[u8]) -> Self {
         Self {
             handle,
-            image_src: format!("data:image/png;base64,{}", STANDARD.encode(image)),
+            image_src: png_src(image),
         }
     }
 }
@@ -235,6 +235,10 @@ pub(crate) fn read_site_session(
         _ => None,
     };
     Ok((settings, cookie))
+}
+
+pub(crate) fn png_src(image: &[u8]) -> String {
+    format!("data:image/png;base64,{}", STANDARD.encode(image))
 }
 
 pub(crate) fn qr_png(payload: &str) -> Result<Vec<u8>, String> {
