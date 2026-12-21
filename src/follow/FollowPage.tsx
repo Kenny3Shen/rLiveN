@@ -25,6 +25,7 @@ export function FollowPage(props: {
   ) => void;
   initialState?: () => AnchorFollowPageState | null;
   onBrowseLive?: () => void;
+  onOpenHistory?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
   video?: () => JSX.Element;
   downloads?: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
@@ -104,6 +105,7 @@ export function FollowPage(props: {
             onOpenRoom={props.onOpenRoom}
             initialState={props.initialState}
             onBrowse={props.onBrowseLive}
+            onOpenHistory={props.onOpenHistory}
           />
         </If>
         <If when={!isMobile && props.view === "video"}>{() => props.video?.()}</If>

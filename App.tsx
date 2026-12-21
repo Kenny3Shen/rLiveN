@@ -119,6 +119,7 @@ function App(props: { recording: RecordingController }) {
           onOpenRoom={actions.openRoom}
           initialState={actions.initialState}
           onBrowseLive={actions.openLive}
+          onOpenHistory={actions.openHistory}
           video={() => (
             <VideoFollowsPage
               initialState={videoFollowGroup()}

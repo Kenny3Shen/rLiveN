@@ -42,7 +42,8 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 function TestEntry() {
   const appearance = host.params?.appearance;
   if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
-  const { checkLiveStatus, manyLive } = host.params as {
+  const { checkLiveStatus, manyLive, missingDatabase } = host.params as {
+    missingDatabase?: boolean;
     checkLiveStatus?: boolean;
     manyLive?: boolean;
   };
@@ -96,6 +97,7 @@ function TestEntry() {
 
   const follows: AnchorFollowApi = {
     list: async () => {
+      if (missingDatabase) throw new Error("history_database_missing");
       const snapshot = [...rows()];
       listCalls.update((current) => current + 1);
       record(`list:${snapshot.length}`);
@@ -191,7 +193,7 @@ function TestEntry() {
       <View class="flex-row items-center gap-2 border-b border-border px-5 py-2">
         <Text
           testID="follow-test-state"
-          class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
+          class="min-w-32 flex-1 truncate text-sm text-muted-foreground"
         >
           {calls().join(" || ")} | opened={opened()} | lists={listCalls()}
         </Text>
@@ -247,6 +249,7 @@ function TestEntry() {
         prefetch={prefetch}
         onViewChange={view.set}
         follows={follows}
+        onOpenHistory={() => record("open:history")}
         onOpenRoom={(target) => {
           opened.set(`${target.siteId}:${target.roomId}`);
         }}

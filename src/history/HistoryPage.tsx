@@ -4,6 +4,7 @@ import {
   effect,
   Image,
   resource,
+  Scroll,
   signal,
   Text,
   untracked,
@@ -472,19 +473,19 @@ export function HistoryPage(props: HistoryPageProps) {
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
       <PageHeader leading={props.onBack ? (
-        <IconButton icon="arrow-left" label="返回设置" testID="history-back" onPress={props.onBack} />
+        <IconButton icon="arrow-left" label="返回" size="touchIcon" tone="foreground" testID="history-back" onPress={props.onBack} />
       ) : undefined} trailing={
         <Button
-          variant="secondary"
-          size="compact"
-          class={isMobile ? "size-9 rounded-[9.6px] border-input bg-background p-0" : "size-7 rounded-[9.6px] border-input bg-background p-0"}
+          variant={isMobile ? "ghost" : "secondary"}
+          size={isMobile ? "touchIcon" : "compact"}
+          class={isMobile ? undefined : "size-7 rounded-[9.6px] border-input bg-background p-0"}
           loading={clearing()}
           disabled={activeCount() === 0}
           accessibilityLabel={`清空${activeViewLabel()}`}
           testID="history-clear"
           onPress={() => void clearActiveHistory()}
         >
-          <Icon name="trash" size={isMobile ? 16 : 14} tone="muted" />
+          <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
         </Button>
       }>
         <PageTabs label="历史记录类型" equalWidth={isMobile}>
@@ -517,7 +518,7 @@ export function HistoryPage(props: HistoryPageProps) {
               value={effectivePlatform()}
               items={platformOptions()}
               icon="list-filter"
-              class="w-[120px]"
+              class={isMobile ? "w-40" : "w-[120px]"}
               testID="history-platform-filter"
               onChange={platformFilter.set}
             />
@@ -859,8 +860,8 @@ function ErrorState(props: {
   createError: string | null;
   onCreate: () => void;
 }) {
-  return (
-    <View class="min-h-60 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-border bg-card px-6 py-10">
+  const content = (
+    <View class={isMobile ? "grow items-center justify-center gap-2 py-4" : "min-h-60 flex-1 items-center justify-center gap-2 rounded-(--radius) border border-border bg-card px-6 py-10"}>
       <Text role="alert" class="text-base font-medium text-foreground">
         {props.title}
       </Text>
@@ -899,6 +900,7 @@ function ErrorState(props: {
       </If>
     </View>
   );
+  return isMobile ? <Scroll class="min-h-0 flex-1" contentClass="grow">{content}</Scroll> : content;
 }
 
 function FilteredEmpty(props: { onReset: () => void }) {

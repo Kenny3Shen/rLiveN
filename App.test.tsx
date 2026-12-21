@@ -824,6 +824,36 @@ test("启动自动检测主播状态，切页复用结果并在失败后定时�
   expect(checks).toBe(3);
 }, 15_000);
 
+test("主播关注读取失败可重试，缺库时引导到历史并等待用户建库", async () => {
+  let attempts = 0;
+  let created = false;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "AnchorFollows.list": async () => {
+          if (++attempts === 1) throw new Error("读取失败");
+          throw new Error("history_database_missing: 未找到现有数据库");
+        },
+        "History.historyList": async () => { throw new Error("history_database_missing"); },
+        "Database.creationTarget": async () => "rlive.db",
+        "Database.create": async () => { created = true; },
+      },
+      "rlive-iptv-native": emptyIptv,
+    },
+  });
+  await app.press("id:nav-follow");
+  await app.waitFor("id:anchor-follow-retry");
+  await app.press("id:anchor-follow-retry");
+  await app.waitFor("text:还没有本机数据库");
+  expect(app.texts().join(" ")).not.toContain("history_database_missing");
+  await app.press("id:anchor-follow-open-history");
+  await app.waitFor("id:create-local-database");
+  expect(app.accessibility("id:nav-history")?.selected).toBe(true);
+  expect(created).toBe(false);
+});
+
 test("最小窗口放大文字后可用键盘切到最后一个直播平台，搜索入口不遮挡页签", async () => {
   const app = await open("./App.tsx", {
     ...minimumWindow,

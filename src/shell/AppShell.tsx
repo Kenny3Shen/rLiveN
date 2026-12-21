@@ -53,6 +53,7 @@ export function AppShell(props: {
     onMobilePlayerChange?: (active: boolean) => void;
     activeView: () => FollowView;
     selectView: (view: FollowView) => void;
+    openHistory: () => void;
     openIptv: () => void;
     openLive: () => void;
     openRoom: (
@@ -108,8 +109,9 @@ export function AppShell(props: {
   const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !mobileFullscreenActive() && !playerWindowFilled() &&
     !roomTarget() && !mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
 
+  let historyOrigin: "follow" | "settings" = "settings";
   function backFromHistory() {
-    select("settings");
+    select(historyOrigin);
   }
 
   if (isMobile) {
@@ -136,6 +138,7 @@ export function AppShell(props: {
 
   function select(next: ShellDestination) {
     navigate(() => {
+      if (isMobile && next === "history") historyOrigin = destination() === "follow" ? "follow" : "settings";
       if (next === "iptv") props.onOpenIptv?.();
       transition.reset();
       playerWindowFilled.set(false);
@@ -265,6 +268,7 @@ export function AppShell(props: {
                   });
                 },
                 openIptv: () => select("iptv"),
+                openHistory: () => select("history"),
                 openLive: () => select("live"),
                 openRoom: (target, image, state) => openRoom(target, "follow", image, state),
                 initialState: () => {

@@ -30,21 +30,22 @@ export function CollectionFilters(props: {
   }
   const open = signal(false);
   const search = props.search;
+  const highlighted = () => open() || Boolean(props.summary);
   return (
     <>
       <View class="shrink-0 flex-row items-center gap-2">
         {search}
         <Button
-          variant={props.summary ? "ghost" : "secondary"}
-          size="compact"
-          selected={!!props.summary}
+          variant={highlighted() ? "ghost" : "secondary"}
+          size="touch"
+          selected={highlighted()}
           accessibilityState={{ expanded: open() }}
           accessibilityLabel={`筛选与分组：${props.summary || props.label}`}
           testID={props.triggerTestID ?? "collection-filters-toggle"}
           onPress={() => { Keyboard.dismiss(); open.set(true); }}
         >
-          <Icon name="list-filter" size={18} tone={props.summary ? "primary" : "foreground"} />
-          <Text class={`text-base font-medium ${props.summary ? "text-primary" : "text-foreground"}`}>
+          <Icon name="list-filter" size={18} tone={highlighted() ? "selection-foreground" : "foreground"} />
+          <Text class={`text-base font-medium ${highlighted() ? "text-selection-foreground" : "text-foreground"}`}>
             {search ? "筛选" : "筛选与分组"}
           </Text>
         </Button>
@@ -64,7 +65,7 @@ export function CollectionFilters(props: {
       >
         <View class="shrink-0 flex-row items-center gap-2 border-b border-border-subtle pl-4 pr-2">
           <Text role="header" class="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{props.label}</Text>
-          <Button label="完成" size="sm" variant="ghost" testID="collection-filters-done" onPress={() => open.set(false)} />
+          <Button label="完成" size="touch" variant="ghost" testID="collection-filters-done" onPress={() => open.set(false)} />
         </View>
         <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-4" testID={props.testID} accessibilityLabel={props.label}>
           {props.children}
@@ -120,9 +121,9 @@ export function CollectionOption(props: {
   return (
     <Button
       variant="row"
-      size="compact"
+      size={isMobile ? "touch" : "compact"}
       selected={props.selected}
-      class={`${isMobile ? "min-h-12" : "h-[30px]"} w-full justify-start gap-1.5 px-2.5`}
+      class={`${isMobile ? "" : "h-[30px]"} w-full justify-start gap-1.5 px-2.5`}
       accessibilityLabel={`${props.label} ${props.count}`}
       testID={props.testID}
       onPress={props.onPress}

@@ -21,6 +21,7 @@ import {
   type FollowGroup,
 } from "../features/follow/followGroups";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
+import { isHistoryDatabaseMissingError } from "../live/liveModel";
 import { RoomTransition, type RoomImage, type RoomSource } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
@@ -91,6 +92,7 @@ export function AnchorFollowPage(props: {
   ) => void;
   initialState?: () => AnchorFollowPageState | null;
   onBrowse?: () => void;
+  onOpenHistory?: () => void;
 }) {
   const initialState = props.initialState?.() ?? null;
   const transition = RoomTransition();
@@ -110,7 +112,9 @@ export function AnchorFollowPage(props: {
   const status = signal<LoadStatus>("loading");
   const refreshing = signal(false);
   const checkingStatuses = signal(false);
-  const loadError = signal<string | null>(null);
+  const loadError = signal<unknown>(null);
+  const needsDatabase = () => isHistoryDatabaseMissingError(loadError());
+  const historyLabel = isMobile ? "观看记录" : "历史";
   const notice = signal<Notice | null>(null);
   const writingKey = signal<string | null>(null);
   const platformFilter = signal<string>(initialState?.platform ?? ALL_PLATFORMS_FILTER);
@@ -197,14 +201,13 @@ export function AnchorFollowPage(props: {
       }
     } catch (error) {
       if (!isCurrent()) return;
-      const message = failureText(error);
       if (!loadedOnce) {
+        loadError.set(error);
         status.set("error");
-        loadError.set(message);
       } else {
         notice.set({
           kind: "error",
-          text: `刷新失败：${message}`,
+          text: `刷新失败：${failureText(error)}`,
         });
       }
     } finally {
@@ -611,7 +614,7 @@ export function AnchorFollowPage(props: {
             />}
           </Each>
           <If when={hasActiveFilters()}>
-            <Button label="重置筛选" variant="ghost" size="compact" testID="anchor-follow-filter-reset" onPress={resetFilters} />
+            <Button label="重置筛选" variant="ghost" size={isMobile ? "touch" : "compact"} testID="anchor-follow-filter-reset" onPress={resetFilters} />
           </If>
         </>}
       >
@@ -652,7 +655,7 @@ export function AnchorFollowPage(props: {
             </Text>
             <Button
               label="重试"
-              size="sm"
+              size={isMobile ? "touch" : "sm"}
               accessibilityLabel="重试读取平台偏好"
               testID="anchor-follow-preferences-retry"
               onPress={retryPreferences}
@@ -673,18 +676,20 @@ export function AnchorFollowPage(props: {
             >
               <EmptyState
                 testID="anchor-follow-error"
-                title="关注列表加载失败"
-                description={loadError() ?? LOAD_FAILURE}
+                title={needsDatabase() ? "还没有本机数据库" : "关注列表加载失败"}
+                description={needsDatabase() ? `在「${historyLabel}」中创建数据库，即可保存关注。` : failureText(loadError())}
                 icon="follow"
-                action={
+                action={needsDatabase() && props.onOpenHistory ? (
+                  <Button label={`前往${historyLabel}`} variant="primary" size={isMobile ? "touch" : "sm"} testID="anchor-follow-open-history" onPress={props.onOpenHistory} />
+                ) : (
                   <Button
                     label="重试"
-                    size="sm"
+                    size={isMobile ? "touch" : "sm"}
                     accessibilityLabel="重试读取主播关注列表"
                     testID="anchor-follow-retry"
                     onPress={refresh}
                   />
-                }
+                )}
               />
             </RefreshEmpty>
           )}
@@ -703,7 +708,7 @@ export function AnchorFollowPage(props: {
               description="打开直播间后即可添加关注。"
               icon="star"
               collection
-              action={props.onBrowse ? <Button label="去直播看看" size="compact" onPress={props.onBrowse} /> : undefined}
+              action={props.onBrowse ? <Button label="去直播看看" variant={isMobile ? "primary" : "secondary"} size={isMobile ? "touch" : "compact"} onPress={props.onBrowse} /> : undefined}
             />
           </RefreshEmpty>
         </If>
@@ -751,7 +756,7 @@ export function AnchorFollowPage(props: {
               action={
                 <Button
                   label="重置筛选"
-                  size="sm"
+                  size={isMobile ? "touch" : "sm"}
                   accessibilityLabel="重置主播关注筛选"
                   testID="anchor-follow-filter-empty-reset"
                   onPress={resetFilters}

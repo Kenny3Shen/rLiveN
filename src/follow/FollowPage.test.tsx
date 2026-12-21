@@ -358,6 +358,20 @@ test("旧版多标签只显示首个仍存在的分组，筛选沿用全部分�
   expect(app.shows("id:anchor-follow-open:twitch:alpha")).toBe(true);
 }, 15_000);
 
+test("手机缺库时可从主播关注前往观看记录", async () => {
+  const app = await open("./FollowPage.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, reducedMotion: true,
+    modules: settingsModule(async () => []),
+    host: { params: { missingDatabase: true } },
+  });
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("text:前往观看记录");
+  expect(app.layout("id:anchor-follow-open-history")!.height).toBeGreaterThanOrEqual(48);
+  expect(app.texts().join(" ")).not.toContain("history_database_missing");
+  await app.press("id:anchor-follow-open-history");
+  await app.waitUntil(() => app.texts().join(" ").includes("open:history"));
+});
+
 test("手机长按关注卡打开底部菜单，选择分组不进房", async () => {
   const app = await open("./FollowPage.test-entry.tsx", {
     platform: "android", width: 412, height: 850, reducedMotion: true,
