@@ -1,10 +1,10 @@
-import { batch, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
+import { batch, computed, effect, Image, keymap, linkedSignal, List, openUrl, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator, SwapIcon } from "../ui";
 import { InlineAction, InlineLink } from "../ui/InlineLink";
-import { colorMotion, controlMotion, createEntrance } from "../ui/motion";
+import { colorMotion, controlMotion, createEntrance, motionDuration } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { CommentEmote } from "./CommentEmote";
 import { createVideoFeed } from "./videoFeed";
@@ -112,6 +112,7 @@ export function VideoComments(props: {
   const sortTarget = () => order() === "hot" ? "最新" : "最热";
   const threads = signal<VideoComment | null>(null);
   const viewer = signal<ImageViewerState | null>(null);
+  const viewerOpen = computed(() => viewer() !== null);
   let rootOffset = 0;
   const root = createVideoFeed(async (page, cursor) => {
     const result = await NativeVideo.comments(props.kind, props.id, cursor ? Number(cursor) : page, order());
@@ -132,7 +133,7 @@ export function VideoComments(props: {
     if (root.state().status === "idle") untracked(root.loadFirst);
   });
   effect(() => {
-    const open = viewer() !== null;
+    const open = viewerOpen();
     untracked(() => props.onDialogOpenChange?.(open));
   });
 
@@ -366,8 +367,8 @@ function CommentImageViewer(props: {
   onChange: (index: number) => void;
   onClose: () => void;
 }) {
-  const open = () => props.state !== null;
-  const urls = () => props.state?.urls ?? [];
+  const open = computed(() => props.state !== null);
+  const urls = computed(() => props.state?.urls ?? []);
   const index = () => props.state?.index ?? 0;
   const currentUrl = () => urls()[index()] ?? "";
   const total = () => urls().length;
@@ -444,21 +445,20 @@ function CommentImageViewer(props: {
         </View>
       </View>
       <View class="relative min-h-0 flex-1 items-center justify-center bg-media-stage p-4">
-        <Each of={open() ? [index()] : []}>
-          {(itemIndex) => (
-            <CommentImageCanvas
-              url={urls()[itemIndex()]}
-              label={`评论图片 ${itemIndex() + 1} / ${total()}`}
-              onHorizontalWheel={horizontalWheel}
-              onPrevious={prev}
-              onNext={next}
-            />
-          )}
-        </Each>
+        <If when={open()}>
+          <CommentImageCanvas
+            url={currentUrl()}
+            label={`评论图片 ${index() + 1} / ${total()}`}
+            onHorizontalWheel={horizontalWheel}
+            onPrevious={prev}
+            onNext={next}
+          />
+        </If>
         <If when={hasPrev()}>
           <IconButton
             icon="chevron-left"
             label="上一张"
+            placement="right"
             size="media"
             tone="media"
             testID="comment-image-prev"
@@ -470,6 +470,7 @@ function CommentImageViewer(props: {
           <IconButton
             icon="chevron-right"
             label="下一张"
+            placement="left"
             size="media"
             tone="media"
             testID="comment-image-next"
@@ -506,19 +507,37 @@ function CommentImageCanvas(props: {
   onPrevious: () => void;
   onNext: () => void;
 }) {
-  const imageStatus = signal<"loading" | "ready" | "error">("loading");
-  const imageError = signal("");
-  const retry = signal(0);
-  const zoom = signal(1);
+  const url = computed(() => props.url);
+  const retry = linkedSignal(() => { url(); return 0; });
+  const source = computed(() => imageWithRetry(url(), retry()));
+  const displayed = signal<string>();
+  const imageError = linkedSignal(() => { source(); return ""; });
+  const loading = computed(() => !imageError() && source() !== displayed());
+  const showLoading = linkedSignal(() => { source(); return !displayed(); });
+  const layers = computed(() => {
+    const previous = displayed();
+    const target = source();
+    return previous && previous !== target ? [previous, target] : [target];
+  });
+  const zoom = linkedSignal(() => { url(); return 1; });
   let canvas: ScrollRef | undefined;
   let viewport = { width: 0, height: 0 };
   let offset = { x: 0, y: 0 };
   let drag: { x: number; y: number; left: number; top: number; scale: number } | undefined;
 
-  function retryImage() {
-    imageStatus.set("loading");
-    retry.update((value) => value + 1);
-  }
+  effect(() => {
+    url();
+    drag = undefined;
+    offset = { x: 0, y: 0 };
+    canvas?.zoomTo({ scale: 1, animated: false });
+  });
+
+  effect(() => {
+    if (!loading() || !displayed()) return;
+    source();
+    const timer = setTimeout(() => showLoading.set(true), motionDuration.slow);
+    return () => clearTimeout(timer);
+  });
 
   function zoomBy(delta: number) {
     const scale = Math.max(1, Math.min(4, zoom() + delta));
@@ -533,7 +552,7 @@ function CommentImageCanvas(props: {
       else canvas?.scrollTo({ x: offset.x + horizontal * (precise ? 1 : 16), animated: false });
       return;
     }
-    if (!delta.y || imageStatus() !== "ready") return;
+    if (!delta.y || !displayed()) return;
     const current = zoom();
     const steps = precise ? -delta.y / 48 : -Math.sign(delta.y);
     const scale = Math.max(1, Math.min(4, current + steps * 0.25));
@@ -563,6 +582,11 @@ function CommentImageCanvas(props: {
         }}
       >
         <View
+          testID="comment-image-preview"
+          accessible
+          role="image"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: loading() }}
           class="size-full items-center justify-center"
           onWheel={wheel}
           onTouchStart={(event) => {
@@ -585,37 +609,44 @@ function CommentImageCanvas(props: {
             else props.onPrevious();
           }}
         >
-          <Image
-            testID="comment-image-preview"
-            src={imageWithRetry(props.url, retry())}
-            class="size-full object-contain"
-            fadeDuration={0}
-            accessibilityLabel={props.label}
-            onLoad={() => imageStatus.set("ready")}
-            onError={(error) => {
-              imageError.set(commentImageErrorText(error.code));
-              imageStatus.set("error");
-            }}
-          />
+          <Each of={layers()}>
+            {(layer) => (
+              <Image
+                src={layer()}
+                class="absolute inset-0 size-full object-contain"
+                style={{ opacity: layer() === displayed() ? 1 : 0 }}
+                fadeDuration={0}
+                accessible={false}
+                onLoad={() => {
+                  if (layer() === source()) displayed.set(layer());
+                }}
+                onError={(error) => {
+                  if (layer() !== source()) return;
+                  imageError.set(commentImageErrorText(error.code));
+                  displayed.set(undefined);
+                }}
+              />
+            )}
+          </Each>
         </View>
       </Scroll>
-      <If when={imageStatus() === "loading"}>
+      <If when={loading() && showLoading()}>
         <View class="pointer-events-none absolute inset-0 items-center justify-center">
           <LoadingIndicator label="正在加载评论图片" tone="media" />
         </View>
       </If>
-      <If when={imageStatus() === "error"}>
+      <If when={imageError()}>
         <View class="absolute inset-0 z-20 items-center justify-center px-5" style={{ pointerEvents: "box-none" }}>
           <View testID="comment-image-error" class="w-[260px] max-w-full gap-3 rounded-2xl border border-media-controls-foreground/10 bg-media-popover p-3 shadow-lg">
             <Text role="alert" class="text-sm text-media-controls-foreground">图片加载失败</Text>
             <Text class="text-sm leading-5 text-media-controls-foreground/80">{imageError()}</Text>
             <View class="flex-row justify-end">
-              <Button variant="primary" size="sm" class="rounded-full" label="重试" testID="comment-image-retry" onPress={retryImage} />
+              <Button variant="primary" size="sm" class="rounded-full" label="重试" testID="comment-image-retry" onPress={() => retry.update((value) => value + 1)} />
             </View>
           </View>
         </View>
       </If>
-      <If when={imageStatus() === "ready"}>
+      <If when={displayed()}>
         <View class="absolute bottom-0 right-0 flex-row items-center gap-1 rounded-full bg-media-popover/85 p-1">
           <IconButton
             icon="minus"

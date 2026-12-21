@@ -128,6 +128,35 @@ test("评论图片横拖切图，短拖、垂直拖动和边界处不切换", as
   expect(app.shows("label:评论图片 1 / 3")).toBe(true);
 });
 
+test("评论图片连续切换不重建整套控件，加载和失败只跟随选中图片", async () => {
+  const pictures = [
+    "https://i0.hdslb.com/first.jpg?sign=one",
+    "https://i0.hdslb.com/second.jpg?sign=two",
+    "https://i0.hdslb.com/third.jpg?sign=three",
+    "https://i0.hdslb.com/fourth.jpg?sign=four",
+  ];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("id:comment-image-1");
+  await app.waitFor("label:正在加载评论图片");
+  const preview = "id:comment-image-preview";
+  const bounds = app.layout(preview);
+  const mounts = app.workCounts().mountItems;
+  await app.keyboard.press("right");
+  await app.keyboard.press("left");
+  await app.keyboard.press("right");
+  expect(app.workCounts().mountItems - mounts).toBeLessThan(120);
+  expect(app.layout(preview)).toEqual(bounds);
+  expect(app.accessibility(preview)?.name).toBe("评论图片 3 / 4");
+  await app.failImages(pictures[1]);
+  expect(app.accessibility(preview)?.busy).toBe(true);
+  await app.failImages(pictures[2]);
+  await app.waitFor("text:图片加载失败");
+  expect(app.accessibility(preview)?.busy).toBe(false);
+  await app.press("id:comment-image-thumb-0");
+  expect(app.shows("text:图片加载失败")).toBe(false);
+  expect(app.accessibility(preview)?.busy).toBe(true);
+});
+
 test("评论图片加载失败时可切图，点击重试重新加载，并可打开原图和关闭", async () => {
   const pictures = ["https://i0.hdslb.com/broken.jpg?sign=one", "https://i0.hdslb.com/ok.jpg?sign=two"];
   const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
