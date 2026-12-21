@@ -1,6 +1,6 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
-import { Button, Icon } from "../ui";
+import { Button, FeedbackToasts, Icon } from "../ui";
 import { createEntrance } from "../ui/motion";
 import {
   settingsSectionLabel,
@@ -44,7 +44,9 @@ export function SettingsDetail(props: {
     <SettingsScroll testID={`${prefix()}-scroll`} frameTestID="settings-detail" header={isMobile ? header : undefined}
       contentClass={isMobile ? "py-4" : "gap-5"} style={entrance}>
       {isMobile ? null : header}
-      <View class="w-full max-w-4xl flex-col gap-4">{props.children}</View>
+      <FeedbackToasts>
+        <View class="w-full max-w-4xl flex-col gap-4">{props.children}</View>
+      </FeedbackToasts>
     </SettingsScroll>
   );
 }

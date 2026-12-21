@@ -18,14 +18,14 @@ export function SettingsChoiceButton(props: {
       hitSlop={isMobile ? 0 : undefined}
       class={`flex ${isMobile ? "min-h-12 min-w-0" : "h-7"} ${
         props.grow ? "min-w-0 flex-1" : isMobile ? "shrink-0" : "min-w-7 shrink-0"
-      } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent ${isMobile ? "px-3" : "px-2.5"} outline-none hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:bg-muted selected:text-foreground`}
+      } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent ${isMobile ? "px-3" : "px-2.5"} outline-none hover:bg-muted active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:border-foreground/20 selected:bg-secondary selected:shadow-sm`}
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       testID={props.testID}
       onPress={props.onPress}
     >
-      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>
+      <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium ${props.selected ? "text-foreground" : "text-muted-foreground"}`}>
         {props.label}
       </Text>
     </Button>

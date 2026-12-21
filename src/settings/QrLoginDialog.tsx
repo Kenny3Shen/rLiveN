@@ -269,7 +269,7 @@ export function QrLoginDialog(props: {
             <Button
               label="继续检查"
               size="sm"
-              variant="primary"
+              variant="commit"
               onPress={() => {
                 phase.set("checking");
                 void pollQr(generation);
@@ -280,7 +280,7 @@ export function QrLoginDialog(props: {
             <Button
               label={busy() ? "正在保存" : "重试保存"}
               size="sm"
-              variant="primary"
+              variant="commit"
               loading={busy()}
               onPress={() => void commitQr(generation)}
             />

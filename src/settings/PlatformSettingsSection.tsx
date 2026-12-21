@@ -5,7 +5,7 @@ import {
   SITE_LABELS,
 } from "../shared/siteId";
 import type { SiteId } from "../shared/types/live";
-import { Button, Switch } from "../ui";
+import { Button, Switch, useFeedback } from "../ui";
 import { SiteLogo } from "../ui/SiteLogo";
 import {
   SettingsRow,
@@ -14,21 +14,10 @@ import {
 } from "./SettingsSectionFrame";
 import { platformSettingsApi } from "./native";
 
-type Feedback = {
-  kind: "success" | "error";
-  text: string;
-};
-
-type PendingWrite = {
-  siteId: SiteId;
-  enabled: boolean;
-};
-
 export function PlatformSettingsSection() {
   const disabledSiteIds = resource(platformSettingsApi.load);
   const saving = signal(false);
-  const feedback = signal<Feedback | null>(null);
-  const pendingWrite = signal<PendingWrite | null>(null);
+  const notify = useFeedback("platform-save");
 
   const loading = () => disabledSiteIds.state() === "unresolved" || disabledSiteIds.loading();
   const loadError = () => disabledSiteIds.state() === "errored";
@@ -39,27 +28,23 @@ export function PlatformSettingsSection() {
     if (!nextEnabled && enabled().length <= 1) return;
 
     saving.set(true);
-    feedback.set(null);
-    pendingWrite.set(null);
+    notify(null);
     try {
       disabledSiteIds.mutate(await platformSettingsApi.setSiteEnabled(siteId, nextEnabled));
-      feedback.set({
+      notify({
         kind: "success",
         text: `${nextEnabled ? "已启用" : "已停用"}${SITE_LABELS[siteId]}`,
       });
     } catch {
-      pendingWrite.set({ siteId, enabled: nextEnabled });
-      feedback.set({ kind: "error", text: "平台设置保存失败，请重试。" });
+      notify({
+        kind: "error",
+        text: "平台设置保存失败，请重试。",
+        retryLabel: "重试保存直播平台设置",
+        retry: () => void setSiteEnabled(siteId, nextEnabled),
+      });
     } finally {
       saving.set(false);
     }
-  }
-
-  function retryWrite() {
-    const pending = pendingWrite();
-    if (!pending) return;
-    pendingWrite.set(null);
-    void setSiteEnabled(pending.siteId, pending.enabled);
   }
 
   return (
@@ -127,38 +112,6 @@ export function PlatformSettingsSection() {
             }}
           </Each>
         </View>
-      </If>
-
-      <If when={feedback()}>
-        {(current) => (
-          <View class="flex-row items-center justify-between gap-3 px-4 py-3">
-            <Text
-              testID={
-                current().kind === "success" ? "platform-save-success" : "platform-save-error"
-              }
-              role={current().kind === "error" ? "alert" : undefined}
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={current().text}
-              class={
-                current().kind === "error"
-                  ? "min-w-0 flex-1 text-sm text-destructive"
-                  : "min-w-0 flex-1 text-sm text-primary"
-              }
-            >
-              {current().text}
-            </Text>
-            <If when={pendingWrite()}>
-              <Button
-                label="重试"
-                size="sm"
-                disabled={saving()}
-                accessibilityLabel="重试保存直播平台设置"
-                testID="platform-save-retry"
-                onPress={retryWrite}
-              />
-            </If>
-          </View>
-        )}
       </If>
     </SettingsSectionFrame>
   );

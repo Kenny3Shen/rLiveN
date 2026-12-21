@@ -179,7 +179,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
           <Button
             label={busy() ? "正在保存" : mode === "manual" ? "保存 Cookie" : "确认移除"}
             size="sm"
-            variant={mode === "clear" ? "danger" : "primary"}
+            variant={mode === "clear" ? "danger" : "commit"}
             loading={busy()}
             disabled={mode === "manual" && !draft().trim()}
             testID="account-dialog-submit"

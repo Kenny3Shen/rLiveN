@@ -2,7 +2,7 @@ import { cleanup, Clipboard, computed, signal, Text, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { AppDiagnostics, type LogSnapshot } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Button, Dialog, Icon, RefreshList } from "../ui";
+import { Button, Dialog, FeedbackToasts, Icon, RefreshList, useFeedback } from "../ui";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { isMobile } from "../shell/device";
 
@@ -18,11 +18,29 @@ const actionErrors = {
 type LogAction = keyof typeof actionErrors;
 
 export function AppLogDrawer(props: { onClose: () => void }) {
+  return (
+    <Dialog
+      testID="app-log-drawer"
+      accessibilityLabel="运行日志"
+      backdropClass="bg-transparent"
+      class={isMobile
+        ? "absolute inset-0 h-full w-full overflow-hidden border border-border bg-popover"
+        : "absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"}
+      onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+    >
+      <FeedbackToasts>
+        <AppLogDrawerContent onClose={props.onClose} />
+      </FeedbackToasts>
+    </Dialog>
+  );
+}
+
+function AppLogDrawerContent(props: { onClose: () => void }) {
   const window = currentWindow();
   const snapshot = signal<LogSnapshot | null>(null);
   const tab = signal<LogTab>("current");
   const pending = signal<LogAction | null>(null);
-  const feedback = signal<{ message: string; error?: boolean } | null>(null);
+  const notify = useFeedback("app-log", { success: "app-log-feedback", error: "app-log-feedback" });
   const copied = signal(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -49,7 +67,7 @@ export function AppLogDrawer(props: { onClose: () => void }) {
   async function run(action: LogAction) {
     if (pending()) return;
     pending.set(action);
-    feedback.set(null);
+    notify(null);
     resetCopied();
     try {
       if (action === "copy") {
@@ -65,10 +83,10 @@ export function AppLogDrawer(props: { onClose: () => void }) {
         if (disposed) return;
         snapshot.set(next);
         if (!next.previous.exists || action === "clear") tab.set("current");
-        if (action === "clear") feedback.set({ message: "已清空日志。" });
+        if (action === "clear") notify({ kind: "success", text: "已清空日志。" });
       }
     } catch {
-      if (!disposed) feedback.set({ message: actionErrors[action], error: true });
+      if (!disposed) notify({ kind: "error", text: actionErrors[action] });
     } finally {
       if (!disposed) pending.set(null);
     }
@@ -77,15 +95,6 @@ export function AppLogDrawer(props: { onClose: () => void }) {
   void run("refresh");
 
   return (
-    <Dialog
-      testID="app-log-drawer"
-      accessibilityLabel="运行日志"
-      backdropClass="bg-transparent"
-      class={isMobile
-        ? "absolute inset-0 h-full w-full overflow-hidden border border-border bg-popover"
-        : "absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"}
-      onOpenChange={({ open }) => { if (!open) props.onClose(); }}
-    >
       <View
         class="h-full min-h-0 flex-col gap-3 p-4"
         style={isMobile ? {
@@ -150,18 +159,6 @@ export function AppLogDrawer(props: { onClose: () => void }) {
             </Text>
           )}
         </If>
-        <If when={feedback()}>
-          {(result) => (
-            <Text
-              testID="app-log-feedback"
-              role={result().error ? "alert" : undefined}
-              accessibilityLiveRegion="polite"
-              class={`shrink-0 text-sm leading-5 ${result().error ? "text-destructive" : "text-muted-foreground"}`}
-            >
-              {result().message}
-            </Text>
-          )}
-        </If>
         <View class="shrink-0 flex-row flex-wrap gap-2">
           <SettingsActionButton
             testID="app-log-copy" label={copied() ? "已复制" : "复制"} icon={copied() ? "clipboard-check" : "clipboard-copy"}
@@ -178,6 +175,5 @@ export function AppLogDrawer(props: { onClose: () => void }) {
           />
         </View>
       </View>
-    </Dialog>
   );
 }

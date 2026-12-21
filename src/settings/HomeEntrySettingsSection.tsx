@@ -1,5 +1,5 @@
-import { Text, View } from "nsh";
-import { Button, Icon, Switch } from "../ui";
+import { effect, Text, View } from "nsh";
+import { Button, Icon, Switch, useFeedback } from "../ui";
 import { isMobile } from "../shell/device";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import {
@@ -17,6 +17,17 @@ function HomeEntrySetting(props: {
   const loadFailed = () => props.entry?.state() === "error";
   const prefix = props.id === "iptv" ? "home-entry" : "home-entry-video";
 
+  const notify = useFeedback(prefix + "-save");
+  effect(() => {
+    const error = !loadFailed() && props.entry?.error();
+    notify(error ? {
+      kind: "error",
+      text: props.label + "：" + error,
+      retryLabel: "重试保存主页入口设置",
+      retry: () => props.entry?.retry(),
+    } : null);
+  });
+
   return (
     <>
       <SettingsRow
@@ -28,15 +39,19 @@ function HomeEntrySetting(props: {
           </View>
         }
         control={
-          <Switch
-            testID={props.id === "iptv" ? "home-entry-iptv" : "home-entry-video-switch"}
-            checked={props.entry?.visible() ?? false}
-            disabled={!props.entry || props.entry.pending() || props.entry.state() !== "ready"}
-            accessibilityLabel={props.label}
-            accessibilityDescription={loadFailed() ? "主页入口设置读取失败，暂时无法修改" : undefined}
-            {...settingsSwitchStyle}
-            onChange={({ checked }) => props.entry?.setVisible(checked)}
-          />
+          <If when={loadFailed()} else={
+            <Switch
+              testID={props.id === "iptv" ? "home-entry-iptv" : "home-entry-video-switch"}
+              checked={props.entry?.visible() ?? false}
+              disabled={!props.entry || props.entry.pending() || props.entry.state() !== "ready"}
+              accessibilityLabel={props.label}
+              {...settingsSwitchStyle}
+              onChange={({ checked }) => props.entry?.setVisible(checked)}
+            />
+          }>
+            <Button label="读取失败，重试" size="compact" testID={prefix + "-load-retry"}
+              accessibilityLabel="重试读取主页入口设置" onPress={() => props.entry?.retry()} />
+          </If>
         }
         last={props.last}
       />
@@ -51,32 +66,6 @@ function HomeEntrySetting(props: {
             正在读取主页入口设置
           </Text>
         </View>
-      </If>
-
-      <If when={props.entry?.error()}>
-        {(message) => (
-          <View class="flex-row items-center justify-between gap-3 px-4 pb-3">
-            <Text
-              testID={`${prefix}-${loadFailed() ? "load" : "save"}-error`}
-              role="alert"
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={message()}
-              class="min-w-0 flex-1 text-sm text-destructive"
-            >
-              {message()}
-            </Text>
-            <Button
-              label="重试"
-              size="sm"
-              disabled={props.entry?.pending()}
-              accessibilityLabel={
-                loadFailed() ? "重试读取主页入口设置" : "重试保存主页入口设置"
-              }
-              testID={`${prefix}-${loadFailed() ? "load" : "save"}-retry`}
-              onPress={() => props.entry?.retry()}
-            />
-          </View>
-        )}
       </If>
     </>
   );

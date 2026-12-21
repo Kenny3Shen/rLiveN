@@ -7,6 +7,7 @@ import {
   DanmakuFilterRuleEditor,
   DanmakuFilterSettingsContent,
 } from "../settings/DanmakuFilterSettingsSection";
+import { FeedbackToasts } from "../ui";
 import { QualitySettingsSection } from "../settings/QualitySettingsSection";
 import { LiveCaptionSettingsSection } from "../settings/LiveCaptionSettingsSection";
 import type { LiveRoomSidebarOverlay } from "./LiveRoomSidebar";
@@ -69,30 +70,32 @@ export function LiveRoomSettingsPanel(props: {
       accessibilityLabel="直播间设置"
       class="min-h-0 w-full min-w-0 flex-1"
     >
-      <Scroll
-        testID="live-room-settings-scroll"
-        class="min-h-0 w-full flex-1"
-        contentClass="flex-col gap-4 px-3 py-3"
-        scrollbar={panelScrollbar}
-        scrollbarInset={{ top: 12, bottom: 12 }}
-        disabled={editorOpen()}
-        accessibilityElementsHidden={editorOpen()}
-        importantForAccessibility={editorOpen() ? "no-hide-descendants" : "auto"}
-      >
-        <QualitySettingsSection compact />
-        <LiveCaptionSettingsSection
-          compact
-          onSaved={props.onCaptionSaved}
-          onDialogOpenChange={props.onDialogOpenChange}
-        />
-        <DanmakuAppearanceSettingsSection compact onSaved={props.onAppearanceSaved} />
-        <DanmakuFilterSettingsContent
-          state={filter}
-          compact
-          showSuperChat={props.showSuperChat}
-          presentation="inline"
-        />
-      </Scroll>
+      <FeedbackToasts>
+        <Scroll
+          testID="live-room-settings-scroll"
+          class="min-h-0 w-full flex-1"
+          contentClass="flex-col gap-4 px-3 py-3"
+          scrollbar={panelScrollbar}
+          scrollbarInset={{ top: 12, bottom: 12 }}
+          disabled={editorOpen()}
+          accessibilityElementsHidden={editorOpen()}
+          importantForAccessibility={editorOpen() ? "no-hide-descendants" : "auto"}
+        >
+          <QualitySettingsSection compact />
+          <LiveCaptionSettingsSection
+            compact
+            onSaved={props.onCaptionSaved}
+            onDialogOpenChange={props.onDialogOpenChange}
+          />
+          <DanmakuAppearanceSettingsSection compact onSaved={props.onAppearanceSaved} />
+          <DanmakuFilterSettingsContent
+            state={filter}
+            compact
+            showSuperChat={props.showSuperChat}
+            presentation="inline"
+          />
+        </Scroll>
+      </FeedbackToasts>
     </View>
   );
 }

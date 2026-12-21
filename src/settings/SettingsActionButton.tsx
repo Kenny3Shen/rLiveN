@@ -21,7 +21,7 @@ export function SettingsActionButton(props: {
   return (
     <Button
       size={compact() ? "compact" : "sm"}
-      variant={props.variant ?? "secondary"}
+      variant={primary() ? "commit" : "secondary"}
       class={`${compact() ? "gap-1 rounded-[9.6px] pl-1.5 pr-2.5" : "gap-1.5 rounded-(--radius) pl-2 pr-2.5"} ${
         primary() ? "border border-transparent" : "bg-background"
       } ${props.class ?? ""}`}
@@ -35,11 +35,11 @@ export function SettingsActionButton(props: {
       <Icon
         name={props.icon}
         size={isMobile ? 18 : compact() ? 14 : 16}
-        tone={primary() ? "primary-foreground" : "foreground"}
+        tone={primary() ? "control-active-foreground" : "foreground"}
       />
       <Text
         class={`${isMobile ? "text-base" : compact() ? "text-[12.8px] leading-[19.2px]" : "text-sm leading-5"} font-medium ${
-          primary() ? "text-primary-foreground" : "text-foreground"
+          primary() ? "text-control-active-foreground" : "text-foreground"
         }`}
       >
         {props.label}

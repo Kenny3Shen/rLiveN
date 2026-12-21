@@ -1,6 +1,6 @@
-import { resource, signal, Text, View } from "nsh";
+import { resource, signal, View } from "nsh";
 import { Settings, type DanmakuAppearance } from "rlive-native";
-import { Button } from "../ui";
+import { Button, useFeedback } from "../ui";
 import { DEFAULT_DANMAKU_APPEARANCE } from "./danmakuAppearance";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { SettingsSlider } from "./SettingsSlider";
@@ -74,8 +74,6 @@ const fields: readonly Field[] = [
   },
 ];
 
-type SaveStatus = { kind: "success" } | { kind: "error"; attempted: DanmakuAppearance };
-
 function sliderValue(field: Field, appearance: DanmakuAppearance) {
   const value = appearance[field.key] * field.scale;
   return field.scale === 100 ? Math.round(value) : value;
@@ -91,21 +89,26 @@ export function DanmakuAppearanceSettingsSection(
   const loaded = resource(() => Settings.getDanmakuAppearance());
   const draft = signal<DanmakuAppearance | null>(null);
   const saving = signal(false);
-  const status = signal<SaveStatus | null>(null);
+  const notify = useFeedback("settings-danmaku-save");
 
   async function save(appearance: DanmakuAppearance) {
     if (saving()) return;
     saving.set(true);
     draft.set(appearance);
-    status.set(null);
+    notify(null);
     try {
       const { opacity, fontSize, speed, area, fontStroke } = appearance;
       const saved = await Settings.setDanmakuAppearance(opacity, fontSize, speed, area, fontStroke);
       loaded.mutate(saved);
       props.onSaved?.(saved);
-      if (!props.compact) status.set({ kind: "success" });
+      if (!props.compact) notify({ kind: "success", text: "飘屏外观已保存" });
     } catch {
-      status.set({ kind: "error", attempted: appearance });
+      notify({
+        kind: "error",
+        text: "飘屏外观保存失败",
+        retryLabel: "重试保存飘屏外观",
+        retry: () => void save(appearance),
+      });
     } finally {
       draft.set(null);
       saving.set(false);
@@ -116,7 +119,7 @@ export function DanmakuAppearanceSettingsSection(
     const confirmed = loaded();
     if (!confirmed || saving() || !Number.isFinite(value)) return;
     const next = { ...confirmed, [field.key]: value / field.scale };
-    status.set(null);
+    notify(null);
     if (!commit) {
       draft.set(next);
     } else if (sliderValue(field, confirmed) !== value) {
@@ -187,36 +190,6 @@ export function DanmakuAppearanceSettingsSection(
             })}
           </View>
         )}
-      </If>
-
-      <If when={status()?.kind === "success"}>
-        <View class="px-4 pb-3">
-          <Text
-            testID="settings-danmaku-save-success"
-            accessibilityLiveRegion="polite"
-            class="text-sm text-primary"
-          >
-            飘屏外观已保存
-          </Text>
-        </View>
-      </If>
-      <If when={status()?.kind === "error"}>
-        <View class="flex-row items-center gap-3 px-4 pb-3">
-          <Text testID="settings-danmaku-save-error" role="alert" class="text-sm text-destructive">
-            飘屏外观保存失败
-          </Text>
-          <View class="min-w-0 flex-1" />
-          <Button
-            label="重试"
-            size="sm"
-            accessibilityLabel="重试保存飘屏外观"
-            testID="settings-danmaku-save-retry"
-            onPress={() => {
-              const current = status();
-              if (current?.kind === "error") void save(current.attempted);
-            }}
-          />
-        </View>
       </If>
     </SettingsSectionFrame>
   );

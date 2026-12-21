@@ -140,8 +140,13 @@ test("平台开关读取共享平台列表，成功后用返回值刷新", async
   expect(app.count("id:platform-enabled:bilibili")).toBe(1);
   expect(app.count("id:platform-enabled:acfun")).toBe(1);
 
+  const height = app.layout("id:platform-settings")!.height;
   await app.press("id:platform-enabled:douyu");
   await app.waitFor("text:已停用斗鱼直播");
+  expect(app.layout("id:platform-settings")!.height).toBe(height);
+  expect(app.accessibility("id:platform-save-success")?.role).toBe("status");
+  await app.press("id:platform-save-dismiss");
+  await app.waitFor("id:platform-save-success", { state: "gone" });
   expect(calls).toEqual([{ siteId: "douyu", enabled: false }]);
   expect(app.accessibility("id:platform-enabled:douyu")?.checked).toBe("false");
   expect(app.accessibility("id:platform-enabled:huya")?.checked).toBe("false");
@@ -723,6 +728,47 @@ test("手机账号操作与状态分行，横屏键盘避让且滚动时返回�
   expect(app.layout("id:settings-account-back")?.y).toBe(back.y);
   await app.press("id:settings-account-back");
   await app.waitFor("id:settings-search");
+}, 15_000);
+
+test("斗鱼签到使用 Toast，关闭后相同轮询结果不再弹出，成功后自动收起", async () => {
+  let reads = 0;
+  let enabled = false;
+  let success = false;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
+    modules: nativeModules({
+      "BilibiliTv.getProfile": async () => ({ status: "none", hasToken: false }),
+      "Accounts.getProfile": async (site: string) => site === "douyu"
+        ? { status: "valid", hasCookie: true }
+        : { status: "none", hasCookie: false },
+      "DouyuCheckin.status": async () => {
+        reads += 1;
+        return { enabled, hasCookie: true, lastStatus: success ? "success" : "failed", lastMessage: "签到未完成" };
+      },
+      "DouyuCheckin.setEnabled": async (next: boolean) => {
+        enabled = next;
+        return { enabled, hasCookie: true, lastStatus: "failed", lastMessage: "签到未完成" };
+      },
+    }),
+  });
+  await app.press("id:settings-open-account");
+  await app.waitUntil(() => app.enabled("id:account-douyu-checkin"));
+  const height = app.layout("id:account-douyu-row")!.height;
+  await app.press("id:account-douyu-checkin");
+  await app.waitFor("id:account-douyu-checkin-error");
+  expect(app.accessibility("id:account-douyu-checkin-error")?.role).toBe("alert");
+  expect(app.layout("id:account-douyu-row")!.height).toBe(height);
+  await app.press("id:account-douyu-checkin-dismiss");
+  await app.waitFor("id:account-douyu-checkin-error", { state: "gone" });
+  await app.wait(5200);
+  expect(reads).toBeGreaterThan(1);
+  expect(app.shows("text:签到未完成")).toBe(false);
+  success = true;
+  await app.waitFor("id:account-douyu-checkin-status", { timeout: 6000 });
+  expect(app.shows("text:斗鱼今日已签到。")).toBe(true);
+  await app.wait(4000);
+  expect(app.shows("id:account-douyu-checkin-status")).toBe(false);
+  expect(app.accessibility("id:account-douyu-checkin")?.selected).toBe(true);
 }, 15_000);
 
 test("哔哩哔哩共用一个扫码入口，同排展示两端登录状态", async () => {

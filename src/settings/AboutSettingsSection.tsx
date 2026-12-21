@@ -4,7 +4,7 @@ import {
   DISCLAIMER_SUMMARY,
   PROJECT_HOMEPAGE_URL,
 } from "../shared/about";
-import { Badge, Button, Dialog, Icon } from "../ui";
+import { Badge, Button, Dialog, Icon, useFeedback } from "../ui";
 import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -17,7 +17,7 @@ export function AboutSettingsSection(props: {
 } = {}) {
   const version = appInfo().version;
   const dialog = signal<"disclaimer" | "logs" | null>(null);
-  const projectOpenFailed = signal(false);
+  const notifyProject = useFeedback("about-project");
 
   function setDialog(next: ReturnType<typeof dialog>) {
     if (dialog() === next) return;
@@ -26,12 +26,12 @@ export function AboutSettingsSection(props: {
   }
 
   async function openProjectHomepage() {
-    projectOpenFailed.set(false);
+    notifyProject(null);
     try {
       const result = await openUrl(PROJECT_HOMEPAGE_URL);
-      if (!result.opened) projectOpenFailed.set(true);
+      if (!result.opened) notifyProject({ kind: "error", text: "未能打开浏览器，请稍后重试" });
     } catch {
-      projectOpenFailed.set(true);
+      notifyProject({ kind: "error", text: "未能打开浏览器，请稍后重试" });
     }
   }
 
@@ -70,7 +70,6 @@ export function AboutSettingsSection(props: {
         />
         <SettingsRow
           title="项目主页"
-          status={projectOpenFailed() ? "未能打开浏览器，请稍后重试" : undefined}
           control={
             <SettingsActionButton
               testID="about-project-homepage"

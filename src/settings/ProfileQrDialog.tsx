@@ -220,7 +220,7 @@ export function ProfileQrDialog(props: {
           <Button
             label={isMobile ? "重新扫码" : phase() === "error" ? "重新生成" : "生成二维码"}
             size="sm"
-            variant="primary"
+            variant="commit"
             testID="qr-profile-generate"
             onPress={() => void (isMobile ? receive() : generate())}
           />
@@ -229,7 +229,7 @@ export function ProfileQrDialog(props: {
           <Button
             label={phase() === "importing" ? "正在导入…" : "合并配置"}
             size="sm"
-            variant="primary"
+            variant="commit"
             loading={phase() === "importing"}
             testID="qr-profile-confirm"
             onPress={() => void confirmImport()}

@@ -1,22 +1,16 @@
-import { computed, resource, signal, Text, View } from "nsh";
+import { computed, resource, signal, View } from "nsh";
 import type { QualityLevel } from "../shared/types/player";
-import { Button } from "../ui";
+import { Button, useFeedback } from "../ui";
 import { qualitySettingsApi } from "./native";
 import { normalizeQualityLevel, qualityLevelLabel } from "./qualitySettings";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 
-type Feedback = {
-  kind: "success" | "error";
-  text: string;
-};
-
 export function QualitySettingsSection(props: { compact?: boolean } = {}) {
   const loaded = resource(async () => await qualitySettingsApi.load());
   const selected = () => normalizeQualityLevel(loaded() ?? "high");
   const saving = signal(false);
-  const feedback = signal<Feedback | null>(null);
-  const retryable = signal<QualityLevel | null>(null);
+  const notify = useFeedback("settings-quality-save");
 
   const loading = computed(
     () =>
@@ -28,28 +22,26 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
 
   async function saveQuality(level: QualityLevel) {
     if (savingRequest || saving() || loading() || loadError()) return;
-    if (selected() === level && retryable() === null) return;
+    if (selected() === level) return;
 
     savingRequest = true;
     saving.set(true);
-    retryable.set(null);
-    feedback.set(null);
+    notify(null);
     try {
       const returned = normalizeQualityLevel(await qualitySettingsApi.save(level));
       loaded.mutate(returned);
-      if (!props.compact) feedback.set({ kind: "success", text: "优先清晰度已保存" });
+      if (!props.compact) notify({ kind: "success", text: "优先清晰度已保存" });
     } catch {
-      retryable.set(level);
-      feedback.set({ kind: "error", text: "优先清晰度保存失败，请重试。" });
+      notify({
+        kind: "error",
+        text: "优先清晰度保存失败，请重试。",
+        retryLabel: "重试保存优先清晰度",
+        retry: () => void saveQuality(level),
+      });
     } finally {
       savingRequest = false;
       saving.set(false);
     }
-  }
-
-  function retrySave() {
-    const level = retryable();
-    if (level) void saveQuality(level);
   }
 
   return (
@@ -116,40 +108,6 @@ export function QualitySettingsSection(props: { compact?: boolean } = {}) {
             </View>
           }
         />
-
-        <If when={feedback()}>
-          {(current) => (
-            <View class="flex-row items-center gap-3 px-4 pb-3">
-              <Text
-                testID={
-                  current().kind === "success"
-                    ? "settings-quality-save-success"
-                    : "settings-quality-save-error"
-                }
-                role={current().kind === "error" ? "alert" : undefined}
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={current().text}
-                class={
-                  current().kind === "error"
-                    ? "min-w-0 flex-1 text-sm text-destructive"
-                    : "min-w-0 flex-1 text-sm text-primary"
-                }
-              >
-                {current().text}
-              </Text>
-              <If when={retryable()}>
-                <Button
-                  label="重试"
-                  size="sm"
-                  disabled={saving()}
-                  accessibilityLabel="重试保存优先清晰度"
-                  testID="settings-quality-save-retry"
-                  onPress={retrySave}
-                />
-              </If>
-            </View>
-          )}
-        </If>
       </If>
     </SettingsSectionFrame>
   );

@@ -2,7 +2,7 @@ import { resource, signal, Text, View } from "nsh";
 import { Settings } from "rlive-native";
 import { isHttpUrl } from "../features/iptv/playlistSource";
 import { directMediaProtocol } from "../iptv/playback";
-import { Button, Icon, Input } from "../ui";
+import { Button, Icon, Input, useFeedback } from "../ui";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import {
   normalizeProxyMode,
@@ -14,31 +14,11 @@ import {
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
 
-type Feedback = {
-  kind: "success" | "error";
-  text: string;
-};
-
 const proxyModes = [
   { value: "auto", label: "自动" },
   { value: "off", label: "关闭" },
   { value: "custom", label: "自定义" },
 ] as const;
-
-function SettingsSaveFeedback(props: { feedback: Feedback; testID: string }) {
-  const isError = () => props.feedback.kind === "error";
-  return (
-    <Text
-      testID={`${props.testID}-${props.feedback.kind}`}
-      role={isError() ? "alert" : undefined}
-      accessibilityLiveRegion="polite"
-      accessibilityLabel={props.feedback.text}
-      class={isError() ? "text-sm text-destructive" : "text-sm text-primary"}
-    >
-      {props.feedback.text}
-    </Text>
-  );
-}
 
 function normalizeM3uUrl(value: string | null | undefined): string | null {
   const trimmed = value?.trim() ?? "";
@@ -110,7 +90,7 @@ function ProxySettingsSection(props: {
   });
   const modeDraft = signal<ProxyMode | undefined>(undefined);
   const addressDraft = signal<string | undefined>(undefined);
-  const feedback = signal<Feedback | null>(null);
+  const notify = useFeedback("proxy-save");
   const saving = signal(false);
 
   const loading = () => loaded.state() === "unresolved" || loaded.loading();
@@ -122,12 +102,12 @@ function ProxySettingsSection(props: {
   function selectMode(next: ProxyMode) {
     if (saving() || mode() === next) return;
     modeDraft.set(next);
-    feedback.set(null);
+    notify(null);
   }
 
   function changeAddress(value: string) {
     addressDraft.set(value);
-    feedback.set(null);
+    notify(null);
   }
 
   async function save() {
@@ -137,15 +117,15 @@ function ProxySettingsSection(props: {
     const nextAddress = nextMode === "custom" ? address().trim() || null : null;
     const retainedAddress = nextMode === "custom" ? nextAddress : (loaded()?.address ?? null);
     saving.set(true);
-    feedback.set(null);
+    notify(null);
     try {
       await props.saveProxySettings(nextMode, nextAddress);
       loaded.mutate({ mode: nextMode, address: retainedAddress });
       modeDraft.set(undefined);
       addressDraft.set(undefined);
-      feedback.set({ kind: "success", text: "代理设置已保存" });
+      notify({ kind: "success", text: "代理设置已保存" });
     } catch {
-      feedback.set({ kind: "error", text: "代理设置保存失败，请重试。" });
+      notify({ kind: "error", text: "代理设置保存失败，请重试。" });
     } finally {
       saving.set(false);
     }
@@ -229,13 +209,6 @@ function ProxySettingsSection(props: {
           </View>
         </If>
 
-        <If when={feedback()}>
-          {(current) => (
-            <View class="px-4 py-3">
-              <SettingsSaveFeedback testID="proxy-save" feedback={current()} />
-            </View>
-          )}
-        </If>
       </If>
     </SettingsSectionFrame>
   );
@@ -244,7 +217,7 @@ function ProxySettingsSection(props: {
 function IptvSourceSettingsSection() {
   const loaded = resource(async () => normalizeM3uUrl(await Settings.getIptvCustomM3uUrl()));
   const draft = signal<string | undefined>(undefined);
-  const feedback = signal<Feedback | null>(null);
+  const notify = useFeedback("iptv-m3u-save");
   const saving = signal(false);
 
   const loading = () => loaded.state() === "unresolved" || loaded.loading();
@@ -255,20 +228,20 @@ function IptvSourceSettingsSection() {
     if (saving() || loading() || loadError()) return;
     const next = normalizeM3uUrl(address());
     if (next !== null && !isHttpUrl(next)) {
-      feedback.set({ kind: "error", text: "请输入以 http:// 或 https:// 开头的 M3U 地址" });
+      notify({ kind: "error", text: "请输入以 http:// 或 https:// 开头的 M3U 地址" });
       return;
     }
     saving.set(true);
-    feedback.set(null);
+    notify(null);
     try {
       await Settings.setIptvCustomM3uUrl(next);
       const readBack = normalizeM3uUrl(await Settings.getIptvCustomM3uUrl());
       if (readBack !== next) throw new Error("m3u readback mismatch");
       loaded.mutate(readBack);
       draft.set(undefined);
-      feedback.set({ kind: "success", text: next === null ? "自定义 M3U 地址已清除" : "自定义 M3U 地址已保存" });
+      notify({ kind: "success", text: next === null ? "自定义 M3U 地址已清除" : "自定义 M3U 地址已保存" });
     } catch {
-      feedback.set({ kind: "error", text: "M3U 地址保存失败，请重试。" });
+      notify({ kind: "error", text: "M3U 地址保存失败，请重试。" });
     } finally {
       saving.set(false);
     }
@@ -311,15 +284,10 @@ function IptvSourceSettingsSection() {
             saving={saving()}
             onChange={(value) => {
               draft.set(value);
-              feedback.set(null);
+              notify(null);
             }}
             onSubmit={() => void save()}
           />
-          <If when={feedback()}>
-            {(current) => (
-              <SettingsSaveFeedback testID="iptv-m3u-save" feedback={current()} />
-            )}
-          </If>
         </View>
       </If>
     </SettingsSectionFrame>
@@ -328,27 +296,27 @@ function IptvSourceSettingsSection() {
 
 function DirectPlaybackSettingsSection(props: { onPlayDirect?: (url: string) => void }) {
   const draft = signal("");
-  const error = signal<string | null>(null);
+  const notify = useFeedback("direct-play");
 
   function play() {
     const next = draft().trim();
     if (!isHttpUrl(next)) {
-      error.set("请输入以 http:// 或 https:// 开头的媒体直链");
+      notify({ kind: "error", text: "请输入以 http:// 或 https:// 开头的媒体直链" });
       return;
     }
     if (directMediaProtocol(next) === null) {
-      error.set("仅支持经本机媒体中继播放的 HLS 或 MP4 直链");
+      notify({ kind: "error", text: "仅支持经本机媒体中继播放的 HLS 或 MP4 直链" });
       return;
     }
     if (!props.onPlayDirect) {
-      error.set("直链播放入口尚未接入。");
+      notify({ kind: "error", text: "直链播放入口尚未接入。" });
       return;
     }
-    error.set(null);
+    notify(null);
     try {
       props.onPlayDirect(next);
     } catch {
-      error.set("无法开始播放，请重试。");
+      notify({ kind: "error", text: "无法开始播放，请重试。" });
     }
   }
 
@@ -368,23 +336,11 @@ function DirectPlaybackSettingsSection(props: { onPlayDirect?: (url: string) => 
           withPlayIcon
           onChange={(value) => {
             draft.set(value);
-            error.set(null);
+            notify(null);
           }}
           onSubmit={play}
         />
-
-        <If when={error()}>
-          <Text
-            testID="direct-play-error"
-            role="alert"
-            accessibilityLiveRegion="polite"
-            class="text-sm text-destructive"
-          >
-            {error()}
-          </Text>
-        </If>
-
-        <If when={props.onPlayDirect === undefined && error() === null}>
+        <If when={props.onPlayDirect === undefined}>
           <Text testID="direct-play-unavailable" class="text-sm text-muted-foreground">
             直链播放入口尚未接入。
           </Text>

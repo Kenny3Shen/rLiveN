@@ -1,6 +1,6 @@
 import type { NotificationPermission } from "nsh";
-import { Text, View } from "nsh";
-import { Badge, Button, Switch, type BadgeTone } from "../ui";
+import { effect, Text, View } from "nsh";
+import { Badge, Button, Switch, useFeedback, type BadgeTone } from "../ui";
 import {
   SettingsLabel,
   SettingsRow,
@@ -73,6 +73,15 @@ export function LiveStartNotificationSettingsSection(props: {
   controls: LiveStartNotificationControls;
 }) {
   const controls = () => props.controls;
+  const notify = useFeedback("live-start-notifications");
+  effect(() => {
+    const text = controls().state() === "ready" && controls().error();
+    notify(text ? {
+      kind: "error", text,
+      retryLabel: "重试读取开播通知设置",
+      retry: controls().reload,
+    } : null);
+  });
   const presentation = () => permissionPresentation(controls().permission());
   const permissionError = () => controls().permission() === "error";
   const canRequestPermission = () =>
@@ -126,7 +135,7 @@ export function LiveStartNotificationSettingsSection(props: {
 
         <SettingsRow
           testID="live-start-notifications-permission-row"
-          last={controls().error() === null}
+          last
           title={
             <View class="flex-row items-center gap-2">
               <SettingsLabel title="系统通知权限" hint={presentation().description} />
@@ -152,7 +161,7 @@ export function LiveStartNotificationSettingsSection(props: {
               <Button
                 label="请求权限"
                 size="sm"
-                variant="primary"
+                variant="commit"
                 loading={controls().pending()}
                 accessibilityLabel="请求系统通知权限"
                 testID="live-start-notifications-permission-request"
@@ -161,30 +170,6 @@ export function LiveStartNotificationSettingsSection(props: {
             ) : undefined
           }
         />
-
-        <If when={controls().error()}>
-          {(error) => (
-            <View class="flex-row items-center justify-between gap-3 px-4 py-3">
-              <Text
-                testID="live-start-notifications-error"
-                role="alert"
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={error()}
-                class="min-w-0 flex-1 text-sm text-destructive"
-              >
-                {error()}
-              </Text>
-              <Button
-                label="重试"
-                size="sm"
-                disabled={controls().pending()}
-                accessibilityLabel="重试读取开播通知设置"
-                testID="live-start-notifications-retry"
-                onPress={controls().reload}
-              />
-            </View>
-          )}
-        </If>
       </If>
     </SettingsSectionFrame>
   );

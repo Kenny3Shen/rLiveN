@@ -3,6 +3,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 export { ChipTab, ChipTabs } from "./ChipTabs";
 export { CollectionFilters, CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
+export { FeedbackToasts, useFeedback } from "./FeedbackToasts";
 export { FloatingAction } from "./FloatingAction";
 export { RefreshEmpty, RefreshList } from "./RefreshList";
 export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";

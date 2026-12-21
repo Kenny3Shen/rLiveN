@@ -1,5 +1,5 @@
 import { computed, effect, resource, signal, Text, View } from "nsh";
-import { Button, Separator, Switch } from "../ui";
+import { Button, Separator, Switch, useFeedback } from "../ui";
 import {
   initializeLiveRoomPrefetchPreference,
   liveRoomPrefetchEnabled,
@@ -18,16 +18,11 @@ import {
   settingsSwitchStyle,
 } from "./SettingsSectionFrame";
 
-type Feedback = {
-  kind: "success" | "error";
-  text: string;
-};
-
 export function RoomCardPreviewSettingsSection() {
   const loaded = resource(() => roomCardPreviewSettingsApi.load());
   const saving = signal(false);
-  const feedback = signal<Feedback | null>(null);
-  const retryable = signal<boolean | null>(null);
+  const notify = useFeedback("settings-room-card-preview-save");
+  const notifyPrefetch = useFeedback("settings-live-room-prefetch-save");
 
   const loading = computed(
     () =>
@@ -43,33 +38,38 @@ export function RoomCardPreviewSettingsSection() {
 
   const prefetchLoading = () => liveRoomPrefetchPreferenceState() === "loading";
   const prefetchLoadError = () => liveRoomPrefetchPreferenceState() === "error";
-  const prefetchSaveError = () => liveRoomPrefetchPreferenceSaveError();
+  effect(() => {
+    const text = liveRoomPrefetchPreferenceSaveError();
+    notifyPrefetch(text ? {
+      kind: "error", text,
+      retryLabel: "重试保存直播间预取设置",
+      retry: retryLiveRoomPrefetchPreferenceSave,
+    } : null);
+  });
 
   async function saveRoomCardPreview(next: boolean) {
     if (saving() || loading() || loadError()) return;
     if (loaded() === undefined || enabled() === next) return;
 
     saving.set(true);
-    retryable.set(null);
-    feedback.set(null);
+    notify(null);
     try {
       const returned = await roomCardPreviewSettingsApi.save(next);
       loaded.mutate(returned);
-      feedback.set({
+      notify({
         kind: "success",
         text: returned ? "直播卡片悬停预览已开启" : "直播卡片悬停预览已关闭",
       });
     } catch {
-      retryable.set(next);
-      feedback.set({ kind: "error", text: "直播卡片悬停预览保存失败，请重试。" });
+      notify({
+        kind: "error",
+        text: "直播卡片悬停预览保存失败，请重试。",
+        retryLabel: "重试保存直播卡片悬停预览",
+        retry: () => void saveRoomCardPreview(next),
+      });
     } finally {
       saving.set(false);
     }
-  }
-
-  function retrySave() {
-    const next = retryable();
-    if (next !== null) void saveRoomCardPreview(next);
   }
 
   return (
@@ -126,40 +126,6 @@ export function RoomCardPreviewSettingsSection() {
         />
       </If>
 
-      <If when={feedback()}>
-        {(current) => (
-          <View class="flex-row items-center justify-between gap-3 px-4 pb-3">
-            <Text
-              testID={
-                current().kind === "success"
-                  ? "settings-room-card-preview-save-success"
-                  : "settings-room-card-preview-save-error"
-              }
-              role={current().kind === "error" ? "alert" : undefined}
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={current().text}
-              class={
-                current().kind === "error"
-                  ? "min-w-0 flex-1 text-sm text-destructive"
-                  : "min-w-0 flex-1 text-sm text-primary"
-              }
-            >
-              {current().text}
-            </Text>
-            <If when={retryable() !== null}>
-              <Button
-                label="重试"
-                size="sm"
-                disabled={saving()}
-                accessibilityLabel="重试保存直播卡片悬停预览"
-                testID="settings-room-card-preview-save-retry"
-                onPress={retrySave}
-              />
-            </If>
-          </View>
-        )}
-      </If>
-
       <Separator class="bg-border-subtle" />
 
       <If when={prefetchLoading()}>
@@ -195,7 +161,7 @@ export function RoomCardPreviewSettingsSection() {
           testID="settings-live-room-prefetch-row"
           title="直播间预取"
           hint="鼠标或键盘焦点停留在直播间入口时提前准备播放。"
-          last={prefetchSaveError() === null}
+          last
           control={
             <Switch
               testID="settings-live-room-prefetch"
@@ -212,30 +178,6 @@ export function RoomCardPreviewSettingsSection() {
             />
           }
         />
-      </If>
-
-      <If when={prefetchSaveError()}>
-        {(current) => (
-          <View class="flex-row items-center justify-between gap-3 px-4 pb-3">
-            <Text
-              testID="settings-live-room-prefetch-save-error"
-              role="alert"
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={current()}
-              class="min-w-0 flex-1 text-sm text-destructive"
-            >
-              {current()}
-            </Text>
-            <Button
-              label="重试"
-              size="sm"
-              disabled={liveRoomPrefetchPreferenceSaving()}
-              accessibilityLabel="重试保存直播间预取设置"
-              testID="settings-live-room-prefetch-save-retry"
-              onPress={retryLiveRoomPrefetchPreferenceSave}
-            />
-          </View>
-        )}
       </If>
     </SettingsSectionFrame>
   );

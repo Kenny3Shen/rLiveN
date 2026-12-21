@@ -7,7 +7,7 @@ import {
   type ImportedProfileSummary,
 } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Input } from "../ui";
+import { Input, useFeedback } from "../ui";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import { LanSyncSettingsSection, type ProfileImportFeedback } from "./LanSyncSettingsSection";
 import { reloadLiveRoomPrefetchPreference } from "./liveRoomPrefetchPreference";
@@ -67,15 +67,15 @@ export function DataManagementSettingsSection(props: {
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
 }) {
-  const feedback = signal<Feedback | null>(null);
+  const notifyProfile = useFeedback("profile", { success: "profile-feedback", error: "profile-error" });
   const transfer = signal<TransferSource | null>(null);
   function showTransfer(source: TransferSource | null) {
-    if (source) feedback.set(null);
+    if (source) notifyProfile(null);
     transfer.set(source);
     props.onDialogOpenChange(source !== null);
   }
   const cacheUsage = resource(() => ImageCache.usage());
-  const cacheFeedback = signal<Feedback | null>(null);
+  const notifyCache = useFeedback("cache", { success: "cache-feedback", error: "cache-action-error" });
   const cacheAction = signal<"reveal" | "clear" | null>(null);
   const cacheBusy = () => cacheAction() !== null;
   const cacheLoading = computed(
@@ -99,15 +99,15 @@ export function DataManagementSettingsSection(props: {
   async function exportProfile() {
     if (busy() !== null) return;
     busy.set("export");
-    feedback.set(null);
+    notifyProfile(null);
     try {
       if (!(await Profile.exportArchive())) return;
-      feedback.set({
+      notifyProfile({
         kind: "success",
         text: "配置已导出。档案不包含 Cookie 或本机路径。",
       });
     } catch (cause) {
-      feedback.set({ kind: "error", text: `导出失败：${errorMessage(cause)}` });
+      notifyProfile({ kind: "error", text: `导出失败：${errorMessage(cause)}` });
     } finally {
       busy.set(null);
     }
@@ -116,13 +116,13 @@ export function DataManagementSettingsSection(props: {
   async function importProfile() {
     if (busy() !== null) return;
     busy.set("import");
-    feedback.set(null);
+    notifyProfile(null);
     try {
       const result = await Profile.importArchive();
       if (result === null) return;
-      feedback.set(await afterImport(importSummary(result, "导入"), props));
+      notifyProfile(await afterImport(importSummary(result, "导入"), props));
     } catch (cause) {
-      feedback.set({ kind: "error", text: `导入失败：${errorMessage(cause)}` });
+      notifyProfile({ kind: "error", text: `导入失败：${errorMessage(cause)}` });
     } finally {
       busy.set(null);
     }
@@ -131,14 +131,14 @@ export function DataManagementSettingsSection(props: {
   async function importDatabase() {
     if (busy() !== null) return;
     busy.set("database");
-    feedback.set(null);
+    notifyProfile(null);
     props.onDialogOpenChange(true);
     try {
       const rows = await Database.importRliveDatabase();
       if (rows === null) return;
-      feedback.set(await afterImport(`已从 rLive 导入 ${rows} 条记录。请重启 rLiveN 以应用全部设置。`, props));
+      notifyProfile(await afterImport(`已从 rLive 导入 ${rows} 条记录。请重启 rLiveN 以应用全部设置。`, props));
     } catch (cause) {
-      feedback.set({ kind: "error", text: `数据库导入失败：${errorMessage(cause)}` });
+      notifyProfile({ kind: "error", text: `数据库导入失败：${errorMessage(cause)}` });
     } finally {
       props.onDialogOpenChange(false);
       busy.set(null);
@@ -149,13 +149,13 @@ export function DataManagementSettingsSection(props: {
     if (cacheBusy() || cacheLoading() || cacheLoadError() || !cacheUsage()?.path) {
       return;
     }
-    cacheFeedback.set(null);
+    notifyCache(null);
     cacheAction.set("reveal");
     try {
       await ImageCache.reveal();
     } catch {
       if (!cacheDisposed) {
-        cacheFeedback.set({ kind: "error", text: "无法显示缓存目录，请重试。" });
+        notifyCache({ kind: "error", text: "无法显示缓存目录，请重试。" });
       }
     } finally {
       if (!cacheDisposed) cacheAction.set(null);
@@ -164,17 +164,17 @@ export function DataManagementSettingsSection(props: {
 
   async function clearCache() {
     if (cacheBusy() || cacheLoading() || cacheLoadError() || !cacheUsage()) return;
-    cacheFeedback.set(null);
+    notifyCache(null);
     cacheAction.set("clear");
     try {
       const next = await ImageCache.clear();
       if (!cacheDisposed) {
         cacheUsage.mutate(next);
-        cacheFeedback.set({ kind: "success", text: "已清除图片缓存。" });
+        notifyCache({ kind: "success", text: "已清除图片缓存。" });
       }
     } catch {
       if (!cacheDisposed) {
-        cacheFeedback.set({ kind: "error", text: "清除缓存失败，请重试。" });
+        notifyCache({ kind: "error", text: "清除缓存失败，请重试。" });
       }
     } finally {
       if (!cacheDisposed) cacheAction.set(null);
@@ -183,7 +183,7 @@ export function DataManagementSettingsSection(props: {
 
   function retryCache() {
     if (cacheBusy()) return;
-    cacheFeedback.set(null);
+    notifyCache(null);
     void cacheUsage.refetch();
   }
 
@@ -251,25 +251,6 @@ export function DataManagementSettingsSection(props: {
             />
           }
         />
-        <If when={feedback()}>
-          {(current) => (
-            <View class="px-4 pb-3 pt-0.5">
-              <Text
-                testID={current().kind === "success" ? "profile-feedback" : "profile-error"}
-                role={current().kind === "error" ? "alert" : undefined}
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={current().text}
-                class={
-                  current().kind === "error"
-                    ? "text-sm leading-5 text-destructive"
-                    : "text-sm leading-5 text-primary"
-                }
-              >
-                {current().text}
-              </Text>
-            </View>
-          )}
-        </If>
       </SettingsSectionFrame>
 
       <If when={transfer()}>
@@ -284,7 +265,7 @@ export function DataManagementSettingsSection(props: {
               const message = await afterImport(importSummary(result, "合并") + accounts, props);
               const origin = source();
               if (origin.kind === "lan") origin.onFeedback(message);
-              else feedback.set(message);
+              else notifyProfile(message);
             }}
           />
         )}
@@ -357,21 +338,6 @@ export function DataManagementSettingsSection(props: {
             </If>
           </View>
 
-          <If when={cacheFeedback()}>
-            {(current) => (
-              <Text
-                testID={current().kind === "success" ? "cache-feedback" : "cache-action-error"}
-                role={current().kind === "error" ? "alert" : undefined}
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={current().text}
-                class={`mt-2 text-sm leading-5 ${
-                  current().kind === "error" ? "text-destructive" : "text-primary"
-                }`}
-              >
-                {current().text}
-              </Text>
-            )}
-          </If>
         </View>
       </SettingsSectionFrame>
     </>

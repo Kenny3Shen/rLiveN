@@ -18,7 +18,7 @@ import {
   isSecureLanSyncCode,
   validateLanSyncReceiver,
 } from "../features/settings/lanSync";
-import { Icon, IconButton, Input, Switch } from "../ui";
+import { Icon, IconButton, Input, Switch, useFeedback } from "../ui";
 import { spinMotion } from "../ui/motion";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
@@ -83,25 +83,6 @@ function InputShell(props: { children?: JSX.Element }) {
     <View class={`${isMobile ? "min-h-12" : "h-8"} flex-row items-center rounded-(--radius) border border-input bg-background`}>
       {props.children}
     </View>
-  );
-}
-
-function SyncFeedback(props: { feedback: Feedback; testID: string }) {
-  const isError = () => props.feedback.kind === "error";
-  return (
-    <Text
-      testID={props.testID}
-      role={isError() ? "alert" : undefined}
-      accessibilityLiveRegion="polite"
-      accessibilityLabel={props.feedback.text}
-      class={
-        isError()
-          ? "text-sm leading-[21px] text-destructive"
-          : "text-sm leading-[21px] text-primary"
-      }
-    >
-      {props.feedback.text}
-    </Text>
   );
 }
 
@@ -217,8 +198,8 @@ export function LanSyncSettingsSection(props: {
   const receivePending = signal(false);
   const address = signal("");
   const code = signal("");
-  const feedback = signal<Feedback | null>(null);
-  const copyFeedback = signal<Feedback | null>(null);
+  const notify = useFeedback("lan-sync", { success: "lan-sync-feedback", error: "lan-sync-error" });
+  const notifyCopy = useFeedback("lan-sync-copy", { success: "lan-sync-copy-feedback", error: "lan-sync-copy-feedback" });
   const componentOwner = Symbol("lan-sync-send-owner");
 
   let disposed = false;
@@ -286,18 +267,18 @@ export function LanSyncSettingsSection(props: {
   });
 
   function clearFeedback() {
-    feedback.set(null);
-    copyFeedback.set(null);
+    notify(null);
+    notifyCopy(null);
   }
 
   async function copyValue(value: string, label: string) {
-    copyFeedback.set(null);
+    notifyCopy(null);
     try {
       const result = await Clipboard.writeText(value);
-      if (!disposed) copyFeedback.set(copiedFeedback(result, label));
+      if (!disposed) notifyCopy(copiedFeedback(result, label));
     } catch {
       if (!disposed) {
-        copyFeedback.set({
+        notifyCopy({
           kind: "error",
           text: `无法访问剪贴板，请手动选择并复制${label}。`,
         });
@@ -320,7 +301,7 @@ export function LanSyncSettingsSection(props: {
       if (lanSyncSendLock()?.owner === componentOwner) lanSyncSendLock.set(null);
       if (!disposed && startRevision === revision) {
         session.set(null);
-        feedback.set({
+        notify({
           kind: "error",
           text: `创建同步会话失败：${props.formatError(cause)}`,
         });
@@ -368,7 +349,7 @@ export function LanSyncSettingsSection(props: {
       return true;
     } catch (cause) {
       if (!disposed) {
-        feedback.set({
+        notify({
           kind: "error",
           text: `停止同步会话失败：${props.formatError(cause)}`,
         });
@@ -405,14 +386,14 @@ export function LanSyncSettingsSection(props: {
     const pairingCode = code().trim();
     const validationError = validateLanSyncReceiver(endpoint, pairingCode);
     if (validationError !== null) {
-      feedback.set({ kind: "error", text: `${validationError}。` });
+      notify({ kind: "error", text: `${validationError}。` });
       return;
     }
 
     clearFeedback();
     if (isSecureLanSyncCode(pairingCode)) {
       code.set("");
-      props.onReceiveSecure({ kind: "lan", address: endpoint, code: pairingCode, onFeedback: feedback.set });
+      props.onReceiveSecure({ kind: "lan", address: endpoint, code: pairingCode, onFeedback: notify });
       return;
     }
 
@@ -420,10 +401,10 @@ export function LanSyncSettingsSection(props: {
     try {
       const imported = await Profile.receiveLanSync(endpoint, pairingCode);
       const result = await props.afterImport(imported);
-      if (!disposed) feedback.set(result);
+      if (!disposed) notify(result);
     } catch (cause) {
       if (!disposed) {
-        feedback.set({
+        notify({
           kind: "error",
           text: `同步失败：${props.formatError(cause)}`,
         });
@@ -662,27 +643,6 @@ export function LanSyncSettingsSection(props: {
           </View>
         </If>
 
-        <If when={feedback()}>
-          {(current) => (
-            <SyncFeedback
-              feedback={current()}
-              testID={
-                current().kind === "success"
-                  ? "lan-sync-feedback"
-                  : "lan-sync-error"
-              }
-            />
-          )}
-        </If>
-
-        <If when={copyFeedback()}>
-          {(current) => (
-            <SyncFeedback
-              feedback={current()}
-              testID="lan-sync-copy-feedback"
-            />
-          )}
-        </If>
       </View>
     </SettingsSectionFrame>
   );

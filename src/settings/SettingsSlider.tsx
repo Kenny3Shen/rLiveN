@@ -44,7 +44,7 @@ export function SettingsSlider(props: {
             isMobile ? "top-1/2 -translate-y-1/2" : "top-2.5"
           }`}
         >
-          <View class="h-full bg-primary" style={{ width: progressWidth() }} />
+          <View class="h-full bg-control-range" style={{ width: progressWidth() }} />
         </View>
         <Slider
           testID={props.testID}
@@ -57,7 +57,8 @@ export function SettingsSlider(props: {
           class="w-full"
           trackClass={`${isMobile ? "h-12" : "h-6"} w-full justify-center px-1.5`}
           indicatorClass="h-1"
-          thumbClass={`${isMobile ? "size-5" : "size-3"} rounded-full border border-ring bg-primary-foreground hover:ring-3 hover:ring-ring/50 focus-visible:ring-2 focus-visible:ring-ring`}
+          rangeClass="rounded-full bg-control-range"
+          thumbClass={`${isMobile ? "size-5" : "size-3"} rounded-full border border-muted-foreground/70 bg-background hover:ring-3 hover:ring-muted-foreground/20 focus-visible:ring-2 focus-visible:ring-ring`}
           onChange={({ value }) => { if (typeof value === "number") props.onPreview(value); }}
           onChangeEnd={({ value }) => { if (typeof value === "number") props.onCommit(value); }}
         />

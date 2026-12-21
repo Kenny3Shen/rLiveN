@@ -1,5 +1,6 @@
 import { cleanup, effect, resource, signal, Text } from "nsh";
 import { Accounts, BilibiliTv, DouyuCheckin, type BilibiliTvProfile, type WebAccountProfile } from "rlive-native";
+import { useFeedback } from "../ui";
 import { SITE_LABELS } from "../shared/siteId";
 import { AccountDialog, type AccountEditor } from "./AccountDialog";
 import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
@@ -58,7 +59,7 @@ function createDouyuCheckinControls(source: () => number | false) {
     return loaded?.revision === source() ? loaded.summary : undefined;
   };
   const pending = signal(false);
-  const failedRevision = signal<number | null>(null);
+  const notify = useFeedback("account-douyu-checkin", { success: "account-douyu-checkin-status" });
   const visible = () => source() !== false;
   let disposed = false;
 
@@ -74,35 +75,35 @@ function createDouyuCheckinControls(source: () => number | false) {
     return () => clearInterval(timer);
   });
 
-  function resultText(): string | null {
-    if (!visible()) return null;
+  function result() {
+    if (!visible()) return;
+    if (status.state() === "errored") return { kind: "error", text: "斗鱼签到状态读取失败，稍后自动重试。" } as const;
     const current = currentState();
-    if (current === undefined) {
-      return status.state() === "errored" ? null : "正在读取签到状态。";
+    if (!current) return;
+    if (!current.hasCookie) {
+      return { kind: "error", text: "斗鱼登录凭据不完整，请重新登录斗鱼后再开启自动签到。" } as const;
     }
+    if (!current.enabled) return;
     if (current.lastStatus === "success" || current.lastStatus === "already") {
-      return "今日已签到。";
+      return { kind: "success", text: "斗鱼今日已签到。" } as const;
     }
-    if (current.enabled && current.lastStatus === "failed") {
-      return current.lastMessage ?? "今日签到未成功。";
+    if (current.lastStatus === "failed") {
+      return { kind: "error", text: current.lastMessage ?? "斗鱼今日签到未成功。" } as const;
     }
-    if (current.enabled) {
-      return current.lastSuccessDate
-        ? `上次签到：${shortDate(current.lastSuccessDate)}。`
-        : "今日尚未签到。";
-    }
-    return null;
+    return { kind: "info", text: current.lastSuccessDate
+      ? "上次签到：" + shortDate(current.lastSuccessDate)
+      : "今日尚未签到" } as const;
   }
 
-  function errorText(): string | null {
-    if (!visible()) return null;
-    if (failedRevision() === source()) return "自动签到设置保存失败，请重试。";
-    if (status.state() === "errored") return "签到状态读取失败，请重试。";
-    if (currentState()?.hasCookie === false) {
-      return "斗鱼登录凭据不完整，请重新登录斗鱼后再开启自动签到。";
-    }
-    return null;
-  }
+  let lastNotice: string | undefined;
+  effect(() => {
+    if (visible() && status.loading()) return;
+    const message = result();
+    const notice = message?.kind === "info" ? undefined : message;
+    if (notice?.text === lastNotice) return;
+    lastNotice = notice?.text;
+    notify(notice ?? null);
+  });
 
   async function setEnabled(enabled: boolean) {
     const current = currentState();
@@ -117,12 +118,14 @@ function createDouyuCheckinControls(source: () => number | false) {
       return;
     }
     pending.set(true);
-    failedRevision.set(null);
+    notify(null);
     try {
       const summary = await DouyuCheckin.setEnabled(enabled);
       if (!disposed && source() === revision) status.mutate({ revision, summary });
     } catch {
-      if (!disposed && source() === revision) failedRevision.set(revision);
+      if (!disposed && source() === revision) {
+        notify({ kind: "error", text: "斗鱼自动签到设置保存失败，请重试。" });
+      }
     } finally {
       if (!disposed) pending.set(false);
     }
@@ -132,8 +135,7 @@ function createDouyuCheckinControls(source: () => number | false) {
     state: currentState,
     enabled: () => currentState()?.enabled ?? false,
     pending,
-    resultText,
-    errorText,
+    resultText: () => result()?.text,
     setEnabled: (enabled: boolean) => void setEnabled(enabled),
   };
 }
@@ -150,7 +152,7 @@ function AccountSiteRow(props: {
     () => props.site,
     (site) => Accounts.getProfile(site),
   );
-  const lastChange = signal<string | null>(null);
+  const notify = useFeedback("account-" + props.site);
   const accountRevision = signal(0);
   const douyuCheckin = createDouyuCheckinControls(() =>
     props.site === "douyu" && profile()?.hasCookie && !profile.loading()
@@ -161,7 +163,7 @@ function AccountSiteRow(props: {
   const status = (): AccountRowStatus => bilibili
     ? apiStatus("Web", profile()?.status ?? "none", profile.loading(), profile.state() === "errored")
     : profile.loading()
-      ? { label: lastChange() ?? "正在检查登录状态", tone: "outline" }
+      ? { label: "正在检查登录状态", tone: "outline" }
       : profile.state() === "errored"
         ? { label: "无法读取本机账号", tone: "outline" }
         : profileStatus(profile());
@@ -171,7 +173,7 @@ function AccountSiteRow(props: {
       site: props.site,
       mode,
       onSaved: (message) => {
-        lastChange.set(message);
+        notify({ kind: "success", text: message });
         if (bilibili) {
           if (mode !== "manual") appProfile.refetch();
           props.onBilibiliChange?.(mode !== "manual");
@@ -215,7 +217,6 @@ function AccountSiteRow(props: {
               accessibilityLabel={`重试检查${name()}账号`}
               testID={`account-${props.site}-retry`}
               onPress={() => {
-                lastChange.set(null);
                 profile.refetch();
                 if (bilibili) appProfile.refetch();
               }}
@@ -233,6 +234,7 @@ function AccountSiteRow(props: {
           <If when={props.site === "douyu" && profile()?.hasCookie}>
             <AccountSettingsAction
               label="自动签到"
+              hint={douyuCheckin.resultText()}
               variant={douyuCheckin.enabled() ? "primary" : "secondary"}
               selected={douyuCheckin.enabled()}
               loading={douyuCheckin.pending()}
@@ -251,34 +253,6 @@ function AccountSiteRow(props: {
     >
       <If when={bilibili && appDetails(appProfile())}>
         {(details) => <Text class="text-sm leading-5 text-muted-foreground">{details()}</Text>}
-      </If>
-      <If when={bilibili && lastChange()}>
-        {(message) => (
-          <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-muted-foreground">{message()}</Text>
-        )}
-      </If>
-      <If when={douyuCheckin.resultText()}>
-        {(text) => (
-          <Text
-            testID="account-douyu-checkin-status"
-            accessibilityLiveRegion="polite"
-            class="text-sm leading-5 text-muted-foreground"
-          >
-            {text()}
-          </Text>
-        )}
-      </If>
-      <If when={douyuCheckin.errorText()}>
-        {(message) => (
-          <Text
-            testID="account-douyu-checkin-error"
-            role="alert"
-            accessibilityLiveRegion="polite"
-            class="text-sm leading-5 text-destructive"
-          >
-            {message()}
-          </Text>
-        )}
       </If>
     </AccountSettingsRow>
   );

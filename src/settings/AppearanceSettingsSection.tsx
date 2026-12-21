@@ -1,4 +1,5 @@
-import { Text, View } from "nsh";
+import { effect, Text, View } from "nsh";
+import { useFeedback } from "../ui";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import {
   setThemePreference,
@@ -18,6 +19,11 @@ const themeOptions = [
 ] as const;
 
 export function AppearanceSettingsSection() {
+  const notify = useFeedback("theme-write");
+  effect(() => {
+    notify(themeWriteFailed() ? { kind: "error", text: "仅本次生效" } : null);
+  });
+
   return (
     <SettingsSectionFrame title="外观" testID="theme-settings">
       <SettingsRow
@@ -49,18 +55,6 @@ export function AppearanceSettingsSection() {
         }
         last
       />
-      <If when={themeWriteFailed()}>
-        <View class="px-4 pb-3">
-          <Text
-            testID="theme-write-error"
-            role="alert"
-            accessibilityLiveRegion="polite"
-            class="text-sm text-destructive"
-          >
-            仅本次生效
-          </Text>
-        </View>
-      </If>
     </SettingsSectionFrame>
   );
 }

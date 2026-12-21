@@ -127,7 +127,7 @@ export function SettingsPage(props: {
             <If when={section() === "playback"}>
               <QualitySettingsSection />
               <SettingsSectionFrame title="B 站视频">
-                <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" last control={<VideoRecommendApi />} />
+                <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" last control={<VideoRecommendApi settings />} />
               </SettingsSectionFrame>
               <If when={!isMobile}>
                 <RoomCardPreviewSettingsSection />

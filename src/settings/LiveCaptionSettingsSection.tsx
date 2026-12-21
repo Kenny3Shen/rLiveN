@@ -1,7 +1,7 @@
 import { computed, resource, signal, Text, View } from "nsh";
 import { Settings, type LiveCaptionPreferences } from "rlive-native";
 import { updateLiveCaptionPreferences } from "../live/liveCaptionPreferences";
-import { Button, Icon, Select, Switch } from "../ui";
+import { Button, Icon, Select, Switch, useFeedback } from "../ui";
 import { colorMotion } from "../ui/motion";
 import { isMobile } from "../shell/device";
 import { CaptionHotwordsSetting } from "./CaptionHotwordsSetting";
@@ -12,10 +12,6 @@ import {
   settingsSwitchStyle,
 } from "./SettingsSectionFrame";
 import { SettingsSlider } from "./SettingsSlider";
-
-type Feedback = {
-  text: string;
-};
 
 type PreferenceSelectProps = {
   label: string;
@@ -91,7 +87,7 @@ export function LiveCaptionSettingsSection(props: {
   const loaded = resource(() => Settings.getLiveCaptionPreferences());
   const draft = signal<LiveCaptionPreferences | null>(null);
   const saving = signal(false);
-  const feedback = signal<Feedback | null>(null);
+  const notify = useFeedback("settings-live-captions-save");
 
   const loading = computed(
     () =>
@@ -109,11 +105,11 @@ export function LiveCaptionSettingsSection(props: {
     const next = { ...value, ...patch };
     if (samePreferences(base, next)) {
       draft.set(null);
-      feedback.set(null);
+      notify(null);
       return;
     }
     draft.set(next);
-    feedback.set(null);
+    notify(null);
     if (persist) void save(next);
   }
 
@@ -122,7 +118,7 @@ export function LiveCaptionSettingsSection(props: {
     if (!value || !base || saving() || loading() || loadError() || samePreferences(base, value)) return;
 
     saving.set(true);
-    feedback.set(null);
+    notify(null);
     try {
       const saved = await updateLiveCaptionPreferences({
         model: value.model,
@@ -137,9 +133,11 @@ export function LiveCaptionSettingsSection(props: {
       loaded.mutate(saved);
       draft.set(null);
       props.onSaved?.(saved);
-      feedback.set(null);
     } catch {
-      feedback.set({
+      notify({
+        kind: "error",
+        retryLabel: "重试保存语音字幕设置",
+        retry: () => void save(),
         text: "语音字幕设置保存失败，草稿已保留，请重试。",
       });
     } finally {
@@ -149,7 +147,7 @@ export function LiveCaptionSettingsSection(props: {
 
   function retryLoad() {
     draft.set(null);
-    feedback.set(null);
+    notify(null);
     void loaded.refetch();
   }
 
@@ -315,7 +313,7 @@ export function LiveCaptionSettingsSection(props: {
             <SettingsRow
               compact={props.compact}
               testID="settings-live-captions-font-size-row"
-              last={feedback() === null}
+              last
               title={<SettingsLabel compact={props.compact} title="字幕字号" hint="播放器字幕文字的大小。" />}
               control={
                 <SettingsSlider
@@ -333,29 +331,6 @@ export function LiveCaptionSettingsSection(props: {
                 />
               }
             />
-
-            <If when={feedback()}>
-              {(currentFeedback) => (
-                <View class="flex-row items-center gap-3 px-4 pb-3">
-                  <Text
-                    testID="settings-live-captions-save-error"
-                    role="alert"
-                    accessibilityLiveRegion="polite"
-                    class="min-w-0 flex-1 text-sm leading-[21px] text-destructive"
-                  >
-                    {currentFeedback().text}
-                  </Text>
-                  <Button
-                    label="重试"
-                    size="sm"
-                    disabled={saving()}
-                    accessibilityLabel="重试保存语音字幕设置"
-                    testID="settings-live-captions-save-retry"
-                    onPress={() => void save()}
-                  />
-                </View>
-              )}
-            </If>
           </View>
         )}
       </If>

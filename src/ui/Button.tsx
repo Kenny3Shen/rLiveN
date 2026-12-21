@@ -2,13 +2,15 @@ import { platform, split, Text, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
 import { colorMotion, controlMotion, iconMotion } from "./motion";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
+export type ButtonVariant = "primary" | "commit" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
 export type ButtonSize = "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
 
 function variantClass(variant: ButtonVariant) {
   switch (variant) {
     case "primary":
       return "bg-primary text-primary-foreground hover:bg-primary/85 active:bg-primary/75";
+    case "commit":
+      return "bg-control-active text-control-active-foreground hover:bg-control-active/85 active:bg-control-active/75";
     case "secondary":
       return "border border-border bg-card text-foreground hover:bg-muted active:bg-muted/80";
     case "danger":
@@ -51,6 +53,8 @@ function labelClass(variant: ButtonVariant) {
   switch (variant) {
     case "primary":
       return "text-sm font-medium text-primary-foreground";
+    case "commit":
+      return "text-sm font-medium text-control-active-foreground";
     case "danger":
       return "text-sm font-medium text-destructive";
     case "media":

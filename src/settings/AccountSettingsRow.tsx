@@ -1,6 +1,6 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
-import { Badge, Button } from "../ui";
+import { Badge, Button, TooltipHint } from "../ui";
 import { SiteLogo } from "../ui/SiteLogo";
 import { SettingsLabel, SettingsRow } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
@@ -74,6 +74,7 @@ export function AccountSettingsAction(props: {
   label: string;
   testID: string;
   accessibilityLabel: string;
+  hint?: string;
   variant?: "primary" | "secondary" | "danger";
   selected?: boolean;
   disabled?: boolean;
@@ -82,7 +83,7 @@ export function AccountSettingsAction(props: {
 }) {
   const variant = () => props.variant ?? "secondary";
   const tone = () => variant() === "primary"
-    ? "text-primary-foreground"
+    ? "text-control-active-foreground"
     : variant() === "danger"
       ? "text-destructive"
       : "text-foreground";
@@ -90,10 +91,12 @@ export function AccountSettingsAction(props: {
   return (
     <Button
       size="compact"
-      variant={variant()}
+      variant={variant() === "primary" ? "commit" : variant()}
       class={`rounded-[9.6px] ${isMobile ? "min-h-12" : ""} ${variant() === "secondary" ? "bg-background" : ""}`}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.hint}
+      tooltip={props.hint ? <TooltipHint label={props.hint} /> : undefined}
       selected={props.selected}
       disabled={props.disabled}
       loading={props.loading}

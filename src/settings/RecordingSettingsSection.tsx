@@ -1,7 +1,7 @@
 import { linkedSignal, resource, signal, Text, View } from "nsh";
 import { Recording, type NativeRecordingPreferences } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
-import { Button, Input, Switch } from "../ui";
+import { Button, Input, Switch, useFeedback } from "../ui";
 import { recordingMessage } from "../recording/recordingController";
 import { SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
@@ -26,19 +26,19 @@ export function RecordingSettingsSection() {
   });
   const includeDanmaku = linkedSignal(() => preferences()?.includeDanmaku ?? true);
   const busy = signal(false);
-  const feedback = signal<{ error: boolean; text: string; retry?: () => void } | null>(null);
+  const notify = useFeedback("recording-settings");
 
   async function operation(task: () => Promise<unknown>, message: string, retryTask = task) {
     if (busy()) return;
     busy.set(true);
-    feedback.set(null);
+    notify(null);
     try {
       await task();
-      if (message) feedback.set({ text: message, error: false });
+      if (message) notify({ text: message, kind: "success" });
     } catch (error) {
-      feedback.set({
+      notify({
         text: recordingMessage(error),
-        error: true,
+        kind: "error",
         retry: () => void operation(retryTask, message, retryTask),
       });
     } finally {
@@ -52,7 +52,7 @@ export function RecordingSettingsSection() {
       const value = draft()[field.key]?.trim() ?? "";
       const parsed = Number(value);
       if (!/^\d+$/.test(value) || parsed < field.min || parsed > field.max) {
-        feedback.set({ text: `「${field.title}」请输入 ${field.min} 至 ${field.max} 的整数。`, error: true });
+        notify({ text: `「${field.title}」请输入 ${field.min} 至 ${field.max} 的整数。`, kind: "error" });
         return;
       }
       next[field.key] = parsed;
@@ -96,7 +96,7 @@ export function RecordingSettingsSection() {
                   accessibilityLabel={field().title}
                   onChange={({ value }) => {
                     draft.update((current) => ({ ...current, [field().key]: value }));
-                    feedback.set(null);
+                    notify(null);
                   }}
                   onBlur={() => savePreferences()}
                   onSubmit={() => savePreferences()}
@@ -115,11 +115,11 @@ export function RecordingSettingsSection() {
           {(current) => (
             <View class="gap-3 p-4">
               <Text class="text-sm text-muted-foreground">{current().availableBytes == null ? "无法读取可用空间" : `可用空间 ${formatByteSize(current().availableBytes!)}`}</Text>
-              <Input class={inputClass} value={path()} disabled={busy()} accessibilityLabel="录制保存目录" onChange={({ value }) => path.set(value)} />
+              <Input class={inputClass} value={path()} disabled={busy()} accessibilityLabel="录制保存目录" onChange={({ value }) => { path.set(value); notify(null); }} />
               <View class="flex-row flex-wrap justify-end gap-2">
-                <Button label="打开目录" size="sm" disabled={busy()} onPress={() => void Recording.revealStorage().catch((error) => feedback.set({ text: recordingMessage(error), error: true }))} />
+                <Button label="打开目录" size="sm" disabled={busy()} onPress={() => void Recording.revealStorage().catch((error) => notify({ text: recordingMessage(error), kind: "error" }))} />
                 <Button label="恢复默认" size="sm" disabled={busy() || current().isDefault} onPress={() => changeStorage(null)} />
-                <Button label="移动录制到此目录" size="sm" variant="primary" class={isMobile ? "w-full" : undefined} disabled={busy() || !path().trim() || path().trim() === current().path} onPress={() => changeStorage(path().trim())} />
+                <Button label="移动录制到此目录" size="sm" variant="commit" class={isMobile ? "w-full" : undefined} disabled={busy() || !path().trim() || path().trim() === current().path} onPress={() => changeStorage(path().trim())} />
               </View>
             </View>
           )}
@@ -128,22 +128,6 @@ export function RecordingSettingsSection() {
           <SettingsRow title={recordingMessage(storage.error())} last control={<Button label="重试" size="sm" onPress={() => void storage.refetch()} />} />
         </If>
       </SettingsSectionFrame>
-      <If when={feedback()}>
-        {(result) => (
-          <View class="flex-row items-center gap-3 px-4 py-2">
-            <Text
-              role={result().error ? "alert" : undefined}
-              accessibilityLiveRegion="polite"
-              class={result().error ? "min-w-0 flex-1 text-sm text-destructive" : "min-w-0 flex-1 text-sm text-foreground"}
-            >
-              {result().text}
-            </Text>
-            <If when={result().retry}>
-              <Button label="重试" size="sm" disabled={busy()} onPress={() => result().retry?.()} />
-            </If>
-          </View>
-        )}
-      </If>
     </>
   );
 }

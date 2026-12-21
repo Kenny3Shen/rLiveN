@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, resource, signal, View } from "nsh";
 import type { Accessor, Resource, ViewRef } from "nsh";
 import { Settings, type DanmakuFilter } from "rlive-native";
 import { DANMAKU_MERGE_WINDOW_SECONDS_MAX, DANMAKU_MERGE_WINDOW_SECONDS_MIN } from "../shared/danmakuAggregation";
@@ -7,7 +7,7 @@ import {
   DANMAKU_SHIELD_ENTRY_MAX_LENGTH,
   normalizeDanmakuFilterEntries,
 } from "../shared/danmakuFilter";
-import { Badge, Button, Switch } from "../ui";
+import { Badge, Button, Switch, useFeedback } from "../ui";
 import { SettingsEntryListEditor, SettingsEntryListManageButton } from "./SettingsEntryListEditor";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 import { SettingsSlider } from "./SettingsSlider";
@@ -184,6 +184,11 @@ export function DanmakuFilterSettingsContent(props: {
     loaded, saving, saveError, active, unreadable, mergeValue,
   } = props.state;
 
+  const notify = useFeedback("settings-danmaku-filter-save");
+  effect(() => {
+    notify(saveError() && active() === null ? { kind: "error", text: "消息过滤未保存，请重试。" } : null);
+  });
+
   function saveEntries(field: FilterList, entries: string[]) {
     return props.state.save(field === "shieldWords" ? { shieldWords: entries } : { blockedUsers: entries });
   }
@@ -283,9 +288,6 @@ export function DanmakuFilterSettingsContent(props: {
               );
               }}
             </Each>
-            <If when={saveError() && active() === null}>
-              <Text role="alert" class="px-4 pb-3 text-sm leading-5 text-destructive">消息过滤未保存，请重试。</Text>
-            </If>
             <If when={props.presentation === "inline" ? null : active()}>
               {(field) => <FilterListEditor field={field()} entries={filter()[field()]} saving={saving()} saveError={saveError()}
                 onCommit={(entries) => saveEntries(field(), entries)} onClose={() => props.state.show(null)} />}
