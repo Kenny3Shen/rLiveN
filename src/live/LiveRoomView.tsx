@@ -5,6 +5,7 @@ import {
   effect,
   Image,
   keymap,
+  linkedSignal,
   Overlay,
   platform,
   reduceMotion,
@@ -22,7 +23,6 @@ import { NavPage, Toast, ToastManager, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { Settings } from "rlive-native";
-import { reportFailure } from "../diagnostics";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
@@ -49,18 +49,13 @@ import { supportsLiveSuperChat } from "../shared/superChat";
 import type {
   LiveApi,
   LiveChatMessage,
-  LivePreparedRoom,
-  LiveRoomItem,
-  LiveRoomSession,
   LiveRoomTarget,
 } from "./types";
 import {
   LIVE_SITE_LABELS,
-  errorMessage,
   formatOnline,
   livePlayerAccessibilityLabel,
   normalizePublicRoomUrl,
-  nextLiveMediaPosition,
   targetKey,
 } from "./liveModel";
 import { Button, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
@@ -82,6 +77,7 @@ import { LivePlaybackSettings } from "./LivePlaybackSettings";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
 import { createLiveRoomFollowSession } from "./liveRoomFollowSession";
+import { createLiveRoomPlayback } from "./liveRoomPlayback";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import { LiveRoomSettingsPanel } from "./LiveRoomSettingsPanel";
 import {
@@ -94,8 +90,6 @@ import { createLiveRoomSleepTimer } from "./LiveRoomSleepTimer";
 import { LiveRoomLinkBar, LiveRoomMoreActions } from "./LiveRoomTools";
 import { LiveSuperChatOverlay } from "./LiveSuperChatOverlay";
 
-type RoomStatus = "preparing" | "opening" | "ready" | "request-error";
-type StreamRequestMode = "open" | "quality" | "source" | "reconnect";
 type CopyLinkKind = "room" | "playback";
 type CopyFeedback = {
   kind: "success" | "info" | "error";
@@ -103,7 +97,6 @@ type CopyFeedback = {
   icon?: "clipboard-check" | "check";
 };
 
-const AUTO_RECONNECT_STABLE_SECONDS = 5;
 const PLAYER_VOLUME_KEY_STEP = 5;
 const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
 const COPY_TOAST_ID = "copy-link";
@@ -260,28 +253,12 @@ export function LiveRoomView(props: {
   onBrowse?: () => void;
   onWindowFillChange?: (filled: boolean) => void;
 }) {
-  const session = signal<LiveRoomSession | null>(null);
-  const prepared = signal<LivePreparedRoom | null>(null);
-  const playbackEpoch = signal(0);
-  const status = signal<RoomStatus>(
-    props.api.roomPreparation !== undefined ? "preparing" : "opening",
-  );
-  const requestError = signal<string | null>(null);
-  const switchError = signal<string | null>(null);
-  const failedQuality = signal<string | null>(null);
-  const sourceError = signal<string | null>(null);
-  const failedSourceId = signal<string | null>(null);
-  const pendingKind = signal<"quality" | "source" | "reconnect" | null>(null);
-  const playerError = signal<string | null>(null);
-  const failureDismissed = signal(false);
-  const paused = signal(false);
+  const playback = createLiveRoomPlayback({ api: props.api, prefetch: props.prefetch });
+  const {
+    session, details, currentRoom, status, pendingKind, offline, playbackUrl, playableUrl,
+    playerError, failureDismissed, paused, audioOnly, buffering, mediaLoaded, playbackConfirmed,
+  } = playback;
   const stageFocused = signal(false);
-  const audioOnly = signal(false);
-  const buffering = signal(false);
-  const mediaLoaded = signal(false);
-  const mediaSize = signal<{ width: number; height: number } | null>(null);
-  const playbackConfirmed = signal(false);
-  const mediaPosition = signal<number | null>(null);
   const copyToast = createCopyLinkToast();
   const copyToastAnchor = signal<ViewRef | null>(null);
   const copyPending = signal(false);
@@ -299,7 +276,11 @@ export function LiveRoomView(props: {
     clearHistory: historyApi.clear,
   };
   const volumePopoverOpen = signal(false);
-  const settingsPopoverOpen = signal(false);
+  const settingsPopoverOpen = linkedSignal(() => {
+    session();
+    pendingKind();
+    return false;
+  });
   const captionMenuOpen = signal(false);
   const captionToolbarActive = signal(false);
   const moreActionsOpen = signal(false);
@@ -316,7 +297,7 @@ export function LiveRoomView(props: {
   props.recording?.trackPlayback(() => ({
     kind: "live",
     room: props.target(),
-    canonicalRoomId: (session() ?? prepared())?.room.roomId,
+    canonicalRoomId: currentRoom()?.roomId,
   }));
   const exiting = signal(false);
   const windowFill = signal(false);
@@ -328,24 +309,11 @@ export function LiveRoomView(props: {
   const danmakuAppearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
 
   let disposed = false;
-  let requestSequence = 0;
-  let activeUrl: string | null = null;
-  let lastProgressTime: number | null = null;
-  let progressAdvanceSeconds = 0;
-  let rememberSourceOnProgress = false;
-  let stableRequiredEpoch: number | null = null;
-  let stoppedEpoch: number | null = null;
-  let currentTarget = props.target();
-  let currentTargetKey: string | null = null;
   let followSwitchKey: string | null = null;
-  let watchRecorded = false;
   let copySequence = 0;
   let stageFocusRef: ViewRef | undefined;
 
   const roomKey = () => targetKey(props.target());
-  const offline = () => currentRoom()?.liveStatus === false;
-  const playbackUrl = () => session()?.playbackUrl ?? null;
-  const playableUrl = () => status() === "ready" && !offline() ? playbackUrl() : null;
   const liveCaptions = createLiveCaptionSession({
     sourceKey: roomKey,
     sourceTitle: () => currentRoom()?.title || currentRoom()?.userName || "直播字幕",
@@ -366,7 +334,7 @@ export function LiveRoomView(props: {
   });
   const followSession = createLiveRoomFollowSession({
     api: props.follows,
-    siteId: () => currentTarget.siteId,
+    siteId: () => playback.target()?.siteId ?? props.target().siteId,
     room: currentRoom,
     beforeDialog: () => {
       if (fullScreen()) restoreWindowMode(true);
@@ -382,7 +350,7 @@ export function LiveRoomView(props: {
     popupOpen,
     canEscapeWindowed: () => !mobile && !exiting() && !sidebarOverlay(),
     onEscape: handlePlayerBack,
-    mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
+    mobileOrientation: () => (isPortraitMediaSize(playback.mediaSize()) ? "portrait" : "landscape"),
   });
   const stackedPortrait = () => mobilePortrait() && sidebarOpen() && !fullScreen();
   if (mobile) {
@@ -422,20 +390,8 @@ export function LiveRoomView(props: {
   });
   const autoDanmakuSend = createLiveAutoDanmakuSend({ roomKey, sender: danmakuSend });
 
-  function resetPlaybackConfirmation() {
-    lastProgressTime = null;
-    progressAdvanceSeconds = 0;
-    rememberSourceOnProgress = false;
-    playbackConfirmed.set(false);
-    mediaLoaded.set(false);
-    mediaSize.set(null);
-    buffering.set(false);
-    playerError.set(null);
-    mediaPosition.set(null);
-  }
-
   effect(() => {
-    playbackEpoch();
+    playback.stream();
     if (!danmakuRenderable()) untracked(clearDanmakuMessages);
   });
 
@@ -443,67 +399,32 @@ export function LiveRoomView(props: {
     if (!superChatOverlayAvailable()) untracked(clearSuperChatMessages);
   });
 
-  function releaseActiveUrl() {
-    if (!activeUrl) return;
-    const url = activeUrl;
-    activeUrl = null;
-    props.api.closeRoom(url);
-  }
-
-  function closeRelayLater(playbackUrl: string | null | undefined) {
-    if (!playbackUrl) return;
-    return Promise.resolve()
-      .then(() => props.api.closeRoom(playbackUrl))
-      .catch(() => undefined);
+  function stopRoomActivity() {
+    sleepTimer.cancel();
+    autoDanmakuSend.stop();
+    captionConsent.reset();
+    danmakuOpen.set(false);
+    clearDanmakuMessages();
+    clearSuperChatMessages();
+    copySequence++;
+    copyToast.clear();
   }
 
   async function closeForSleepTimer() {
     if (disposed || exiting()) return;
-
-    autoDanmakuSend.stop();
-    requestSequence++;
-    copySequence++;
-    const url = activeUrl;
-    activeUrl = null;
-    batch(() => {
-      exiting.set(true);
-      captionConsent.reset();
-      danmakuOpen.set(false);
-      clearDanmakuMessages();
-      clearSuperChatMessages();
-      session.set(null);
-      prepared.set(null);
-      copyToast.clear();
-    });
     try {
-      if (props.api.closeRoomsForExit) await props.api.closeRoomsForExit();
-      else await closeRelayLater(url);
-    } catch {
-      await closeRelayLater(url);
+      await batch(() => {
+        exiting.set(true);
+        stopRoomActivity();
+        return playback.closeForExit();
+      });
     } finally {
       window.close();
     }
   }
 
-  function recordWatch(target: LiveRoomTarget, room: LiveRoomItem) {
-    if (watchRecorded) return;
-    watchRecorded = true;
-    const record = props.api.recordWatch;
-    if (!record) return;
-    void Promise.resolve()
-      .then(() => record(target.siteId, room))
-      .catch(() => undefined);
-  }
-
-  function currentRoom(): LiveRoomItem | null {
-    return session()?.room ?? prepared()?.room ?? null;
-  }
-
-  function currentChatRoomId(): string | null {
-    const value = session()?.chatRoomId ?? prepared()?.chatRoomId;
-    if (typeof value !== "string") return null;
-    const normalized = value.trim();
-    return normalized.length > 0 ? normalized : null;
+  function currentChatRoomId() {
+    return details()?.chatRoomId?.trim() || null;
   }
 
   function chatAvailable(): boolean {
@@ -511,13 +432,13 @@ export function LiveRoomView(props: {
       props.api.chat !== undefined &&
       currentRoom()?.liveStatus === true &&
       currentChatRoomId() !== null &&
-      currentTargetKey === targetKey(props.target())
+      playback.isCurrentTarget(roomKey())
     );
   }
 
   function danmakuSendRoomId(): string | null {
     const room = currentRoom();
-    if (!room || exiting() || currentTargetKey !== roomKey()) return null;
+    if (!room || exiting() || !playback.isCurrentTarget(roomKey())) return null;
     const siteId = props.target().siteId;
     if (siteId === "bilibili") return currentChatRoomId();
     if (siteId === "douyu" || siteId === "huya" || siteId === "douyin") {
@@ -566,7 +487,7 @@ export function LiveRoomView(props: {
 
   function openFollowRoom(next: LiveRoomTarget) {
     const key = targetKey(next);
-    if (exiting() || key === currentTargetKey || !props.onOpenRoom) return;
+    if (exiting() || playback.isCurrentTarget(key) || !props.onOpenRoom) return;
     const open = () => {
       followSwitchKey = key;
       props.onOpenRoom?.(next);
@@ -665,237 +586,42 @@ export function LiveRoomView(props: {
 
   function toggleAudioOnly() {
     if (!playableUrl() || exiting()) return;
-    audioOnly.update((active) => !active);
+    playback.toggleAudioOnly();
     if (audioOnly()) clearSuperChatMessages();
     chrome.reveal();
   }
 
-  function playbackEventCurrent(epoch: number): boolean {
-    return !disposed && !exiting() && epoch === playbackEpoch() && session() !== null;
-  }
-
-  function watchRelayEnd(playbackUrl: string, epoch: number, roomKey: string | null) {
-    const wait = props.api.waitForRoomEnd;
-    if (!wait) return;
-    let result: Promise<boolean>;
-    try {
-      result = wait.call(props.api, playbackUrl);
-    } catch {
-      return;
-    }
-    void Promise.resolve(result).then(
-      (ended) => {
-        if (!ended || !playbackEventCurrent(epoch)) return;
-        if (activeUrl !== playbackUrl || currentTargetKey !== roomKey) return;
-        handlePlaybackStop("本机直播中继已关闭。", epoch);
-      },
-      () => undefined,
-    );
-  }
-
-  function requestStream(
-    mode: StreamRequestMode,
-    quality: string | null,
-    sourceId?: string | null,
-    automaticReconnect = false,
-  ) {
-    if (disposed || exiting()) return;
-    failureDismissed.set(false);
-    const target = currentTarget;
-    const request = ++requestSequence;
-    const preparation = mode === "open" ? props.api.roomPreparation : undefined;
-    const isCurrent = () => !disposed && request === requestSequence;
-
-    if (mode === "open") {
-      status.set(preparation === undefined ? "opening" : "preparing");
-      requestError.set(null);
-      switchError.set(null);
-      failedQuality.set(null);
-      sourceError.set(null);
-      failedSourceId.set(null);
-      pendingKind.set(null);
-      resetPlaybackConfirmation();
-    } else {
-      pendingKind.set(mode);
-      clearSuperChatMessages();
-      if (mode === "quality") {
-        switchError.set(null);
-        failedQuality.set(null);
-      } else if (mode === "source") {
-        sourceError.set(null);
-        failedSourceId.set(null);
-      } else {
-        playerError.set(null);
-      }
-    }
-
-    function failRequest(message: string) {
-      pendingKind.set(null);
-      if (mode === "open") {
-        status.set("request-error");
-        requestError.set(message);
-        resetPlaybackConfirmation();
-      } else if (mode === "quality") {
-        switchError.set(message);
-        failedQuality.set(quality);
-      } else if (mode === "source") {
-        sourceError.set(message);
-        failedSourceId.set(sourceId ?? null);
-      } else {
-        playerError.set(message);
-      }
-    }
-
-    async function fetchSession(): Promise<LiveRoomSession | null> {
-      if (!preparation) {
-        return sourceId == null
-          ? props.api.openRoom(target, quality)
-          : props.api.openRoom(target, quality, sourceId);
-      }
-      const prefetched = props.prefetch?.take(target);
-      let next: LivePreparedRoom;
-      try {
-        next = await (prefetched ?? preparation.prepare(target));
-      } catch (error) {
-        if (prefetched === undefined) throw error;
-        if (!isCurrent()) return null;
-        next = await preparation.prepare(target);
-      }
-      if (!isCurrent()) {
-        discardPreparedToken(next.playbackToken);
-        return null;
-      }
-      batch(() => {
-        prepared.set(next);
-        status.set(next.playbackToken === null ? "ready" : "opening");
-      });
-      recordWatch(target, next.room);
-      if (next.playbackToken === null) return null;
-      if (!isCurrent()) {
-        discardPreparedToken(next.playbackToken);
-        return null;
-      }
-      try {
-        return await preparation.play(next.playbackToken, {
-          siteId: target.siteId,
-          roomId: next.room.roomId,
-        });
-      } catch (error) {
-        discardPreparedToken(next.playbackToken);
-        throw error;
-      }
-    }
-
-    void fetchSession().then(
-      (next) => {
-        if (!next) return;
-        if (!isCurrent()) {
-          if (next.playbackUrl !== activeUrl) closeRelayLater(next.playbackUrl);
-          return;
-        }
-        if (mode !== "open" && activeUrl && !next.playbackUrl) {
-          failRequest("未取得新的播放地址。");
-          return;
-        }
-        batch(() => {
-          const previousUrl = activeUrl;
-          const sameUrl = previousUrl !== null && previousUrl === next.playbackUrl;
-          activeUrl = next.playbackUrl;
-          playbackEpoch.update((value) => value + 1);
-          session.set(next);
-          prepared.set(null);
-          status.set("ready");
-          requestError.set(null);
-          switchError.set(null);
-          failedQuality.set(null);
-          sourceError.set(null);
-          failedSourceId.set(null);
-          pendingKind.set(null);
-          resetPlaybackConfirmation();
-          rememberSourceOnProgress =
-            mode === "source" && !!next.playbackUrl && next.selectedSourceId === sourceId;
-          if (previousUrl && !sameUrl) closeRelayLater(previousUrl);
-        });
-        const installedEpoch = playbackEpoch();
-        if (automaticReconnect) stableRequiredEpoch = installedEpoch;
-        if (next.playbackUrl) {
-          watchRelayEnd(next.playbackUrl, installedEpoch, currentTargetKey);
-        }
-        if (mode === "open" && !preparation) recordWatch(target, next.room);
-      },
-      (error) => {
-        if (!isCurrent()) return;
-        const fallback = status() === "preparing" ? "读取直播间资料失败。" : "请求直播流失败。";
-        failRequest(errorMessage(error, fallback));
-      },
-    );
-  }
-
-  function discardPreparedToken(token: string | null) {
-    const preparation = props.api.roomPreparation;
-    if (!preparation || token === null) return;
-    try {
-      preparation.discard(token);
-    } catch {
-      return;
-    }
-  }
-
   effect(() => {
-    const next: LiveRoomTarget | null = props.target();
+    const next = props.target();
     if (!next || exiting()) return;
     const key = targetKey(next);
-    if (key === currentTargetKey) return;
-
     untracked(() => {
-      currentTarget = next;
-      requestSequence++;
-      const chosenTab = followSwitchKey === key ? "follow" : "chat";
-      followSwitchKey = null;
-      selectSideTab(chosenTab);
-      setWindowFill(false);
-      danmakuOpen.set(true);
-      captionConsent.reset();
-      clearDanmakuMessages();
-      clearSuperChatMessages();
-      restoreWindowMode();
-      releaseActiveUrl();
+      if (playback.isCurrentTarget(key)) return;
       batch(() => {
-        session.set(null);
-        prepared.set(null);
-        currentTargetKey = key;
-        status.set(props.api.roomPreparation !== undefined ? "preparing" : "opening");
+        selectSideTab(followSwitchKey === key ? "follow" : "chat");
+        followSwitchKey = null;
+        setWindowFill(false);
+        restoreWindowMode();
+        setSidebarOpen(defaultSidebar());
+        danmakuOpen.set(true);
+        clearDanmakuMessages();
+        clearSuperChatMessages();
+        captionConsent.reset();
+        copySequence++;
+        copyPending.set(false);
+        copyToast.clear();
+        playback.open(next);
       });
-      setSidebarOpen(defaultSidebar());
-      requestError.set(null);
-      switchError.set(null);
-      failedQuality.set(null);
-      sourceError.set(null);
-      failedSourceId.set(null);
-      pendingKind.set(null);
-      paused.set(false);
-      audioOnly.set(false);
-      watchRecorded = false;
-      resetPlaybackConfirmation();
-      copySequence++;
-      copyPending.set(false);
-      copyToast.clear();
-      requestStream("open", null);
     });
   });
 
   cleanup(() => {
     disposed = true;
     if (windowFill()) props.onWindowFillChange?.(false);
-    requestSequence++;
     copySequence++;
     sidebarOverlay.set(null);
     setSidebarOpen(false);
-    danmakuOpen.set(false);
     captionConsent.reset();
-    clearDanmakuMessages();
-    clearSuperChatMessages();
-    releaseActiveUrl();
   });
 
   function leaveRoom(onLeave = props.onBack) {
@@ -907,133 +633,25 @@ export function LiveRoomView(props: {
   function finishLeavingRoom(onLeave: () => void) {
     if (disposed || exiting()) return;
     if (transition?.current()?.avatar && !sidebarVisible()) transition.reset();
-    autoDanmakuSend.stop();
-    restoreWindowMode();
-    requestSequence++;
-    copySequence++;
-    sidebarOverlay.set(null);
-    setSidebarOpen(false);
-    danmakuOpen.set(false);
-    captionConsent.reset();
-    clearDanmakuMessages();
-    clearSuperChatMessages();
-    releaseActiveUrl();
-    session.set(null);
-    prepared.set(null);
+    batch(() => {
+      restoreWindowMode();
+      sidebarOverlay.set(null);
+      setSidebarOpen(false);
+      stopRoomActivity();
+      playback.stop();
+    });
     onLeave();
-  }
-
-  function chooseQuality(quality: string | null) {
-    if (!quality || disposed) return;
-    const current = session();
-    if (!current || quality === current.selectedQuality || pendingKind() !== null) return;
-    requestStream("quality", quality);
-  }
-
-  function retryRequest() {
-    requestStream("open", null);
-  }
-
-  function chooseSource(sourceId: string | null) {
-    if (!sourceId || disposed) return;
-    const current = session();
-    if (!current || sourceId === current.selectedSourceId || pendingKind() !== null) return;
-    requestStream("source", current.selectedQuality, sourceId);
-  }
-
-  function retrySource() {
-    const sourceId = failedSourceId();
-    const current = session();
-    if (!sourceId || !current || disposed || pendingKind() !== null) return;
-    requestStream("source", current.selectedQuality, sourceId);
-  }
-
-  function reconnectPlayer(automatic = false) {
-    const current = session();
-    if (pendingKind() !== null) return;
-    if (!current) {
-      if (prepared() !== null) requestStream("open", null);
-      return;
-    }
-    requestStream("reconnect", current.selectedQuality, current.selectedSourceId, automatic);
-  }
-
-  function handleProgress(event: { currentTime: number; duration: number }, epoch: number) {
-    if (!playbackEventCurrent(epoch) || stoppedEpoch === epoch) return;
-    const currentTime = event.currentTime;
-    if (!Number.isFinite(currentTime) || currentTime < 0) return;
-
-    mediaPosition.update((position) => nextLiveMediaPosition(position, { currentTime }));
-    if (lastProgressTime !== null && currentTime > lastProgressTime) {
-      batch(() => {
-        playbackConfirmed.set(true);
-        buffering.set(false);
-      });
-      progressAdvanceSeconds += currentTime - lastProgressTime;
-      if (rememberSourceOnProgress) {
-        rememberSourceOnProgress = false;
-        const current = session();
-        if (current) props.api.rememberSource?.(currentTarget.siteId, current);
-      }
-    }
-    lastProgressTime = currentTime;
-  }
-
-  function handleLoadStart(epoch: number) {
-    if (!playbackEventCurrent(epoch) || stoppedEpoch === epoch) return;
-    lastProgressTime = null;
-    progressAdvanceSeconds = 0;
-    playbackConfirmed.set(false);
-    mediaLoaded.set(false);
-    buffering.set(true);
-    mediaPosition.set(null);
-  }
-
-  function handleLoad(epoch: number) {
-    if (!playbackEventCurrent(epoch) || stoppedEpoch === epoch) return;
-    mediaLoaded.set(true);
-    buffering.set(false);
-  }
-
-  function stopPlayback(epoch: number): boolean {
-    const reconnect =
-      playbackConfirmed() &&
-      (stableRequiredEpoch !== epoch ||
-        progressAdvanceSeconds >= AUTO_RECONNECT_STABLE_SECONDS) &&
-      pendingKind() === null &&
-      playableUrl() !== null;
-    playbackConfirmed.set(false);
-    mediaLoaded.set(false);
-    mediaSize.set(null);
-    buffering.set(false);
-    lastProgressTime = null;
-    progressAdvanceSeconds = 0;
-    mediaPosition.set(null);
-    return reconnect;
-  }
-
-  function handlePlaybackStop(message: string, epoch: number, reason?: "decode") {
-    if (!playbackEventCurrent(epoch) || stoppedEpoch === epoch) return;
-    stoppedEpoch = epoch;
-    if (reason === "decode") reportFailure("live-render");
-    const reconnect = stopPlayback(epoch);
-    if (reconnect) {
-      playerError.set(null);
-      reconnectPlayer(true);
-      return;
-    }
-    playerError.set(message);
-  }
-
-  function handleBuffer(event: { isBuffering: boolean }, epoch: number) {
-    if (!playbackEventCurrent(epoch) || stoppedEpoch === epoch) return;
-    buffering.set(event.isBuffering);
   }
 
   const siteLabel = () => LIVE_SITE_LABELS[props.target().siteId];
   const coverSource = createLiveCoverSource(() => props.target().siteId, () => currentRoom()?.cover || "");
   const offlineCover = () => offline() ? coverSource() : null;
   const nativeVideoGeneration = signal(0);
+  const mediaNodes = () => {
+    const media = playback.stream();
+    const url = playableUrl();
+    return media && url ? [{ media, url, generation: nativeVideoGeneration() }] : [];
+  };
   holdDisplayAwake(
     () =>
       !exiting() &&
@@ -1049,7 +667,7 @@ export function LiveRoomView(props: {
       }
     },
   );
-  const liveVideoAccessibilityLabel = () => livePlayerAccessibilityLabel(mediaPosition());
+  const liveVideoAccessibilityLabel = () => livePlayerAccessibilityLabel(playback.mediaPosition());
   const roomTitle = () => {
     const room = currentRoom();
     return room?.title.trim() || room?.userName.trim() || props.target().roomId || "直播间";
@@ -1080,7 +698,7 @@ export function LiveRoomView(props: {
     if (paused()) return "已暂停";
     return null;
   };
-  const requestErrorText = () => requestError() ?? "请稍后重试。";
+  const requestErrorText = () => playback.requestError() ?? "请稍后重试。";
   const followName = () =>
     anchorDisplayName(
       currentRoom()?.userName ?? "",
@@ -1094,7 +712,7 @@ export function LiveRoomView(props: {
   const followDisabled = () =>
     props.follows === undefined || followSession.pending() || currentRoom() === null || followSession.checking();
   const publicRoomUrl = () =>
-    normalizePublicRoomUrl(session()?.roomUrl ?? prepared()?.roomUrl);
+    normalizePublicRoomUrl(details()?.roomUrl);
   const shareablePlayback = () =>
     session()?.canCopyPlaybackUrl && props.api.playbackLink && pendingKind() === null
       ? playableUrl()
@@ -1187,7 +805,7 @@ export function LiveRoomView(props: {
 
   function togglePlaybackPause() {
     if (playbackUnavailable()) return;
-    paused.update((value) => !value);
+    playback.togglePause();
     chrome.reveal();
   }
 
@@ -1255,7 +873,7 @@ export function LiveRoomView(props: {
                 size="sm"
                 accessibilityLabel={currentRoom() ? "重试加载直播流" : "重试打开直播间"}
                 testID="live-room-retry"
-                onPress={retryRequest}
+                onPress={playback.retryRequest}
               />
             }
           />
@@ -1280,56 +898,39 @@ export function LiveRoomView(props: {
               retryLabel={offline() ? "重新载入直播间" : "重新载入直播间直播流"}
               retryTestID="live-room-reload"
               retryDisabled={pendingKind() !== null}
-              onRetry={() => reconnectPlayer()}
-              onClose={() => failureDismissed.set(true)}
+              onRetry={playback.reconnect}
+              onClose={playback.dismissFailure}
             />
           </If>
         </If>
 
-        <If when={playableUrl()}>
-          {(url) => (
-            <Each
-              of={[{ epoch: playbackEpoch(), generation: nativeVideoGeneration() }]}
-              key={(entry) => `${entry.epoch}:${entry.generation}`}
-            >
-              {(entry) => {
-                const { epoch, generation } = entry();
-                const current = () => nativeVideoGeneration() === generation;
-                return (
-                  <Video
-                    testID="live-native-video"
-                    accessibilityLabel={liveVideoAccessibilityLabel()}
-                    accessibilityElementsHidden={audioOnly()}
-                    src={url()}
-                    progressUpdateInterval={playbackConfirmed() ? 250 : 50}
-                    poster={coverSource() ?? undefined}
-                    controls={false}
-                    paused={paused()}
-                    muted={playerAudioMuted()}
-                    volume={playerAudioVolume()}
-                    onLoadStart={() => { if (current()) handleLoadStart(epoch); }}
-                    onLoad={({ size }) => {
-                      if (!current()) return;
-                      mediaSize.set(size);
-                      handleLoad(epoch);
-                    }}
-                    onProgress={(event) => { if (current()) handleProgress(event, epoch); }}
-                    onEnd={() => { if (current()) handlePlaybackStop("直播播放已结束。", epoch); }}
-                    onError={(event) => {
-                      if (current()) handlePlaybackStop(
-                        event.message.trim() || "播放器无法播放此直播流。",
-                        epoch,
-                        "decode",
-                      );
-                    }}
-                    onBuffer={(event) => { if (current()) handleBuffer(event, epoch); }}
-                    class={`size-full object-contain ${audioOnly() ? "opacity-0" : ""}`}
-                  />
-                );
-              }}
-            </Each>
-          )}
-        </If>
+        <Each of={mediaNodes()} key={(entry) => `${entry.media.id}:${entry.generation}`}>
+          {(entry) => {
+            const { media, url, generation } = entry();
+            const current = () => nativeVideoGeneration() === generation;
+            return (
+              <Video
+                testID="live-native-video"
+                accessibilityLabel={liveVideoAccessibilityLabel()}
+                accessibilityElementsHidden={audioOnly()}
+                src={url}
+                progressUpdateInterval={playbackConfirmed() ? 250 : 50}
+                poster={coverSource() ?? undefined}
+                controls={false}
+                paused={paused()}
+                muted={playerAudioMuted()}
+                volume={playerAudioVolume()}
+                onLoadStart={() => { if (current()) media.onLoadStart(); }}
+                onLoad={(event) => { if (current()) media.onLoad(event); }}
+                onProgress={(event) => { if (current()) media.onProgress(event); }}
+                onEnd={() => { if (current()) media.onEnd(); }}
+                onError={(event) => { if (current()) media.onError(event); }}
+                onBuffer={(event) => { if (current()) media.onBuffer(event); }}
+                class={`size-full object-contain ${audioOnly() ? "opacity-0" : ""}`}
+              />
+            );
+          }}
+        </Each>
 
         <RoomEntryImage
           finished={playbackConfirmed() || !!playerError() || audioOnly() || (!roomRequestPending() && !playableUrl())}
@@ -1545,7 +1146,7 @@ export function LiveRoomView(props: {
               />
             )}
           </If>
-          <If when={switchError()}>
+          <If when={playback.qualityError()}>
             {(message) => (
               <RoomNotice
                 testID="live-quality-error"
@@ -1555,12 +1156,12 @@ export function LiveRoomView(props: {
                   testID: "live-quality-retry",
                   label: "重试切换直播画质",
                   disabled: pendingKind() !== null,
-                  onPress: () => chooseQuality(failedQuality()),
+                  onPress: playback.retryQuality,
                 }}
               />
             )}
           </If>
-          <If when={sourceError()}>
+          <If when={playback.sourceError()}>
             {(message) => (
               <RoomNotice
                 testID="live-source-error"
@@ -1570,7 +1171,7 @@ export function LiveRoomView(props: {
                   testID: "live-source-retry",
                   label: "重试切换直播线路",
                   disabled: pendingKind() !== null,
-                  onPress: retrySource,
+                  onPress: playback.retrySource,
                 }}
               />
             )}
@@ -1586,8 +1187,8 @@ export function LiveRoomView(props: {
               retryLabel="重新连接直播流"
               retryTestID="live-player-retry"
               retryDisabled={pendingKind() !== null}
-              onRetry={() => reconnectPlayer()}
-              onClose={() => failureDismissed.set(true)}
+              onRetry={playback.reconnect}
+              onClose={playback.dismissFailure}
             />
           )}
         </If>
@@ -1613,11 +1214,11 @@ export function LiveRoomView(props: {
                   size="media"
                   disabled={!playableUrl() || pendingKind() !== null}
                   testID="live-refresh-playback"
-                  onPress={() => reconnectPlayer()}
+                  onPress={playback.reconnect}
                 />
               </If>
               <PlayerAudioControls scope="live" onOpenChange={volumePopoverOpen.set} />
-              <If when={!mobile}><LiveDurationClock liveStartedAt={session()?.liveStartedAt ?? prepared()?.liveStartedAt} /></If>
+              <If when={!mobile}><LiveDurationClock liveStartedAt={details()?.liveStartedAt} /></If>
               <If when={!mobile && controlStatus()}>
                 {(label) => (
                   <Text
@@ -1656,9 +1257,10 @@ export function LiveRoomView(props: {
             >
               <LivePlaybackSettings
                 session={session()}
+                open={settingsPopoverOpen()}
                 disabled={status() !== "ready" || pendingKind() !== null}
-                onChooseQuality={chooseQuality}
-                onChooseSource={chooseSource}
+                onChooseQuality={playback.chooseQuality}
+                onChooseSource={playback.chooseSource}
                 onOpenChange={settingsPopoverOpen.set}
               />
               <If when={props.api.chat !== undefined}>

@@ -1,16 +1,16 @@
-import { signal, type ViewRef } from "nsh";
+import type { ViewRef } from "nsh";
 import { Button, Icon, mediaIconSize } from "../ui";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import type { LiveRoomSession } from "./types";
 
 export function LivePlaybackSettings(props: {
   session: LiveRoomSession | null;
+  open: boolean;
   disabled: boolean;
   onChooseQuality: (value: string) => void;
   onChooseSource: (value: string) => void;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const open = signal(false);
   let trigger: ViewRef | null = null;
 
   const qualities = () => props.session?.qualities ?? [];
@@ -19,6 +19,7 @@ export function LivePlaybackSettings(props: {
 
   return (
     <MediaHoverMenu
+      open={props.open}
       disabled={disabled}
       placement="top"
       align="end"
@@ -28,10 +29,7 @@ export function LivePlaybackSettings(props: {
       radiusClass="rounded-xl"
       popupClass="w-44 gap-0.5 p-1"
       onCancel={() => trigger?.focus()}
-      onOpenChange={({ open: next }) => {
-        open.set(next);
-        props.onOpenChange?.(next);
-      }}
+      onOpenChange={({ open }) => props.onOpenChange(open)}
       trigger={(events) => (
         <Button
           {...events}
@@ -39,7 +37,7 @@ export function LivePlaybackSettings(props: {
           size="media"
           accessibilityLabel="播放设置"
           disabled={disabled()}
-          class={open() ? "bg-media-control-hover" : undefined}
+          class={props.open ? "bg-media-control-hover" : undefined}
           testID="live-playback-settings"
           viewRef={(node) => { trigger = node; }}
         >

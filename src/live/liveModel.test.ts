@@ -3,6 +3,7 @@ import { isNativeAnchorSite } from "../follow/anchorFollowModel";
 import { LIVE_SITE_IDS } from "../shared/siteId";
 import {
   LIVE_SITE_OPTIONS,
+  createLiveMediaClock,
   enabledLiveSiteOptions,
   initialBrowseBySite,
   isHistoryDatabaseMissingError,
@@ -15,6 +16,35 @@ import {
   resolveInitialLiveSiteId,
   searchInputPlaceholder,
 } from "./liveModel";
+
+test("起播需要媒体时钟实际前进，首个位置、重复、回退和无效值均不算推进", () => {
+  const clock = createLiveMediaClock(false);
+  expect(clock.canReconnect()).toBe(false);
+  for (const position of [42, 42, 2, -1, Number.NaN, Number.POSITIVE_INFINITY, 2]) {
+    expect(clock.advance(position)).toBe(false);
+    expect(clock.canReconnect()).toBe(false);
+  }
+  expect(clock.advance(2.25)).toBe(true);
+  expect(clock.canReconnect()).toBe(true);
+  clock.reset();
+  expect(clock.advance(99)).toBe(false);
+  expect(clock.canReconnect()).toBe(false);
+});
+
+test("自动重连后只累计正向媒体进度，满五秒才允许再次自动重连", () => {
+  const clock = createLiveMediaClock(true);
+  expect(clock.advance(100)).toBe(false);
+  expect(clock.advance(104)).toBe(true);
+  expect(clock.advance(1)).toBe(false);
+  expect(clock.advance(1.75)).toBe(true);
+  expect(clock.canReconnect()).toBe(false);
+  expect(clock.advance(2)).toBe(true);
+  expect(clock.canReconnect()).toBe(true);
+  clock.reset();
+  clock.advance(10);
+  clock.advance(11);
+  expect(clock.canReconnect()).toBe(false);
+});
 
 test("原生直播平台出现在大厅选项与独立状态中", () => {
   expect(LIVE_SITE_OPTIONS).toEqual([

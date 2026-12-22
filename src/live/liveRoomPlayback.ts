@@ -1,0 +1,381 @@
+import { batch, cleanup, signal } from "nsh";
+import type { PixelSize, VideoHostProps } from "nsh";
+import { reportFailure } from "../diagnostics";
+import { createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
+import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
+import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoomTarget } from "./types";
+
+type StreamRequest =
+  | { kind: "open" }
+  | { kind: "quality"; quality: string }
+  | { kind: "source"; quality: string | null; sourceId: string }
+  | { kind: "reconnect"; quality: string | null; sourceId: string | null; automatic: boolean };
+
+type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
+type SwitchFailure = { value: string; message: string };
+type PlaybackApi = Pick<LiveApi,
+  "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
+  "recordWatch" | "rememberSource"
+>;
+type LiveStream = {
+  id: number;
+  session: LiveRoomSession;
+} & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onProgress" | "onBuffer" | "onEnd" | "onError">>;
+
+export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: LiveRoomPrefetch }) {
+  const { api } = options;
+  const currentTarget = signal<LiveRoomTarget | null>(null);
+  const initialStatus = api.roomPreparation ? "preparing" : "opening";
+  const status = signal<RoomStatus>(initialStatus);
+  const prepared = signal<LivePreparedRoom | null>(null);
+  const stream = signal<LiveStream | null>(null);
+  const session = () => stream()?.session ?? null;
+  const details = () => session() ?? prepared();
+  const currentRoom = () => details()?.room ?? null;
+  const offline = () => currentRoom()?.liveStatus === false;
+  const playbackUrl = () => session()?.playbackUrl ?? null;
+  const playableUrl = () => status() === "ready" && !offline() ? playbackUrl() : null;
+  const pendingKind = signal<Exclude<StreamRequest["kind"], "open"> | null>(null);
+  const requestError = signal<string | null>(null);
+  const qualityFailure = signal<SwitchFailure | null>(null);
+  const sourceFailure = signal<SwitchFailure | null>(null);
+  const playerError = signal<string | null>(null);
+  const failureDismissed = signal(false);
+  const paused = signal(false);
+  const audioOnly = signal(false);
+  const buffering = signal(false);
+  const mediaLoaded = signal(false);
+  const mediaSize = signal<PixelSize | null>(null);
+  const playbackConfirmed = signal(false);
+  const mediaPosition = signal<number | null>(null);
+
+  let disposed = false;
+  let requestSequence = 0;
+  let nextStreamId = 0;
+  let watchRecorded = false;
+
+  function isCurrentTarget(key: string) {
+    const target = currentTarget();
+    return target !== null && targetKey(target) === key;
+  }
+
+  function recordWatch(target: LiveRoomTarget, room: LiveRoomItem) {
+    const record = api.recordWatch;
+    if (watchRecorded || !record) return;
+    watchRecorded = true;
+    void Promise.resolve().then(() => record(target.siteId, room)).catch(() => undefined);
+  }
+
+  function resetMedia(loading = false) {
+    playbackConfirmed.set(false);
+    mediaLoaded.set(false);
+    if (!loading) mediaSize.set(null);
+    buffering.set(loading);
+    mediaPosition.set(null);
+  }
+
+  function clearRequestState() {
+    pendingKind.set(null);
+    requestError.set(null);
+    qualityFailure.set(null);
+    sourceFailure.set(null);
+    playerError.set(null);
+    resetMedia();
+  }
+
+  function createStream(target: LiveRoomTarget, next: LiveRoomSession, request: StreamRequest): LiveStream {
+    const clock = createLiveMediaClock(request.kind === "reconnect" && request.automatic);
+    let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
+    let stopped = false;
+    const current = () => !disposed && !stopped && stream() === media;
+
+    function stop(message: string, decodeError = false) {
+      if (!current()) return;
+      stopped = true;
+      if (decodeError) reportFailure("live-render");
+      const recover = clock.canReconnect() && pendingKind() === null && playableUrl() !== null;
+      batch(() => {
+        resetMedia();
+        if (recover) reconnect(true);
+        else playerError.set(message);
+      });
+    }
+
+    const media: LiveStream = {
+      id: ++nextStreamId,
+      session: next,
+      onLoadStart() {
+        if (!current()) return;
+        clock.reset();
+        resetMedia(true);
+      },
+      onLoad({ size }) {
+        if (!current()) return;
+        mediaSize.set(size);
+        mediaLoaded.set(true);
+        buffering.set(false);
+      },
+      onProgress(event) {
+        if (!current()) return;
+        mediaPosition.update((position) => nextLiveMediaPosition(position, event));
+        if (!clock.advance(event.currentTime)) return;
+        playbackConfirmed.set(true);
+        buffering.set(false);
+        if (rememberSource) {
+          rememberSource = false;
+          api.rememberSource?.(target.siteId, next);
+        }
+      },
+      onBuffer({ isBuffering }) {
+        if (current()) buffering.set(isBuffering);
+      },
+      onEnd: () => stop("直播播放已结束。"),
+      onError: ({ message }) => stop(message.trim() || "播放器无法播放此直播流。", true),
+    };
+    if (next.playbackUrl) void watchRelayEnd(next.playbackUrl, stop);
+    return media;
+  }
+
+  async function watchRelayEnd(url: string, stop: (message: string) => void) {
+    if (!api.waitForRoomEnd) return;
+    let ended: boolean;
+    try {
+      ended = await api.waitForRoomEnd(url);
+    } catch {
+      return;
+    }
+    if (ended) stop("本机直播中继已关闭。");
+  }
+
+  function closeLater(url: string | null) {
+    if (url) return Promise.resolve().then(() => api.closeRoom(url)).catch(() => undefined);
+  }
+
+  function discard(token: string | null) {
+    if (token === null) return;
+    try {
+      api.roomPreparation?.discard(token);
+    } catch {
+      return;
+    }
+  }
+
+  async function fetchSession(
+    target: LiveRoomTarget,
+    request: StreamRequest,
+    current: () => boolean,
+  ): Promise<LiveRoomSession | null> {
+    const preparation = request.kind === "open" ? api.roomPreparation : undefined;
+    if (!preparation) {
+      const quality = request.kind === "open" ? null : request.quality;
+      return "sourceId" in request && request.sourceId !== null
+        ? api.openRoom(target, quality, request.sourceId)
+        : api.openRoom(target, quality);
+    }
+    const prefetched = options.prefetch?.take(target);
+    let next: LivePreparedRoom;
+    try {
+      next = await (prefetched ?? preparation.prepare(target));
+    } catch (error) {
+      if (!prefetched) throw error;
+      if (!current()) return null;
+      next = await preparation.prepare(target);
+    }
+    const token = next.playbackToken;
+    if (!current()) {
+      discard(token);
+      return null;
+    }
+    batch(() => {
+      prepared.set(next);
+      status.set(token === null ? "ready" : "opening");
+      recordWatch(target, next.room);
+    });
+    if (token === null) return null;
+    if (!current()) {
+      discard(token);
+      return null;
+    }
+    try {
+      return await preparation.play(token, { siteId: target.siteId, roomId: next.room.roomId });
+    } catch (error) {
+      discard(token);
+      throw error;
+    }
+  }
+
+  function failRequest(request: StreamRequest, message: string) {
+    batch(() => {
+      pendingKind.set(null);
+      switch (request.kind) {
+        case "open":
+          status.set("request-error");
+          requestError.set(message);
+          break;
+        case "quality":
+          qualityFailure.set({ value: request.quality, message });
+          break;
+        case "source":
+          sourceFailure.set({ value: request.sourceId, message });
+          break;
+        case "reconnect":
+          playerError.set(message);
+          break;
+      }
+    });
+  }
+
+  async function requestStream(request: StreamRequest) {
+    const target = currentTarget();
+    if (disposed || !target || pendingKind() !== null) return;
+    const sequence = ++requestSequence;
+    const current = () => !disposed && sequence === requestSequence;
+    failureDismissed.set(false);
+    if (request.kind === "open") {
+      status.set(initialStatus);
+      clearRequestState();
+    } else {
+      pendingKind.set(request.kind);
+      if (request.kind === "quality") qualityFailure.set(null);
+      if (request.kind === "source") sourceFailure.set(null);
+      if (request.kind === "reconnect") playerError.set(null);
+    }
+
+    let next: LiveRoomSession | null;
+    try {
+      next = await fetchSession(target, request, current);
+    } catch (error) {
+      if (!current()) return;
+      const fallback = status() === "preparing" ? "读取直播间资料失败。" : "请求直播流失败。";
+      failRequest(request, errorMessage(error, fallback));
+      return;
+    }
+    if (!next) return;
+    const previousUrl = playbackUrl();
+    if (!current()) {
+      if (next.playbackUrl !== previousUrl) void closeLater(next.playbackUrl);
+      return;
+    }
+    if (request.kind !== "open" && previousUrl && !next.playbackUrl) {
+      failRequest(request, "未取得新的播放地址。");
+      return;
+    }
+    batch(() => {
+      stream.set(createStream(target, next, request));
+      prepared.set(null);
+      status.set("ready");
+      clearRequestState();
+      if (request.kind === "open" && !api.roomPreparation) recordWatch(target, next.room);
+    });
+    if (previousUrl !== next.playbackUrl) void closeLater(previousUrl);
+  }
+
+  function chooseQuality(quality: string | null) {
+    const current = session();
+    if (!quality || !current || current.selectedQuality === quality) return;
+    return requestStream({ kind: "quality", quality });
+  }
+
+  function chooseSource(sourceId: string | null) {
+    const current = session();
+    if (!sourceId || !current || current.selectedSourceId === sourceId) return;
+    return requestStream({ kind: "source", quality: current.selectedQuality, sourceId });
+  }
+
+  function reconnect(automatic: boolean) {
+    const current = session();
+    if (!current) {
+      if (prepared()) return requestStream({ kind: "open" });
+      return;
+    }
+    return requestStream({
+      kind: "reconnect",
+      quality: current.selectedQuality,
+      sourceId: current.selectedSourceId,
+      automatic,
+    });
+  }
+
+  function detach() {
+    const url = playbackUrl();
+    requestSequence++;
+    currentTarget.set(null);
+    stream.set(null);
+    prepared.set(null);
+    status.set("idle");
+    clearRequestState();
+    return url;
+  }
+
+  function stop() {
+    const url = batch(detach);
+    if (url) api.closeRoom(url);
+  }
+
+  async function closeForExit() {
+    const url = batch(detach);
+    try {
+      if (api.closeRoomsForExit) await api.closeRoomsForExit();
+      else await closeLater(url);
+    } catch {
+      await closeLater(url);
+    }
+  }
+
+  function open(target: LiveRoomTarget) {
+    if (disposed || isCurrentTarget(targetKey(target))) return;
+    return batch(() => {
+      if (currentTarget()) stop();
+      currentTarget.set(target);
+      watchRecorded = false;
+      paused.set(false);
+      audioOnly.set(false);
+      return requestStream({ kind: "open" });
+    });
+  }
+
+  cleanup(() => {
+    disposed = true;
+    stop();
+  });
+
+  return {
+    currentRoom,
+    target: () => currentTarget(),
+    details,
+    session,
+    stream: () => stream(),
+    status: () => status(),
+    offline,
+    playbackUrl,
+    playableUrl,
+    pendingKind: () => pendingKind(),
+    requestError: () => requestError(),
+    qualityError: () => qualityFailure()?.message,
+    sourceError: () => sourceFailure()?.message,
+    playerError: () => playerError(),
+    failureDismissed: () => failureDismissed(),
+    paused: () => paused(),
+    audioOnly: () => audioOnly(),
+    buffering: () => buffering(),
+    mediaLoaded: () => mediaLoaded(),
+    mediaSize: () => mediaSize(),
+    playbackConfirmed: () => playbackConfirmed(),
+    mediaPosition: () => mediaPosition(),
+    isCurrentTarget,
+    open,
+    stop,
+    closeForExit,
+    chooseQuality,
+    chooseSource,
+    retryQuality: () => chooseQuality(qualityFailure()?.value ?? null),
+    retrySource: () => chooseSource(sourceFailure()?.value ?? null),
+    retryRequest: () => requestStream({ kind: "open" }),
+    reconnect: () => reconnect(false),
+    dismissFailure: () => failureDismissed.set(true),
+    togglePause: () => paused.update((value) => !value),
+    toggleAudioOnly: () => audioOnly.update((value) => !value),
+  };
+}
+
+export type LiveRoomPlayback = ReturnType<typeof createLiveRoomPlayback>;

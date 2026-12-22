@@ -128,12 +128,15 @@ function TestEntry() {
     selfEchoTest?: boolean;
     composer?: boolean;
     mediaUrl?: string;
+    holdSwitch?: boolean;
   };
   if (params.captionTest) return <CaptionTestEntry />;
   if (params.selfEchoTest) return <DanmakuEchoTestEntry count={params.chatCount ?? 1} />;
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
+  const switchPending = signal(false);
+  let releaseSwitch: (() => void) | undefined;
   const chatMessages = signal<LiveChatMessage[]>(
     params.chatTest
       ? Array.from({ length: params.chatCount ?? 40 }, (_, index) => ({
@@ -185,7 +188,12 @@ function TestEntry() {
       if (next === 1) {
         return sessionFor(params.mediaUrl ?? OLD_PLAYBACK_URL, true, "720p", QUALITIES);
       }
-      if (next === 2) {
+      if (params.holdSwitch && next === 2) {
+        await new Promise<void>((resolve) => {
+          switchPending.set(true);
+          releaseSwitch = resolve;
+        });
+      } else if (next === 2) {
         return sessionFor(null, false, null, []);
       }
       return sessionFor(
@@ -228,6 +236,18 @@ function TestEntry() {
         <Text testID="live-chat-test-latest">最新弹幕 {chatMessages().at(-1)?.id ?? 0}</Text>
         <Button accessibilityLabel="追加测试弹幕" onPress={appendChatMessage}>
           <Text>追加测试弹幕</Text>
+        </Button>
+      </If>
+      <If when={params.holdSwitch}>
+        <Button
+          testID="live-release-quality-open"
+          disabled={!switchPending()}
+          onPress={() => {
+            switchPending.set(false);
+            releaseSwitch?.();
+          }}
+        >
+          <Text>放行画质请求</Text>
         </Button>
       </If>
       <LiveRoomView

@@ -48,3 +48,35 @@ test("画质切换返回空会话时保留原流，重试成功后才释放旧�
   await app.press("id:live-back");
   await app.waitUntil(() => callLog().includes(`close:${NEW_PLAYBACK_URL}`));
 }, 15_000);
+
+test("画质请求未完成时离房，迟到的新中继立即释放且不恢复播放", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { holdSwitch: true } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+  });
+  const callLog = () => app.texts().join("\n");
+  await app.waitFor("id:live-native-video");
+
+  await app.hover("id:live-playback-settings");
+  await app.waitFor("id:live-quality-options");
+  await app.press("role:menuitemradio[1080p]");
+  await app.waitUntil(() => app.enabled("id:live-release-quality-open"));
+  expect(callLog()).toContain("open:1080p:2");
+  await app.waitFor("id:live-quality-options", { state: "gone" });
+  expect(app.enabled("id:live-playback-settings")).toBe(false);
+
+  await app.press("id:live-back");
+  await app.waitUntil(() => callLog().includes(`close:${OLD_PLAYBACK_URL}`));
+  expect(app.shows("id:live-native-video")).toBe(false);
+  expect(callLog()).not.toContain(`close:${NEW_PLAYBACK_URL}`);
+
+  await app.press("id:live-release-quality-open");
+  await app.waitUntil(() => callLog().includes(`close:${NEW_PLAYBACK_URL}`));
+  expect(callLog().split(`close:${OLD_PLAYBACK_URL}`)).toHaveLength(2);
+  expect(callLog().split(`close:${NEW_PLAYBACK_URL}`)).toHaveLength(2);
+  expect(app.shows("id:live-native-video")).toBe(false);
+  expect(app.shows("id:live-room-loading")).toBe(false);
+}, 15_000);

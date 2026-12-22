@@ -211,6 +211,32 @@ export function formatOnline(count: number): string {
 
 export type LiveMediaPosition = number | null;
 
+const AUTO_RECONNECT_STABLE_SECONDS = 5;
+
+export function createLiveMediaClock(automaticReconnect: boolean) {
+  let previous: number | null = null;
+  let advancedSeconds = 0;
+
+  function advance(currentTime: number) {
+    if (!Number.isFinite(currentTime) || currentTime < 0) return false;
+    const delta = previous === null ? 0 : currentTime - previous;
+    previous = currentTime;
+    if (delta <= 0) return false;
+    advancedSeconds += delta;
+    return true;
+  }
+
+  return {
+    advance,
+    reset() {
+      previous = null;
+      advancedSeconds = 0;
+    },
+    canReconnect: () => advancedSeconds > 0 &&
+      (!automaticReconnect || advancedSeconds >= AUTO_RECONNECT_STABLE_SECONDS),
+  };
+}
+
 export function nextLiveMediaPosition(
   position: LiveMediaPosition,
   update: "reset" | { currentTime: number },
