@@ -15,7 +15,7 @@ export function Slider(props: SliderProps) {
       class={`min-w-0 gap-2 text-sm text-foreground ${disabledClass} ${own.class ?? ""}`}
       trackClass={`${vertical() ? "h-32 w-6 items-center py-2" : "h-6 w-full justify-center px-2"} ${own.trackClass ?? ""}`}
       indicatorClass={`${vertical() ? "h-full w-1" : "h-1"} rounded-full bg-input ${own.indicatorClass ?? ""}`}
-      rangeClass={`rounded-full bg-primary ${own.rangeClass ?? ""}`}
+      rangeClass={`rounded-full bg-control-range ${own.rangeClass ?? ""}`}
       thumbClass={`size-3 rounded-full border border-primary bg-primary-foreground hover:bg-secondary active:bg-secondary ${focusClass} ${colorMotion} ${own.thumbClass ?? ""}`}
     />
   );
