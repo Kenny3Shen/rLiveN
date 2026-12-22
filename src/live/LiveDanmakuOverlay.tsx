@@ -10,7 +10,6 @@ import {
   pixelRatio,
   platform,
   reduceMotion,
-  safeArea,
   signal,
   Text,
   token,
@@ -302,7 +301,7 @@ export function LiveDanmakuOverlay(props: {
     <View
       testID="live-danmaku-overlay"
       accessibilityElementsHidden
-      style={platform.desktop ? overlayStyle : { ...overlayStyle, top: 48 + safeArea().top }}
+      style={overlayStyle}
       onLayout={(event) => handleLayout(event.bounds)}
     >
       <Text
