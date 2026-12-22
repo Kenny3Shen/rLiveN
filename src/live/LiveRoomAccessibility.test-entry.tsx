@@ -1,5 +1,6 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { Application } from "nsh/desktop";
 import { LiveCaptionControls } from "./LiveCaptionControls";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
@@ -132,10 +133,12 @@ function TestEntry() {
   };
   if (params.captionTest) return <CaptionTestEntry />;
   if (params.selfEchoTest) return <DanmakuEchoTestEntry count={params.chatCount ?? 1} />;
+  const sample = Application.launch().args.find((arg) => /^http:\/\/127\.0\.0\.1:\d{1,5}\//.test(arg));
   const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
   const switchPending = signal(false);
+  let firstQualitySwitch = true;
   let releaseSwitch: (() => void) | undefined;
   const chatMessages = signal<LiveChatMessage[]>(
     params.chatTest
@@ -189,18 +192,18 @@ function TestEntry() {
       attempt.set(next);
       record(`open:${quality ?? "initial"}:${next}`);
       if (next === 1) {
-        return sessionFor(params.mediaUrl ?? OLD_PLAYBACK_URL, true, "720p", QUALITIES);
+        return sessionFor(params.mediaUrl ?? sample ?? OLD_PLAYBACK_URL, true, "720p", QUALITIES);
       }
-      if (params.holdSwitch && next === 2) {
+      if (quality === "1080p" && firstQualitySwitch) {
+        firstQualitySwitch = false;
+        if (!params.holdSwitch) return sessionFor(null, false, null, []);
         await new Promise<void>((resolve) => {
           switchPending.set(true);
           releaseSwitch = resolve;
         });
-      } else if (next === 2) {
-        return sessionFor(null, false, null, []);
       }
       return sessionFor(
-        NEW_PLAYBACK_URL,
+        sample ?? NEW_PLAYBACK_URL,
         true,
         quality ?? "1080p",
         QUALITIES,
