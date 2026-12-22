@@ -18,7 +18,7 @@ import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, createPageTransition, skeletonMotion } from "../ui/motion";
@@ -349,11 +349,10 @@ export function VideoCatalog(props: {
                 onPress={() => props.onOpen({ kind: "shorts", id: "" })}
               />
             </If>
-            <IconButton
+            <PageAction
               icon="search"
               label="搜索视频"
-              size="iconSm"
-              tone="foreground"
+              accessibilityLabel="搜索视频"
               testID="video-search-open"
               viewRef={attachEntry}
               onPress={openSearch}

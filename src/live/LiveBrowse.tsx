@@ -709,7 +709,7 @@ export function LiveBrowse(props: {
       <View
         {...siteSwipe}
         testID="live-swipe-area"
-        class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}
+        class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
         classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}
       >
         <If when={!isMobile && hasBrowsableSites() && searchOpen() && !hasQuery()}>

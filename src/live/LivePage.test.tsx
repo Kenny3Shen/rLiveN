@@ -120,6 +120,19 @@ test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操�
   expect(app.spanStyle("id:live-search-scope >> text:主播").fontSize).toBe(16);
 }, 15_000);
 
+test("桌面搜索结果与搜索栏保持间距", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { hot: true });
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-search-open");
+  await app.type("id:live-search-input", "游戏");
+  await app.press("id:live-search-submit");
+  await app.waitUntil(() => app.texts().join("\n").includes("browse:bilibili:游戏:1"));
+
+  const search = app.layout("role:search[直播搜索]")!;
+  const results = app.layout("id:live-room-list")!;
+  expect(results.y - (search.y + search.height)).toBeGreaterThanOrEqual(12);
+}, 15_000);
+
 test("手机长按房间打开操作菜单，不进入播放器", async () => {
   const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
   const card = "id:live-room-card-bilibili-bilibili-1";
