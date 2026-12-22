@@ -319,18 +319,20 @@ test(`IPTV 频道卡片整卡悬停，关注动作保留独立热区（${colorSc
 
   const rest = app.viewStyle(card)?.backgroundColor;
   const openBackground = app.viewStyle(openChannel)?.backgroundColor;
-  const favoriteBackground = app.viewStyle(favorite)?.backgroundColor;
+  expect(app.viewStyle(favorite)?.backgroundColor).toBe(undefined);
   await app.hover(openChannel);
   const hovered = app.viewStyle(card)?.backgroundColor;
   expect(hovered).not.toBe(rest);
   expect(app.viewStyle(openChannel)?.backgroundColor).toBe(openBackground);
-  expect(app.viewStyle(favorite)?.backgroundColor).toBe(favoriteBackground);
+  expect(app.viewStyle(favorite)?.backgroundColor).toBe(undefined);
+  expect(app.viewStyle(favorite)?.opacity).toBe(1);
   expect(app.layout(card)).toEqual(bounds);
 
   await app.hover(favorite);
   expect(app.viewStyle(card)?.backgroundColor).toBe(hovered);
   expect(app.viewStyle(openChannel)?.backgroundColor).toBe(openBackground);
-  expect(app.viewStyle(favorite)?.backgroundColor).not.toBe(favoriteBackground);
+  expect(app.viewStyle(favorite)?.backgroundColor).toBe(undefined);
+  expect(app.viewStyle(favorite)?.opacity).toBeLessThan(1);
   expect(app.layout(openChannel)).toEqual(bounds);
 
   await app.hover("id:iptv-source-mainland");

@@ -1,5 +1,4 @@
 import { expect, open, test } from "nsh/test";
-import theme from "../../theme.json";
 
 type PrepareStepInput = {
   outcome: "success" | "fail";
@@ -48,7 +47,7 @@ async function openFollowTab(app: TestApp) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`直播间侧栏与关注页使用一致的在播徽章（${colorScheme}）`, async () => {
+  test(`直播间侧栏关注按钮无底色，在播徽章与关注页一致（${colorScheme}）`, async () => {
     const options = { platform: "windows", width: 1200, height: 800, reducedMotion: true } as const;
     const page = await open("../follow/FollowPage.test-entry.tsx", {
       ...options,
@@ -74,11 +73,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(room.layout(badge)?.height).toBe(page.layout(cardBadge)?.height);
     expect(room.layout(badge)?.width).toBe(page.layout(cardBadge)?.width);
     const toggle = "id:live-room-follow-toggle";
-    const colors = theme.cssVars[colorScheme];
-    expect(room.viewStyle(toggle)?.backgroundColor).toBe(colors.follow.toLowerCase() + "ff");
+    expect(room.viewStyle(toggle)?.backgroundColor).toBe(undefined);
     expect(room.accessibility(toggle)?.selected).toBe(true);
     await room.hover(toggle);
-    expect(room.viewStyle(toggle)?.backgroundColor).toBe(colors["follow-hover"].toLowerCase() + "ff");
+    expect(room.viewStyle(toggle)?.backgroundColor).toBe(undefined);
   }, 15_000);
 }
 

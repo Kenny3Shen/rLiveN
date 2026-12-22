@@ -19,7 +19,7 @@ export function FollowButton(props: {
   const media = () => props.size === "media";
   return (
     <Button
-      variant="follow"
+      variant="followPlain"
       size={media() ? "media" : "iconSm"}
       class={`${props.size === "sidebar" && platform.desktop ? "size-7" : ""} ${props.class ?? ""}`}
       selected={props.followed}
