@@ -13,6 +13,7 @@ export function PlayerTouchSurface(props: {
   onHold: (held: boolean) => void;
   onActivity?: () => void;
   onVerticalAdjust?: (side: "brightness" | "volume", delta: number) => void;
+  locked?: () => boolean;
 }) {
   const mobile = !platform.desktop;
   let stageWidth = 0;
@@ -67,6 +68,11 @@ export function PlayerTouchSurface(props: {
         velocityX = 0;
         props.onPreview(null);
         const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+        if (props.locked?.()) {
+          suppressPress = true;
+          touchId = undefined;
+          return;
+        }
         if (!touch) {
           touchId = undefined;
           suppressPress = true;

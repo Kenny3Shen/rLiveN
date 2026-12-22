@@ -13,6 +13,7 @@ import { PlayerAudioControls } from "./PlayerAudioControls";
 import { PlayerAudioOnlyIndicator } from "./PlayerAudioOnly";
 import { PlayerFailureCard } from "./PlayerFailureCard";
 import { PlayerTouchFeedback } from "./PlayerTouchFeedback";
+import { PlayerLockButton } from "./PlayerLockButton";
 import { PlayerTouchSurface } from "./PlayerTouchSurface";
 import { createStageTap } from "./touch";
 import { playerAudioMuted, playerAudioVolume, playerAudioVolumePercent, setPlayerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
@@ -75,6 +76,7 @@ export function SeekablePlayer(props: {
   const rate = signal(1);
   const brightness = signal(100);
   const verticalAdjustment = signal<string | null>(null);
+  const locked = signal(false);
   const shorts = props.controls === "shorts";
   const audioOpen = signal(false);
   const chaptersOpen = signal(false);
@@ -113,6 +115,9 @@ export function SeekablePlayer(props: {
     onEscape: () => props.onBack(),
     canEscapeWindowed: isActive,
     mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
+  });
+  effect(() => {
+    if (!fullScreen()) locked.set(false);
   });
   function toggleNativeFullScreen() {
     if (fullScreen() || available()) toggleFullScreen();
@@ -377,6 +382,7 @@ export function SeekablePlayer(props: {
           canHold={() => running() && !popupOpen()}
           position={position} duration={duration} onPreview={preview.set} onSeek={seek}
           onHold={accelerated.set} onActivity={chrome.reveal}
+          locked={locked}
           onVerticalAdjust={(side, delta) => {
             if (side === "brightness") {
               brightness.update((value) => Math.max(25, Math.min(150, value + delta * 0.55)));
@@ -396,7 +402,7 @@ export function SeekablePlayer(props: {
         <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
       </If>
       <If when={shorts}>
-        <ShortsGestures onPress={pressStage} onStep={step} onHold={(held) => accelerated.set(held && running() && !popupOpen())} />
+        <ShortsGestures locked={locked} onPress={pressStage} onStep={step} onHold={(held) => accelerated.set(held && running() && !popupOpen())} />
         <If when={accelerated()}>
           <View class="absolute inset-x-0 top-14 items-center" style={{ pointerEvents: "none" }}>
             <Text class="rounded-lg bg-media-stage/70 px-3 py-1 text-sm text-media-controls-foreground">3 倍速播放中</Text>
@@ -411,13 +417,13 @@ export function SeekablePlayer(props: {
       </If>
       {props.stageActions}
       </View>
-      <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="seekable-player-hud">
+      <PlayerChromeBand edge="top" visible={chrome.visible() && !locked()} onHoverChange={chrome.setHovered} testID="seekable-player-hud">
         <IconButton icon="chevron-left" label={fullScreen() ? "退出全屏" : props.windowFill ? "退出窗口全屏" : "返回"} placement="bottom" size="media" tone="media" onPress={back} />
         <If when={!fullScreen() && !props.windowFill}>{props.hudLeading}</If>
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-media-controls-foreground">{props.title}</Text>
         {props.hudActions}
       </PlayerChromeBand>
-      <PlayerChromeBand edge="bottom" inFlow={shorts} visible={chrome.visible() && !(mobileVideo && failure())} onHoverChange={chrome.setHovered}>
+      <PlayerChromeBand edge="bottom" inFlow={shorts} visible={chrome.visible() && !locked() && !(mobileVideo && failure())} onHoverChange={chrome.setHovered}>
         <View class={shorts ? "mx-auto min-w-0 max-w-xl flex-1 gap-1" : "min-w-0 flex-1 gap-1"}>
           {props.mediaInfo}
           <MediaTimeline
@@ -525,11 +531,27 @@ export function SeekablePlayer(props: {
           </View>
         </View>
       </PlayerChromeBand>
+      <If when={fullScreen()}>
+        <PlayerLockButton
+          locked={locked()}
+          testID="seekable-player-lock"
+          onPress={() => {
+            if (locked()) {
+              locked.set(false);
+              chrome.reveal();
+            } else {
+              locked.set(true);
+              chrome.toggle();
+            }
+          }}
+        />
+      </If>
     </View>
   );
 }
 
 function ShortsGestures(props: {
+  locked: () => boolean;
   onPress: (count: number) => void;
   onStep: (direction: -1 | 1) => void;
   onHold: (held: boolean) => void;
@@ -542,10 +564,11 @@ function ShortsGestures(props: {
 
   return <View class="absolute inset-0" testID="shorts-gestures" accessible={false} focusable={false}
     onPressDown={() => { held = false; }}
-    onLongPress={() => { held = true; props.onHold(true); }}
+    onLongPress={() => { if (props.locked()) return; held = true; props.onHold(true); }}
     onPressUp={() => props.onHold(false)}
-    onPress={({ clickCount }) => { if (!held) props.onPress(clickCount); }}
+    onPress={({ clickCount }) => { if (!held && !props.locked()) props.onPress(clickCount); }}
     onWheel={({ delta, deltaMode, modifiers }) => {
+      if (props.locked()) return;
       if (modifiers.control || modifiers.shift || Math.abs(delta.y) <= Math.abs(delta.x)) return;
       const now = Date.now();
       if (now - lastWheel > (deltaMode === "points" ? 160 : 120) || deltaY * delta.y < 0) {
@@ -563,6 +586,7 @@ function ShortsGestures(props: {
     onPanEnd={({ cancelled, translation, velocity }) => {
       drag.set(0);
       props.onHold(false);
+      if (props.locked()) return;
       const distance = Math.abs(translation.y);
       if (cancelled || distance <= Math.abs(translation.x)) return;
       if (distance >= 60 || (distance >= 18 && Math.abs(velocity.y) >= 550)) props.onStep(translation.y < 0 ? 1 : -1);

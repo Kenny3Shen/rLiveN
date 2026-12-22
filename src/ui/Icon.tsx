@@ -46,6 +46,8 @@ import layers3Icon from "./icons/layers-3.svg";
 import listFilterIcon from "./icons/list-filter.svg";
 import liveIcon from "./icons/live.svg";
 import link2Icon from "./icons/link-2.svg";
+import lockIcon from "./icons/lock.svg";
+import lockOpenIcon from "./icons/lock-open.svg";
 import loaderCircleIcon from "./icons/loader-circle.svg";
 import maximize2Icon from "./icons/maximize-2.svg";
 import mediaSettingsIcon from "./icons/media-settings.svg";
@@ -140,6 +142,8 @@ const sources = {
   "list-filter": listFilterIcon,
   live: liveIcon,
   "link-2": link2Icon,
+  lock: lockIcon,
+  "lock-open": lockOpenIcon,
   "loader-circle": loaderCircleIcon,
   "maximize-2": maximize2Icon,
   "media-settings": mediaSettingsIcon,

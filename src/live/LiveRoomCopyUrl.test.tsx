@@ -72,6 +72,20 @@ test("手机直播竖屏面板可收起，横屏抽屉可右滑或返回关闭",
   await app.waitUntil(() => app.layout("id:live-room-sidebar") === null);
 }, 15_000);
 
+test("手机直播全屏锁定按钮固定在左侧并可解锁控制栏", async () => {
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, reducedMotion: true,
+  });
+  await app.press("id:live-mobile-fullscreen");
+  await app.waitFor("id:live-player-lock");
+  expect(app.accessibility("id:live-player-lock")?.name).toBe("锁定播放器");
+  await app.press("id:live-player-lock");
+  await app.waitFor("label:解锁播放器");
+  expect(app.layout("id:live-player-lock")!.x).toBeLessThan(80);
+  await app.press("id:live-player-lock");
+  await app.waitFor("label:锁定播放器");
+}, 15_000);
+
 test("首次进房即显示底部横栏，等待房间资料不改变布局", async () => {
   const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
     ...desktop,

@@ -27,6 +27,7 @@ import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscree
 import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerTouchFeedback } from "../player/PlayerTouchFeedback";
+import { PlayerLockButton } from "../player/PlayerLockButton";
 import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
@@ -175,6 +176,7 @@ export function LiveRoomView(props: {
   const fixedTracks = new Set<number>();
   const brightness = signal(100);
   const verticalAdjustment = signal<string | null>(null);
+  const locked = signal(false);
 
   let disposed = false;
   let followSwitchKey: string | null = null;
@@ -454,6 +456,9 @@ export function LiveRoomView(props: {
   } : undefined;
   const sidebarButtonLabel = () => (sidebarOpen() ? "收起侧栏" : "打开侧栏");
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
+  effect(() => {
+    if (!fullScreen()) locked.set(false);
+  });
 
   effect(() => {
     const visible = sidebarVisible();
@@ -647,6 +652,7 @@ export function LiveRoomView(props: {
             onSeek={() => undefined}
             onHold={() => undefined}
             onActivity={chrome.reveal}
+            locked={locked}
             onVerticalAdjust={(side, delta) => {
               if (popupOpen()) return;
               if (side === "brightness") {
@@ -725,7 +731,7 @@ export function LiveRoomView(props: {
           )}
         </If>
 
-        <PlayerChromeBand edge="top" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-hud">
+        <PlayerChromeBand edge="top" visible={chrome.visible() && !locked()} onHoverChange={chrome.setHovered} testID="live-player-hud">
           <IconButton
             icon="chevron-left"
             label={fullScreen() ? "退出全屏" : windowFill() ? "退出窗口全屏" : "返回"}
@@ -882,7 +888,7 @@ export function LiveRoomView(props: {
           )}
         </If>
 
-        <PlayerChromeBand edge="bottom" visible={chrome.visible()} onHoverChange={chrome.setHovered} testID="live-player-controls">
+        <PlayerChromeBand edge="bottom" visible={chrome.visible() && !locked()} onHoverChange={chrome.setHovered} testID="live-player-controls">
           <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${mobile ? "justify-between" : ""}`} style={{ pointerEvents: "box-none" }}>
             <View
               class={mobile ? "shrink-0 flex-row items-center gap-1" : "flex-1 flex-row items-center gap-[3.6px]"}
@@ -1014,6 +1020,21 @@ export function LiveRoomView(props: {
             </View>
           </View>
         </PlayerChromeBand>
+        <If when={fullScreen()}>
+          <PlayerLockButton
+            locked={locked()}
+            testID="live-player-lock"
+            onPress={() => {
+              if (locked()) {
+                locked.set(false);
+                chrome.reveal();
+              } else {
+                locked.set(true);
+                chrome.toggle();
+              }
+            }}
+          />
+        </If>
       </View>
         <LiveRoomSidebar
           visible={sidebarVisible()}
