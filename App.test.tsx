@@ -1001,6 +1001,73 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
   await app.waitUntil(() => favoriteRequests === 1);
 }, 25_000);
 
+test("主导航切页保留直播和 IPTV 的在途列表请求，但取消离页前的频道检测", async () => {
+  let releaseRooms = () => {};
+  let releasePlaylist = () => {};
+  let releaseCheck = () => {};
+  const requests = { rooms: 0, playlist: 0, checks: 0 };
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Settings.setDefaultLiveSite": async () => undefined,
+        "Live.browse": async (site: string) => {
+          if (site !== "douyu") return { items: [], hasMore: false };
+          requests.rooms++;
+          await new Promise<void>((resolve) => { releaseRooms = resolve; });
+          return {
+            items: [{ roomId: "pending", title: "延迟推荐", userName: "主播", online: 1, cover: "" }],
+            hasMore: false,
+          };
+        },
+      },
+      "rlive-iptv-native": {
+        "Iptv.listFavorites": async () => [],
+        "Iptv.loadPlaylist": async () => {
+          requests.playlist++;
+          await new Promise<void>((resolve) => { releasePlaylist = resolve; });
+          return [{ id: "pending", name: "延迟频道", group: "测试", protocol: "hls", url: "https://example.test/live.m3u8" }];
+        },
+        "Iptv.checkChannels": async () => {
+          requests.checks++;
+          if (requests.checks === 1) {
+            await new Promise<void>((resolve) => { releaseCheck = resolve; });
+            return [{ available: false, latencyMs: 10, httpStatus: 404, message: "HTTP 404" }];
+          }
+          return [{ available: true, latencyMs: 15, httpStatus: 200 }];
+        },
+      },
+    },
+  });
+  await app.waitFor("id:live-browse-empty");
+  const switchingSite = app.press("id:live-site-douyu");
+  await app.waitUntil(() => requests.rooms === 1);
+  const openingPlaylist = app.press("id:nav-iptv");
+  await app.waitUntil(() => requests.playlist === 1);
+  const returning = app.press("id:nav-live");
+  await app.waitFor("id:live-browse-loading");
+  releaseRooms();
+  releasePlaylist();
+  await Promise.all([switchingSite, openingPlaylist, returning]);
+  await app.waitFor("id:live-room-card-douyu-pending");
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-pending");
+  const checking = app.press("id:iptv-check");
+  await app.waitUntil(() => requests.checks === 1);
+  const leaving = app.press("id:nav-live");
+  await app.waitFor("id:live-room-card-douyu-pending");
+  const reopening = app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-pending");
+  expect(app.shows("id:iptv-check-progress")).toBe(false);
+  const rechecking = app.press("id:iptv-check");
+  await app.waitFor("text:已检测 1 个频道");
+  releaseCheck();
+  await Promise.all([checking, leaving, reopening, rechecking]);
+  expect(app.shows("text:网络可达 15 ms")).toBe(true);
+  expect(requests).toEqual({ rooms: 1, playlist: 1, checks: 2 });
+});
+
 test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新请求", async () => {
   const requests = { live: 0, categories: 0, video: 0, iptv: 0 };
   const app = await open("./App.tsx", {

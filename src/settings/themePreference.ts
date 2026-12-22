@@ -4,8 +4,11 @@ import type { StartupRead } from "./startupPreferences";
 
 export type ThemePreference = "system" | "light" | "dark";
 
-export const themePreference = signal<ThemePreference>("system");
-export const themeWriteFailed = signal(false);
+const currentTheme = signal<ThemePreference>("system");
+const writeFailed = signal(false);
+
+export const themePreference = () => currentTheme();
+export const themeWriteFailed = () => writeFailed();
 
 let initialized = false;
 let generation = 0;
@@ -17,7 +20,7 @@ export function normalizeThemePreference(value: string): ThemePreference {
 }
 
 function applyThemePreference(preference: ThemePreference) {
-  themePreference.set(preference);
+  currentTheme.set(preference);
   setColorScheme(preference);
 }
 
@@ -41,7 +44,7 @@ async function readThemePreference(fallbackToSystem: boolean, startup?: StartupR
     const saved = (startup && (await startup)?.theme) ?? await Settings.getTheme();
     if (generation !== readGeneration) return true;
     applyThemePreference(normalizeThemePreference(saved));
-    themeWriteFailed.set(false);
+    writeFailed.set(false);
     return true;
   } catch {
     if (generation !== readGeneration) return true;
@@ -56,9 +59,9 @@ async function flushWrites() {
     pendingWrite = null;
     try {
       await Settings.setTheme(preference);
-      themeWriteFailed.set(false);
+      writeFailed.set(false);
     } catch {
-      themeWriteFailed.set(true);
+      writeFailed.set(true);
     }
   }
   writing = false;

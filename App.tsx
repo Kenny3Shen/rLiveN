@@ -11,7 +11,8 @@ import { IptvFollowPage } from "./src/follow/IptvFollowPage";
 import { LiveStartToasts, createLiveStartToasts } from "./src/follow/LiveStartToasts";
 import { createLiveStartNotifications } from "./src/follow/liveStartNotifications";
 import { HistoryPage } from "./src/history/HistoryPage";
-import { createIptvBrowseSession, IptvPage } from "./src/iptv/IptvPage";
+import { IptvPage } from "./src/iptv/IptvPage";
+import { createIptvBrowseSession } from "./src/iptv/iptvBrowseSession";
 import {
   checkChannels,
   favoriteLibrary,
@@ -19,7 +20,8 @@ import {
   loadPlaylist,
   mediaPreview,
 } from "./src/iptvNative";
-import { createLiveBrowseSession, LivePage } from "./src/live/LivePage";
+import { LivePage } from "./src/live/LivePage";
+import { createLiveBrowseSession } from "./src/live/liveBrowseSession";
 import { createLiveRoomPrefetch } from "./src/live/liveRoomPrefetch";
 import { liveApi } from "./src/liveNative";
 import { MultiRoomPage } from "./src/multiRoom";

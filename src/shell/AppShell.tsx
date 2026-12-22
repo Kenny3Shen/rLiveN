@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { batch, computed, effect, keyboardFrame, keymap, safeArea, signal, View } from "nsh";
+import { computed, effect, keyboardFrame, keymap, safeArea, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { BackHandler, Icon as TabBarIcon, TabBar } from "nsh/mobile";
 import type { AnchorFollowPageState, FollowView } from "../follow/types";
@@ -15,7 +15,7 @@ import { createEntrance } from "../ui/motion";
 import type { VideoRoute } from "../video/routes";
 import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
-import type { ShellDestination } from "./navigation";
+import { createShellNavigation, type ShellNavigationOptions } from "./shellNavigation";
 import { isMobile } from "./device";
 import { mobileFullscreenActive } from "../player/fullscreen";
 import type { StartupRead } from "../settings/startupPreferences";
@@ -30,11 +30,8 @@ function RouteEnter(props: { children?: JSX.Element }) {
   );
 }
 
-export function AppShell(props: {
+export function AppShell(props: ShellNavigationOptions & {
   startup?: StartupRead;
-  guardNavigation?: (navigate: () => void) => void;
-  onOpenIptv?: () => void;
-  onOpeningRoom?: (target: LiveRoomTarget) => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
     back?: () => void;
@@ -89,30 +86,17 @@ export function AppShell(props: {
   ) => JSX.Element;
 }) {
   const liveWindow = currentWindow();
-  const destination = signal<ShellDestination>("live");
-  const roomTarget = signal<LiveRoomTarget | null>(null);
   const transition = createImageTransition();
-  const followView = signal<FollowView>("anchors");
-  const roomOrigin = signal<"live" | "history" | "follow">("live");
-  const historyState = signal<HistoryPageState | null>(null);
-  let followState: AnchorFollowPageState | null = null;
-  const videoEntry = signal<VideoRoute | null>(null);
-  const videoOrigin = signal<"history" | "follow" | "video">("video");
-  const playerWindowFilled = signal(false);
-  const mobilePagePlayerActive = signal(false);
+  const navigation = createShellNavigation(props, transition);
+  const { destination, roomTarget, select, backFromHistory, onWindowFillChange, onMobilePlayerChange } = navigation;
   const homeEntry = createHomeEntryControls(Boolean(props.video), props.startup);
   const tabs = computed(() => visibleMobileTabs(homeEntry.video?.visible() ?? false, homeEntry.iptv.visible()));
   const mobileSelectedIndex = computed(() => {
     const index = tabs().findIndex((tab) => tab.destination === destination());
     return index < 0 ? tabs().length : index;
   });
-  const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !mobileFullscreenActive() && !playerWindowFilled() &&
-    !roomTarget() && !mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
-
-  let historyOrigin: "follow" | "settings" = "settings";
-  function backFromHistory() {
-    select(historyOrigin);
-  }
+  const showMobileTabs = computed(() => isMobile && !nativeFullScreen() && !mobileFullscreenActive() && !navigation.playerWindowFilled() &&
+    !roomTarget() && !navigation.mobilePagePlayerActive() && destination() !== "history" && keyboardFrame().height === 0);
 
   if (isMobile) {
     effect(() => {
@@ -130,79 +114,8 @@ export function AppShell(props: {
     return liveWindow.state()?.mode === "fullScreen";
   }
 
-  function navigate(action: () => void) {
-    const update = () => batch(action);
-    if (props.guardNavigation) props.guardNavigation(update);
-    else update();
-  }
-
-  function select(next: ShellDestination) {
-    navigate(() => {
-      if (isMobile && next === "history") historyOrigin = destination() === "follow" ? "follow" : "settings";
-      if (next === "iptv") props.onOpenIptv?.();
-      transition.reset();
-      playerWindowFilled.set(false);
-      mobilePagePlayerActive.set(false);
-      roomTarget.set(null);
-      historyState.set(null);
-      followState = null;
-      videoEntry.set(null);
-      videoOrigin.set("video");
-      destination.set(next);
-    });
-  }
-
-  function openRoom(
-    target: LiveRoomTarget,
-    origin: "live" | "history" | "follow",
-    image?: RoomImage,
-    state?: AnchorFollowPageState,
-  ) {
-    const current = roomTarget();
-    if (current && current.siteId === target.siteId && current.roomId === target.roomId) return;
-    navigate(() => {
-      props.onOpeningRoom?.(target);
-      transition.reset(image?.room.siteId === target.siteId && image.room.roomId === target.roomId ? image : undefined);
-      playerWindowFilled.set(false);
-      if (origin !== "history") historyState.set(null);
-      if (origin === "follow" && state) followState = state;
-      else if (origin !== "follow") followState = null;
-      roomOrigin.set(origin);
-      roomTarget.set(target);
-      destination.set("live");
-    });
-  }
-
-  function backFromRoom() {
-    navigate(() => {
-      playerWindowFilled.set(false);
-      const origin = roomOrigin();
-      transition.back();
-      roomTarget.set(null);
-      if (origin !== "history") historyState.set(null);
-      destination.set(origin);
-    });
-  }
-
   function openVideo(entry: VideoRoute | null, origin: "history" | "follow", image?: VideoImage) {
-    if (!props.video) return;
-    navigate(() => {
-      transition.reset(image);
-      playerWindowFilled.set(false);
-      videoEntry.set(entry);
-      videoOrigin.set(origin);
-      destination.set("video");
-    });
-  }
-
-  function backFromVideo() {
-    navigate(() => {
-      transition.back();
-      mobilePagePlayerActive.set(false);
-      playerWindowFilled.set(false);
-      destination.set(videoOrigin());
-      videoEntry.set(null);
-    });
+    if (props.video) navigation.openVideo(entry, origin, image);
   }
 
   return (
@@ -226,7 +139,7 @@ export function AppShell(props: {
           paddingBottom: showMobileTabs() ? 0 : Math.max(safeArea().bottom, keyboardFrame().height),
         }) : undefined}
       >
-        <If when={!isMobile && !nativeFullScreen() && !playerWindowFilled()}>
+        <If when={!isMobile && !nativeFullScreen() && !navigation.playerWindowFilled()}>
           <Sidebar
             destination={destination()}
             onSelect={select}
@@ -240,70 +153,61 @@ export function AppShell(props: {
               {props.history({
                 back: isMobile ? backFromHistory : undefined,
                 openLive: () => select("live"),
-                openRoom: (target, image) => openRoom(target, "history", image),
+                openRoom: (target, image) => navigation.openRoom(target, "history", image),
                 openVideo: (target, image) => openVideo(target, "history", image),
                 openVideoBrowse: () => openVideo(null, "history"),
-                state: historyState,
-                rememberState: historyState.set,
+                state: navigation.historyState,
+                rememberState: navigation.rememberHistoryState,
               })}
             </RouteEnter>
           </If>
           <If when={destination() === "iptv"}>
             <RouteEnter>
               {props.iptv({
-                onWindowFillChange: playerWindowFilled.set,
-                onMobilePlayerChange: mobilePagePlayerActive.set,
+                onWindowFillChange,
+                onMobilePlayerChange,
               })}
             </RouteEnter>
           </If>
           <If when={destination() === "follow"}>
             <RouteEnter>
               {props.follow({
-                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
-                activeView: followView,
-                selectView: (view) => {
-                  if (view !== followView()) navigate(() => {
-                    followState = null;
-                    followView.set(view);
-                  });
-                },
+                onMobilePlayerChange: isMobile ? onMobilePlayerChange : undefined,
+                activeView: navigation.followView,
+                selectView: navigation.selectFollowView,
                 openIptv: () => select("iptv"),
                 openHistory: () => select("history"),
                 openLive: () => select("live"),
-                openRoom: (target, image, state) => openRoom(target, "follow", image, state),
-                initialState: () => {
-                  const state = followState;
-                  followState = null;
-                  return state;
-                },
+                openRoom: (target, image, state) => navigation.openRoom(target, "follow", image, state),
+                initialState: navigation.takeFollowState,
                 openVideo: (target) => openVideo(target, "follow"),
                 openVideoBrowse: () => openVideo(null, "follow"),
-                onWindowFillChange: playerWindowFilled.set,
+                onWindowFillChange,
               })}
             </RouteEnter>
           </If>
           <If when={destination() === "video"}>
             <RouteEnter>
               {props.video?.({
-                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
-                entry: videoEntry,
-                hasBack: () => videoOrigin() !== "video",
-                back: backFromVideo,
-                onWindowFillChange: playerWindowFilled.set,
+                onMobilePlayerChange: isMobile ? onMobilePlayerChange : undefined,
+                entry: navigation.videoEntry,
+                hasBack: navigation.hasVideoBack,
+                back: navigation.backToOrigin,
+                onWindowFillChange,
               })}
             </RouteEnter>
           </If>
           <If when={destination() === "multi-room"}>
             <RouteEnter>
-              {props.multiRoom?.({ onWindowFillChange: playerWindowFilled.set })}
+              {props.multiRoom?.({ onWindowFillChange })}
             </RouteEnter>
           </If>
           <If when={destination() === "settings"}>
             <RouteEnter>
               {props.settings({
-                onMobilePlayerChange: isMobile ? mobilePagePlayerActive.set : undefined,
+                onMobilePlayerChange: isMobile ? onMobilePlayerChange : undefined,
                 openHistory: () => select("history"),
-                onWindowFillChange: playerWindowFilled.set,
+                onWindowFillChange,
                 homeEntry,
               })}
             </RouteEnter>
@@ -312,10 +216,10 @@ export function AppShell(props: {
             <RouteEnter>
               {props.live(
                 roomTarget,
-                (target, image) => openRoom(target, roomTarget() ? roomOrigin() : "live", image),
-                backFromRoom,
+                navigation.openFromLive,
+                navigation.backToOrigin,
                 () => select("live"),
-                playerWindowFilled.set,
+                onWindowFillChange,
               )}
             </RouteEnter>
           </If>
@@ -337,7 +241,7 @@ export function AppShell(props: {
         </If>
       </View>
       <ReturnImage />
-      {props.overlay?.((target) => openRoom(target, "live"))}
+      {props.overlay?.((target) => navigation.openRoom(target, "live"))}
     </View>
     </ImageTransition.Provider>
   );
