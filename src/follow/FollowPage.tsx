@@ -33,7 +33,12 @@ export function FollowPage(props: {
   const iptvPlaying = signal(false);
   const recordingPlaying = signal(false);
   const downloadPlaying = signal(false);
-  const mobileViews = (): readonly FollowView[] => (props.recording ? ["anchors", "iptv", "recording"] : ["anchors", "iptv"]);
+  const mobileViews = (): readonly FollowView[] => [
+    "anchors",
+    "iptv",
+    ...(props.recording ? ["recording" as const] : []),
+    ...(props.downloads ? ["downloads" as const] : []),
+  ];
   const tabSwipe = createHorizontalSwipe({
     enabled: () => isMobile && !iptvPlaying() && !recordingPlaying() && !downloadPlaying(),
     count: () => mobileViews().length,
@@ -83,7 +88,7 @@ export function FollowPage(props: {
                 />
               )}
             </If>
-            <If when={!isMobile && props.downloads !== undefined}>
+            <If when={props.downloads !== undefined}>
               <PageTab
                 label="下载"
                 icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
@@ -109,7 +114,10 @@ export function FollowPage(props: {
           />
         </If>
         <If when={!isMobile && props.view === "video"}>{() => props.video?.()}</If>
-        <If when={!isMobile && props.view === "downloads"}>{() => props.downloads?.(downloadPlaying.set)}</If>
+        <If when={props.view === "downloads"}>{() => props.downloads?.((active) => {
+          downloadPlaying.set(active);
+          props.onMobilePlayerChange?.(active);
+        })}</If>
         <If when={props.view === "iptv"}>{() => props.iptv((active) => {
           iptvPlaying.set(active);
           props.onMobilePlayerChange?.(active);

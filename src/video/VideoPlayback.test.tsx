@@ -10,6 +10,11 @@ const modules = {
       descriptionSpans: [],
     }),
     "Video.open": async () => ({ sessionId: "test", url: "https://example.test/test.mp4", qualities: [], quality: "0" }),
+    "VideoDownloads.start": async (request: { kind: string; contentId: string; partId: string; quality: number; title: string }) => ({
+      id: "download-test", kind: request.kind, contentId: request.contentId, partId: request.partId,
+      title: request.title, cover: "", author: "测试作者", duration: 120, quality: request.quality, qualityLabel: "平台默认",
+      status: "queued", downloadedBytes: 0, totalBytes: 0, createdAt: 1, watchProgress: 0, watchDuration: 120,
+    }),
     "ImageCache.source": async (url: string) => url,
     "Video.close": () => undefined,
     "Video.playerMeta": async () => ({ subtitles: [], chapters: [] }),
@@ -31,7 +36,11 @@ test("手机播放操作从底部打开，返回不离开播放器，横屏选�
   await app.waitFor(panel);
   expect(app.layout(panel)!.y).toBeGreaterThan(390);
   expect(app.layout(panel)!.width).toBeGreaterThan(300);
-  expect(app.shows("id:video-more-download")).toBe(false);
+  expect(app.shows("id:video-more-download")).toBe(true);
+  await app.press("id:video-more-download");
+  await app.waitFor("id:download-dialog");
+  await app.press("id:download-dialog-confirm");
+  await app.waitFor("已加入下载队列，可到关注页查看。");
   await app.back();
   await app.waitFor(panel, { state: "gone" });
   await app.press(trigger);

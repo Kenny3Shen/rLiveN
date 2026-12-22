@@ -2,6 +2,7 @@ import { linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Icon, Select } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
 import { DownloadCover } from "./DownloadCover";
+import { isMobile } from "../shell/device";
 import type { DownloadItem, DownloadTarget } from "./types";
 
 export function DownloadDialog(props: {
@@ -84,7 +85,7 @@ export function DownloadDialog(props: {
         if (!open && !busy()) props.onOpenChange(false);
       }}
     >
-      <View class="w-[460px] overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
+      <View class={`${isMobile ? "mx-4 w-full max-w-[460px]" : "w-[460px]"} overflow-hidden rounded-xl border border-border bg-popover shadow-lg`}>
         <View class="border-b border-border px-4 py-3.5">
           <Text role="header" class="text-base font-semibold text-foreground">
             下载当前集
