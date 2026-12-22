@@ -1,0 +1,121 @@
+name: 汇总发布
+
+on:
+  workflow_run:
+    workflows:
+      - Windows 发行版
+      - Android 发行版
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-publish.yml
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: '0.10.1'
+
+      - name: 确定发行标签
+        run: |
+          tag="${{ github.event.workflow_run.head_branch }}"
+          if [[ ! "$tag" =~ ^v ]]; then
+            tag=$(git tag --list 'v*' --sort=-version:refname | head -1)
+          fi
+          git checkout "$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "BUILD=$(jq -r .build nsh.json)" >> "$GITHUB_ENV"
+
+      - name: 等待整包构建完成
+        run: |
+          for attempt in $(seq 1 240); do
+            runs=$(gh api "repos/$REPO/actions/runs?event=push&head_branch=$TAG&per_page=100")
+            win=$(echo "$runs" | jq -r '.workflow_runs | map(select(.path == ".github/workflows/windows-release.yml")) | sort_by(.created_at) | last | "\(.id) \(.status) \(.conclusion)"')
+            android=$(echo "$runs" | jq -r '.workflow_runs | map(select(.path == ".github/workflows/android-release.yml")) | sort_by(.created_at) | last | "\(.id) \(.status) \(.conclusion)"')
+            echo "Windows: $win | Android: $android"
+            for state in "$win" "$android"; do
+              set -- $state
+              if [[ "$2" == completed && "$3" != success ]]; then
+                echo "整包构建失败：$state"
+                exit 1
+              fi
+            done
+            win_status=$(echo "$win" | awk '{print $2}')
+            android_status=$(echo "$android" | awk '{print $2}')
+            if [[ "$win_status" == completed && "$android_status" == completed ]]; then
+              echo "WIN_RUN=$(echo "$win" | awk '{print $1}')" >> "$GITHUB_ENV"
+              echo "ANDROID_RUN=$(echo "$android" | awk '{print $1}')" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "等待整包构建超时"
+          exit 1
+
+      - name: 下载整包与 OTA 产物
+        run: |
+          gh run download "$WIN_RUN" -R "$REPO" -n rLiveN-windows-x64 -D windows
+          gh run download "$ANDROID_RUN" -R "$REPO" -n rLiveN-android -D android
+          for run in $(gh api --paginate "repos/$REPO/actions/runs?per_page=100" --jq '.workflow_runs[] | select(.path == ".github/workflows/ota-release.yml" and .conclusion == "success") | [.created_at, .id] | @tsv' | sort -r | cut -f2); do
+            rm -rf ota-candidate
+            if gh run download "$run" -R "$REPO" -n rLiveN-ota-package -D ota-candidate >/dev/null 2>&1; then
+              pkg=$(find ota-candidate -name "*-$BUILD.nshpkg" -print -quit)
+              if [[ -n "$pkg" ]]; then
+                echo "OTA_RUN=$run" >> "$GITHUB_ENV"
+                echo "OTA_PACKAGE=$pkg" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            fi
+          done
+          echo "没有找到 build $BUILD 的 OTA 包"
+          exit 1
+
+      - name: 生成合并 manifest
+        env:
+          UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+        run: |
+          : "${UPDATE_KEY:?缺少 NSH_UPDATE_KEY}"
+          printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update.secret"
+          win_zip=$(find windows -name "*-windows-x86_64.zip" -print -quit)
+          mkdir -p dist
+          nsh update-manifest "$win_zip" \
+            --package "$OTA_PACKAGE" \
+            --link "android=https://github.com/$REPO/releases/download/$TAG/rLiveN.apk" \
+            --notes CHANGES.md \
+            --key "$RUNNER_TEMP/update.secret" \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" \
+            -o dist
+
+      - name: 创建或更新 Release
+        run: |
+          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --title "rLiveN ${TAG#v}" --notes-file CHANGES.md
+          fi
+          win_zip=$(find windows -name "*-windows-x86_64.zip" -print -quit)
+          setup=$(find windows -name 'rLiveN-setup.exe' -print -quit)
+          portable=$(find windows -name 'rLiveN.zip' -print -quit)
+          apk=$(find android -name 'rLiveN.apk' -print -quit)
+          assets=("$win_zip" "$apk" "$OTA_PACKAGE" dist/latest.json dist/latest.json.sig)
+          [[ -n "$setup" ]] && assets+=("$setup")
+          [[ -n "$portable" ]] && assets+=("$portable")
+          gh release upload "$TAG" -R "$REPO" "${assets[@]}" --clobber
