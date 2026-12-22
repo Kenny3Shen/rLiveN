@@ -29,6 +29,7 @@ import expandIcon from "./icons/expand.svg";
 import externalLinkIcon from "./icons/external-link.svg";
 import eyeIcon from "./icons/eye.svg";
 import flameIcon from "./icons/flame.svg";
+import flameFilledIcon from "./icons/flame-filled.svg";
 import folderCogIcon from "./icons/folder-cog.svg";
 import followIcon from "./icons/follow.svg";
 import folderOpenIcon from "./icons/folder-open.svg";
@@ -122,6 +123,7 @@ const sources = {
   "external-link": externalLinkIcon,
   eye: eyeIcon,
   flame: flameIcon,
+  "flame-filled": flameFilledIcon,
   follow: followIcon,
   "folder-cog": folderCogIcon,
   "folder-open": folderOpenIcon,

@@ -236,7 +236,7 @@ function LiveRoomHostDetails(props: {
             </Text>
           </View>
           <View class="shrink-0 flex-row items-center gap-1">
-            <Icon name="flame" size={14} tone="muted" />
+            <Icon name="flame-filled" size={14} tone="destructive" />
             <Text accessibilityLabel={`当前热度：${online()}`} class="text-xs font-semibold leading-4 tabular-nums text-muted-foreground">
               {online()}
             </Text>
