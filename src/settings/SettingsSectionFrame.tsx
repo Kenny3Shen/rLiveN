@@ -27,7 +27,7 @@ export function SettingsScroll(props: {
         testID={props.testID}
         class="mx-auto min-h-0 w-full max-w-6xl flex-1"
         contentClass={`${isMobile ? "" : "pr-2.5"} ${props.contentClass ?? ""}`}
-        scrollbar={isMobile ? true : settingsScrollbar}
+        scrollbar={isMobile ? false : settingsScrollbar}
         scrollbarInset={{ top: 12, bottom: 12 }}
       >
         {props.children}

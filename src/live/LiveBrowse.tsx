@@ -282,7 +282,7 @@ function LiveRoomResults(props: {
         onRefresh={props.onRefresh}
         refreshDisabled={props.refreshDisabled}
         footer={props.footer}
-        scrollbar={liveBrowseScrollbar}
+        scrollbar={isMobile ? false : liveBrowseScrollbar}
         onScroll={(event) => {
           if (!props.active()) return;
           const offset = event.offset.y;

@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, token, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator, mediaIconSize } from "../ui";
@@ -73,6 +73,8 @@ export function SeekablePlayer(props: {
   const buffering = linkedSignal(() => { props.src; return false; });
   const nativeFailure = linkedSignal<string | null>(() => { props.src; return null; });
   const rate = signal(1);
+  const brightness = signal(100);
+  const verticalAdjustment = signal<string | null>(null);
   const shorts = props.controls === "shorts";
   const audioOpen = signal(false);
   const chaptersOpen = signal(false);
@@ -136,6 +138,7 @@ export function SeekablePlayer(props: {
   let playbackSettingsTrigger: ViewRef | null = null;
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  let adjustmentTimer: ReturnType<typeof setTimeout> | undefined;
   let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let seekUntil = 0;
@@ -269,6 +272,7 @@ export function SeekablePlayer(props: {
     return () => { buttons(); arrows(); };
   });
   cleanup(() => {
+    if (adjustmentTimer) clearTimeout(adjustmentTimer);
     clearTap();
     video = undefined;
     stage = undefined;
@@ -351,6 +355,17 @@ export function SeekablePlayer(props: {
       </Each>
       <If when={hasCover()}><EntryImage finished={advanced() || !!props.audioOnly} /></If>
       <If when={!props.audioOnly}>{props.renderOverlay?.(clock)}</If>
+      <If when={mobileVideo && brightness() !== 100}>
+        <View
+          testID="video-brightness-overlay"
+          class="absolute inset-0"
+          style={{
+            pointerEvents: "none",
+            backgroundColor: brightness() < 100 ? token("media-stage") : token("media-controls-foreground"),
+            opacity: Math.min(0.5, Math.abs(brightness() - 100) / 100),
+          }}
+        />
+      </If>
       <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
       </If>
@@ -362,9 +377,20 @@ export function SeekablePlayer(props: {
           canHold={() => running() && !popupOpen()}
           position={position} duration={duration} onPreview={preview.set} onSeek={seek}
           onHold={accelerated.set} onActivity={chrome.reveal}
+          onVerticalAdjust={(side, delta) => {
+            if (side === "brightness") {
+              brightness.update((value) => Math.max(25, Math.min(150, value + delta * 0.55)));
+              verticalAdjustment.set(`亮度 ${Math.round(brightness())}%`);
+            } else {
+              setPlayerAudioVolume(playerAudioVolumePercent() + delta * 0.55);
+              verticalAdjustment.set(`音量 ${playerAudioVolumePercent()}%`);
+            }
+            if (adjustmentTimer) clearTimeout(adjustmentTimer);
+            adjustmentTimer = setTimeout(() => verticalAdjustment.set(null), 900);
+          }}
         />
-        <PlayerTouchFeedback testID="video-touch-feedback" message={() => accelerated() ? "3 倍速播放中"
-          : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null} />
+        <PlayerTouchFeedback testID="video-touch-feedback" message={() => verticalAdjustment() ?? (accelerated() ? "3 倍速播放中"
+          : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null)} />
       </If>
       <If when={!mobileVideo && !shorts}>
         <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />

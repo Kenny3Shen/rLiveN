@@ -660,7 +660,7 @@ export function VideoCardGrid(props: {
         }
         props.onScroll?.(offset);
       }}
-      scrollbar={catalogScrollbar}
+      scrollbar={isMobile ? false : catalogScrollbar}
     >
       {(item, index) => (
         <CollectionRevealItem reveal={reveal} index={index}>

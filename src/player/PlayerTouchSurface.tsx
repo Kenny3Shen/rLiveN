@@ -12,6 +12,7 @@ export function PlayerTouchSurface(props: {
   onSeek: (seconds: number) => void;
   onHold: (held: boolean) => void;
   onActivity?: () => void;
+  onVerticalAdjust?: (side: "brightness" | "volume", delta: number) => void;
 }) {
   const mobile = !platform.desktop;
   let stageWidth = 0;
@@ -29,6 +30,8 @@ export function PlayerTouchSurface(props: {
   let rejected = false;
   let held = false;
   let suppressPress = false;
+  let adjustmentSide: "brightness" | "volume" | null = null;
+  let lastAdjustmentY = 0;
 
   function targetFor(translationX: number, translationY: number): number | null {
     if (!props.canSeek()) return null;
@@ -59,6 +62,7 @@ export function PlayerTouchSurface(props: {
         active = false;
         rejected = false;
         suppressPress = false;
+        adjustmentSide = null;
         held = false;
         velocityX = 0;
         props.onPreview(null);
@@ -70,6 +74,7 @@ export function PlayerTouchSurface(props: {
         }
         touchId = touch.identifier;
         originX = touch.locationX;
+        lastAdjustmentY = touch.pageY;
         originPageX = lastPageX = touch.pageX;
         originPageY = lastPageY = touch.pageY;
         lastTimestamp = touch.timestamp;
@@ -103,15 +108,24 @@ export function PlayerTouchSurface(props: {
           if (horizontal < 12 && vertical < 12) return;
           if (held) props.onHold(false);
           held = false;
-          if (horizontal <= vertical * 1.25 || edgeStart || !props.canSeek()) {
+          if (vertical > horizontal * 1.25 && props.onVerticalAdjust && stageWidth > 0) {
+            adjustmentSide = originX < stageWidth / 2 ? "brightness" : "volume";
+            props.onActivity?.();
+          } else if (horizontal <= vertical * 1.25 || edgeStart || !props.canSeek()) {
             rejected = true;
             return;
+          } else {
+            active = true;
+            startPosition = props.position();
+            props.onActivity?.();
           }
-          active = true;
-          startPosition = props.position();
-          props.onActivity?.();
         }
         if (active) preview(translationX, translationY);
+        if (adjustmentSide) {
+          const delta = lastAdjustmentY - touch.pageY;
+          lastAdjustmentY = touch.pageY;
+          if (Math.abs(delta) >= 1) props.onVerticalAdjust?.(adjustmentSide, delta);
+        }
       }}
       onTouchEnd={(event) => {
         if (!mobile || touchId === undefined) return;

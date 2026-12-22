@@ -4,7 +4,7 @@ import { colorMotion } from "./motion";
 
 export function ChipTabs(props: { label: string; align?: "start" | "center"; children?: JSX.Element }) {
   return (
-    <Scroll horizontal fadingEdgeLength={12} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
       <Tabs
         accessibilityLabel={props.label}
         orientation="horizontal"

@@ -86,7 +86,7 @@ export function PageTabs(props: {
     </Tabs>
   );
   return !props.equalWidth ? (
-    <Scroll horizontal fadingEdgeLength={12} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
       {tabs}
     </Scroll>
   ) : tabs;

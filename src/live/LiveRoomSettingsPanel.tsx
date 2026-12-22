@@ -1,4 +1,4 @@
-import { cleanup, effect, Scroll, untracked, View } from "nsh";
+import { cleanup, effect, platform, Scroll, untracked, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import type { DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences } from "rlive-native";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
@@ -75,7 +75,7 @@ export function LiveRoomSettingsPanel(props: {
           testID="live-room-settings-scroll"
           class="min-h-0 w-full flex-1"
           contentClass="flex-col gap-4 px-3 py-3"
-          scrollbar={panelScrollbar}
+          scrollbar={!platform.desktop ? false : panelScrollbar}
           scrollbarInset={{ top: 12, bottom: 12 }}
           disabled={editorOpen()}
           accessibilityElementsHidden={editorOpen()}
