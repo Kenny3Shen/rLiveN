@@ -5,6 +5,7 @@ import {
   installAndRestart,
 } from "nsh/updater";
 import type { AppUpdate } from "nsh/updater";
+import { checkForPackage, downloadPackage, restartToPackage } from "nsh/updater";
 import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
@@ -25,6 +26,9 @@ export function AboutSettingsSection(props: {
   const progress = signal<number | null>(null);
   const available = signal<AppUpdate | null>(null);
   const downloaded = signal(false);
+  const packageChecking = signal(false);
+  const packageDownloading = signal(false);
+  const packageReady = signal(false);
   const dialog = signal<"disclaimer" | "logs" | null>(null);
   const notifyProject = useFeedback("about-project");
   const notifyUpdate = useFeedback("about-update");
@@ -104,6 +108,45 @@ export function AboutSettingsSection(props: {
     }
   }
 
+  async function checkAndDownloadPackage() {
+    if (packageChecking() || packageDownloading()) return;
+    if (packageReady()) {
+      if (platform.os === "android" || platform.os === "ios") {
+        notifyUpdate({ kind: "success", text: "OTA 更新已准备好，下次启动应用时生效" });
+        return;
+      }
+      try {
+        await restartToPackage();
+      } catch (error) {
+        notifyUpdate({ kind: "error", text: error instanceof Error && error.message ? error.message : "重启应用以启用 OTA 更新失败" });
+      }
+      return;
+    }
+    packageChecking.set(true);
+    notifyUpdate(null);
+    try {
+      const latest = await checkForPackage({ locale: "zh-CN" });
+      if (!latest) {
+        notifyUpdate({ kind: "success", text: "当前没有可用的 OTA 更新" });
+        return;
+      }
+      packageDownloading.set(true);
+      await downloadPackage();
+      packageReady.set(true);
+      notifyUpdate({ kind: "success", text: platform.os === "android" || platform.os === "ios" ? `OTA 更新 ${latest.version} 已准备好，下次启动应用时生效` : `OTA 更新 ${latest.version} 已下载，重启后生效` });
+    } catch (error) {
+      notifyUpdate({
+        kind: "error",
+        text: error instanceof Error && error.message ? error.message : "检查或下载 OTA 更新失败，请稍后重试",
+        retry: checkAndDownloadPackage,
+        retryLabel: "重新检查 OTA 更新",
+      });
+    } finally {
+      packageChecking.set(false);
+      packageDownloading.set(false);
+    }
+  }
+
   return (
     <>
       <SettingsSectionFrame title="关于 rLiveN" testID="about-settings">
@@ -126,6 +169,22 @@ export function AboutSettingsSection(props: {
                 onPress={() => void (available() ? downloadAndInstall() : checkForUpdate())}
               />
             </View>
+          }
+        />
+        <SettingsRow
+          title="应用内 OTA 更新"
+          status={packageReady() ? "更新已准备好" : "更新界面和逻辑，无需重新安装应用"}
+          wrap
+          control={
+            <SettingsActionButton
+              testID="about-ota-update"
+              label={packageChecking() ? "正在检查" : packageDownloading() ? "正在下载" : packageReady() ? platform.os === "android" || platform.os === "ios" ? "下次启动生效" : "重启启用更新" : "检查 OTA 更新"}
+              icon={packageReady() ? "refresh-cw" : "download"}
+              appearance="compact"
+              loading={packageChecking() || packageDownloading()}
+              disabled={packageChecking() || packageDownloading()}
+              onPress={() => void checkAndDownloadPackage()}
+            />
           }
         />
         <SettingsRow

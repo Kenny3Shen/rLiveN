@@ -30,7 +30,7 @@ test("关于页下载更新并在用户选择后重启安装", async () => {
       ...nativeModules(),
       "nsh/updater": {
       checkForUpdate: async () => {
-        const version = "1.2.0";
+        const version = "1.2.2";
         versions.push(version);
         await new Promise<void>((resolve) => { gate.release = resolve; });
         return { version: "1.3.0", url: "https://example.com/rLiveN.apk", canInstall: true, shell: false };
@@ -40,6 +40,9 @@ test("关于页下载更新并在用户选择后重启安装", async () => {
         downloads.push(1);
       },
       installAndRestart: async () => { restarts += 1; },
+        checkForPackage: async () => ({ version: "1.3.0", build: 5 }),
+        downloadPackage: async () => {},
+        restartToPackage: async () => {},
       },
     },
   });
@@ -63,6 +66,35 @@ test("关于页下载更新并在用户选择后重启安装", async () => {
   expect(restarts).toBe(1);
   expect(app.openedUrls()).toHaveLength(0);
   expect(versions).toHaveLength(1);
+}, 15_000);
+
+test("關於頁檢查 OTA 更新並提供重啟啟用", async () => {
+  let checks = 0;
+  let downloads = 0;
+  let restarts = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForUpdate: async () => null,
+        downloadUpdate: async () => {},
+        installAndRestart: async () => {},
+        checkForPackage: async () => { checks += 1; return { version: "1.3.0", build: 5 }; },
+        downloadPackage: async () => { downloads += 1; },
+        restartToPackage: async () => { restarts += 1; },
+      },
+    },
+  });
+  await app.press("id:settings-open-about");
+  await app.press("id:about-ota-update");
+  await app.waitFor("role:button[重启启用更新]");
+  expect(checks).toBe(1);
+  expect(downloads).toBe(1);
+  await app.press("id:about-ota-update");
+  expect(restarts).toBe(1);
 }, 15_000);
 
 test("关于页检查更新失败可重试，没有新版时保留当前版本", async () => {

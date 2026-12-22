@@ -1,10 +1,14 @@
 {
   "name": "rLiveN",
   "id": "com.shenss.rliven",
-  "version": "1.2.1",
-  "build": 4,
+  "version": "1.2.2",
+  "build": 5,
   "updater": {
-    "github": "Kenny3Shen/rLiveN"
+    "github": "Kenny3Shen/rLiveN",
+    "publicKey": "8zcXx+bGIHH1y5PXa8RAosVAd8cMC2qe+PnIdYdW7WM=",
+    "packages": {
+      "roots": ["S2ee+dWNZHgNblY5Af6IUZHBLTeBc2cxunFfI9gyWk0="]
+    }
   },
   "android": {
     "usesCleartextTraffic": true
