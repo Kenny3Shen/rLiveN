@@ -2,7 +2,7 @@ import { cleanup, effect, fontScale, Image, keyboardFrame, keymap, reduceMotion,
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
-import type { SearchScope } from "../shared/liveSearch";
+import type { SearchScope, SearchStatusFilter } from "../shared/liveSearch";
 import type { AnchorFollowApi } from "../follow/types";
 import type { LiveApi, LiveRoomItem, LiveRoomPreviewApi, LiveRoomTarget, LiveSiteId, LiveSubCategory } from "./types";
 import {
@@ -82,7 +82,7 @@ function browseEmptyState(snapshot: BrowseSnapshot, category: LiveSubCategory | 
     if (snapshot.hasMore || snapshot.page > 1) {
       return {
         title: "没有找到相关直播",
-        description: "本页没有匹配结果，可翻页继续查看，或换一个关键词。",
+        description: "当前没有匹配结果，继续滚动可加载更多，或换一个关键词。",
         action: "clear",
       };
     }
@@ -376,52 +376,20 @@ function LiveRoomResults(props: {
   );
 }
 
-function LiveSearchPager(props: {
-  page: number;
-  hasMore: boolean;
-  loading: boolean;
-  onPrevious: () => void;
-  onNext: () => void;
-}) {
-  return (
-    <View class="flex-row items-center justify-center gap-3 border-t border-border-subtle pt-3">
-      <Button
-        label="上一页"
-        size={isMobile ? "touch" : "sm"}
-        disabled={props.loading || props.page <= 1}
-        accessibilityLabel="上一页直播结果"
-        testID="live-search-page-prev"
-        onPress={props.onPrevious}
-      />
-      <Text class="text-sm font-medium text-foreground">第 {props.page} 页</Text>
-      <Button
-        label="下一页"
-        size={isMobile ? "touch" : "sm"}
-        disabled={props.loading || !props.hasMore}
-        accessibilityLabel="下一页直播结果"
-        testID="live-search-page-next"
-        onPress={props.onNext}
-      />
-    </View>
-  );
-}
-
 function LiveFeedFooter(props: { snapshot: BrowseSnapshot; onRetry: () => void }) {
   return (
-    <If when={props.snapshot.status === "loading-more" || props.snapshot.status === "more-error" || !props.snapshot.hasMore}>
-      <View class="min-h-10 flex-row items-center justify-center gap-2">
-        <If when={props.snapshot.status === "loading-more"} else={
-          <Text testID="live-feed-status" accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
-            {props.snapshot.status === "more-error" ? "加载更多直播失败" : "没有更多直播"}
-          </Text>
-        }>
-          <LoadingIndicator label="正在加载更多直播" testID="live-feed-loading" />
-        </If>
-        <If when={props.snapshot.status === "more-error"}>
-          <Button label="重试" accessibilityLabel="重试加载更多直播" size={isMobile ? "touch" : "sm"} variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
-        </If>
-      </View>
-    </If>
+    <View class="min-h-10 flex-row items-center justify-center gap-2">
+      <If when={props.snapshot.status === "loading-more"} else={
+        <Text testID="live-feed-status" accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
+          {props.snapshot.status === "more-error" ? "加载更多直播失败" : props.snapshot.hasMore ? "继续滚动加载更多直播" : "没有更多直播"}
+        </Text>
+      }>
+        <LoadingIndicator label="正在加载更多直播" testID="live-feed-loading" />
+      </If>
+      <If when={props.snapshot.status === "more-error"}>
+        <Button label="重试" accessibilityLabel="重试加载更多直播" size={isMobile ? "touch" : "sm"} variant="ghost" testID="live-feed-retry" onPress={props.onRetry} />
+      </If>
+    </View>
   );
 }
 
@@ -448,13 +416,12 @@ export function LiveBrowse(props: {
   onSiteChange: (siteId: LiveSiteId) => void;
   onDraftChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
+  onStatusFilterChange: (filter: SearchStatusFilter) => void;
   onSearch: () => void;
   onReuseSearch: (keyword: string) => void;
   onClearSearch: () => void;
   onDirectOpen: () => void;
   onRefresh: () => void;
-  onPreviousPage: () => void;
-  onNextPage: () => void;
   onLoadMore: (site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) => void;
   onOpenCategoryCatalog: () => void;
   onCloseOverlay: () => void;
@@ -485,20 +452,6 @@ export function LiveBrowse(props: {
     ? `搜索“${snapshot().keyword}”`
     : props.selectedCategory()?.name ?? "推荐直播";
   const showList = () => snapshot().rooms.length > 0;
-  const paginateEmptyPage = () =>
-    snapshot().status === "ready" &&
-    !showList() &&
-    (snapshot().hasMore || snapshot().page > 1);
-  const pagerInList = () => isMobile && windowSize().height < 500 && showList();
-  const searchPager = () => (
-    <LiveSearchPager
-      page={snapshot().page}
-      hasMore={snapshot().hasMore}
-      loading={loading()}
-      onPrevious={() => { if (props.active()) props.onPreviousPage(); }}
-      onNext={() => { if (props.active()) props.onNextPage(); }}
-    />
-  );
   const reveal = createCollectionMotion(roomGridColumns, !showList());
   let searchInput: InputRef | null = null;
   let restoreFocus: "search" | "catalog" | null = null;
@@ -645,12 +598,14 @@ export function LiveBrowse(props: {
               siteId={props.siteId}
               draft={() => props.search().draft}
               scope={() => props.search().scope}
+              statusFilter={() => props.search().statusFilter}
               hasQuery={hasQuery}
               siteLabel={siteLabel}
               placeholder={() => searchInputPlaceholder(props.siteId())}
               keywordSearch={() => capabilities().keywordSearch}
               onDraftChange={props.onDraftChange}
               onScopeChange={props.onScopeChange}
+              onStatusFilterChange={props.onStatusFilterChange}
               onSearch={props.onSearch}
               onDirectOpen={props.onDirectOpen}
               onReuseSearch={props.onReuseSearch}
@@ -805,30 +760,15 @@ export function LiveBrowse(props: {
                     }}
                     scrollTop={props.scrollTop(site, kind)}
                     onScroll={(offset) => props.onScroll(site, kind, revision, offset)}
-                    onLoadMore={kind === "search" ? undefined : () => props.onLoadMore(site, kind, revision, false)}
+                    onLoadMore={() => props.onLoadMore(site, kind, revision, false)}
                     refreshing={loading()}
                     onRefresh={refresh}
                     refreshDisabled={snapshot().status === "loading-more" || !props.active()}
-                    footer={kind === "search" ? (
-                      <If when={pagerInList() && capabilities().pagination}>{searchPager()}</If>
-                    ) : (
-                      <LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />
-                    )}
+                    footer={<LiveFeedFooter snapshot={snapshot()} onRetry={() => props.onLoadMore(site, kind, revision, true)} />}
                   />
                 );
               }}
             </Each>
-          </If>
-
-          <If
-            when={
-              searchOpen() && capabilities().pagination && !pagerInList() &&
-              (showList() ||
-                (snapshot().status === "loading" && snapshot().page > 1) ||
-                paginateEmptyPage())
-            }
-          >
-            {searchPager()}
           </If>
 
         </If>

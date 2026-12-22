@@ -5,6 +5,7 @@ import {
   isDirectRoomInput,
   prepareSearchResults,
   type SearchScope,
+  type SearchStatusFilter,
 } from "../shared/liveSearch";
 import { DEFAULT_SITE_ID } from "../shared/siteId";
 import type { LiveApi, LiveRoomItem, LiveRoomTarget, LiveSiteId, LiveSubCategory } from "./types";
@@ -35,7 +36,7 @@ import { rememberLiveSearch } from "./liveSearchHistory";
 type LoadMode = "clear" | "keep" | "append";
 type BrowseKey = `${LiveResultKind}:${LiveSiteId}`;
 
-const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", directError: null };
+const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", statusFilter: "all", directError: null };
 
 let pendingDefaultWrite: Promise<void> | undefined;
 
@@ -127,6 +128,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     }
     const keyword = kind === "search" ? search().keyword : null;
     const scope = kind === "search" ? search().scope : "all";
+    const statusFilter = kind === "search" ? search().statusFilter : "all";
     if (kind === "search" && (!keyword || !liveSiteCapabilities(targetSite).keywordSearch)) return;
     const category = kind === "category" ? selections()[targetSite] : null;
     if (kind === "category" && !category) return;
@@ -151,6 +153,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       ...current,
       keyword,
       scope,
+      statusFilter,
       page: mode === "clear" ? page : current.page,
       status: mode === "append" ? "loading-more" : "loading",
       error: null,
@@ -170,14 +173,24 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
         : api.browse(targetSite, keyword, next);
       let result = room ? { items: [room], hasMore: false } : await readPage(page);
       if (expired()) return;
-      let rooms = appendLiveRooms(previousRooms, keyword && !room
-        ? prepareSearchResults(result.items, keyword, scope, (item) => ({ ...item, siteId: targetSite }))
-        : result.items);
+      let rooms = keyword
+        ? prepareSearchResults([...previousRooms, ...result.items], keyword, scope, (item) => ({ ...item, siteId: targetSite }), statusFilter)
+        : appendLiveRooms(previousRooms, result.items);
       if (mode === "append" && result.hasMore && rooms === previousRooms) {
         page += 1;
         result = await readPage(page);
         if (expired()) return;
-        rooms = appendLiveRooms(previousRooms, result.items);
+        rooms = keyword
+          ? prepareSearchResults([...previousRooms, ...result.items], keyword, scope, (item) => ({ ...item, siteId: targetSite }), statusFilter)
+          : appendLiveRooms(previousRooms, result.items);
+      }
+      if (mode !== "append" && kind === "search" && keyword && !room) {
+        while (result.hasMore && rooms.length === 0) {
+          page += 1;
+          result = await readPage(page);
+          if (expired()) return;
+          rooms = prepareSearchResults(result.items, keyword, scope, (item) => ({ ...item, siteId: targetSite }), statusFilter);
+        }
       }
       const resetScroll = !cached && kind !== "search" && mode !== "append";
       if (resetScroll) scrollOffsets.delete(key);
@@ -260,7 +273,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       const query = search();
       if (!query.keyword || !liveSiteCapabilities(currentSite).keywordSearch) return;
       const current = results.search()[currentSite];
-      if (current.keyword !== query.keyword || current.scope !== query.scope) {
+      if (current.keyword !== query.keyword || current.scope !== query.scope || current.statusFilter !== query.statusFilter) {
         untracked(() => { void loadBrowse(currentSite, "search", 1, "clear"); });
       }
       return;
@@ -298,6 +311,13 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     const current = search();
     if (scope !== current.scope) {
       search.set({ ...current, scope, draft: current.keyword ?? current.draft, directError: null });
+    }
+  }
+
+  function changeStatusFilter(statusFilter: SearchStatusFilter) {
+    const current = search();
+    if (statusFilter !== current.statusFilter) {
+      search.set({ ...current, statusFilter, draft: current.keyword ?? current.draft, directError: null });
     }
   }
 
@@ -353,7 +373,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
   }
 
   function loadMore(site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) {
-    if (view() !== "browse" || site !== siteId() || kind !== resultKind()) return;
+    if (site !== siteId() || kind !== resultKind()) return;
     const current = currentResults();
     if (current.revision !== revision || !current.hasMore || current.status !== (retry ? "more-error" : "ready")) return;
     void loadBrowse(site, kind, current.page + 1, "append");
@@ -422,6 +442,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     },
     updateDraft,
     changeScope,
+    changeStatusFilter,
     submitSearch,
     clearSearch,
     openSearch,

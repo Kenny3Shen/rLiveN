@@ -77,13 +77,12 @@ export function LivePage(props: LivePageProps) {
           onSiteChange={session.selectSite}
           onDraftChange={session.updateDraft}
           onScopeChange={session.changeScope}
+          onStatusFilterChange={session.changeStatusFilter}
           onSearch={() => session.submitSearch()}
           onReuseSearch={session.submitSearch}
           onClearSearch={session.clearSearch}
           onDirectOpen={directOpen}
           onRefresh={session.refresh}
-          onPreviousPage={session.previousPage}
-          onNextPage={session.nextPage}
           onLoadMore={loadMore}
           onOpenCategoryCatalog={session.openCategoryCatalog}
           onCloseOverlay={session.closeBrowseOverlay}

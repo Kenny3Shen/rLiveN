@@ -185,7 +185,7 @@ test("手机横屏键盘弹出时保留搜索动作，收起后恢复平台栏�
   expect(app.value("id:live-search-input")).toBe("游戏");
 });
 
-test("手机横屏搜索可在列表末尾翻页，竖屏恢复固定翻页栏", async () => {
+test("手机横屏搜索显示自动续载尾部，竖屏保持列表滚动", async () => {
   const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
   await app.setViewport(780, 360);
   await app.waitFor("id:live-search-open");
@@ -193,13 +193,9 @@ test("手机横屏搜索可在列表末尾翻页，竖屏恢复固定翻页栏",
   await app.type("id:live-search-input", "游戏");
   await app.press("id:live-search-submit");
   await app.waitFor("id:live-room-list");
-  await app.scroll("id:live-room-list", 10000);
-  await app.waitFor("id:live-room-list >> id:live-search-page-next");
-  await app.press("id:live-search-page-next");
-  await app.waitUntil(() => app.texts().join(" ").includes("browse:bilibili:游戏:2"));
+  expect(app.texts()).toContain("继续滚动加载更多直播");
   await app.setViewport(360, 780);
-  await app.waitFor("id:live-search-page-prev");
-  expect(app.shows("id:live-room-list >> id:live-search-page-prev")).toBe(false);
+  expect(app.shows("id:live-search-page-prev")).toBe(false);
 });
 
 test("手机大字号分类目录按可用宽度重排，旋转后同组可显示更多列", async () => {

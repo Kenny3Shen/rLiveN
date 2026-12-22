@@ -5,6 +5,9 @@ import {
   SEARCH_SCOPES,
   searchScopeLabel,
   type SearchScope,
+  SEARCH_STATUS_FILTERS,
+  searchStatusFilterLabel,
+  type SearchStatusFilter,
 } from "../shared/liveSearch";
 import {
   clearLiveSearchHistory,
@@ -28,12 +31,14 @@ export function LiveSearchBar(props: {
   siteId: () => LiveSiteId;
   draft: () => string;
   scope: () => SearchScope;
+  statusFilter: () => SearchStatusFilter;
   hasQuery: () => boolean;
   siteLabel: () => string;
   placeholder: () => string;
   keywordSearch: () => boolean;
   onDraftChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
+  onStatusFilterChange: (filter: SearchStatusFilter) => void;
   onSearch: () => void;
   onDirectOpen: () => void;
   onReuseSearch: (keyword: string) => void;
@@ -54,6 +59,8 @@ export function LiveSearchBar(props: {
   const showHistory = () => !props.compact && props.active() && props.keywordSearch() && !props.hasQuery() && historyOpen() && history().length > 0;
   const scopeItems = () =>
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
+  const statusItems = () =>
+    SEARCH_STATUS_FILTERS.map((filter) => ({ value: filter.value, title: filter.label }));
   const historyItems = new Map<string, ViewRef>();
   const phoneLayout = () => isMobile && windowSize().width < (props.compact ? 500 : 600);
   let input: InputRef | null = null;
@@ -250,6 +257,33 @@ export function LiveSearchBar(props: {
                 <Icon name="list-filter" size={isMobile ? 16 : 14} tone="foreground" />
                 <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
                   {searchScopeLabel(props.scope())}
+                </Text>
+                <Icon name="chevron-down" size={14} tone="muted" />
+              </View>
+            }
+          />
+        </View>
+        <View class={phoneLayout() ? "min-w-0 flex-1" : "shrink-0"}>
+          <Select
+            class={phoneLayout() ? "w-full" : undefined}
+            items={statusItems()}
+            value={props.statusFilter()}
+            onOpenChange={({ open }) => { if (isMobile && open) Keyboard.dismiss(); }}
+            onChange={({ value }) => {
+              if (value === "all" || value === "live" || value === "offline") props.onStatusFilterChange(value);
+            }}
+            accessibilityLabel={`直播状态筛选，当前 ${searchStatusFilterLabel(props.statusFilter())}`}
+            testID="live-search-status-filter"
+            offset={4}
+            popupClass={isMobile ? undefined : "min-w-32"}
+            itemClass={isMobile ? "text-base" : undefined}
+            trigger={
+              <View
+                class={`flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-3 text-foreground outline-none hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}
+              >
+                <Icon name="radio" size={isMobile ? 16 : 14} tone="foreground" />
+                <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
+                  {searchStatusFilterLabel(props.statusFilter())}
                 </Text>
                 <Icon name="chevron-down" size={14} tone="muted" />
               </View>

@@ -6,7 +6,7 @@ import type {
   LiveSubCategory,
 } from "./types";
 import type { LiveSitePreferences } from "rlive-native";
-import type { SearchScope } from "../shared/liveSearch";
+import type { SearchScope, SearchStatusFilter } from "../shared/liveSearch";
 import {
   DEFAULT_SITE_ID,
   enabledSiteIds,
@@ -89,12 +89,14 @@ export type LiveSearchForm = {
   draft: string;
   keyword: string | null;
   scope: SearchScope;
+  statusFilter: SearchStatusFilter;
   directError: string | null;
 };
 
 export type BrowseSnapshot = {
   keyword: string | null;
   scope: SearchScope;
+  statusFilter: SearchStatusFilter;
   page: number;
   revision: number;
   rooms: LiveRoomItem[];
@@ -117,6 +119,7 @@ function emptyBrowse(): BrowseSnapshot {
   return {
     keyword: null,
     scope: "all",
+    statusFilter: "all",
     page: 1,
     revision: 0,
     rooms: [],

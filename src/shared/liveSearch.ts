@@ -10,6 +10,14 @@ export const SEARCH_SCOPES = [
 export type SearchScope = (typeof SEARCH_SCOPES)[number]["value"];
 export type SearchMatch = Exclude<SearchScope, "all"> | "related";
 
+export const SEARCH_STATUS_FILTERS = [
+  { value: "all", label: "全部" },
+  { value: "live", label: "开播" },
+  { value: "offline", label: "未开播" },
+] as const;
+
+export type SearchStatusFilter = (typeof SEARCH_STATUS_FILTERS)[number]["value"];
+
 type LiveSearchFields = {
   siteId: SiteId;
   roomId: string;
@@ -23,6 +31,10 @@ const FIELD_KEYS = { room: "roomId", user: "userName", title: "title" } as const
 
 export function searchScopeLabel(scope: SearchScope): string {
   return SEARCH_SCOPES.find((item) => item.value === scope)?.label ?? "全部";
+}
+
+export function searchStatusFilterLabel(filter: SearchStatusFilter): string {
+  return SEARCH_STATUS_FILTERS.find((item) => item.value === filter)?.label ?? "全部";
 }
 
 /**
@@ -73,26 +85,29 @@ export function prepareSearchResults<Room>(
   keyword: string,
   scope: SearchScope,
   fieldsFor: (room: Room) => LiveSearchFields,
+  statusFilter: SearchStatusFilter = "all",
 ): Room[] {
   const normalizedKeyword = normalize(keyword);
   const seen = new Set<string>();
-  const matches: { room: Room; offline: number; rank: number }[] = [];
+  const matches: { room: Room; statusRank: number; rank: number }[] = [];
   for (const room of rooms) {
     const fields = fieldsFor(room);
     const key = `${fields.siteId}:${fields.roomId}`;
     if (seen.has(key)) continue;
+    if (statusFilter === "live" && fields.liveStatus !== true) continue;
+    if (statusFilter === "offline" && fields.liveStatus !== false) continue;
     if (scope !== "all" && !normalize(fields[FIELD_KEYS[scope]]).includes(normalizedKeyword)) {
       continue;
     }
     seen.add(key);
     matches.push({
       room,
-      offline: fields.liveStatus === false ? 1 : 0,
+      statusRank: fields.liveStatus === true ? 0 : fields.liveStatus === null || fields.liveStatus === undefined ? 1 : 2,
       rank: rank(fields, normalizedKeyword, scope),
     });
   }
 
   return matches
-    .sort((left, right) => left.offline - right.offline || left.rank - right.rank)
+    .sort((left, right) => left.statusRank - right.statusRank || left.rank - right.rank)
     .map(({ room }) => room);
 }
