@@ -1,12 +1,5 @@
 import { appInfo, openUrl, platform, Scroll, signal, Text, View } from "nsh";
 import {
-  checkForUpdate as checkNshForUpdate,
-  downloadUpdate,
-  installAndRestart,
-} from "nsh/updater";
-import type { AppUpdate } from "nsh/updater";
-import { checkForPackage, downloadPackage, restartToPackage } from "nsh/updater";
-import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
   PROJECT_HOMEPAGE_URL,
@@ -16,19 +9,12 @@ import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
+import { applyReadyUpdate, checkUpdates, downloadFoundUpdate, updateCandidate, updateError, updateProgress, updateStatus } from "../updates/updateSession";
 
 export function AboutSettingsSection(props: {
   onDialogOpenChange?: (open: boolean) => void;
 } = {}) {
   const version = appInfo().version;
-  const checking = signal(false);
-  const downloading = signal(false);
-  const progress = signal<number | null>(null);
-  const available = signal<AppUpdate | null>(null);
-  const downloaded = signal(false);
-  const packageChecking = signal(false);
-  const packageDownloading = signal(false);
-  const packageReady = signal(false);
   const dialog = signal<"disclaimer" | "logs" | null>(null);
   const notifyProject = useFeedback("about-project");
   const notifyUpdate = useFeedback("about-update");
@@ -49,101 +35,54 @@ export function AboutSettingsSection(props: {
     }
   }
 
-  async function checkForUpdate() {
-    if (checking() || downloading()) return;
-
-    checking.set(true);
-    notifyUpdate(null);
-    try {
-      const latest = await checkNshForUpdate({ locale: "zh-CN" });
-      available.set(latest);
-      downloaded.set(false);
-      if (latest) notifyUpdate({ kind: "success", text: `发现新版本 ${latest.version}` });
-      else notifyUpdate({ kind: "success", text: "当前已是最新版本" });
-    } catch (error) {
-      notifyUpdate({
-        kind: "error",
-        text: error instanceof Error && error.message ? error.message : "检查更新失败，请稍后重试",
-        retry: checkForUpdate,
-        retryLabel: "重新检查更新",
-      });
-    } finally {
-      checking.set(false);
+  const busy = () => updateStatus() === "checking" || updateStatus() === "downloading";
+  const label = () => {
+    const current = updateStatus();
+    const found = updateCandidate();
+    if (current === "checking") return "正在检查";
+    if (current === "downloading") return `正在下载${updateProgress() === null ? "" : ` ${updateProgress()}%`}`;
+    if (current === "ready" && found) {
+      if (found.kind === "package") return platform.os === "android" || platform.os === "ios" ? "下次启动生效" : "重启启用更新";
+      return "重启安装";
     }
-  }
+    if (current === "available" && found) {
+      if (found.kind === "app" && found.update.canInstall) return "下载并安装";
+      return "下载更新";
+    }
+    return "检查更新";
+  };
+  const statusText = () => {
+    const current = updateStatus();
+    const found = updateCandidate();
+    if (!found) return current === "error" ? "检查更新失败" : current === "checking" ? "正在检查更新" : undefined;
+    if (current === "checking") return "正在检查更新";
+    if (current === "downloading") return "正在下载更新";
+    if (current === "ready") return found.kind === "package" ? "界面更新已准备好，重启后生效" : "新版本已下载，重启后安装";
+    if (current === "available") return found.kind === "package" ? `发现 OTA 更新 ${found.update.version}` : `发现新版本 ${found.update.version}`;
+    return undefined;
+  };
 
-  async function downloadAndInstall() {
-    if (downloading()) return;
-    if (!available()?.canInstall) {
-      const url = available()?.url;
-      if (url) await openProjectPage(url);
+  async function handleUpdatePress() {
+    if (busy()) return;
+    const current = updateStatus();
+    if (current === "idle" || current === "error") {
+      const result = await checkUpdates();
+      if (result === "none") notifyUpdate({ kind: "success", text: "当前已是最新版本" });
+      else if (result === "error") notifyUpdate({ kind: "error", text: updateError() ?? "检查更新失败，请稍后重试", retry: handleUpdatePress, retryLabel: "重新检查更新" });
+      else notifyUpdate({ kind: "success", text: `发现新版本 ${updateCandidate()?.update.version}` });
       return;
     }
-    if (downloaded()) {
-      try {
-        await installAndRestart();
-      } catch (error) {
-        notifyUpdate({ kind: "error", text: error instanceof Error && error.message ? error.message : "安装更新失败，请稍后重试" });
-      }
+    if (current === "available") {
+      const result = await downloadFoundUpdate();
+      if (result === "opened") notifyUpdate({ kind: "success", text: "已打开更新下载页面" });
+      else if (result === "downloaded") notifyUpdate({ kind: "success", text: "更新已下载，准备好后可重启安装" });
+      else if (result === "error") notifyUpdate({ kind: "error", text: updateError() ?? "下载更新失败，请稍后重试", retry: handleUpdatePress, retryLabel: "重新下载" });
       return;
     }
-    downloading.set(true);
-    progress.set(0);
-    notifyUpdate(null);
-    try {
-      await downloadUpdate(({ received, total }) => {
-        progress.set(total ? Math.min(100, Math.floor(received * 100 / total)) : null);
-      });
-      downloaded.set(true);
-      notifyUpdate({ kind: "success", text: "更新已下载，准备好后可立即重启安装" });
-    } catch (error) {
-      notifyUpdate({
-        kind: "error",
-        text: error instanceof Error && error.message ? error.message : "下载更新失败，请稍后重试",
-        retry: downloadAndInstall,
-        retryLabel: "重新下载",
-      });
-    } finally {
-      downloading.set(false);
-    }
-  }
-
-  async function checkAndDownloadPackage() {
-    if (packageChecking() || packageDownloading()) return;
-    if (packageReady()) {
-      if (platform.os === "android" || platform.os === "ios") {
-        notifyUpdate({ kind: "success", text: "OTA 更新已准备好，下次启动应用时生效" });
-        return;
-      }
-      try {
-        await restartToPackage();
-      } catch (error) {
-        notifyUpdate({ kind: "error", text: error instanceof Error && error.message ? error.message : "重启应用以启用 OTA 更新失败" });
-      }
-      return;
-    }
-    packageChecking.set(true);
-    notifyUpdate(null);
-    try {
-      const latest = await checkForPackage({ locale: "zh-CN" });
-      if (!latest) {
-        notifyUpdate({ kind: "success", text: "当前没有可用的 OTA 更新" });
-        return;
-      }
-      packageDownloading.set(true);
-      await downloadPackage();
-      packageReady.set(true);
-      notifyUpdate({ kind: "success", text: platform.os === "android" || platform.os === "ios" ? `OTA 更新 ${latest.version} 已准备好，下次启动应用时生效` : `OTA 更新 ${latest.version} 已下载，重启后生效` });
-    } catch (error) {
-      notifyUpdate({
-        kind: "error",
-        text: error instanceof Error && error.message ? error.message : "检查或下载 OTA 更新失败，请稍后重试",
-        retry: checkAndDownloadPackage,
-        retryLabel: "重新检查 OTA 更新",
-      });
-    } finally {
-      packageChecking.set(false);
-      packageDownloading.set(false);
+    if (current === "ready") {
+      const result = await applyReadyUpdate();
+      if (result === "deferred") notifyUpdate({ kind: "success", text: "OTA 更新会在下次启动应用时生效" });
+      else if (result === "error") notifyUpdate({ kind: "error", text: updateError() ?? "安装更新失败，请稍后重试" });
     }
   }
 
@@ -153,38 +92,22 @@ export function AboutSettingsSection(props: {
         <SettingsRow
           testID="about-version-row"
           title="当前版本"
-          status={available() ? `发现新版本 ${available()!.version}` : undefined}
+          status={statusText()}
           wrap
           control={
             <View class="flex-row items-center gap-2">
               <Badge label={version ? `v${version}` : "开发版本"} tone="secondary" pill testID="about-version" />
               <SettingsActionButton
                 testID="about-update"
-                label={checking() ? "正在检查" : downloading() ? `正在下载${progress() === null ? "" : ` ${progress()}%`}` : available() ? downloaded() ? "重启安装" : platform.os === "android" || !available()!.canInstall ? "下载更新" : "下载并安装" : "检查更新"}
-                icon={checking() || downloading() ? "refresh-cw" : available() ? downloaded() ? "refresh-cw" : "download" : "refresh-cw"}
+                label={label()}
+                icon={busy() || !updateCandidate() || updateStatus() === "ready" ? "refresh-cw" : "download"}
                 appearance="compact"
-                accessibilityHint={available() ? `新版本 ${available()!.version}` : undefined}
-                loading={checking() || downloading()}
-                disabled={checking() || downloading()}
-                onPress={() => void (available() ? downloadAndInstall() : checkForUpdate())}
+                accessibilityHint={updateCandidate() ? `新版本 ${updateCandidate()!.update.version}` : undefined}
+                loading={busy()}
+                disabled={busy()}
+                onPress={() => void handleUpdatePress()}
               />
             </View>
-          }
-        />
-        <SettingsRow
-          title="应用内 OTA 更新"
-          status={packageReady() ? "更新已准备好" : "更新界面和逻辑，无需重新安装应用"}
-          wrap
-          control={
-            <SettingsActionButton
-              testID="about-ota-update"
-              label={packageChecking() ? "正在检查" : packageDownloading() ? "正在下载" : packageReady() ? platform.os === "android" || platform.os === "ios" ? "下次启动生效" : "重启启用更新" : "检查 OTA 更新"}
-              icon={packageReady() ? "refresh-cw" : "download"}
-              appearance="compact"
-              loading={packageChecking() || packageDownloading()}
-              disabled={packageChecking() || packageDownloading()}
-              onPress={() => void checkAndDownloadPackage()}
-            />
           }
         />
         <SettingsRow

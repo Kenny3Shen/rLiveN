@@ -1,4 +1,4 @@
-import { cleanup, mount, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, mount, platform, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -35,7 +35,9 @@ import { readStartupPreferences } from "./src/settings/startupPreferences";
 import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
-import { Button } from "./src/ui";
+import { Button, FeedbackToasts } from "./src/ui";
+import { UpdateNotifier } from "./src/updates/UpdateNotifier";
+import { initializeUpdateCheck } from "./src/updates/updateSession";
 import { createVideoCatalog } from "./src/video/VideoCatalog";
 import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
 import { VideoPage } from "./src/video/VideoPage";
@@ -59,6 +61,9 @@ function App(props: { recording: RecordingController }) {
     show: toasts.showBilibiliTvExpired,
     dismiss: toasts.dismissBilibiliTvExpired,
   });
+  effect(() => {
+    initializeUpdateCheck();
+  });
 
   return (
     <AppShell
@@ -66,7 +71,14 @@ function App(props: { recording: RecordingController }) {
       guardNavigation={props.recording.guardLeave}
       onOpenIptv={iptvBrowse.start}
       onOpeningRoom={prefetch.retain}
-      overlay={(onWatch) => <LiveStartToasts toasts={toasts} onWatch={onWatch} />}
+      overlay={(onWatch) => (
+        <FeedbackToasts>
+          <>
+            <UpdateNotifier />
+            <LiveStartToasts toasts={toasts} onWatch={onWatch} />
+          </>
+        </FeedbackToasts>
+      )}
       history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState, back }) => (
         <HistoryPage
           onBack={back}

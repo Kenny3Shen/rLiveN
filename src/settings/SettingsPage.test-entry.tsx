@@ -2,6 +2,7 @@ import { host, mount, signal } from "nsh";
 import type { NotificationPermission } from "nsh";
 import { SettingsPage, type LiveStartNotificationControls } from "./SettingsPage";
 import type { ProxySettingsInput } from "./proxySettings";
+import { initializeUpdateCheck } from "../updates/updateSession";
 
 let proxy: ProxySettingsInput = {
   mode: "auto",
@@ -30,7 +31,8 @@ const liveStartNotifications: LiveStartNotificationControls = {
 };
 
 function TestEntry() {
-  const params = host.params as { recordingEnabled?: boolean };
+  const params = host.params as { recordingEnabled?: boolean; autoUpdateCheck?: boolean };
+  if (params.autoUpdateCheck) initializeUpdateCheck();
   return (
     <SettingsPage
       recordingEnabled={params.recordingEnabled === true}

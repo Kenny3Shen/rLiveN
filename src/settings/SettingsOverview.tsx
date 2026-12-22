@@ -110,7 +110,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     icon: "info",
     iconTone: "settings-about",
     tileClass: "bg-settings-about/12",
-    searchText: "关于 rLiveN 当前版本 version 检查更新 升级 update 发布页 项目主页 github 免责声明 运行日志 log 报错 错误 诊断",
+    searchText: "关于 rLiveN 当前版本 version 检查更新 自动检查更新 升级 update OTA 发布页 项目主页 github 免责声明 运行日志 log 报错 错误 诊断",
   },
 };
 

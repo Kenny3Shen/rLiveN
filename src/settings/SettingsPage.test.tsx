@@ -40,7 +40,7 @@ test("关于页下载更新并在用户选择后重启安装", async () => {
         downloads.push(1);
       },
       installAndRestart: async () => { restarts += 1; },
-        checkForPackage: async () => ({ version: "1.3.0", build: 5 }),
+        checkForPackage: async () => null,
         downloadPackage: async () => {},
         restartToPackage: async () => {},
       },
@@ -68,10 +68,11 @@ test("关于页下载更新并在用户选择后重启安装", async () => {
   expect(versions).toHaveLength(1);
 }, 15_000);
 
-test("關於頁檢查 OTA 更新並提供重啟啟用", async () => {
+test("关于页统一检查 OTA 更新并在下载后提供重启启用", async () => {
   let checks = 0;
   let downloads = 0;
   let restarts = 0;
+  let appChecks = 0;
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",
     width: 960,
@@ -79,7 +80,7 @@ test("關於頁檢查 OTA 更新並提供重啟啟用", async () => {
     modules: {
       ...nativeModules(),
       "nsh/updater": {
-        checkForUpdate: async () => null,
+        checkForUpdate: async () => { appChecks += 1; return null; },
         downloadUpdate: async () => {},
         installAndRestart: async () => {},
         checkForPackage: async () => { checks += 1; return { version: "1.3.0", build: 5 }; },
@@ -89,12 +90,40 @@ test("關於頁檢查 OTA 更新並提供重啟啟用", async () => {
     },
   });
   await app.press("id:settings-open-about");
-  await app.press("id:about-ota-update");
-  await app.waitFor("role:button[重启启用更新]");
+  await app.press("id:about-update");
+  await app.waitFor("role:button[下载更新]");
   expect(checks).toBe(1);
+  expect(appChecks).toBe(0);
+  await app.press("id:about-update");
+  await app.waitFor("role:button[重启启用更新]");
   expect(downloads).toBe(1);
-  await app.press("id:about-ota-update");
+  await app.press("id:about-update");
   expect(restarts).toBe(1);
+}, 15_000);
+
+test("应用启动时自动检测更新并在关于页显示结果", async () => {
+  let checks = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { autoUpdateCheck: true } },
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForPackage: async () => { checks += 1; return { version: "1.3.0", build: 6 }; },
+        checkForUpdate: async () => null,
+        downloadPackage: async () => {},
+        downloadUpdate: async () => {},
+        restartToPackage: async () => {},
+        installAndRestart: async () => {},
+      },
+    },
+  });
+  await app.waitUntil(() => checks === 1);
+  await app.press("id:settings-open-about");
+  await app.waitFor("text:发现 OTA 更新 1.3.0");
+  await app.waitFor("role:button[下载更新]");
 }, 15_000);
 
 test("关于页检查更新失败可重试，没有新版时保留当前版本", async () => {
@@ -106,6 +135,7 @@ test("关于页检查更新失败可重试，没有新版时保留当前版本",
     modules: {
       ...nativeModules(),
       "nsh/updater": {
+        checkForPackage: async () => null,
       checkForUpdate: async () => {
         attempts += 1;
         if (attempts === 1) throw new Error("无法连接 GitHub");
