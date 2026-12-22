@@ -168,12 +168,15 @@ function TestEntry() {
 
   const chat: LiveChatApi | undefined = params.chatTest
     ? {
-      start: async () => "test-chat",
+      start: async () => {
+        record("chat:start");
+        return "test-chat";
+      },
       poll: (_sessionId, after) => ({
         state: "connected",
         messages: chatMessages().filter((message) => message.id > after),
       }),
-      stop: () => {},
+      stop: () => record("chat:stop"),
     }
     : undefined;
 

@@ -9,7 +9,6 @@ import {
   Overlay,
   platform,
   reduceMotion,
-  resource,
   signal,
   Text,
   token,
@@ -22,7 +21,6 @@ import type { ClipboardWrite, ViewRef } from "nsh";
 import { NavPage, Toast, ToastManager, type ToastEntry } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
-import { Settings } from "rlive-native";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
@@ -45,12 +43,7 @@ import {
   togglePlayerAudioMute,
 } from "../player/playerAudioPreference";
 import { SiteLogo } from "../ui/SiteLogo";
-import { supportsLiveSuperChat } from "../shared/superChat";
-import type {
-  LiveApi,
-  LiveChatMessage,
-  LiveRoomTarget,
-} from "./types";
+import type { LiveApi, LiveRoomTarget } from "./types";
 import {
   LIVE_SITE_LABELS,
   formatOnline,
@@ -60,13 +53,10 @@ import {
 } from "./liveModel";
 import { Button, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
 import { toastMotion, toastStackMotion } from "../ui/overlayMotion";
-import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { LiveChatPanel } from "./LiveChatPanel";
-import { createLiveChatSession } from "./liveChatSession";
 import { createLiveCoverSource } from "./liveCoverSource";
 import { LiveDanmakuComposer } from "./LiveDanmakuComposer";
 import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
-import { createLiveDanmakuSendSession } from "./liveDanmakuSendSession";
 import { LiveDurationClock } from "./LiveDurationClock";
 import { LiveCaptionConsentDialog } from "./LiveCaptionConsentDialog";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
@@ -76,6 +66,7 @@ import { createLiveCaptionSession } from "./liveCaptionSession";
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
+import { createLiveRoomChat } from "./liveRoomChat";
 import { createLiveRoomFollowSession } from "./liveRoomFollowSession";
 import { createLiveRoomPlayback } from "./liveRoomPlayback";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
@@ -101,7 +92,6 @@ const PLAYER_VOLUME_KEY_STEP = 5;
 const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
 const COPY_TOAST_ID = "copy-link";
 const COPY_TOAST_TIMEOUT_MS = 3200;
-const EMPTY_CHAT_MESSAGES: readonly LiveChatMessage[] = [];
 
 function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback {
   switch (result) {
@@ -267,14 +257,7 @@ export function LiveRoomView(props: {
   const sideTab = signal<LiveRoomSideTab>("chat");
   const sidebarDialogOpen = signal(false);
   const sidebarOverlay = signal<LiveRoomSidebarOverlay | null>(null);
-  const favoritesApi = props.api.danmakuFavorites;
   const pickerOpen = signal(false);
-  const historyApi = props.api.danmakuSendHistory;
-  const danmakuPicker = historyApi && {
-    favorites: favoritesApi,
-    listHistory: historyApi.list,
-    clearHistory: historyApi.clear,
-  };
   const volumePopoverOpen = signal(false);
   const settingsPopoverOpen = linkedSignal(() => {
     session();
@@ -302,11 +285,7 @@ export function LiveRoomView(props: {
   const exiting = signal(false);
   const windowFill = signal(false);
   const window = currentWindow();
-  const danmakuOpen = signal(true);
-  const danmakuMessages = signal<readonly LiveChatMessage[]>(EMPTY_CHAT_MESSAGES);
   const fixedTracks = new Set<number>();
-  const superChatMessages = signal<readonly LiveChatMessage[]>(EMPTY_CHAT_MESSAGES);
-  const danmakuAppearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
 
   let disposed = false;
   let followSwitchKey: string | null = null;
@@ -314,6 +293,13 @@ export function LiveRoomView(props: {
   let stageFocusRef: ViewRef | undefined;
 
   const roomKey = () => targetKey(props.target());
+  const chat = createLiveRoomChat({
+    api: props.api,
+    playback,
+    siteId: () => props.target().siteId,
+    roomKey,
+    sidebarOpen,
+  });
   const liveCaptions = createLiveCaptionSession({
     sourceKey: roomKey,
     sourceTitle: () => currentRoom()?.title || currentRoom()?.userName || "直播字幕",
@@ -369,43 +355,11 @@ export function LiveRoomView(props: {
     roomKey,
     onExpire: () => void closeForSleepTimer(),
   });
-  const chatSession = createLiveChatSession({
-    api: props.api.chat,
-    siteId: () => props.target().siteId,
-    chatRoomId: currentChatRoomId,
-    publicRoomId: () => currentRoom()?.roomId,
-    enabled: () => !exiting() && chatAvailable() && (sidebarOpen() || danmakuOpen()),
-    loadFilter: () => Settings.getDanmakuFilter(),
-    onDanmaku: receiveDanmakuMessages,
-    onSuperChats: receiveSuperChatMessages,
-  });
-  const danmakuSend = createLiveDanmakuSendSession({
-    api: props.api.danmakuSend,
-    siteId: () => props.target().siteId,
-    roomKey,
-    roomId: danmakuSendRoomId,
-    live: () => !exiting() && currentRoom()?.liveStatus === true,
-    roomTitle: () => currentRoom()?.title ?? "",
-    roomUserName: () => currentRoom()?.userName ?? "",
-  });
-  const autoDanmakuSend = createLiveAutoDanmakuSend({ roomKey, sender: danmakuSend });
-
-  effect(() => {
-    playback.stream();
-    if (!danmakuRenderable()) untracked(clearDanmakuMessages);
-  });
-
-  effect(() => {
-    if (!superChatOverlayAvailable()) untracked(clearSuperChatMessages);
-  });
 
   function stopRoomActivity() {
     sleepTimer.cancel();
-    autoDanmakuSend.stop();
+    chat.autoSend.stop();
     captionConsent.reset();
-    danmakuOpen.set(false);
-    clearDanmakuMessages();
-    clearSuperChatMessages();
     copySequence++;
     copyToast.clear();
   }
@@ -421,31 +375,6 @@ export function LiveRoomView(props: {
     } finally {
       window.close();
     }
-  }
-
-  function currentChatRoomId() {
-    return details()?.chatRoomId?.trim() || null;
-  }
-
-  function chatAvailable(): boolean {
-    return (
-      props.api.chat !== undefined &&
-      currentRoom()?.liveStatus === true &&
-      currentChatRoomId() !== null &&
-      playback.isCurrentTarget(roomKey())
-    );
-  }
-
-  function danmakuSendRoomId(): string | null {
-    const room = currentRoom();
-    if (!room || exiting() || !playback.isCurrentTarget(roomKey())) return null;
-    const siteId = props.target().siteId;
-    if (siteId === "bilibili") return currentChatRoomId();
-    if (siteId === "douyu" || siteId === "huya" || siteId === "douyin") {
-      const roomId = room.roomId.trim();
-      return roomId.length > 0 ? roomId : null;
-    }
-    return null;
   }
 
   function selectSideTab(tab: LiveRoomSideTab) {
@@ -496,98 +425,9 @@ export function LiveRoomView(props: {
     else open();
   }
 
-  function clearDanmakuMessages() {
-    danmakuMessages.set(EMPTY_CHAT_MESSAGES);
-  }
-
-  function clearSuperChatMessages() {
-    superChatMessages.set(EMPTY_CHAT_MESSAGES);
-    superChatMenuOpen.set(false);
-  }
-
-  function receiveDanmakuMessages(messages: readonly LiveChatMessage[]) {
-    if (!danmakuRenderable()) {
-      clearDanmakuMessages();
-      return;
-    }
-    danmakuMessages.set(messages);
-  }
-
-  function receiveSuperChatMessages(messages: readonly LiveChatMessage[]) {
-    if (!superChatOverlayAvailable()) {
-      clearSuperChatMessages();
-      return;
-    }
-    superChatMessages.set(messages);
-  }
-
-  function danmakuAvailable() {
-    return chatAvailable() && !!playableUrl();
-  }
-
-  function danmakuRenderable() {
-    const current = session();
-    return (
-      danmakuOpen() &&
-      !audioOnly() &&
-      !paused() &&
-      status() === "ready" &&
-      current !== null &&
-      current.room.liveStatus !== false &&
-      current.playbackUrl !== null &&
-      (mediaLoaded() || playbackConfirmed()) &&
-      !buffering() &&
-      playerError() === null &&
-      pendingKind() === null
-    );
-  }
-
-  function superChatSupported() {
-    return supportsLiveSuperChat(props.target().siteId);
-  }
-
-  function superChatOverlayAvailable() {
-    const current = session();
-    return (
-      superChatSupported()
-      && danmakuOpen()
-      && !audioOnly()
-      && !exiting()
-      && status() === "ready"
-      && current !== null
-      && current.room.liveStatus !== false
-      && playableUrl() !== null
-      && pendingKind() === null
-      && playerError() === null
-      && (mediaLoaded() || playbackConfirmed())
-    );
-  }
-
-  function superChatPlaying() {
-    return (
-      superChatOverlayAvailable()
-      && !paused()
-      && !buffering()
-    );
-  }
-
-  function toggleDanmaku() {
-    if (danmakuOpen()) {
-      danmakuOpen.set(false);
-      clearDanmakuMessages();
-      clearSuperChatMessages();
-      return;
-    }
-    if (!danmakuAvailable()) return;
-    clearDanmakuMessages();
-    clearSuperChatMessages();
-    danmakuOpen.set(true);
-  }
-
   function toggleAudioOnly() {
     if (!playableUrl() || exiting()) return;
     playback.toggleAudioOnly();
-    if (audioOnly()) clearSuperChatMessages();
     chrome.reveal();
   }
 
@@ -603,9 +443,6 @@ export function LiveRoomView(props: {
         setWindowFill(false);
         restoreWindowMode();
         setSidebarOpen(defaultSidebar());
-        danmakuOpen.set(true);
-        clearDanmakuMessages();
-        clearSuperChatMessages();
         captionConsent.reset();
         copySequence++;
         copyPending.set(false);
@@ -964,21 +801,21 @@ export function LiveRoomView(props: {
           />
         </If>
 
-        <If when={danmakuRenderable()}>
+        <If when={chat.danmakuVisible()}>
           <LiveDanmakuOverlay
             fixedTracks={fixedTracks}
-            messages={danmakuMessages}
-            appearance={danmakuAppearance}
-            mergeWindowSeconds={chatSession.mergeWindowSeconds}
+            messages={chat.messages}
+            appearance={chat.appearance}
+            mergeWindowSeconds={chat.session.mergeWindowSeconds}
           />
         </If>
 
-        <If when={superChatOverlayAvailable()}>
+        <If when={chat.superChatVisible()}>
           <LiveSuperChatOverlay
             fixedTracks={fixedTracks}
-            messages={superChatMessages}
-            appearance={danmakuAppearance}
-            playing={superChatPlaying}
+            messages={chat.superChatMessages}
+            appearance={chat.appearance}
+            playing={chat.playing}
             onMenuOpenChange={superChatMenuOpen.set}
           />
         </If>
@@ -1104,7 +941,7 @@ export function LiveRoomView(props: {
               timer={sleepTimer}
               cast={props.api.cast}
               castTarget={castTarget()}
-              autoDanmakuSend={danmakuSend.supported() ? autoDanmakuSend : undefined}
+              autoDanmakuSend={chat.sender.supported() ? chat.autoSend : undefined}
               onOpenChange={moreActionsOpen.set}
             />
           </If>
@@ -1233,12 +1070,12 @@ export function LiveRoomView(props: {
               </If>
             </View>
             <If when={!mobile}><View class="min-w-0 w-full max-w-xl shrink items-center" style={{ pointerEvents: "box-none" }}>
-              <If when={danmakuSend.supported()}>
+              <If when={chat.sender.supported()}>
                 <LiveDanmakuComposer
-                  session={danmakuSend}
+                  session={chat.sender}
                   siteId={() => props.target().siteId}
                   roomKey={roomKey}
-                  picker={danmakuPicker}
+                  picker={chat.picker}
                   onPickerOpenChange={pickerOpen.set}
                   onFocusChange={(focused) => {
                     if (focused) {
@@ -1265,14 +1102,14 @@ export function LiveRoomView(props: {
               />
               <If when={props.api.chat !== undefined}>
                 <IconButton
-                  icon={danmakuOpen() ? "message-square-text" : "message-square-off"}
-                  label={danmakuOpen() ? "关闭飘屏弹幕" : "打开飘屏弹幕"}
+                  icon={chat.danmakuOpen() ? "message-square-text" : "message-square-off"}
+                  label={chat.danmakuOpen() ? "关闭飘屏弹幕" : "打开飘屏弹幕"}
                   size="media"
-                  selected={danmakuOpen() && danmakuAvailable()}
-                  disabled={!danmakuAvailable()}
+                  selected={chat.danmakuOpen() && chat.danmakuAvailable()}
+                  disabled={!chat.danmakuAvailable()}
                   accessibilityHint="在直播画面上显示新弹幕，不发送消息"
                   testID="live-danmaku-toggle"
-                  onPress={toggleDanmaku}
+                  onPress={chat.toggleDanmaku}
                 />
               </If>
               <LiveCaptionControls
@@ -1342,18 +1179,18 @@ export function LiveRoomView(props: {
             />
           }
         >
-          <If when={chatAvailable()}>
+          <If when={chat.available()}>
             <LiveChatPanel
-              connection={chatSession}
+              connection={chat.session}
               visible={sidebarVisible() && sideTab() === "chat"}
-              onFavorite={favoritesApi ? (content) => favoritesApi.add(props.target().siteId, content) : undefined}
-              onRepeat={danmakuSend.supported() ? danmakuSend.send : undefined}
-              repeatReady={danmakuSend.ready() && !danmakuSend.busy()}
+              onFavorite={chat.addFavorite}
+              onRepeat={chat.sender.supported() ? chat.sender.send : undefined}
+              repeatReady={chat.sender.ready() && !chat.sender.busy()}
               roomKey={roomKey()}
-              onBlock={async (userName) => chatSession.updateFilter(await Settings.blockDanmakuUser(userName))}
+              onBlock={chat.blockUser}
             />
           </If>
-          <If when={sideTab() === "chat" && !chatAvailable() && !roomRequestPending()}>
+          <If when={sideTab() === "chat" && !chat.available() && !roomRequestPending()}>
             <EmptyState title={offline() ? "主播尚未开播" : currentRoom() ? "当前房间没有公开弹幕" : "无法读取房间资料"} />
           </If>
           <If when={sideTab() === "follow"}>
@@ -1377,9 +1214,9 @@ export function LiveRoomView(props: {
           <If when={sideTab() === "settings"}>
             <LiveRoomSettingsPanel
               onCaptionSaved={(preferences) => liveCaptions.applyPreferences(preferences)}
-              showSuperChat={superChatSupported()}
-              onAppearanceSaved={(appearance) => danmakuAppearance.mutate(appearance)}
-              onFilterSaved={chatSession.updateFilter}
+              showSuperChat={chat.superChatSupported()}
+              onAppearanceSaved={chat.setAppearance}
+              onFilterSaved={chat.session.updateFilter}
               onDialogOpenChange={sidebarDialogOpen.set}
               onOverlayChange={sidebarOverlay.set}
             />

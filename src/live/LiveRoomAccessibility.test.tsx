@@ -664,6 +664,29 @@ test("进入直播间默认开启飘屏弹幕，允许手动关闭和重新开�
   expect(app.accessibility(toggle)?.selected).toBe(true);
 }, 15_000);
 
+test("侧栏与飘屏按需共用弹幕连接，关闭最后一个入口或离房只断开一次", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { chatTest: true, chatCount: 1 } },
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+  });
+  const calls = () => app.texts().join("\n").match(/chat:(start|stop)/g) ?? [];
+  await app.waitFor(chatRowID(1));
+  await app.press("id:live-danmaku-toggle");
+  expect(calls()).toEqual(["chat:start"]);
+  await app.press("id:live-chat-toggle");
+  expect(calls()).toEqual(["chat:start", "chat:stop"]);
+  await app.press("id:live-danmaku-toggle");
+  await app.waitUntil(() => calls().length === 3);
+  await app.press("id:live-chat-toggle");
+  await app.waitFor(chatRowID(1));
+  expect(calls()).toEqual(["chat:start", "chat:stop", "chat:start"]);
+  await app.press("id:live-back");
+  expect(calls()).toEqual(["chat:start", "chat:stop", "chat:start", "chat:stop"]);
+}, 15_000);
+
 test("弹幕操作菜单使用原生菜单语义，选择复制后关闭并反馈结果", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     host: { params: { chatTest: true, chatCount: 1 } },
