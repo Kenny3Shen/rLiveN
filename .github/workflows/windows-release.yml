@@ -71,6 +71,7 @@ jobs:
           path: |
             .nsh/out/rLiveN.zip
             .nsh/out/rLiveN-setup.exe
+            .nsh/out/*-windows-x86_64.zip
           if-no-files-found: error
           include-hidden-files: true
 

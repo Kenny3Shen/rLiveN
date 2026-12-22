@@ -314,15 +314,23 @@ function Get-RecordingRuntimeFiles([string]$AppDir) {
 function Update-RecordingRelease([string]$Name, [string]$Stamp) {
     $appDir = Join-Path $OutDir $Name
     & (Join-Path $PSScriptRoot "prepare-windows-ffmpeg.ps1") -ProjectRoot $ProjectRoot -StageDestination $appDir
-    $archive = [IO.Compression.ZipFile]::Open((Join-Path $OutDir "$Name.zip"), [IO.Compression.ZipArchiveMode]::Update)
-    try {
-        foreach ($file in (Get-RecordingRuntimeFiles $appDir)) {
-            $entry = "$Name/$($file.Name)"
-            $archive.GetEntry($entry)?.Delete()
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
+    $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+    foreach ($archiveName in @("$Name.zip", "$Name-$($manifest.version)-windows-x86_64.zip")) {
+        $archivePath = Join-Path $OutDir $archiveName
+        if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+            if ($archiveName -eq "$Name.zip") { continue }
+            throw "NSH updater 归档缺失：$archivePath"
         }
-    } finally {
-        $archive.Dispose()
+        $archive = [IO.Compression.ZipFile]::Open($archivePath, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            foreach ($file in (Get-RecordingRuntimeFiles $appDir)) {
+                $entry = "$Name/$($file.Name)"
+                $archive.GetEntry($entry)?.Delete()
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
+            }
+        } finally {
+            $archive.Dispose()
+        }
     }
 
     $setup = Join-Path $OutDir "$Name-setup.exe"
@@ -383,8 +391,9 @@ function Assert-PackageArtifacts {
     $bundle = Join-Path $appOutput "nsh\bundle.nshc"
     $appJson = Join-Path $appOutput "nsh\app.json"
     $archive = Join-Path $OutDir "$name.zip"
+    $updateArchive = Join-Path $OutDir "$name-$($manifest.version)-windows-x86_64.zip"
 
-    foreach ($path in @($exe, $bundle, $appJson, $archive)) {
+    foreach ($path in @($exe, $bundle, $appJson, $archive, $updateArchive)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "打包产物缺失：$path"
         }
@@ -401,6 +410,16 @@ function Assert-PackageArtifacts {
         }
     } finally {
         $zip.Dispose()
+    }
+    $updateZip = [IO.Compression.ZipFile]::OpenRead($updateArchive)
+    try {
+        foreach ($file in (Get-RecordingRuntimeFiles $appOutput)) {
+            if ($null -eq $updateZip.GetEntry("$name/$($file.Name)")) {
+                throw "NSH updater ZIP 缺少录制运行库文件：$($file.Name)"
+            }
+        }
+    } finally {
+        $updateZip.Dispose()
     }
 
     $info = Get-Content -LiteralPath $appJson -Raw -Encoding utf8 |

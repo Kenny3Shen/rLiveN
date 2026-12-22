@@ -3,6 +3,9 @@
   "id": "com.shenss.rliven",
   "version": "1.2.0",
   "build": 3,
+  "updater": {
+    "github": "Kenny3Shen/rLiveN"
+  },
   "android": {
     "usesCleartextTraffic": true
   },

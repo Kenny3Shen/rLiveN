@@ -1,5 +1,10 @@
-import { appInfo, openUrl, Scroll, signal, Text, View } from "nsh";
-import { Settings } from "rlive-native";
+import { appInfo, openUrl, platform, Scroll, signal, Text, View } from "nsh";
+import {
+  checkForUpdate as checkNshForUpdate,
+  downloadUpdate,
+  installAndRestart,
+} from "nsh/updater";
+import type { AppUpdate } from "nsh/updater";
 import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
@@ -16,8 +21,10 @@ export function AboutSettingsSection(props: {
 } = {}) {
   const version = appInfo().version;
   const checking = signal(false);
-  const updateTag = signal<string | null>(null);
-  const showRelease = () => Boolean(updateTag()) || !version;
+  const downloading = signal(false);
+  const progress = signal<number | null>(null);
+  const available = signal<AppUpdate | null>(null);
+  const downloaded = signal(false);
   const dialog = signal<"disclaimer" | "logs" | null>(null);
   const notifyProject = useFeedback("about-project");
   const notifyUpdate = useFeedback("about-update");
@@ -39,16 +46,15 @@ export function AboutSettingsSection(props: {
   }
 
   async function checkForUpdate() {
-    if (checking()) return;
-    const tag = updateTag();
-    if (tag) return openProjectPage(`${PROJECT_HOMEPAGE_URL}/releases/tag/${encodeURIComponent(tag)}`);
-    if (!version) return openProjectPage(`${PROJECT_HOMEPAGE_URL}/releases`);
+    if (checking() || downloading()) return;
 
     checking.set(true);
     notifyUpdate(null);
     try {
-      const latest = await Settings.checkForUpdate(version);
-      if (latest) updateTag.set(latest);
+      const latest = await checkNshForUpdate({ locale: "zh-CN" });
+      available.set(latest);
+      downloaded.set(false);
+      if (latest) notifyUpdate({ kind: "success", text: `发现新版本 ${latest.version}` });
       else notifyUpdate({ kind: "success", text: "当前已是最新版本" });
     } catch (error) {
       notifyUpdate({
@@ -62,25 +68,62 @@ export function AboutSettingsSection(props: {
     }
   }
 
+  async function downloadAndInstall() {
+    if (downloading()) return;
+    if (!available()?.canInstall) {
+      const url = available()?.url;
+      if (url) await openProjectPage(url);
+      return;
+    }
+    if (downloaded()) {
+      try {
+        await installAndRestart();
+      } catch (error) {
+        notifyUpdate({ kind: "error", text: error instanceof Error && error.message ? error.message : "安装更新失败，请稍后重试" });
+      }
+      return;
+    }
+    downloading.set(true);
+    progress.set(0);
+    notifyUpdate(null);
+    try {
+      await downloadUpdate(({ received, total }) => {
+        progress.set(total ? Math.min(100, Math.floor(received * 100 / total)) : null);
+      });
+      downloaded.set(true);
+      notifyUpdate({ kind: "success", text: "更新已下载，准备好后可立即重启安装" });
+    } catch (error) {
+      notifyUpdate({
+        kind: "error",
+        text: error instanceof Error && error.message ? error.message : "下载更新失败，请稍后重试",
+        retry: downloadAndInstall,
+        retryLabel: "重新下载",
+      });
+    } finally {
+      downloading.set(false);
+    }
+  }
+
   return (
     <>
       <SettingsSectionFrame title="关于 rLiveN" testID="about-settings">
         <SettingsRow
           testID="about-version-row"
           title="当前版本"
-          status={updateTag() ? `发现新版本 ${updateTag()}` : undefined}
+          status={available() ? `发现新版本 ${available()!.version}` : undefined}
           wrap
           control={
             <View class="flex-row items-center gap-2">
               <Badge label={version ? `v${version}` : "开发版本"} tone="secondary" pill testID="about-version" />
               <SettingsActionButton
                 testID="about-update"
-                label={checking() ? "正在检查" : showRelease() ? "查看发布页" : "检查更新"}
-                icon={showRelease() ? "external-link" : "refresh-cw"}
+                label={checking() ? "正在检查" : downloading() ? `正在下载${progress() === null ? "" : ` ${progress()}%`}` : available() ? downloaded() ? "重启安装" : platform.os === "android" || !available()!.canInstall ? "下载更新" : "下载并安装" : "检查更新"}
+                icon={checking() || downloading() ? "refresh-cw" : available() ? downloaded() ? "refresh-cw" : "download" : "refresh-cw"}
                 appearance="compact"
-                accessibilityHint={updateTag() ? `在浏览器打开 ${updateTag()} 的 GitHub 发布页` : undefined}
-                loading={checking()}
-                onPress={() => void checkForUpdate()}
+                accessibilityHint={available() ? `新版本 ${available()!.version}` : undefined}
+                loading={checking() || downloading()}
+                disabled={checking() || downloading()}
+                onPress={() => void (available() ? downloadAndInstall() : checkForUpdate())}
               />
             </View>
           }
