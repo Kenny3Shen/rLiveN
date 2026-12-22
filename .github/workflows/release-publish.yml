@@ -7,10 +7,6 @@ on:
       - Android 发行版
     types: [completed]
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/release-publish.yml
 
 permissions:
   actions: read
@@ -22,8 +18,9 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
