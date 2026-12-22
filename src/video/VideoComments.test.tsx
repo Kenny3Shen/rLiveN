@@ -49,7 +49,7 @@ function openComments(
   });
 }
 
-test("评论排序用同一个按钮往返切换，标题和按钮同步更新", async () => {
+test("评论排序往返切换时，标题和按钮都显示当前排序", async () => {
   const orders: string[] = [];
   const app = await openComments(PAGE, undefined, undefined, async (_kind, _id, _page, order) => {
     orders.push(order);
@@ -60,14 +60,15 @@ test("评论排序用同一个按钮往返切换，标题和按钮同步更新",
   const toggle = "id:comment-sort-toggle";
   const title = app.layout("id:comment-sort-title")!;
   expect(app.layout(toggle)!.x).toBeGreaterThan(title.x + title.width);
-  expect(app.texts().includes("最新")).toBe(true);
-  await app.press("role:button[切换到最新]");
+  expect(app.texts()).toContain("最热");
+  await app.press("role:button[切换评论排序，当前为最热]");
   await app.waitFor("text:最新评论");
-  expect(app.texts().includes("最热")).toBe(true);
+  expect(app.texts()).toContain("最新");
   await app.waitFor("id:video-comment-content-comment-1");
-  await app.press("role:button[切换到最热]");
+  await app.press("role:button[切换评论排序，当前为最新]");
   await app.waitFor("text:最热评论");
-  await app.waitFor("role:button[切换到最新]");
+  await app.waitFor("role:button[切换评论排序，当前为最热]");
+  expect(app.texts()).toContain("最热");
   await app.waitUntil(() => orders.length === 3);
   expect(orders).toEqual(["hot", "time", "hot"]);
 });

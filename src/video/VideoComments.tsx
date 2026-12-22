@@ -109,7 +109,7 @@ export function VideoComments(props: {
   onDialogOpenChange?: (open: boolean) => void;
 }) {
   const order = signal<Sort>("hot");
-  const sortTarget = () => order() === "hot" ? "最新" : "最热";
+  const sortLabel = () => order() === "hot" ? "最热" : "最新";
   const threads = signal<VideoComment | null>(null);
   const viewer = signal<ImageViewerState | null>(null);
   const viewerOpen = computed(() => viewer() !== null);
@@ -161,17 +161,17 @@ export function VideoComments(props: {
         <If when={threads()} else={
           <View class="h-9 flex-row items-center justify-between gap-2">
             <Text testID="comment-sort-title" class="min-w-0 truncate text-sm font-semibold text-foreground">
-              {order() === "hot" ? "最热评论" : "最新评论"}
+              {`${sortLabel()}评论`}
             </Text>
             <Button
               testID="comment-sort-toggle"
               size="compact"
               class="h-7 gap-1 px-2"
-              accessibilityLabel={`切换到${sortTarget()}`}
+              accessibilityLabel={`切换评论排序，当前为${sortLabel()}`}
               onPress={toggleSort}
             >
-              <SwapIcon name={order() === "hot" ? "clock-3" : "flame"} size={14} tone="foreground" />
-              <Text class="text-xs font-medium text-foreground">{sortTarget()}</Text>
+              <SwapIcon name={order() === "hot" ? "flame" : "clock-3"} size={14} tone="foreground" />
+              <Text class="text-xs font-medium text-foreground">{sortLabel()}</Text>
             </Button>
           </View>
         }>{(comment) => (
