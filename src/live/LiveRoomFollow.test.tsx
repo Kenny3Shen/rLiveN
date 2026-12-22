@@ -165,6 +165,23 @@ test("房间关注查询、新增与取消使用 openRoom 返回的正式房间�
   expect(app.texts().join("\n")).not.toContain("add:twitch:https");
 }, 15_000);
 
+test("切换平台后，迟到的关注查询不覆盖新房间的按钮", async () => {
+  const app = await open("./LiveRoomFollow.test-entry.tsx", {
+    platform: "windows", width: 1200, height: 800, clock: {},
+    host: { params: { delayFirstRead: true } },
+  });
+  await app.waitFor("label:正在读取 主播甲 的关注状态");
+  expect(app.enabled("id:live-room-follow-toggle")).toBe(false);
+  await app.press("id:live-follow-test-switch-acfun");
+  await app.waitFor("label:关注 AcFun 主播");
+  expect(callLog(app)).not.toContain("list-finished:100");
+  await runFor(app, 2_000);
+  expect(callLog(app)).toContain("list-finished:100");
+  expect(app.accessibility("id:live-room-follow-toggle")?.name).toBe("关注 AcFun 主播");
+  expect(countCall(callLog(app), "list:100")).toBe(1);
+  expect(countCall(callLog(app), "list:23682490")).toBe(1);
+}, 15_000);
+
 test("切换主播后，旧主播的延迟关注结果不会写入新房间", async () => {
   const app = await openPage();
 

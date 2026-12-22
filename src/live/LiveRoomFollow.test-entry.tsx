@@ -72,6 +72,7 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 
 function TestEntry() {
   const holdSwitch = host.params?.holdSwitch === true;
+  const delayFirstRead = host.params?.delayFirstRead === true;
   const hoverPreparation = host.params?.hoverPreparation === true;
   const appearance = host.params?.appearance;
   if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
@@ -171,6 +172,10 @@ function TestEntry() {
   const follows: AnchorFollowApi = {
     list: async () => {
       record(`list:${openedRoom()}`);
+      if (delayFirstRead && openedRoom() === "100") {
+        await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+        record("list-finished:100");
+      }
       return [...followedRows()];
     },
     add: async (siteId, roomId, userName, _face, groupId) => {

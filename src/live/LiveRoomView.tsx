@@ -53,7 +53,6 @@ import type {
   LiveRoomItem,
   LiveRoomSession,
   LiveRoomTarget,
-  LiveSiteId,
 } from "./types";
 import {
   LIVE_SITE_LABELS,
@@ -82,6 +81,7 @@ import { createLiveCaptionSession } from "./liveCaptionSession";
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
+import { createLiveRoomFollowSession } from "./liveRoomFollowSession";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import { LiveRoomSettingsPanel } from "./LiveRoomSettingsPanel";
 import {
@@ -282,12 +282,6 @@ export function LiveRoomView(props: {
   const mediaSize = signal<{ width: number; height: number } | null>(null);
   const playbackConfirmed = signal(false);
   const mediaPosition = signal<number | null>(null);
-  const followed = signal<boolean | null>(null);
-  const followError = signal<string | null>(null);
-  const followPending = signal(false);
-  const followChecking = signal(false);
-  const followDialog = signal<"add" | "remove" | null>(null);
-  const followRevision = signal(0);
   const copyToast = createCopyLinkToast();
   const copyToastAnchor = signal<ViewRef | null>(null);
   const copyPending = signal(false);
@@ -345,9 +339,6 @@ export function LiveRoomView(props: {
   let currentTargetKey: string | null = null;
   let followSwitchKey: string | null = null;
   let watchRecorded = false;
-  let followRoom: LiveRoomTarget | null = null;
-  let followReadSequence = 0;
-  let followWriteSequence = 0;
   let copySequence = 0;
   let stageFocusRef: ViewRef | undefined;
 
@@ -373,9 +364,18 @@ export function LiveRoomView(props: {
     eligibleKey: () => exiting() || playableUrl() === null || playerError() !== null ? null : roomKey(),
     reveal: () => chrome.reveal(),
   });
+  const followSession = createLiveRoomFollowSession({
+    api: props.follows,
+    siteId: () => currentTarget.siteId,
+    room: currentRoom,
+    beforeDialog: () => {
+      if (fullScreen()) restoreWindowMode(true);
+      if (windowFill()) setWindowFill(false);
+    },
+  });
   const popupOpen = () =>
     volumePopoverOpen() || settingsPopoverOpen() || captionMenuOpen() || captionToolbarActive() || sidebarDialogOpen() || moreActionsOpen()
-    || superChatMenuOpen() || pickerOpen() || captionConsent.busy() || recordingDialogOpen() || followDialog() !== null
+    || superChatMenuOpen() || pickerOpen() || captionConsent.busy() || recordingDialogOpen() || followSession.dialog() !== null
     || Boolean(props.recording?.leaveRequest());
   const { fullScreen, toggleFullScreen, restoreWindowMode } = createPlayerFullscreen({
     canEnter: () => !!playableUrl(),
@@ -463,8 +463,6 @@ export function LiveRoomView(props: {
     autoDanmakuSend.stop();
     requestSequence++;
     copySequence++;
-    followReadSequence++;
-    followWriteSequence++;
     const url = activeUrl;
     activeUrl = null;
     batch(() => {
@@ -495,14 +493,6 @@ export function LiveRoomView(props: {
     void Promise.resolve()
       .then(() => record(target.siteId, room))
       .catch(() => undefined);
-  }
-
-  function rememberRoom(target: LiveRoomTarget, room: LiveRoomItem) {
-    recordWatch(target, room);
-    if (followRoom?.siteId === target.siteId && followRoom.roomId === room.roomId) return;
-    followWriteSequence++;
-    followPending.set(false);
-    readFollowState(target.siteId, room.roomId);
   }
 
   function currentRoom(): LiveRoomItem | null {
@@ -680,50 +670,6 @@ export function LiveRoomView(props: {
     chrome.reveal();
   }
 
-  function readFollowState(siteId: LiveSiteId, roomId: string) {
-    const room: LiveRoomTarget = { siteId, roomId };
-    const key = targetKey(room);
-    const request = ++followReadSequence;
-    const follows = props.follows;
-    followRoom = room;
-    if (!follows) {
-      followed.set(false);
-      followError.set(null);
-      followChecking.set(false);
-      return;
-    }
-
-    followChecking.set(true);
-    followed.set(null);
-    followError.set(null);
-    void follows.list().then(
-      (items) => {
-        if (
-          disposed ||
-          request !== followReadSequence ||
-          followRoom === null ||
-          targetKey(followRoom) !== key
-        ) {
-          return;
-        }
-        followed.set(items.some((item) => item.siteId === siteId && item.roomId === roomId));
-        followChecking.set(false);
-      },
-      (error) => {
-        if (
-          disposed ||
-          request !== followReadSequence ||
-          followRoom === null ||
-          targetKey(followRoom) !== key
-        ) {
-          return;
-        }
-        followError.set(`关注状态读取失败：${errorMessage(error, "请稍后重试。")}`);
-        followChecking.set(false);
-      },
-    );
-  }
-
   function playbackEventCurrent(epoch: number): boolean {
     return !disposed && !exiting() && epoch === playbackEpoch() && session() !== null;
   }
@@ -823,7 +769,7 @@ export function LiveRoomView(props: {
         prepared.set(next);
         status.set(next.playbackToken === null ? "ready" : "opening");
       });
-      rememberRoom(target, next.room);
+      recordWatch(target, next.room);
       if (next.playbackToken === null) return null;
       if (!isCurrent()) {
         discardPreparedToken(next.playbackToken);
@@ -875,7 +821,7 @@ export function LiveRoomView(props: {
         if (next.playbackUrl) {
           watchRelayEnd(next.playbackUrl, installedEpoch, currentTargetKey);
         }
-        if (mode === "open" && !preparation) rememberRoom(target, next.room);
+        if (mode === "open" && !preparation) recordWatch(target, next.room);
       },
       (error) => {
         if (!isCurrent()) return;
@@ -908,7 +854,6 @@ export function LiveRoomView(props: {
       followSwitchKey = null;
       selectSideTab(chosenTab);
       setWindowFill(false);
-      followDialog.set(null);
       danmakuOpen.set(true);
       captionConsent.reset();
       clearDanmakuMessages();
@@ -932,13 +877,6 @@ export function LiveRoomView(props: {
       audioOnly.set(false);
       watchRecorded = false;
       resetPlaybackConfirmation();
-      followRoom = null;
-      followReadSequence++;
-      followWriteSequence++;
-      followPending.set(false);
-      followChecking.set(false);
-      followed.set(null);
-      followError.set(null);
       copySequence++;
       copyPending.set(false);
       copyToast.clear();
@@ -950,8 +888,6 @@ export function LiveRoomView(props: {
     disposed = true;
     if (windowFill()) props.onWindowFillChange?.(false);
     requestSequence++;
-    followReadSequence++;
-    followWriteSequence++;
     copySequence++;
     sidebarOverlay.set(null);
     setSidebarOpen(false);
@@ -961,76 +897,6 @@ export function LiveRoomView(props: {
     clearSuperChatMessages();
     releaseActiveUrl();
   });
-
-  async function toggleFollow(groupId: string | null) {
-    const follows = props.follows;
-    const current = followed();
-    const room = followRoom;
-    if (!follows || disposed || current === null || followPending() || !room) {
-      return;
-    }
-
-    const key = targetKey(room);
-    const request = ++followWriteSequence;
-    const next = !current;
-    const detail = currentRoom();
-
-    followPending.set(true);
-    followError.set(null);
-    try {
-      if (current) {
-        await follows.remove(room.siteId, room.roomId);
-      } else {
-        await follows.add(room.siteId, room.roomId, detail?.userName ?? "", detail?.userAvatar, groupId);
-      }
-      if (!disposed) followRevision.update((value) => value + 1);
-      if (
-        disposed ||
-        request !== followWriteSequence ||
-        followRoom === null ||
-        targetKey(followRoom) !== key
-      ) {
-        return;
-      }
-      followed.set(next);
-      followDialog.set(null);
-    } catch (error) {
-      if (
-        disposed ||
-        request !== followWriteSequence ||
-        followRoom === null ||
-        targetKey(followRoom) !== key
-      ) {
-        return;
-      }
-      followError.set(`关注状态保存失败：${errorMessage(error, "请稍后重试。")}`);
-    } finally {
-      if (
-        !disposed &&
-        request === followWriteSequence &&
-        followRoom !== null &&
-        targetKey(followRoom) === key
-      ) {
-        followPending.set(false);
-      }
-    }
-  }
-
-  function retryFollowRead() {
-    if (followRoom !== null) readFollowState(followRoom.siteId, followRoom.roomId);
-  }
-
-  function pressFollow() {
-    const current = followed();
-    if (current === null) {
-      retryFollowRead();
-      return;
-    }
-    if (fullScreen()) restoreWindowMode(true);
-    if (windowFill()) setWindowFill(false);
-    followError.set(null);
-    followDialog.set(current ? "remove" : "add");
-  }
 
   function leaveRoom(onLeave = props.onBack) {
     if (disposed || exiting()) return;
@@ -1220,14 +1086,13 @@ export function LiveRoomView(props: {
       currentRoom()?.userName ?? "",
       currentRoom()?.roomId ?? props.target().roomId,
     );
-  const followLoading = () => followChecking() && followed() === null;
   const followAccessibilityLabel = () => {
-    if (followLoading()) return `正在读取 ${followName()} 的关注状态`;
-    if (followed() === null && followError() !== null) return `重新读取 ${followName()} 的关注状态`;
-    return followed() ? `取消关注 ${followName()}` : `关注 ${followName()}`;
+    if (followSession.checking()) return `正在读取 ${followName()} 的关注状态`;
+    if (followSession.followed() === null && followSession.error() !== null) return `重新读取 ${followName()} 的关注状态`;
+    return followSession.followed() ? `取消关注 ${followName()}` : `关注 ${followName()}`;
   };
   const followDisabled = () =>
-    props.follows === undefined || followPending() || currentRoom() === null || followChecking();
+    props.follows === undefined || followSession.pending() || currentRoom() === null || followSession.checking();
   const publicRoomUrl = () =>
     normalizePublicRoomUrl(session()?.roomUrl ?? prepared()?.roomUrl);
   const shareablePlayback = () =>
@@ -1250,9 +1115,9 @@ export function LiveRoomView(props: {
     !mobile ? "sidebar" : stackedPortrait() ? "stacked" : "drawer";
   const followControl = () => props.follows ? {
     label: followAccessibilityLabel(),
-    selected: followed() === true,
+    selected: followSession.followed() === true,
     disabled: followDisabled(),
-    onPress: pressFollow,
+    onPress: followSession.press,
   } : undefined;
   const sidebarButtonLabel = () => (sidebarOpen() ? "收起侧栏" : "打开侧栏");
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
@@ -1665,7 +1530,7 @@ export function LiveRoomView(props: {
         </If>
 
         <View class="absolute inset-x-3 top-12 z-20 gap-2" style={{ pointerEvents: "box-none" }}>
-          <If when={followDialog() === null ? followError() : null}>
+          <If when={followSession.dialog() === null ? followSession.error() : null}>
             {(message) => (
               <RoomNotice
                 testID="live-room-follow-error"
@@ -1674,8 +1539,8 @@ export function LiveRoomView(props: {
                 retry={{
                   testID: "live-room-follow-retry",
                   label: "重新读取主播关注状态",
-                  disabled: followChecking() || followPending(),
-                  onPress: retryFollowRead,
+                  disabled: followSession.checking() || followSession.pending(),
+                  onPress: followSession.refresh,
                 }}
               />
             )}
@@ -1897,10 +1762,10 @@ export function LiveRoomView(props: {
                   api={api()}
                   target={() => ({ siteId: props.target().siteId, roomId: currentRoom()?.roomId ?? props.target().roomId })}
                   disabledSiteIds={() => props.disabledSiteIds?.() ?? []}
-                  revision={followRevision}
+                  revision={followSession.revision}
                   onOpen={openFollowRoom}
                   prefetch={props.prefetch}
-                  onFollowChange={retryFollowRead}
+                  onFollowChange={followSession.refresh}
                   onStatusCheckResult={copyToast.show}
                   onBrowse={props.onBrowse ? () => leaveRoom(props.onBrowse) : undefined}
                 />
@@ -1932,15 +1797,15 @@ export function LiveRoomView(props: {
           onCopyDirect={copyPlaybackUrl}
         />
       </If>
-      <If when={followDialog()}>
+      <If when={followSession.dialog()}>
         {(kind) => <LiveRoomFollowDialog
           kind={kind()}
           name={currentRoom()?.userName || "主播"}
           api={props.follows!}
-          pending={followPending()}
-          error={followError()}
-          onCancel={() => { followError.set(null); followDialog.set(null); }}
-          onConfirm={(groupId) => void toggleFollow(groupId)}
+          pending={followSession.pending()}
+          error={followSession.error()}
+          onCancel={followSession.cancel}
+          onConfirm={(groupId) => void followSession.confirm(groupId)}
         />}
       </If>
       <LiveCaptionConsentDialog
