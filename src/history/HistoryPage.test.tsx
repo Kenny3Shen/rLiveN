@@ -959,3 +959,132 @@ test("首次建库后重新读取平台偏好并按停用列表收窄历史", as
   expect(calls.databaseCreate).toEqual([[DATABASE_TARGET]]);
   expect(calls.settingsReads).toBeGreaterThanOrEqual(2);
 });
+
+test("Android 大字号平台与日期筛选可选择并更新观看记录", async () => {
+  const now = new Date(2026, 11, 12, 12).getTime();
+  const { modules } = standIns({
+    live: [
+      {
+        ...liveItem("room-cat", "猫猫直播间"),
+        watchedAt: new Date(2026, 11, 11, 10).getTime(),
+      },
+      {
+        ...liveItem("room-dog", "虎牙直播间", "huya"),
+        watchedAt: new Date(2026, 11, 12, 10).getTime(),
+      },
+    ],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "android",
+    width: 360,
+    height: 780,
+    fontScale: 1.3,
+    clock: { time: now },
+    reducedMotion: true,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+  expect(app.layout("id:history-platform-filter")?.height).toBeGreaterThanOrEqual(48);
+  expect(app.layout("id:history-date-filter")?.height).toBeGreaterThanOrEqual(48);
+
+  await app.press("id:history-platform-filter");
+  await app.waitFor("id:history-platform-filter-option:huya");
+  await app.press("id:history-platform-filter-option:huya");
+  await app.waitUntil(() => !app.shows("text:猫猫直播间"));
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+
+  await app.press("id:history-platform-filter");
+  await app.press("id:history-platform-filter-option:all");
+  await app.waitFor("text:猫猫直播间");
+
+  await app.press("id:history-date-filter");
+  await app.waitFor("id:history-date-popup");
+  const popup = app.layout("id:history-date-popup")!;
+  expect(popup.clipped).toBe(false);
+  expect(popup.x).toBeGreaterThanOrEqual(0);
+  expect(popup.x + popup.width).toBeLessThanOrEqual(360);
+  await app.press("role:button[今天]");
+  await app.waitUntil(() => !app.shows("text:猫猫直播间"));
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+
+  await app.press("id:history-date-filter");
+  await app.press("id:date-day:2026-12-11");
+  await app.keyboard.press("escape");
+  await waitForGone(app, "id:history-date-popup");
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+  expect(app.shows("text:猫猫直播间")).toBe(false);
+
+  await app.press("id:history-date-filter");
+  await app.press("id:date-day:2026-12-11");
+  expect(app.shows("id:history-date-popup")).toBe(true);
+  await app.press("id:date-day:2026-12-12");
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("text:虎牙直播间")).toBe(true);
+  expect(app.layout("id:history-date-filter")?.clipped).toBe(false);
+});
+
+test("Android 大字号可直接打开弹幕房间记录", async () => {
+  const { modules } = standIns({
+    danmaku: [danmakuItem("room-cat", "这是一条已发送弹幕")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "android",
+    width: 360,
+    height: 780,
+    fontScale: 1.3,
+    reducedMotion: true,
+  });
+
+  await app.press("id:history-tab-danmaku");
+  await app.waitFor("text:这是一条已发送弹幕");
+  const entry = "label:打开 测试直播间";
+  const bounds = app.layout(entry)!;
+  expect(bounds.width).toBeGreaterThanOrEqual(48);
+  expect(bounds.height).toBeGreaterThanOrEqual(48);
+
+  await app.press(entry);
+  await app.waitFor("text:room:bilibili:room-cat");
+});
+
+test("Android 横屏键盘出现时临时收起筛选并保留搜索，收起后恢复", async () => {
+  const { modules } = standIns({
+    live: [
+      liveItem("room-cat", "猫猫直播间"),
+      liveItem("room-dog", "虎牙直播间", "huya"),
+    ],
+  });
+  const app = await open("./HistoryPage.test-entry.tsx", {
+    modules,
+    platform: "android",
+    width: 780,
+    height: 360,
+    fontScale: 1.3,
+    reducedMotion: true,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  expect(app.shows("id:history-platform-filter")).toBe(true);
+  expect(app.shows("id:history-date-filter")).toBe(true);
+
+  await app.setKeyboardHeight(240);
+  await app.waitUntil(
+    () => !app.shows("id:history-platform-filter") && !app.shows("id:history-date-filter"),
+  );
+  await app.type("id:history-search", "猫猫");
+  await app.waitFor("text:猫猫直播间");
+  await app.waitUntil(() => !app.shows("text:虎牙直播间"));
+  expect(app.value("id:history-search")).toBe("猫猫");
+  const search = app.layout("id:history-search")!;
+  expect(search.hidden).toBe(false);
+  expect(search.clipped).toBe(false);
+
+  await app.setKeyboardHeight(0);
+  await app.waitFor("id:history-platform-filter");
+  await app.waitFor("id:history-date-filter");
+  expect(app.value("id:history-search")).toBe("猫猫");
+  expect(app.shows("text:猫猫直播间")).toBe(true);
+  expect(app.shows("text:虎牙直播间")).toBe(false);
+});

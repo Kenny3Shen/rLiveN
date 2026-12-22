@@ -1,8 +1,9 @@
-import { signal, Text, View, type JSX } from "nsh";
-import { AlertDialog, Button, Input, Select } from "nsh/base";
+import { fontScale, Keyboard, signal, Text, View, type JSX } from "nsh";
+import { AlertDialog, Button, Input } from "nsh/base";
 import { Button as UiButton } from "../ui/Button";
 import { DateRangePicker } from "../ui/DateRangePicker";
 import { Icon, type IconName } from "../ui/Icon";
+import { Select } from "../ui/Select";
 import { colorMotion, controlMotion, iconMotion } from "../ui/motion";
 import { DATE_OPTIONS, historyDateFilterLabel, localIsoDay, type HistoryDateFilter } from "./historyModel";
 import { isMobile } from "../shell/device";
@@ -79,7 +80,7 @@ export function HistoryIconButton(props: {
         props.destructive ? "text-destructive" : "text-muted-foreground"
       }`}
     >
-      <Icon name={props.icon} size={14} tone={props.destructive ? "destructive" : "muted"} />
+      <Icon name={props.icon} size={isMobile ? 20 : 14} tone={props.destructive ? "destructive" : "muted"} />
     </Button>
   );
 }
@@ -95,7 +96,7 @@ export function HistoryInlineButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
-      class={`min-w-0 flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-0.5 ${colorMotion} hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring`}
+      class={`flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-0.5 ${isMobile ? "min-h-12 min-w-12" : "min-w-0"} ${colorMotion} hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-ring`}
     >
       {props.children}
     </Button>
@@ -120,16 +121,16 @@ export function HistoryCardButton(props: {
   );
 }
 
-export function HistorySearchField(props: { value: string; onChange: (value: string) => void }) {
+export function HistorySearchField(props: { value: string; onChange: (value: string) => void; fullWidth: boolean }) {
   return (
-    <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}>
-      <Icon name="search" size={16} />
+    <View class={`min-w-0 flex-row items-center rounded-(--radius) border border-input bg-background focus-within:ring-2 focus-within:ring-ring ${props.fullWidth ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2 pl-3 pr-1" : "h-8 gap-1 px-2"}`}>
+      <Icon name="search" size={isMobile ? 20 : 16} />
       <Input
         testID="history-search"
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
         onKeyPress={({ key }) => { if (key === "Escape" && props.value) props.onChange(""); }}
-        placeholder="搜索标题、作者、房间或 OID"
+        placeholder={isMobile ? "搜索观看记录" : "搜索标题、作者、房间或 OID"}
         returnKeyType="search"
         accessibilityLabel="搜索历史记录"
         autoCorrect={false}
@@ -164,7 +165,10 @@ export function HistoryDateControl(props: { value: HistoryDateFilter; onChange: 
       value={rangeValue()}
       open={open()}
       onOpenChange={({ open: next }) => {
-        if (next) today.set(localIsoDay(Date.now()));
+        if (next) {
+          if (isMobile) Keyboard.dismiss();
+          today.set(localIsoDay(Date.now()));
+        }
         open.set(next);
       }}
       defaultMonth={today()}
@@ -173,20 +177,20 @@ export function HistoryDateControl(props: { value: HistoryDateFilter; onChange: 
         if (Array.isArray(value) && value[0] && value[1]) select({ from: value[0], to: value[1] });
       }}
       header={
-        <View testID="history-date-popup" class="gap-1">
+        <View testID="history-date-popup" class={isMobile ? "flex-row flex-wrap gap-1" : "gap-1"}>
           <Each of={DATE_OPTIONS} key={(item) => item.value}>
             {(item) => (
               <UiButton
                 variant="row"
-                size="compact"
-                class="justify-start"
+                size={isMobile ? "touch" : "compact"}
+                class={isMobile ? "min-w-24 grow px-2" : "justify-start"}
                 label={item().title}
                 selected={props.value === item().value}
                 onPress={() => select(item().value)}
               />
             )}
           </Each>
-          <View class="mt-1 gap-1 border-t border-border-subtle px-1 pt-2">
+          <View class="mt-1 w-full gap-1 border-t border-border-subtle px-1 pt-2">
             <Text role="header" accessibilityLevel={2} class="text-sm font-medium text-popover-foreground">日期范围</Text>
             <Text class="text-xs text-muted-foreground">依次选择开始和结束日期</Text>
           </View>
@@ -211,27 +215,26 @@ export function HistoryFilterSelect(props: {
 
   return (
     <Select
+      class={props.class}
       items={props.items}
       value={props.value}
+      onOpenChange={({ open }) => { if (isMobile && open) Keyboard.dismiss(); }}
       onChange={({ value }) => {
         if (value !== null) props.onChange(value);
       }}
       accessibilityLabel={props.label}
       testID={props.testID}
       offset={4}
-      popupClass="min-w-44 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-      backdropClass="bg-background/45"
-      itemClass="rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
+      popupClass={isMobile ? "rounded-t-2xl rounded-b-none pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "min-w-44"}
       renderItem={(entry) => (
         <View testID={`${props.testID ?? "history-filter"}-option:${entry.value}`}>
-          <Text class="text-sm text-popover-foreground">{entry.title}</Text>
+          <Text class={isMobile ? "text-base text-popover-foreground" : "text-sm text-popover-foreground"}>{entry.title}</Text>
         </View>
       )}
       trigger={
         <View
-          class={`${isMobile ? "h-12" : "h-7"} flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${
-            active() ? "border-primary/45 text-primary" : ""
-          } ${props.class ?? ""}`}
+          style={{ minWidth: Math.ceil(64 + 56 * Math.max(1, fontScale())) }}
+          class={`${isMobile ? "min-h-12 rounded-(--radius)" : "h-7 rounded-lg"} flex-row items-center gap-1.5 border bg-background px-2.5 hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${active() ? "border-primary/45" : "border-input"}`}
         >
           <If when={props.icon !== undefined}>
             <Icon

@@ -2,13 +2,17 @@ import {
   cleanup,
   computed,
   effect,
+  fontScale,
   Image,
+  keyboardFrame,
   resource,
+  safeArea,
   Scroll,
   signal,
   Text,
   untracked,
   View,
+  windowSize,
   type ListRef,
   type Resource,
 } from "nsh";
@@ -105,6 +109,10 @@ export function HistoryPage(props: HistoryPageProps) {
   const videoRequested = signal(initialState?.view === "video");
   const danmakuRequested = signal(initialState?.view === "danmaku");
   const keyword = signal(initialState?.keyword ?? "");
+  const compactSearch = computed(() => isMobile && keyboardFrame().height > 0 &&
+    windowSize().height - safeArea().top - keyboardFrame().height < 256);
+  const wideSearch = computed(() => isMobile &&
+    windowSize().width - safeArea().left - safeArea().right >= 560 * fontScale());
   const dateFilter = signal<HistoryDateFilter>(initialState?.dateFilter ?? "all");
   const platformFilter = signal<HistoryPageState["platform"]>(initialState?.platform ?? "all");
   const notice = signal<Notice | null>(null);
@@ -461,7 +469,7 @@ export function HistoryPage(props: HistoryPageProps) {
   const activeViewLabel = () => VIEW_LABELS[activeView()];
   const historyViews = ["watch", "video", "danmaku"] as const;
   const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile,
+    enabled: () => isMobile && !compactSearch(),
     count: () => historyViews.length,
     index: () => historyViews.indexOf(activeView()),
     onIndexChange: (index) => {
@@ -470,60 +478,67 @@ export function HistoryPage(props: HistoryPageProps) {
     },
   });
 
+  const backButton = () => props.onBack ? (
+    <IconButton icon="arrow-left" label="返回" size="touchIcon" tone="foreground" testID="history-back" onPress={props.onBack} />
+  ) : undefined;
+
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
-      <PageHeader leading={props.onBack ? (
-        <IconButton icon="arrow-left" label="返回" size="touchIcon" tone="foreground" testID="history-back" onPress={props.onBack} />
-      ) : undefined} trailing={
-        <Button
-          variant={isMobile ? "ghost" : "secondary"}
-          size={isMobile ? "touchIcon" : "compact"}
-          class={isMobile ? undefined : "size-7 rounded-[9.6px] border-input bg-background p-0"}
-          loading={clearing()}
-          disabled={activeCount() === 0}
-          accessibilityLabel={`清空${activeViewLabel()}`}
-          testID="history-clear"
-          onPress={() => void clearActiveHistory()}
-        >
-          <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
-        </Button>
-      }>
-        <PageTabs label="历史记录类型" equalWidth={isMobile}>
-          {(["watch", "video", "danmaku"] as const).map((view) => (
-            <PageTab
-              label={isMobile ? (view === "watch" ? "直播" : view === "video" ? "视频" : "弹幕") : VIEW_LABELS[view]}
-              accessibilityLabel={VIEW_LABELS[view]}
-              equalWidth={isMobile}
-              selected={activeView() === view}
-              onPress={() => selectView(view)}
-              testID={`history-tab-${view}`}
-              icon={isMobile ? undefined :
-                <Icon
-                  name={view === "watch" ? "clock-3" : view === "video" ? "monitor-play" : "message-square-text"}
-                  size={16}
-                  tone={activeView() === view ? "foreground" : "muted"}
-                />
-              }
-            />
-          ))}
-        </PageTabs>
-      </PageHeader>
+      <If when={!compactSearch()}>
+        <PageHeader leading={backButton()} trailing={
+          <Button
+            variant={isMobile ? "ghost" : "secondary"}
+            size={isMobile ? "touchIcon" : "compact"}
+            class={isMobile ? undefined : "size-7 rounded-[9.6px] border-input bg-background p-0"}
+            loading={clearing()}
+            disabled={activeCount() === 0}
+            accessibilityLabel={`清空${activeViewLabel()}`}
+            testID="history-clear"
+            onPress={() => void clearActiveHistory()}
+          >
+            <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
+          </Button>
+        }>
+          <PageTabs label="历史记录类型" equalWidth={isMobile}>
+            {(["watch", "video", "danmaku"] as const).map((view) => (
+              <PageTab
+                label={isMobile ? (view === "watch" ? "直播" : view === "video" ? "视频" : "弹幕") : VIEW_LABELS[view]}
+                accessibilityLabel={VIEW_LABELS[view]}
+                equalWidth={isMobile}
+                selected={activeView() === view}
+                onPress={() => selectView(view)}
+                testID={`history-tab-${view}`}
+                icon={isMobile ? undefined :
+                  <Icon
+                    name={view === "watch" ? "clock-3" : view === "video" ? "monitor-play" : "message-square-text"}
+                    size={16}
+                    tone={activeView() === view ? "foreground" : "muted"}
+                  />
+                }
+              />
+            ))}
+          </PageTabs>
+        </PageHeader>
+      </If>
 
-      <View class={`mx-auto w-full max-w-3xl flex-col gap-3 pb-4 pt-5 ${isMobile ? "px-4" : ""}`}>
+      <View class={`mx-auto w-full max-w-3xl shrink-0 gap-3 ${compactSearch() ? "px-2 py-1" : isMobile ? "px-4 py-3" : "pb-4 pt-5"}`}>
         <View class="flex-row flex-wrap items-center gap-2">
-          <HistorySearchField value={keyword()} onChange={keyword.set} />
-          <If when={platformOptions().length > 2}>
+          <If when={compactSearch()}>{backButton}</If>
+          <HistorySearchField value={keyword()} onChange={keyword.set} fullWidth={isMobile && !compactSearch() && !wideSearch()} />
+          <If when={!compactSearch() && platformOptions().length > 2}>
             <HistoryFilterSelect
               label="按平台筛选"
               value={effectivePlatform()}
               items={platformOptions()}
               icon="list-filter"
-              class={isMobile ? "w-40" : "w-[120px]"}
+              class={isMobile && !wideSearch() ? "grow" : undefined}
               testID="history-platform-filter"
               onChange={platformFilter.set}
             />
           </If>
-          <HistoryDateControl value={dateFilter()} onChange={dateFilter.set} />
+          <If when={!compactSearch()}>
+            <HistoryDateControl value={dateFilter()} onChange={dateFilter.set} />
+          </If>
         </View>
 
         <If when={preferencesReadFailed() && !historyReadFailed()}>
@@ -535,7 +550,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View {...tabSwipe} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 pb-5 ${isMobile ? "px-4" : ""}`}>
+      <View {...tabSwipe} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 ${isMobile ? "px-4" : "pb-5"}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"
@@ -570,7 +585,7 @@ export function HistoryPage(props: HistoryPageProps) {
                     class="w-full"
                     icon="clock-3"
                     title="暂无观看记录"
-                    description="打开直播间后会自动记录在这里。"
+                    description="观看后自动记录。"
                     action={props.onOpenLive ? (
                       <HistoryButton label="去直播看看" onPress={props.onOpenLive} />
                     ) : undefined}
@@ -655,7 +670,7 @@ export function HistoryPage(props: HistoryPageProps) {
                     class="w-full"
                     icon="monitor-play"
                     title="暂无视频观看记录"
-                    description="播放视频后，观看进度会保存在这里。"
+                    description="播放后自动保存进度。"
                     action={props.onOpenVideoLibrary ? (
                       <HistoryButton label="去看视频" onPress={() => {
                         props.onRememberState?.(currentState());
@@ -746,7 +761,7 @@ export function HistoryPage(props: HistoryPageProps) {
                     class="w-full"
                     icon="message-square-text"
                     title="暂无弹幕历史"
-                    description="成功发送的弹幕会保存在这里。"
+                    description="发送成功后自动记录。"
                   />
                 }
               >
@@ -910,7 +925,7 @@ function FilteredEmpty(props: { onReset: () => void }) {
       class="w-full"
       icon="search-x"
       title="没有匹配的记录"
-      description="调整关键词、日期或平台后重试。"
+      description="试试其他关键词或筛选条件。"
       action={<HistoryButton label="清除筛选条件" onPress={props.onReset} />}
     />
   );
