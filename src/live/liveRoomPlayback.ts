@@ -27,7 +27,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   const currentTarget = signal<LiveRoomTarget | null>(null);
   const initialStatus = api.roomPreparation ? "preparing" : "opening";
   const status = signal<RoomStatus>(initialStatus);
-  const prepared = signal<LivePreparedRoom | null>(null);
+  const prepared = signal<Omit<LivePreparedRoom, "playbackToken"> | null>(null);
   const stream = signal<LiveStream | null>(null);
   const session = () => stream()?.session ?? null;
   const details = () => session() ?? prepared();
@@ -181,15 +181,15 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       if (!current()) return null;
       next = await preparation.prepare(target);
     }
-    const token = next.playbackToken;
+    const { playbackToken: token, ...roomDetails } = next;
     if (!current()) {
       discard(token);
       return null;
     }
     batch(() => {
-      prepared.set(next);
+      prepared.set(roomDetails);
       status.set(token === null ? "ready" : "opening");
-      recordWatch(target, next.room);
+      recordWatch(target, roomDetails.room);
     });
     if (token === null) return null;
     if (!current()) {
@@ -197,7 +197,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       return null;
     }
     try {
-      return await preparation.play(token, { siteId: target.siteId, roomId: next.room.roomId });
+      return await preparation.play(token, { siteId: target.siteId, roomId: roomDetails.room.roomId });
     } catch (error) {
       discard(token);
       throw error;
@@ -282,12 +282,14 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     return requestStream({ kind: "source", quality: current.selectedQuality, sourceId });
   }
 
+  function retryRequest() {
+    if (status() === "request-error") return requestStream({ kind: "open" });
+  }
+
   function reconnect(automatic: boolean) {
+    if (status() !== "ready") return;
     const current = session();
-    if (!current) {
-      if (prepared()) return requestStream({ kind: "open" });
-      return;
-    }
+    if (!current) return requestStream({ kind: "open" });
     return requestStream({
       kind: "reconnect",
       quality: current.selectedQuality,
@@ -370,7 +372,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     chooseSource,
     retryQuality: () => chooseQuality(qualityFailure()?.value ?? null),
     retrySource: () => chooseSource(sourceFailure()?.value ?? null),
-    retryRequest: () => requestStream({ kind: "open" }),
+    retryRequest,
     reconnect: () => reconnect(false),
     dismissFailure: () => failureDismissed.set(true),
     togglePause: () => paused.update((value) => !value),

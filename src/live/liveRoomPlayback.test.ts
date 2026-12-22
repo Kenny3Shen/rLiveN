@@ -164,6 +164,73 @@ test("换房后只丢弃迟到的准备凭据，不为旧房间打开中继", as
   playback.stop();
 });
 
+test("取流失败后重试只申请一次新凭据，保留正式房间资料且不重复写入历史", async () => {
+  const played: string[] = [];
+  const discarded: string[] = [];
+  const history: string[] = [];
+  let preparations = 0;
+  const { playback } = setup({
+    roomPreparation: {
+      prepare: async () => ({ room: sessionFor(alternate).room, playbackToken: String(++preparations) }),
+      play: async (token, room) => {
+        played.push(token);
+        if (token === "1") throw new Error("取流失败");
+        return sessionFor(room);
+      },
+      discard: (token) => discarded.push(token),
+    },
+    recordWatch: async (_siteId, room) => { history.push(room.roomId); },
+  });
+  await playback.open(target);
+  expect(playback.status()).toBe("request-error");
+  expect(playback.requestError()).toBe("取流失败");
+  expect(playback.details()).toEqual({ room: sessionFor(alternate).room });
+  expect(discarded).toEqual(["1"]);
+
+  const retry = playback.retryRequest();
+  expect(playback.status()).toBe("preparing");
+  expect(playback.currentRoom()?.roomId).toBe(alternate.roomId);
+  await playback.retryRequest();
+  await retry;
+  expect(preparations).toBe(2);
+  expect(played).toEqual(["1", "2"]);
+  expect(discarded).toEqual(["1"]);
+  expect(playback.playableUrl()).toBe(sessionFor(alternate).playbackUrl);
+  expect(playback.requestError()).toBe(null);
+  expect(history).toEqual([alternate.roomId]);
+  playback.stop();
+});
+
+test("未开播房间重新加载时忽略重复刷新，只消费一次新凭据", async () => {
+  let preparations = 0;
+  const played: string[] = [];
+  const { playback } = setup({
+    roomPreparation: {
+      prepare: async () => {
+        const live = ++preparations > 1;
+        return { room: { ...sessionFor(target).room, liveStatus: live }, playbackToken: live ? "live" : null };
+      },
+      play: async (token, room) => {
+        played.push(token);
+        return sessionFor(room);
+      },
+      discard: () => {},
+    },
+  });
+  await playback.open(target);
+  expect(playback.offline()).toBe(true);
+  expect(played).toEqual([]);
+
+  const reload = playback.reconnect();
+  await playback.reconnect();
+  await reload;
+  expect(preparations).toBe(2);
+  expect(played).toEqual(["live"]);
+  expect(playback.offline()).toBe(false);
+  expect(playback.playableUrl()).toBe(sessionFor(target).playbackUrl);
+  playback.stop();
+});
+
 test("定时退出先卸载媒体，原生批量关闭失败时只补关当前中继一次", async () => {
   const { playback, closed } = setup({
     closeRoomsForExit: async () => { throw new Error("无法批量关闭"); },
