@@ -44,6 +44,7 @@ import folderOpenIcon from "../ui/icons/folder-open.svg";
 import followIcon from "../ui/icons/follow.svg";
 import listFilterIcon from "../ui/icons/list-filter.svg";
 import { targetKey } from "./liveModel";
+import type { LiveRoomFeedbackMessage } from "./LiveRoomFeedback";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveRoomTarget } from "./types";
 
@@ -74,7 +75,7 @@ export function LiveRoomFollowPanel(props: {
   onOpen: (target: LiveRoomTarget) => void;
   prefetch?: LiveRoomPrefetch;
   onFollowChange?: () => void;
-  onStatusCheckResult?: (feedback: { kind: "success" | "info" | "error"; text: string; icon?: "clipboard-check" | "check" }) => void;
+  onStatusCheckResult?: (feedback: LiveRoomFeedbackMessage) => void;
   onBrowse?: () => void;
 }) {
   const items = signal<AnchorFollowItem[] | null>(null);

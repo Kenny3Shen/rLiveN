@@ -1,12 +1,10 @@
 import {
   batch,
-  Clipboard,
   cleanup,
   effect,
   Image,
   keymap,
   linkedSignal,
-  Overlay,
   platform,
   reduceMotion,
   signal,
@@ -15,10 +13,9 @@ import {
   untracked,
   Video,
   View,
-  windowSize,
 } from "nsh";
-import type { ClipboardWrite, ViewRef } from "nsh";
-import { NavPage, Toast, ToastManager, type ToastEntry } from "nsh/base";
+import type { ViewRef } from "nsh";
+import { NavPage } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { anchorDisplayName } from "../follow/anchorFollowModel";
@@ -48,11 +45,9 @@ import {
   LIVE_SITE_LABELS,
   formatOnline,
   livePlayerAccessibilityLabel,
-  normalizePublicRoomUrl,
   targetKey,
 } from "./liveModel";
 import { Button, EmptyState, Icon, IconButton, LoadingIndicator } from "../ui";
-import { toastMotion, toastStackMotion } from "../ui/overlayMotion";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { createLiveCoverSource } from "./liveCoverSource";
 import { LiveDanmakuComposer } from "./LiveDanmakuComposer";
@@ -64,6 +59,7 @@ import { LiveCaptionControls } from "./LiveCaptionControls";
 import { createLiveCaptionConsent } from "./liveCaptionConsent";
 import { createLiveCaptionSession } from "./liveCaptionSession";
 import { LivePlaybackSettings } from "./LivePlaybackSettings";
+import { createLiveRoomFeedback, LiveRoomFeedback } from "./LiveRoomFeedback";
 import { LiveRoomFollowDialog } from "./LiveRoomFollowDialog";
 import { LiveRoomFollowPanel } from "./LiveRoomFollowPanel";
 import { createLiveRoomChat } from "./liveRoomChat";
@@ -78,121 +74,11 @@ import {
   type LiveRoomSidebarOverlay,
 } from "./LiveRoomSidebar";
 import { createLiveRoomSleepTimer } from "./LiveRoomSleepTimer";
-import { LiveRoomLinkBar, LiveRoomMoreActions } from "./LiveRoomTools";
+import { createLiveRoomLinks, LiveRoomLinkBar, LiveRoomMoreActions } from "./LiveRoomTools";
 import { LiveSuperChatOverlay } from "./LiveSuperChatOverlay";
-
-type CopyLinkKind = "room" | "playback";
-type CopyFeedback = {
-  kind: "success" | "info" | "error";
-  text: string;
-  icon?: "clipboard-check" | "check";
-};
 
 const PLAYER_VOLUME_KEY_STEP = 5;
 const LIVE_CONTROL_SIDE_STYLE = { minWidth: 216, pointerEvents: "box-none" } as const;
-const COPY_TOAST_ID = "copy-link";
-const COPY_TOAST_TIMEOUT_MS = 3200;
-
-function clipboardFeedback(result: ClipboardWrite, label: string): CopyFeedback {
-  switch (result) {
-    case "written":
-      return { kind: "success", text: `${label}已复制` };
-    case "requested":
-      return { kind: "info", text: "复制请求已发送，请确认剪贴板内容" };
-    case "failed":
-      return { kind: "error", text: `复制${label}失败，请重试。` };
-  }
-}
-
-function createCopyLinkToast() {
-  const manager = new ToastManager(toastStackMotion);
-  const entry = signal<ToastEntry | null>(null);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  function sync() {
-    entry.set(manager.entries()[0] ?? null);
-    schedule();
-  }
-
-  function schedule() {
-    const needsAdvance = manager.entries().some(
-      (entry) => entry.status !== "present" || (entry.value as CopyFeedback).kind !== "error",
-    );
-    if (needsAdvance && timer === undefined) timer = setTimeout(advance, 50);
-  }
-
-  function advance() {
-    timer = undefined;
-    if (manager.advance().changed) sync();
-    else schedule();
-  }
-
-  cleanup(() => {
-    if (timer !== undefined) clearTimeout(timer);
-    manager.dispose();
-  });
-
-  return {
-    clear() {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      manager.dismissAll();
-      entry.set(null);
-    },
-    dismiss() {
-      if (manager.dismiss(COPY_TOAST_ID)) sync();
-    },
-    entry,
-    show(feedback: CopyFeedback) {
-      manager.push(COPY_TOAST_ID, feedback, {
-        timeout: feedback.kind === "error" ? null : COPY_TOAST_TIMEOUT_MS,
-      });
-      sync();
-    },
-  };
-}
-
-function CopyLinkToast(props: {
-  entry: ToastEntry;
-  onDismiss: () => void;
-}) {
-  const feedback = () => props.entry.value as CopyFeedback;
-  const error = () => feedback().kind === "error";
-  return (
-    <Toast
-      testID="live-copy-room-url-feedback"
-      transitionStatus={props.entry.status}
-      startingClass={reduceMotion() ? undefined : toastMotion.starting}
-      endingClass={reduceMotion() ? undefined : toastMotion.ending}
-      swipingClass={toastMotion.swiping}
-      accessibilityLabel={feedback().text}
-      class={`w-full flex-row items-center gap-2.5 rounded-xl border border-media-controls-foreground/16 bg-media-popover px-3 py-2 shadow-lg ${toastMotion.base}`}
-      onDismissRequest={props.onDismiss}
-    >
-      <Icon
-        name={feedback().icon ?? (feedback().kind === "success" ? "clipboard-check" : error() ? "circle-alert" : "info")}
-        size={16}
-        tone={error() ? "destructive" : "primary"}
-      />
-      <Text class="min-w-0 flex-1 text-sm leading-5 text-media-controls-foreground">
-        {feedback().text}
-      </Text>
-      <If when={error()}>
-        <IconButton
-          icon="x"
-          iconSize={14}
-          label="关闭复制提示"
-          size="iconXs"
-          class="-mr-1 size-7"
-          testID="live-copy-room-url-feedback-dismiss"
-          onPress={props.onDismiss}
-        />
-      </If>
-    </Toast>
-  );
-}
 
 function RoomNotice(props: {
   testID: string;
@@ -249,9 +135,8 @@ export function LiveRoomView(props: {
     playerError, failureDismissed, paused, audioOnly, buffering, mediaLoaded, playbackConfirmed,
   } = playback;
   const stageFocused = signal(false);
-  const copyToast = createCopyLinkToast();
-  const copyToastAnchor = signal<ViewRef | null>(null);
-  const copyPending = signal(false);
+  const feedback = createLiveRoomFeedback(playback.target);
+  const links = createLiveRoomLinks({ playback, playbackLink: props.api.playbackLink, notify: feedback.show });
   const mobile = !platform.desktop;
   const { open: sidebarOpen, set: setSidebarOpen, defaultOpen: defaultSidebar } = createPlayerSidebar();
   const sideTab = signal<LiveRoomSideTab>("chat");
@@ -289,7 +174,6 @@ export function LiveRoomView(props: {
 
   let disposed = false;
   let followSwitchKey: string | null = null;
-  let copySequence = 0;
   let stageFocusRef: ViewRef | undefined;
 
   const roomKey = () => targetKey(props.target());
@@ -360,8 +244,6 @@ export function LiveRoomView(props: {
     sleepTimer.cancel();
     chat.autoSend.stop();
     captionConsent.reset();
-    copySequence++;
-    copyToast.clear();
   }
 
   async function closeForSleepTimer() {
@@ -444,9 +326,6 @@ export function LiveRoomView(props: {
         restoreWindowMode();
         setSidebarOpen(defaultSidebar());
         captionConsent.reset();
-        copySequence++;
-        copyPending.set(false);
-        copyToast.clear();
         playback.open(next);
       });
     });
@@ -455,7 +334,6 @@ export function LiveRoomView(props: {
   cleanup(() => {
     disposed = true;
     if (windowFill()) props.onWindowFillChange?.(false);
-    copySequence++;
     sidebarOverlay.set(null);
     setSidebarOpen(false);
     captionConsent.reset();
@@ -548,12 +426,6 @@ export function LiveRoomView(props: {
   };
   const followDisabled = () =>
     props.follows === undefined || followSession.pending() || currentRoom() === null || followSession.checking();
-  const publicRoomUrl = () =>
-    normalizePublicRoomUrl(details()?.roomUrl);
-  const shareablePlayback = () =>
-    session()?.canCopyPlaybackUrl && props.api.playbackLink && pendingKind() === null
-      ? playableUrl()
-      : null;
   const castTarget = () => {
     const current = session();
     if (!current?.playbackUrl || !current.selectedQuality || !current.selectedSourceId ||
@@ -586,46 +458,6 @@ export function LiveRoomView(props: {
       if (!visible || tab !== "follow" || leaving) props.prefetch?.cancel();
     });
   });
-
-  function lookupPlaybackLink(url: string): string | null {
-    try {
-      const value = normalizePublicRoomUrl(props.api.playbackLink?.(url));
-      return value === url ? null : value;
-    } catch {
-      return null;
-    }
-  }
-
-  async function copyLink(kind: CopyLinkKind) {
-    const candidate = kind === "room" ? publicRoomUrl : shareablePlayback;
-    const url = candidate();
-    if (!url || copyPending() || disposed || exiting()) return;
-
-    const request = ++copySequence;
-    const isCurrent = () => !disposed && copySequence === request && candidate() === url;
-    copyPending.set(true);
-    copyToast.clear();
-    try {
-      const value = kind === "room" ? url : lookupPlaybackLink(url);
-      if (!value) {
-        copyToast.show({ kind: "error", text: "当前播放直链不可用，请刷新播放后重试。" });
-        return;
-      }
-      const result = await Clipboard.writeText(value);
-      if (isCurrent()) {
-        copyToast.show(clipboardFeedback(result, kind === "room" ? "房间链接" : "播放直链"));
-      }
-    } catch {
-      if (isCurrent()) copyToast.show({ kind: "error", text: "无法访问剪贴板，请重试。" });
-    } finally {
-      if (!disposed && request === copySequence) copyPending.set(false);
-    }
-  }
-
-  const copyRoomDisabled = () => !publicRoomUrl() || copyPending();
-  const copyDirectDisabled = () => !shareablePlayback() || copyPending();
-  const copyRoomUrl = () => void copyLink("room");
-  const copyPlaybackUrl = () => void copyLink("playback");
 
   const chrome = createPlayerChrome({
     canAutoHide: () =>
@@ -933,10 +765,7 @@ export function LiveRoomView(props: {
             }
           >
             <LiveRoomMoreActions
-              roomDisabled={copyRoomDisabled()}
-              directDisabled={copyDirectDisabled()}
-              onCopyRoom={copyRoomUrl}
-              onCopyDirect={copyPlaybackUrl}
+              links={links}
               follow={followControl()}
               timer={sleepTimer}
               cast={props.api.cast}
@@ -947,25 +776,7 @@ export function LiveRoomView(props: {
           </If>
         </PlayerChromeBand>
 
-        <View
-          ref={copyToastAnchor.set}
-          accessible={false}
-          class="pointer-events-none absolute right-3 top-12 size-0"
-        />
-        <If when={copyToast.entry()}>
-          {(entry) => (
-            <Overlay
-              anchor={copyToastAnchor()}
-              placement="bottom"
-              align="end"
-              margin={12}
-              class={mobile ? undefined : "w-[360px]"}
-              style={{ pointerEvents: "box-none", width: mobile ? Math.max(240, windowSize().width - 32) : undefined }}
-            >
-              <CopyLinkToast entry={entry()} onDismiss={copyToast.dismiss} />
-            </Overlay>
-          )}
-        </If>
+        <LiveRoomFeedback feedback={feedback} />
 
         <View class="absolute inset-x-3 top-12 z-20 gap-2" style={{ pointerEvents: "box-none" }}>
           <If when={followSession.dialog() === null ? followSession.error() : null}>
@@ -1205,7 +1016,7 @@ export function LiveRoomView(props: {
                   onOpen={openFollowRoom}
                   prefetch={props.prefetch}
                   onFollowChange={followSession.refresh}
-                  onStatusCheckResult={copyToast.show}
+                  onStatusCheckResult={feedback.show}
                   onBrowse={props.onBrowse ? () => leaveRoom(props.onBrowse) : undefined}
                 />
               )}
@@ -1229,12 +1040,7 @@ export function LiveRoomView(props: {
     <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-background">
       {stageWithSidebar}
       <If when={!mobile && !immersive()}>
-        <LiveRoomLinkBar
-          roomDisabled={copyRoomDisabled()}
-          directDisabled={copyDirectDisabled()}
-          onCopyRoom={copyRoomUrl}
-          onCopyDirect={copyPlaybackUrl}
-        />
+        <LiveRoomLinkBar links={links} />
       </If>
       <If when={followSession.dialog()}>
         {(kind) => <LiveRoomFollowDialog

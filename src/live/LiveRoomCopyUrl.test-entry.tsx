@@ -35,9 +35,10 @@ function sessionFor(scenario: Scenario): LiveRoomSession {
 }
 
 function TestEntry() {
-  const { openDelayMs = 0, chat: withChat = false } = host.params as {
+  const { openDelayMs = 0, chat: withChat = false, direct } = host.params as {
     openDelayMs?: number;
     chat?: boolean;
+    direct?: "public" | "relay";
   };
   const scenario = signal<Scenario>("online");
   const target = signal<LiveRoomTarget>({ siteId: "twitch", roomId: "online" });
@@ -59,14 +60,16 @@ function TestEntry() {
     categoryRooms: async () => ({ items: [], hasMore: false }),
     openRoom: async (roomTarget) => {
       if (openDelayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, openDelayMs));
-      return sessionFor(
+      const session = sessionFor(
         roomTarget.roomId === "online"
           ? "online"
           : roomTarget.roomId === "offline"
             ? "offline"
             : scenario(),
       );
+      return { ...session, canCopyPlaybackUrl: !!direct };
     },
+    playbackLink: (url) => direct === "public" ? "https://live.example.com/public.m3u8" : url,
     closeRoom: () => {},
     recordWatch: async () => {},
     chat,

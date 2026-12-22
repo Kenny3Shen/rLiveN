@@ -1,18 +1,86 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, linkedSignal, Scroll, signal, Text, View, type ClipboardWrite } from "nsh";
 import { isMobile } from "../shell/device";
 import { Button, Icon, IconButton, MediaActionTile, Sheet } from "../ui";
 import { MediaPopover } from "../ui/MediaPopup";
 import { LiveAutoDanmakuSendPanel, type LiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
+import { normalizePublicRoomUrl } from "./liveModel";
+import type { LiveRoomFeedbackMessage } from "./LiveRoomFeedback";
+import type { LiveRoomPlayback } from "./liveRoomPlayback";
 import { LiveRoomCastPanel } from "./LiveRoomCastPanel";
 import { LiveRoomSleepTimerPanel, type LiveRoomSleepTimer } from "./LiveRoomSleepTimer";
-import type { LiveCastApi, LiveCastTarget } from "./types";
+import type { LiveApi, LiveCastApi, LiveCastTarget } from "./types";
 
-type CopyActionsProps = {
-  roomDisabled: boolean;
-  directDisabled: boolean;
-  onCopyRoom: () => void;
-  onCopyDirect: () => void;
-};
+function clipboardFeedback(result: ClipboardWrite, label: string): LiveRoomFeedbackMessage {
+  switch (result) {
+    case "written":
+      return { kind: "success", text: `${label}已复制` };
+    case "requested":
+      return { kind: "info", text: "复制请求已发送，请确认剪贴板内容" };
+    case "failed":
+      return { kind: "error", text: `复制${label}失败，请重试。` };
+  }
+}
+
+export function createLiveRoomLinks(options: {
+  playback: LiveRoomPlayback;
+  playbackLink: LiveApi["playbackLink"];
+  notify: (message: LiveRoomFeedbackMessage | null) => void;
+}) {
+  const { playback, playbackLink, notify } = options;
+  const pending = linkedSignal<symbol | null>(() => { playback.target(); return null; });
+  const roomUrl = () => normalizePublicRoomUrl(playback.details()?.roomUrl);
+  const shareablePlayback = () =>
+    playback.session()?.canCopyPlaybackUrl && playbackLink && playback.pendingKind() === null
+      ? playback.playableUrl() : null;
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+
+  function directLink(relay: string) {
+    try {
+      const url = normalizePublicRoomUrl(playbackLink?.(relay));
+      return url === relay ? null : url;
+    } catch {
+      return null;
+    }
+  }
+
+  async function copy(kind: "room" | "playback") {
+    const candidate = kind === "room" ? roomUrl : shareablePlayback;
+    const url = candidate();
+    if (disposed || !url || pending()) return;
+    const stream = playback.stream();
+    const value = kind === "room" ? url : directLink(url);
+    if (!value) {
+      notify({ kind: "error", text: "当前播放直链不可用，请刷新播放后重试。" });
+      return;
+    }
+    const request = Symbol(kind);
+    pending.set(request);
+    notify(null);
+    let feedback: LiveRoomFeedbackMessage;
+    try {
+      const result = await Clipboard.writeText(value);
+      feedback = clipboardFeedback(result, kind === "room" ? "房间链接" : "播放直链");
+    } catch {
+      feedback = { kind: "error", text: "无法访问剪贴板，请重试。" };
+    }
+    if (disposed || pending() !== request) return;
+    batch(() => {
+      pending.set(null);
+      if (kind === "playback" && stream !== playback.stream()) return;
+      if (candidate() === url) notify(feedback);
+    });
+  }
+
+  return {
+    roomDisabled: () => !roomUrl() || pending() !== null,
+    directDisabled: () => !shareablePlayback() || pending() !== null,
+    copyRoom: () => void copy("room"),
+    copyDirect: () => void copy("playback"),
+  };
+}
+
+type CopyActionsProps = { links: ReturnType<typeof createLiveRoomLinks> };
 
 type LiveRoomMoreActionsProps = CopyActionsProps & {
   follow?: { label: string; selected: boolean; disabled: boolean; onPress: () => void };
@@ -61,17 +129,17 @@ export function LiveRoomLinkBar(props: CopyActionsProps) {
         label="复制链接"
         accessibleName="复制房间链接"
         icon="link-2"
-        disabled={props.roomDisabled}
+        disabled={props.links.roomDisabled()}
         testID="live-copy-room-url"
-        onPress={props.onCopyRoom}
+        onPress={props.links.copyRoom}
       />
       <CopyButton
         label="复制直链"
         accessibleName="复制播放直链"
         icon="share-2"
-        disabled={props.directDisabled}
+        disabled={props.links.directDisabled()}
         testID="live-copy-playback-url"
-        onPress={props.onCopyDirect}
+        onPress={props.links.copyDirect}
       />
     </View>
   );
@@ -136,17 +204,17 @@ export function LiveRoomMoreActions(props: LiveRoomMoreActionsProps) {
             label="复制链接"
             accessibleName="复制房间链接"
             icon="link-2"
-            disabled={props.roomDisabled}
+            disabled={props.links.roomDisabled()}
             testID="live-room-more-copy-room-url"
-            onPress={() => runAndClose(props.onCopyRoom)}
+            onPress={() => runAndClose(props.links.copyRoom)}
           />
           <MediaActionTile
             label="复制直链"
             accessibleName="复制播放直链"
             icon="share-2"
-            disabled={props.directDisabled}
+            disabled={props.links.directDisabled()}
             testID="live-room-more-copy-playback-url"
-            onPress={() => runAndClose(props.onCopyDirect)}
+            onPress={() => runAndClose(props.links.copyDirect)}
           />
           <If when={props.follow}>
             {(follow) => (

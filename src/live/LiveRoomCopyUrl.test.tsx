@@ -181,6 +181,56 @@ test("复制房间链接只写公开地址，并在换房后清除旧反馈", as
   expect(app.clipboardItem()?.text).toBe(PUBLIC_OFFLINE_URL);
 }, 15_000);
 
+test("复制直链只接受原生桥返回的可分享地址，不回退到本机中继", async () => {
+  for (const direct of ["public", "relay"]) {
+    const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+      ...desktop,
+      clipboard: "原内容",
+      host: { params: { direct } },
+    });
+    await app.waitUntil(() => app.enabled("id:live-copy-playback-url"));
+    await app.press("id:live-copy-playback-url");
+    await app.waitFor("id:live-copy-room-url-feedback");
+    if (direct === "public") {
+      expect(app.clipboardItem()?.text).toBe("https://live.example.com/public.m3u8");
+    } else {
+      expect(app.clipboardItem()?.text).toBe("原内容");
+      expect(app.accessibility("id:live-copy-room-url-feedback")?.name).toBe("当前播放直链不可用，请刷新播放后重试。");
+    }
+  }
+}, 15_000);
+
+test("复制在途时两个入口共用待处理状态，切房后忽略迟到的失败回执", async () => {
+  let release: (() => void) | undefined;
+  const app = await open("./LiveRoomCopyUrl.test-entry.tsx", {
+    ...desktop,
+    host: { params: { direct: "public" } },
+    modules: {
+      nsh: {
+        "Clipboard.writeText": async (url: string) => {
+          if (url !== PUBLIC_ONLINE_URL) return "written";
+          await new Promise<void>((resolve) => { release = resolve; });
+          return "failed";
+        },
+      },
+    },
+  });
+  const feedback = "id:live-copy-room-url-feedback";
+  await app.waitUntil(() => app.enabled("id:live-copy-playback-url"));
+  const firstCopy = app.press("id:live-copy-room-url");
+  await app.waitUntil(() => release !== undefined);
+  expect(app.enabled("id:live-copy-room-url")).toBe(false);
+  expect(app.enabled("id:live-copy-playback-url")).toBe(false);
+  await app.press("id:live-copy-test-offline");
+  await app.waitUntil(() => app.enabled("id:live-copy-room-url"));
+  await app.press("id:live-copy-room-url");
+  await app.waitFor(feedback);
+  expect(app.accessibility(feedback)?.name).toBe("房间链接已复制");
+  release!();
+  await firstCopy;
+  expect(app.accessibility(feedback)?.name).toBe("房间链接已复制");
+}, 15_000);
+
 test("复制反馈区分写入、请求、拒绝与剪贴板异常", async () => {
   expect(await feedbackForClipboardResult(async () => "written")).toBe(
     "房间链接已复制",
