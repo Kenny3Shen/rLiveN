@@ -1,4 +1,5 @@
 import { appInfo, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Settings } from "rlive-native";
 import {
   DISCLAIMER_PARAGRAPHS,
   DISCLAIMER_SUMMARY,
@@ -10,14 +11,16 @@ import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
 
-const UPDATE_UNAVAILABLE = "当前版本不支持检查更新。";
-
 export function AboutSettingsSection(props: {
   onDialogOpenChange?: (open: boolean) => void;
 } = {}) {
   const version = appInfo().version;
+  const checking = signal(false);
+  const updateTag = signal<string | null>(null);
+  const showRelease = () => Boolean(updateTag()) || !version;
   const dialog = signal<"disclaimer" | "logs" | null>(null);
   const notifyProject = useFeedback("about-project");
+  const notifyUpdate = useFeedback("about-update");
 
   function setDialog(next: ReturnType<typeof dialog>) {
     if (dialog() === next) return;
@@ -25,13 +28,37 @@ export function AboutSettingsSection(props: {
     props.onDialogOpenChange?.(next !== null);
   }
 
-  async function openProjectHomepage() {
+  async function openProjectPage(url: string) {
     notifyProject(null);
     try {
-      const result = await openUrl(PROJECT_HOMEPAGE_URL);
+      const result = await openUrl(url);
       if (!result.opened) notifyProject({ kind: "error", text: "未能打开浏览器，请稍后重试" });
     } catch {
       notifyProject({ kind: "error", text: "未能打开浏览器，请稍后重试" });
+    }
+  }
+
+  async function checkForUpdate() {
+    if (checking()) return;
+    const tag = updateTag();
+    if (tag) return openProjectPage(`${PROJECT_HOMEPAGE_URL}/releases/tag/${encodeURIComponent(tag)}`);
+    if (!version) return openProjectPage(`${PROJECT_HOMEPAGE_URL}/releases`);
+
+    checking.set(true);
+    notifyUpdate(null);
+    try {
+      const latest = await Settings.checkForUpdate(version);
+      if (latest) updateTag.set(latest);
+      else notifyUpdate({ kind: "success", text: "当前已是最新版本" });
+    } catch (error) {
+      notifyUpdate({
+        kind: "error",
+        text: error instanceof Error && error.message ? error.message : "检查更新失败，请稍后重试",
+        retry: checkForUpdate,
+        retryLabel: "重新检查更新",
+      });
+    } finally {
+      checking.set(false);
     }
   }
 
@@ -41,17 +68,19 @@ export function AboutSettingsSection(props: {
         <SettingsRow
           testID="about-version-row"
           title="当前版本"
-          hint={UPDATE_UNAVAILABLE}
+          status={updateTag() ? `发现新版本 ${updateTag()}` : undefined}
+          wrap
           control={
             <View class="flex-row items-center gap-2">
               <Badge label={version ? `v${version}` : "开发版本"} tone="secondary" pill testID="about-version" />
               <SettingsActionButton
-                testID="about-update-unavailable"
-                label="检查更新"
-                icon="refresh-cw"
+                testID="about-update"
+                label={checking() ? "正在检查" : showRelease() ? "查看发布页" : "检查更新"}
+                icon={showRelease() ? "external-link" : "refresh-cw"}
                 appearance="compact"
-                accessibilityHint={UPDATE_UNAVAILABLE}
-                disabled
+                accessibilityHint={updateTag() ? `在浏览器打开 ${updateTag()} 的 GitHub 发布页` : undefined}
+                loading={checking()}
+                onPress={() => void checkForUpdate()}
               />
             </View>
           }
@@ -76,7 +105,7 @@ export function AboutSettingsSection(props: {
               label="GitHub"
               icon="external-link"
               accessibilityLabel="在浏览器打开 rLiveN GitHub 项目主页"
-              onPress={() => void openProjectHomepage()}
+              onPress={() => void openProjectPage(PROJECT_HOMEPAGE_URL)}
             />
           }
         />

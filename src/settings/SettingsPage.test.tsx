@@ -17,6 +17,64 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
   };
 }
 
+test("关于页手动检查更新，等待时禁止重复检查，确认后才打开对应发布页", async () => {
+  const versions: string[] = [];
+  const gate: { release?: () => void } = {};
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.checkForUpdate": async (version: string) => {
+        versions.push(version);
+        await new Promise<void>((resolve) => { gate.release = resolve; });
+        return "v2.10.0";
+      },
+    }),
+  });
+  await app.type("id:settings-search", "检查更新");
+  await app.press("id:settings-open-about");
+  await app.waitFor("role:button[检查更新]");
+  expect(versions).toHaveLength(0);
+  const check = app.press("role:button[检查更新]");
+  await app.waitUntil(() => gate.release !== undefined);
+  expect(app.enabled("id:about-update")).toBe(false);
+  expect(app.shows("text:正在检查")).toBe(true);
+  expect(app.texts()).toContain(`v${versions[0]}`);
+  gate.release?.();
+  await check;
+  await app.waitFor("text:发现新版本 v2.10.0");
+  expect(app.openedUrls()).toHaveLength(0);
+  await app.press("role:button[查看发布页]");
+  expect(app.openedUrls()).toEqual(["https://github.com/Kenny3Shen/rLiveN/releases/tag/v2.10.0"]);
+  expect(versions).toHaveLength(1);
+}, 15_000);
+
+test("关于页检查更新失败可重试，没有新版时不打开浏览器", async () => {
+  let attempts = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    modules: nativeModules({
+      "Settings.checkForUpdate": async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("无法连接 GitHub");
+        return null;
+      },
+    }),
+  });
+  await app.type("id:settings-search", "更新");
+  await app.press("id:settings-open-about");
+  await app.press("role:button[检查更新]");
+  await app.waitFor("id:about-update-error");
+  expect(app.enabled("id:about-update")).toBe(true);
+  await app.press("role:button[重新检查更新]");
+  await app.waitFor("text:当前已是最新版本");
+  expect(attempts).toBe(2);
+  expect(app.openedUrls()).toHaveLength(0);
+}, 15_000);
+
 test("数据管理支持选择 rLive 数据库，取消不写入，出错后可重试", async () => {
   let attempts = 0;
   let reloads = 0;

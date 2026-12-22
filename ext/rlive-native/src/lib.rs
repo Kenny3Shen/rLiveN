@@ -38,6 +38,7 @@ mod recording;
 mod settings;
 mod store;
 mod types;
+mod update;
 mod video;
 mod video_download;
 mod video_library;
@@ -74,6 +75,11 @@ pub struct Settings;
 
 #[module]
 impl Settings {
+    #[doc = "手动查询本项目 GitHub 最新正式版；有更新时返回其版本标签，否则返回 null。"]
+    pub async fn check_for_update(current_version: String) -> Result<Option<String>, String> {
+        update::check_for_update(&current_version).await
+    }
+
     #[doc = "一次读取首页启动所需的偏好，不缓存后续设置变更。"]
     pub async fn get_startup_preferences() -> Result<StartupPreferences, String> {
         run(|| store::read(None, settings::get_startup_preferences)).await

@@ -4,7 +4,7 @@ rLiveN 是一款适用于 Windows 和 Android 的原生直播、视频与 IPTV �
 
 ## 下载与安装
 
-在 [GitHub Releases](https://github.com/Kenny3Shen/rLiveN/releases) 查看已发布版本和更新说明。应用暂不支持自动更新，升级时请下载对应平台的新版本。需要试用尚未发布的构建时，可按[发布流程](docs/zh/发布流程.md)从 GitHub Actions 下载对应平台的产物。
+在 [GitHub Releases](https://github.com/Kenny3Shen/rLiveN/releases) 查看已发布版本和更新说明。也可以在「设置 → 关于 rLiveN → 检查更新」手动检查正式版。发现新版后，点击「查看发布页」下载对应平台的安装包，应用不会自动下载安装。需要试用尚未发布的构建时，可按[发布流程](docs/zh/发布流程.md)从 GitHub Actions 下载对应平台的产物。
 
 | 平台 | 安装包 | 安装方法 |
 | --- | --- | --- |
