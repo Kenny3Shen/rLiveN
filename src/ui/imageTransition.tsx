@@ -1,4 +1,4 @@
-import { cleanup, computed, context, effect, Image, reduceMotion, signal, View, windowSize, type ViewRef } from "nsh";
+import { batch, cleanup, computed, context, effect, Image, linkedSignal, reduceMotion, signal, untracked, View, windowSize, type ViewRef } from "nsh";
 import { fadeMotion, motionDuration } from "./motion";
 
 export type SharedImage = {
@@ -51,12 +51,30 @@ async function frameOf(node: ViewRef | null | undefined, clip?: ViewRef | null):
 }
 
 export function createImageTransition() {
-  const current = signal<SharedImage | undefined>(undefined);
-  const moving = signal(false);
-  const returning = signal<ReturnTrip | undefined>(undefined);
+  const entry = signal<{ image: SharedImage; moving: boolean }>();
+  const current = computed(() => entry()?.image);
+  const moving = computed(() => entry()?.moving ?? false);
+  const returning = linkedSignal<ReturnTrip | undefined>(() => {
+    windowSize();
+    reduceMotion();
+    return undefined;
+  });
   let frame: Frame | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let arrival = 0;
+
+  effect(() => {
+    const trip = returning();
+    if (!trip) return;
+    const timer = setTimeout(() => finish(trip), motionDuration.base);
+    return () => clearTimeout(timer);
+  });
+
+  effect(() => {
+    const active = entry();
+    if (!active?.image.video || !active.moving) return;
+    const timer = setTimeout(() => settleEntry(active.image), motionDuration.base);
+    return () => clearTimeout(timer);
+  });
 
   function arriveFrom(
     trip: ReturnTrip,
@@ -79,49 +97,54 @@ export function createImageTransition() {
   }
 
   function reset(image?: SharedImage) {
-    clearTimeout(timer);
-    returning.set(undefined);
     frame = undefined;
-    current.set(reduceMotion() ? undefined : image);
-    moving.set(!!current());
-    if (image?.video && moving()) timer = setTimeout(() => settleEntry(image), motionDuration.base);
+    batch(() => {
+      returning.set(undefined);
+      entry.set(image && !reduceMotion() ? { image, moving: true } : undefined);
+    });
+  }
+
+  function discardEntry(image: SharedImage) {
+    if (current() !== image) return;
+    frame = undefined;
+    entry.set(undefined);
   }
 
   function settleEntry(image: SharedImage) {
-    if (current() === image && moving()) moving.set(false);
+    if (current() === image && moving()) entry.set({ image, moving: false });
   }
 
   function back() {
-    const image = current();
+    const active = entry();
     const from = frame;
-    const entering = moving();
-    reset();
-    if (!image || !from || reduceMotion()) return;
-    if ((image.source || image.video) && entering) return;
-    const trip = { image, from };
-    returning.set(trip);
-    timer = setTimeout(() => finish(trip), motionDuration.base);
+    if (!active || !from || reduceMotion() || (active.moving && (active.image.source || active.image.video))) {
+      reset();
+      return;
+    }
+    frame = undefined;
+    batch(() => {
+      entry.set(undefined);
+      returning.set({ image: active.image, from });
+    });
   }
 
   function arrive(trip: ReturnTrip, to: Frame) {
     if (returning() !== trip || trip.to || reduceMotion()) return;
-    clearTimeout(timer);
-    const active = { ...trip, to };
-    returning.set(active);
-    timer = setTimeout(() => finish(active), motionDuration.base);
+    returning.set({ ...trip, to });
   }
 
   function finish(trip: ReturnTrip) {
-    if (returning() === trip) reset();
+    if (returning() === trip) returning.set(undefined);
   }
 
   function cancelOnScroll() {
-    if (returning()?.to) reset();
+    if (returning()?.to) returning.set(undefined);
   }
 
-  cleanup(() => clearTimeout(timer));
+  cleanup(() => { arrival++; });
   return {
-    current, moving, returning, reset, back, arriveFrom, finish, settleEntry, cancelOnScroll,
+    current, moving, returning: () => returning(),
+    reset, back, arriveFrom, finish, settleEntry, discardEntry, cancelOnScroll,
     returningKey: computed(() => returning()?.image.key),
     remember(image: SharedImage, bounds: Frame | undefined) {
       if (current() === image && bounds) frame = bounds;
@@ -220,7 +243,7 @@ export function EntryImage(props: {
             src={image.src}
             sharedElement={session.moving() ? image.key : undefined}
             sharedTransition={transition}
-            onError={() => { if (session.current() === image) session.reset(); }}
+            onError={() => session.discardEntry(image)}
             accessible={false}
             class={`size-full object-cover ${image.avatar ? "rounded-full" : ""} ${fadeMotion} ${hidden() ? "opacity-0" : "opacity-100"}`}
           />
@@ -232,19 +255,12 @@ export function EntryImage(props: {
 
 export function ReturnImage() {
   const session = ImageTransition();
-  let initialSize: ReturnType<typeof windowSize> | undefined;
-  effect(() => {
-    const trip = session?.returning();
-    if (!session || !trip) {
-      initialSize = undefined;
-      return;
-    }
-    const size = windowSize();
-    initialSize ??= size;
-    if (reduceMotion() || size.width !== initialSize.width || size.height !== initialSize.height) session.finish(trip);
-    else if (!trip.to && trip.image.source) session.arriveFrom(trip, trip.image.source, trip.image.sourceClip);
-  });
   if (!session) return null;
+  effect(() => {
+    const trip = session.returning();
+    const source = trip?.image.source;
+    if (trip && !trip.to && source) untracked(() => session.arriveFrom(trip, source, trip.image.sourceClip));
+  });
   return (
     <If when={reduceMotion() ? undefined : session.returning()}>
       {(trip) => (

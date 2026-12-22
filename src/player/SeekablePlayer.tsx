@@ -85,9 +85,11 @@ export function SeekablePlayer(props: {
   const transition = props.controls === "video" ? ImageTransition() : null;
   const cover = transition?.current();
   const hasCover = () => cover?.video && transition?.current() === cover;
-  effect(() => {
-    if (hasCover() && failure()) transition?.reset();
-  });
+  if (cover?.video && transition) {
+    effect(() => {
+      if (failure()) untracked(() => transition.discardEntry(cover));
+    });
+  }
   const available = () => Boolean(props.src && !failure());
   const rateOpen = linkedSignal(() => { available(); return false; });
   const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;

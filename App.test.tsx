@@ -529,7 +529,18 @@ test("直播返回在窗口调整后缩回当前卡片", async () => {
   await app.setViewport(960, 600);
   await app.clock!.runFor(16);
   expect(app.layout("id:room-return-image")).toBe(null);
-  expect(app.shows("id:live-room-cover-bilibili-123")).toBe(true);
+  const source = "id:live-room-cover-bilibili-123";
+  expect(app.viewStyle(source)?.opacity ?? 1).toBe(1);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(300);
+  await app.press("id:live-back");
+  await app.waitFor("id:room-return-image");
+  expect(app.viewStyle(source)?.opacity).toBe(0);
+  await app.clock!.runFor(300);
+  expect(app.layout("id:room-return-image")).toBe(null);
+  expect(app.shows(source)).toBe(true);
+  expect(app.viewStyle(source)?.opacity ?? 1).toBe(1);
 });
 
 test("进房动画未结束时返回不叠加回程图片，快速重进只返回一次", async () => {
