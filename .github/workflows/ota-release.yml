@@ -3,6 +3,7 @@ name: OTA 更新
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,6 +20,8 @@ jobs:
       - name: 准备 Rust 和 NSH
         run: |
           rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev libswscale-dev libswresample-dev libssl-dev pkg-config
 
       - uses: native-shell/setup-nsh@v1
         with:
@@ -29,7 +32,9 @@ jobs:
           RELEASE_KEY: ${{ secrets.NSH_RELEASE_KEY }}
           RELEASE_CERT: ${{ secrets.NSH_RELEASE_CERT }}
         run: |
-          test "$GITHUB_REF_NAME" = "v$(jq -r .version nsh.json)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$(jq -r .version nsh.json)"
+          fi
           test -n "$RELEASE_KEY" && test -n "$RELEASE_CERT"
           mkdir -p "$RUNNER_TEMP/keys"
           printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/keys/release.secret"
