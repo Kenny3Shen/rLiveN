@@ -25,4 +25,16 @@
 | [平台接入](zh/平台接入.md) | 各平台的直播、账号、弹幕能力和代码入口 |
 | [发布流程](zh/发布流程.md) | GitHub Actions 发行构建和发布前验收 |
 
+## 平台技术文档
+
+| 平台 | 文档 | 内容 |
+| --- | --- | --- |
+| 哔哩哔哩 | [哔哩哔哩平台 API 文档](zh/哔哩哔哩平台API文档.md) | 直播推荐与鉴权边界、WBI/TV 凭据、弹幕收发与错误码 |
+| 斗鱼 | [斗鱼平台 API 文档](zh/斗鱼平台API文档.md) | 房间与搜索索引、纯 Rust 签名链、客户端签到与弹幕状态机 |
+| 虎牙 | [虎牙平台 API 文档](zh/虎牙平台API文档.md) | 移动端页解析、anticode 签名、FLV 与 TARS 弹幕收发 |
+| 抖音 | [抖音平台 API 文档](zh/抖音平台API文档.md) | 直播 feed 与分区、`a_bogus` 验签、本地签名弹幕与发送确认 |
+| Twitch | [Twitch 平台 API 文档](zh/Twitch平台API文档.md) | 公开 GraphQL、语言分片分页、HLS 与匿名 IRC 弹幕 |
+| YouTube | [YouTube 平台 API 文档](zh/YouTube平台API文档.md) | 匿名直播搜索、频道直播入口、HLS 清晰度与网页聊天 |
+| AcFun | [AcFun 平台 API 文档](zh/AcFun平台API文档.md) | 直播、视频与文章公开接口、弹幕、评论与播放边界 |
+
 返回[项目首页](../README.md)。
