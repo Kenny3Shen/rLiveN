@@ -393,7 +393,7 @@ export function LiveRoomView(props: {
   const liveVideoAccessibilityLabel = () => livePlayerAccessibilityLabel(playback.mediaPosition());
   const roomTitle = () => {
     const room = currentRoom();
-    return room?.title.trim() || room?.userName.trim() || props.target().roomId || "直播间";
+    return room?.title.trim() || room?.userName.trim() || "直播间";
   };
   const audience = () => {
     const room = currentRoom();
