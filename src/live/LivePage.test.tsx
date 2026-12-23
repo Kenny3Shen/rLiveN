@@ -164,6 +164,21 @@ test("手机窄屏保留两列、两行标题和独立的触屏入口", async ()
   expect(app.layout("id:live-search-back")).toMatchObject({ width: 48, height: 48 });
 });
 
+test("手机滚动条只出现在正文列表", async () => {
+  const app = await openMobilePage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { infinite: true },
+  );
+  await app.waitFor("id:live-room-list");
+  const categoryBar = app.layout("id:live-category-bar")!;
+  const list = app.layout("id:live-room-list")!;
+  const scrollbar = app.layout("label:直播列表滚动条")!;
+  expect(list.y).toBeGreaterThanOrEqual(categoryBar.y + categoryBar.height);
+  expect(scrollbar.y).toBeGreaterThanOrEqual(list.y - 1);
+  expect(scrollbar.y + scrollbar.height).toBeLessThanOrEqual(list.y + list.height + 1);
+  expect(Math.abs(scrollbar.x + scrollbar.width - (list.x + list.width))).toBeLessThanOrEqual(1);
+});
+
 test("手机横屏键盘弹出时保留搜索动作，收起后恢复平台栏和输入", async () => {
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),
