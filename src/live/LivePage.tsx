@@ -43,7 +43,7 @@ export function LivePage(props: LivePageProps) {
 
   function openRoom(room: LiveRoomItem, image?: RoomImage) {
     dismissLiveRoomPreview();
-    props.onOpen({ siteId: session.siteId(), roomId: room.roomId }, image);
+    props.onOpen({ siteId: session.siteId(), roomId: room.roomId, summary: room }, image);
   }
 
   function browsePage() {

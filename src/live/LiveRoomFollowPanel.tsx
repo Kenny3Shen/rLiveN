@@ -280,7 +280,7 @@ export function LiveRoomFollowPanel(props: {
     if (disposed || writingKey() !== null || !isNativeAnchorSite(siteId)) return;
     const current = props.target();
     if (current.siteId === siteId && current.roomId === item.roomId) return;
-    props.onOpen({ siteId, roomId: item.roomId });
+    props.onOpen({ siteId, roomId: item.roomId, summary: { userName: item.userName, userAvatar: item.face } });
   }
 
   effect(() => {

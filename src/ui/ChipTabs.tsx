@@ -2,14 +2,14 @@ import { fontScale, platform, Scroll, Text, View, type JSX, type ViewRef } from 
 import { Tab, Tabs } from "nsh/base";
 import { colorMotion } from "./motion";
 
-export function ChipTabs(props: { label: string; align?: "start" | "center"; children?: JSX.Element }) {
+export function ChipTabs(props: { label: string; align?: "start" | "center"; compact?: boolean; children?: JSX.Element }) {
   return (
-    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class="h-full min-w-0 flex-1" contentClass="h-full grow flex-row">
+    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class={`min-w-0 flex-1 ${props.compact ? "h-7" : "h-full"}`} contentClass="h-full grow flex-row">
       <Tabs
         accessibilityLabel={props.label}
         orientation="horizontal"
         class={`h-full shrink-0 flex-row items-center gap-1 ${props.align === "start" ? "px-px" : "mx-auto px-0.5"}`}
-        indicatorClass="inset-y-2.5 rounded-lg bg-selection"
+        indicatorClass={`rounded-lg bg-selection ${props.compact ? "inset-y-0" : "inset-y-2.5"}`}
       >
         {props.children}
       </Tabs>

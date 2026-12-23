@@ -440,6 +440,8 @@ export function LiveBrowse(props: {
   const snapshot = () => props.state();
   const searchOpen = () => props.view() === "search";
   const catalogOpen = () => props.view() === "catalog";
+  const showCategoryBar = () => (props.view() === "browse" || (isMobile && catalogOpen())) &&
+    hasBrowsableSites() && capabilities().categories;
   const compactSearch = () => isMobile && searchOpen() && keyboardFrame().height > 0 &&
     windowSize().height - safeArea().top - keyboardFrame().height < 180;
   const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
@@ -447,6 +449,7 @@ export function LiveBrowse(props: {
   const showingResults = () => (!catalogOpen() || isMobile) && (!searchOpen() || (
     hasQuery() && snapshot().keyword === props.search().keyword && snapshot().scope === props.search().scope
   ));
+  const refreshWarning = () => showingResults() && snapshot().status === "ready" && snapshot().error;
   const resultIdentity = () => ({ site: props.siteId(), kind: props.kind(), revision: snapshot().revision });
   const resultTitle = () => searchOpen() && snapshot().keyword
     ? `搜索“${snapshot().keyword}”`
@@ -531,7 +534,7 @@ export function LiveBrowse(props: {
         </PageHeader>
       </If>
 
-      <If when={(props.view() === "browse" || (isMobile && catalogOpen())) && hasBrowsableSites() && capabilities().categories}>
+      <If when={showCategoryBar()}>
         <Each of={[props.siteId()]} key={(site) => site}>
           {() => (
             <LiveCategoryBar
@@ -585,7 +588,7 @@ export function LiveBrowse(props: {
 
       <View
         class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
-        classList={{ hidden: !isMobile && catalogOpen() }}
+        classList={{ hidden: !isMobile && (catalogOpen() || (showCategoryBar() && !refreshWarning())) }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>
           <View class="mx-auto w-full max-w-3xl flex-row items-start gap-1 pt-1">
@@ -633,7 +636,7 @@ export function LiveBrowse(props: {
         </If>
 
         <If when={hasBrowsableSites()}>
-          <If when={showingResults() && snapshot().status === "ready" && snapshot().error}>
+          <If when={refreshWarning()}>
             {(message) => (
               <View
                 testID="live-browse-warning"

@@ -18,8 +18,8 @@ export function LiveCategoryBar(props: Props & {
 }) {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
-    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-13 pl-4 pr-1" : "h-12 px-5"}`}>
-      <ChipTabs label="直播分类" align="start">
+    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-13 pl-4 pr-1" : "h-10 px-5"}`}>
+      <ChipTabs label="直播分类" align="start" compact={!isMobile}>
         <ChipTab
           label="推荐"
           fitLabel={isMobile}

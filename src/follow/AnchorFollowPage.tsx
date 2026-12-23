@@ -243,7 +243,7 @@ export function AnchorFollowPage(props: {
   function open(item: AnchorFollowItem, image?: RoomImage) {
     if (!isNativeAnchorSite(item.siteId) || writingKey() !== null) return;
     props.onOpenRoom(
-      { siteId: item.siteId, roomId: item.roomId },
+      { siteId: item.siteId, roomId: item.roomId, summary: { userName: item.userName, userAvatar: item.face } },
       image,
       {
         platform: effectivePlatform(),

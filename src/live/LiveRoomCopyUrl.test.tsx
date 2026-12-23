@@ -115,7 +115,7 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   ];
 
   await app.waitFor(loading);
-  expect(app.accessibility("id:live-room-title")?.name).toBe("直播间");
+  expect(app.accessibility("id:live-room-title")?.name).toBe("Twitch online");
   expect(app.accessibility(loading)).toMatchObject({
     role: "progressbar",
     name: "正在加载直播流",

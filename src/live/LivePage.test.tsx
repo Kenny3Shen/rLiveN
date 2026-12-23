@@ -271,6 +271,24 @@ test("手机结果区横滑切换启用平台，首尾不循环", async () => {
   expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
 }, 20_000);
 
+test("进房首帧沿用卡片标题、主播、房号和热度，资料返回后以平台为准", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), {
+    hot: true, openDelay: 3000,
+  });
+  const hud = "id:live-player-hud";
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.press("id:live-room-card-bilibili-bilibili-1");
+  await app.waitFor("id:live-room-loading");
+  expect(app.accessibility("id:live-room-title")?.name).toBe("B站 直播 1");
+  expect(app.shows(hud + " >> text:B站 主播")).toBe(true);
+  expect(app.shows(hud + " >> label:B站房间号：bilibili-1")).toBe(true);
+  expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(true);
+  expect(app.enabled("id:live-room-more-actions")).toBe(false);
+  await app.clock!.fastForward(3000);
+  await app.waitFor(hud + " >> text:B站 房间 bilibili-1");
+  expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(false);
+});
+
 test("大厅只显示启用平台，初始请求与进房都使用启用站点", async () => {
   let settingsReads = 0;
   const app = await openPage(
@@ -474,6 +492,11 @@ test("Twitch 长分类名撑开整个标签，悬停和键盘切换时相邻标�
   const last = `id:live-category-chip-game-${categoryNames.length}`;
   await app.waitFor(first);
   const chip = app.layout(first)!;
+  const bar = app.layout("id:live-category-bar")!;
+  expect(bar.height).toBe(40);
+  expect(chip.height).toBe(28);
+  expect(chip.y - bar.y).toBe(6);
+  expect(app.layout("id:live-room-list")!.y - bar.y - bar.height).toBe(12);
   const next = app.layout(second)!;
   const label = app.layout(`${first}-label`)!;
   expect(label.x).toBeGreaterThan(chip.x);

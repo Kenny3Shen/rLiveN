@@ -110,7 +110,7 @@ export function createLiveStartNotifications(options: {
       if (!isNativeAnchorSite(entry.siteId) || !entry.roomId) continue;
       const id = `live-start:${entry.siteId}:${entry.roomId}`;
       const title = `${entry.userName.trim() || `房间 ${entry.roomId}`} 开播了`;
-      options.show({ id, title, target: { siteId: entry.siteId, roomId: entry.roomId } });
+      options.show({ id, title, target: { siteId: entry.siteId, roomId: entry.roomId, summary: { userName: entry.userName } } });
       void Notifications.show({
         id,
         title,

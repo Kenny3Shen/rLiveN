@@ -16,6 +16,8 @@ export type LiveSiteId = SiteId;
 export type LiveRoomTarget = {
   siteId: LiveSiteId;
   roomId: string;
+  summary?: Pick<LiveRoomItem, "userName" | "userAvatar"> &
+    Partial<Pick<LiveRoomItem, "title" | "online" | "liveStatus">>;
 };
 
 export type LiveCastTarget = LiveRoomTarget & {

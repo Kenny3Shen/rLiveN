@@ -77,7 +77,7 @@ const CLEAR_DESCRIPTIONS: Record<HistoryView, string> = {
 export type HistoryPageProps = {
   onBack?: () => void;
   prefetch?: LiveRoomPrefetch;
-  onOpenRoom?: (siteId: string, roomId: string, image?: RoomImage) => void;
+  onOpenRoom?: (siteId: string, roomId: string, image?: RoomImage, summary?: LiveRoomTarget["summary"]) => void;
   canOpenRoom?: (siteId: string) => boolean;
   onOpenVideo?: (item: VideoHistoryItem, image?: VideoImage) => void;
   onOpenLive?: () => void;
@@ -317,7 +317,7 @@ export function HistoryPage(props: HistoryPageProps) {
     };
   }
 
-  async function openHistoryRoom(siteId: string, roomId: string, image?: RoomImage) {
+  async function openHistoryRoom(siteId: string, roomId: string, image?: RoomImage, summary?: LiveRoomTarget["summary"]) {
     if (!props.onOpenRoom || navigationPending) return;
     const state = currentState();
     navigationPending = true;
@@ -329,7 +329,7 @@ export function HistoryPage(props: HistoryPageProps) {
         state.watchScroll = historyWatchScroll(rows, position);
       }
       props.onRememberState?.(state);
-      props.onOpenRoom(siteId, roomId, image);
+      props.onOpenRoom(siteId, roomId, image, summary);
     } finally {
       navigationPending = false;
     }
@@ -1024,7 +1024,7 @@ function WatchTimelineRow(props: {
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
   transitionClip?: () => ListRef | null;
-  onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
+  onOpen?: HistoryPageProps["onOpenRoom"];
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
 }) {
@@ -1053,7 +1053,7 @@ function WatchCard(props: {
   removingKey: () => string | null;
   prefetch?: LiveRoomPrefetch;
   transitionClip?: () => ListRef | null;
-  onOpen?: (siteId: string, roomId: string, image?: RoomImage) => void;
+  onOpen?: HistoryPageProps["onOpenRoom"];
   canOpen?: (siteId: string) => boolean;
   onRemove: (item: HistoryItem) => void;
 }) {
@@ -1150,7 +1150,10 @@ function WatchCard(props: {
             testID={`open-watch:${testKey()}`}
             accessibilityLabel={`打开 ${title()}`}
             onPress={() =>
-              props.onOpen?.(props.item().siteId, props.item().roomId, transition.image())
+              props.onOpen?.(props.item().siteId, props.item().roomId, transition.image(), {
+                title: props.item().title,
+                userName: props.item().userName,
+              })
             }
           >
             {content()}

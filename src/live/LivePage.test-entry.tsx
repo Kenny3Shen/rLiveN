@@ -55,6 +55,7 @@ function TestEntry() {
     hot?: boolean;
     cover?: string;
     appendDelay?: number;
+    openDelay?: number;
     categoriesDelay?: number;
     categoryNames?: string[];
     prefetch?: boolean;
@@ -144,6 +145,7 @@ function TestEntry() {
     },
     openRoom: async (roomTarget) => {
       record(`open:${roomTarget.siteId}:${roomTarget.roomId}`);
+      if (params.openDelay) await delay(params.openDelay);
       return sessionFor(roomTarget);
     },
     closeRoom: () => {},

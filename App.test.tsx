@@ -2133,6 +2133,10 @@ test("视频发现按 F5 刷新失败保留位置，成功回到首屏", async (
   const rightmost = app.layout("label:打开 发现视频 3")!;
   const categoryBar = app.layout("id:video-category-bar")!;
   const tabs = ["recommend", "popular", "bangumi", "movie"].map((id) => app.layout(`id:video-section-bilibili-${id}`)!);
+  expect(categoryBar.height).toBe(40);
+  expect(tabs[0].height).toBe(28);
+  expect(tabs[0].y - categoryBar.y).toBe(6);
+  expect(list.y - categoryBar.y - categoryBar.height).toBe(12);
   expect(tabs.map(({ width }) => width)).toEqual([88, 88, 88, 88]);
   expect(Math.abs((tabs[0].x + tabs[3].x + tabs[3].width) / 2 - (categoryBar.x + categoryBar.width / 2))).toBeLessThanOrEqual(1);
   expect(Math.abs(list.x + list.width - (catalog.x + catalog.width))).toBeLessThanOrEqual(1);

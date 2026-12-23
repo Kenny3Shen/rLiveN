@@ -93,8 +93,8 @@ function App(props: { recording: RecordingController }) {
           canOpenRoom={isSiteId}
           initialState={state}
           onRememberState={rememberState}
-          onOpenRoom={(siteId, roomId, image) => {
-            if (isSiteId(siteId)) openRoom({ siteId, roomId }, image);
+          onOpenRoom={(siteId, roomId, image, summary) => {
+            if (isSiteId(siteId)) openRoom({ siteId, roomId, summary }, image);
           }}
         />
       )}

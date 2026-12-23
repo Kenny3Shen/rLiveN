@@ -1,6 +1,7 @@
 import {
   batch,
   cleanup,
+  computed,
   effect,
   Image,
   keymap,
@@ -391,13 +392,20 @@ export function LiveRoomView(props: {
     },
   );
   const liveVideoAccessibilityLabel = () => livePlayerAccessibilityLabel(playback.mediaPosition());
+  const hudRoom = computed(() => {
+    const target = props.target();
+    const room = playback.isCurrentTarget(targetKey(target)) ? currentRoom() : null;
+    return room ?? (target.summary ? { ...target.summary, roomId: target.roomId } : null);
+  });
   const roomTitle = () => {
-    const room = currentRoom();
-    return room?.title.trim() || room?.userName.trim() || "直播间";
+    const room = hudRoom();
+    if (room) return room.title?.trim() || (mobile && room.userName.trim()) || siteLabel();
+    const id = props.target().roomId;
+    return /^[@\w.-]+$/.test(id) ? `${siteLabel()} ${id}` : siteLabel();
   };
   const audience = () => {
-    const room = currentRoom();
-    return room && room.liveStatus !== false && room.online > 0
+    const room = hudRoom();
+    return room && room.liveStatus !== false && room.online !== undefined && room.online > 0
       ? `${formatOnline(room.online)} 人观看`
       : null;
   };
@@ -750,7 +758,7 @@ export function LiveRoomView(props: {
             >
               {roomTitle()}
             </Text>
-            <If when={mobile ? null : currentRoom()}>
+            <If when={mobile ? null : hudRoom()}>
               {(room) => (
                 <View class="min-w-0 shrink flex-row items-center gap-2">
                   <AnchorAvatar

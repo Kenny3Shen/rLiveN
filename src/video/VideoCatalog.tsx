@@ -378,10 +378,10 @@ export function VideoCatalog(props: {
       <If when={view() === "browse"}>
         <View
           testID="video-category-bar"
-          class={`mx-auto h-12 w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-3" : "px-5"}`}
+          class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-12 px-3" : "h-10 px-5"}`}
         >
           <If when={!isMobile && catalog.site() === "bilibili" && catalog.section() === "recommend"}><View class="w-40 shrink-0" /></If>
-          <ChipTabs label="视频分类">
+          <ChipTabs label="视频分类" compact={!isMobile}>
             <Each of={SECTIONS[catalog.site()]} key={(entry) => entry.id}>
               {(entry) => (
                 <ChipTab
@@ -399,7 +399,7 @@ export function VideoCatalog(props: {
         </View>
       </If>
 
-      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden pt-4 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
+      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden ${!isMobile && view() === "browse" ? "pt-3" : "pt-4"} ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
         <If when={view() === "search"}>
           <View
             testID="video-search-bar"
