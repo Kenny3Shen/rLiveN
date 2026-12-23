@@ -1,4 +1,4 @@
-import { openUrl, platform, signal } from "nsh";
+import { openUrl, platform, signal, Storage } from "nsh";
 import {
   checkForPackage,
   checkForUpdate,
@@ -18,22 +18,37 @@ export type UpdateStatus = "idle" | "checking" | "available" | "downloading" | "
 export type UpdateCheckResult = "package" | "app" | "none" | "error";
 export type UpdateActionResult = "downloaded" | "opened" | "restarted" | "deferred" | "error";
 
-type UpdateNotice = { kind: "package" | "app"; version: string };
+const skippedNoticeKey = "updates.skippedNotice";
 
 const status = signal<UpdateStatus>("idle");
 const candidate = signal<UpdateCandidate | null>(null);
 const progress = signal<number | null>(null);
 const error = signal<string | null>(null);
-const notice = signal<UpdateNotice | null>(null);
+const notice = signal<UpdateCandidate | null>(null);
+const skippedNotice = signal<string | null>(null);
 
 let runningCheck: Promise<UpdateCheckResult> | null = null;
 let initialized = false;
+let skippedNoticeRead = false;
 
 export const updateStatus = () => status();
 export const updateCandidate = () => candidate();
 export const updateProgress = () => progress();
 export const updateError = () => error();
-export const updateNotice = () => notice();
+
+function noticeKey(value: UpdateCandidate) {
+  return value.kind === "package" ? `package:${value.update.version}:${value.update.build}` : `app:${value.update.version}`;
+}
+
+export function updateNotice() {
+  const current = notice();
+  return current && noticeKey(current) !== skippedNotice() ? current : null;
+}
+
+export function isUpdateNoticeSkipped() {
+  const found = candidate();
+  return found !== null && noticeKey(found) === skippedNotice();
+}
 
 function message(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -41,6 +56,12 @@ function message(error: unknown, fallback: string) {
 
 function setDownloadProgress(received: number, total?: number | null) {
   progress.set(total ? Math.min(100, Math.floor(received * 100 / total)) : null);
+}
+
+function setCandidate(found: UpdateCandidate, notify?: boolean) {
+  candidate.set(found);
+  status.set("available");
+  if (notify) notice.set(found);
 }
 
 export function initializeUpdateCheck() {
@@ -56,14 +77,16 @@ export function checkUpdates(options: { notify?: boolean; silent?: boolean } = {
   progress.set(null);
   const run = (async (): Promise<UpdateCheckResult> => {
     try {
+      if (!skippedNoticeRead && platform.desktop) {
+        skippedNotice.set(await Storage.getItem(skippedNoticeKey).catch(() => null));
+        skippedNoticeRead = true;
+      }
       let packageError: unknown;
       let packageFailed = false;
       try {
         const pkg = await checkForPackage({ locale: "zh-CN" });
         if (pkg) {
-          candidate.set({ kind: "package", update: pkg });
-          status.set("available");
-          if (options.notify) notice.set({ kind: "package", version: pkg.version });
+          setCandidate({ kind: "package", update: pkg }, options.notify);
           return "package";
         }
       } catch (reason) {
@@ -73,9 +96,7 @@ export function checkUpdates(options: { notify?: boolean; silent?: boolean } = {
 
       const app = await checkForUpdate({ locale: "zh-CN" });
       if (app) {
-        candidate.set({ kind: "app", update: app });
-        status.set("available");
-        if (options.notify) notice.set({ kind: "app", version: app.version });
+        setCandidate({ kind: "app", update: app }, options.notify);
         return "app";
       }
 
@@ -100,6 +121,14 @@ export function checkUpdates(options: { notify?: boolean; silent?: boolean } = {
     if (runningCheck === run) runningCheck = null;
   });
   return run;
+}
+
+export async function skipUpdateNotice() {
+  const current = candidate();
+  if (!current) return;
+  const key = noticeKey(current);
+  await Storage.setItem(skippedNoticeKey, key);
+  skippedNotice.set(key);
 }
 
 export async function downloadFoundUpdate(): Promise<UpdateActionResult> {

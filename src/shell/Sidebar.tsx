@@ -23,7 +23,7 @@ import {
 } from "./navigation";
 
 const itemStep = layout.navItemSize + layout.navItemGap;
-const footerHeight =
+const fixedFooterHeight =
   layout.appearanceButtonSize +
   (1 + footerNavigation.length) * itemStep;
 
@@ -68,6 +68,8 @@ export function Sidebar(props: {
   onSelect: (destination: ShellDestination) => void;
   homeEntry: HomeEntryControls;
   multiRoomAvailable?: boolean;
+  updateAvailable?: boolean;
+  onOpenUpdate?: () => void;
 }) {
   const primaryItems = computed(() =>
     primaryNavigation
@@ -95,12 +97,12 @@ export function Sidebar(props: {
 
     let offset = layout.appearanceButtonSize + layout.navItemGap;
     if (historyNavigation.available && historyNavigation.destination === destination) {
-      return height - footerHeight + offset;
+      return height - fixedFooterHeight + offset;
     }
     offset += itemStep;
     for (const item of footerNavigation) {
       if (item.available && item.destination === destination) {
-        return height - footerHeight + offset;
+        return height - fixedFooterHeight + offset;
       }
       offset += itemStep;
     }
@@ -176,6 +178,15 @@ export function Sidebar(props: {
           )}
         </Each>
         <View testID="sidebar-footer" class="mt-auto flex flex-col items-center" style={{ rowGap: layout.navItemGap }}>
+          <If when={props.updateAvailable}>
+            <NavigationButton
+              icon="download"
+              label="升级"
+              selected={false}
+              testID="nav-update"
+              onPress={props.onOpenUpdate}
+            />
+          </If>
           <AppearanceToggle />
           <SidebarItem
             item={historyNavigation}

@@ -115,6 +115,107 @@ for (const platform of ["android", "windows"] as const) {
   test(platform + " 启动偏好读取失败时使用单项平台设置", () => checkStartupFallback(platform));
 }
 
+const updateDialog = "id:update-dialog";
+const updateButton = "id:nav-update";
+const later = "role:button[稍后]";
+const skipUpdate = "role:button[此版本不再提示]";
+
+test("更新弹窗可稍后关闭，从主题按钮上方重新打开并下载或重启", async () => {
+  let downloads = 0;
+  let restarts = 0;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": baseNativeModules,
+      "nsh/updater": {
+        checkForPackage: async () => null,
+        checkForUpdate: async () => ({ version: "1.3.0", url: "https://example.test/rLiveN.zip", canInstall: true, shell: false }),
+        downloadUpdate: async () => {
+          if (++downloads === 1) throw new Error("测试下载失败");
+        },
+        installAndRestart: async () => { restarts++; },
+      },
+    },
+  });
+
+  await app.waitFor(updateDialog);
+  await app.waitFor("text:可更新至 1.3.0。");
+  expect(app.layout("id:update-dialog-status")).toMatchObject({ x: 289, width: 382, clipped: false });
+  await app.press(later);
+  await app.waitFor(updateDialog, { state: "gone" });
+  expect(app.storage()["updates.skippedNotice"]).toBe(undefined);
+  const upgrade = app.layout(updateButton)!;
+  expect(upgrade.y + upgrade.height + 8).toBe(app.layout("id:appearance-toggle")?.y);
+  await app.press(updateButton);
+  await app.waitFor(updateDialog);
+  await app.keyboard.press("enter");
+  await app.waitFor(updateDialog, { state: "gone" });
+  await app.press(updateButton);
+  await app.keyboard.press("escape");
+  await app.waitFor(updateDialog, { state: "gone" });
+  await app.press(updateButton);
+  await app.press("role:button[下载更新]");
+  await app.waitFor("text:测试下载失败");
+  await app.press("role:button[下载更新]");
+  await app.waitFor("role:button[重启安装]");
+  expect(restarts).toBe(0);
+  await app.press("role:button[重启安装]");
+  expect(restarts).toBe(1);
+}, 15_000);
+
+test("更新跳过偏好跨启动生效，仍可手动打开，同版本较新的 OTA 构建会提示", async () => {
+  const start = (build: number, storage: Record<string, string> = {}) => open("./App.tsx", {
+    ...minimumWindow,
+    storage,
+    reducedMotion: true,
+    modules: {
+      "rlive-native": baseNativeModules,
+      "nsh/updater": { checkForPackage: async () => ({ version: "1.3.0", build }) },
+    },
+  });
+  const first = await start(7);
+  await first.waitFor(updateDialog);
+  await first.press(skipUpdate);
+  await first.waitFor(updateDialog, { state: "gone" });
+  const saved = first.storage();
+  expect(saved["updates.skippedNotice"]).toBe("package:1.3.0:7");
+
+  const reopened = await start(7, saved);
+  await reopened.waitFor(updateButton);
+  expect(reopened.shows(updateDialog)).toBe(false);
+  await reopened.press(updateButton);
+  await reopened.waitFor("role:button[下载更新]");
+  expect(reopened.shows(skipUpdate)).toBe(false);
+
+  const newer = await start(8, saved);
+  await newer.waitFor(updateDialog);
+  expect(newer.shows(skipUpdate)).toBe(true);
+}, 15_000);
+
+test("没有更新时不增加升级入口，Android 发现更新仍使用通知", async () => {
+  const desktopApp = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": baseNativeModules,
+      "nsh/updater": { checkForPackage: async () => null, checkForUpdate: async () => null },
+    },
+  });
+  await desktopApp.waitFor("id:appearance-toggle");
+  expect(desktopApp.shows(updateButton)).toBe(false);
+  expect(desktopApp.shows(updateDialog)).toBe(false);
+
+  const mobileApp = await open("./App.tsx", {
+    platform: "android",
+    modules: {
+      "rlive-native": baseNativeModules,
+      "nsh/updater": { checkForPackage: async () => ({ version: "1.3.0", build: 7 }) },
+    },
+  });
+  await mobileApp.waitFor("id:update-available-info");
+  expect(mobileApp.shows(updateButton)).toBe(false);
+  expect(mobileApp.shows(updateDialog)).toBe(false);
+}, 15_000);
+
 function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
   const room = { siteId: "bilibili", roomId: "123", title: "共享过渡", userName: "测试主播", online: 1, cover, liveStatus: true };
   const otherRoom = { ...room, roomId: "456", userName: "另一位主播" };

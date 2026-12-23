@@ -32,6 +32,8 @@ function RouteEnter(props: { children?: JSX.Element }) {
 
 export function AppShell(props: ShellNavigationOptions & {
   startup?: StartupRead;
+  updateAvailable?: boolean;
+  onOpenUpdate?: () => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
     back?: () => void;
@@ -145,6 +147,8 @@ export function AppShell(props: ShellNavigationOptions & {
             onSelect={select}
             homeEntry={homeEntry}
             multiRoomAvailable={Boolean(props.multiRoom)}
+            updateAvailable={props.updateAvailable}
+            onOpenUpdate={props.onOpenUpdate}
           />
         </If>
         <View testID={`${destination()}-route`} class="min-h-0 min-w-0 flex-1">

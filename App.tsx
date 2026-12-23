@@ -1,4 +1,4 @@
-import { cleanup, effect, mount, platform, signal, Text, View } from "nsh";
+import { cleanup, linkedSignal, mount, platform, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -36,8 +36,9 @@ import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
 import { Button, FeedbackToasts } from "./src/ui";
+import { UpdateDialog } from "./src/updates/UpdateDialog";
 import { UpdateNotifier } from "./src/updates/UpdateNotifier";
-import { initializeUpdateCheck } from "./src/updates/updateSession";
+import { initializeUpdateCheck, updateCandidate, updateNotice } from "./src/updates/updateSession";
 import { createVideoCatalog } from "./src/video/VideoCatalog";
 import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
 import { VideoPage } from "./src/video/VideoPage";
@@ -57,27 +58,35 @@ function App(props: { recording: RecordingController }) {
   const videoCatalog = createVideoCatalog();
   const iptvBrowse = createIptvBrowseSession(loadPlaylist);
   const videoFollowGroup = signal<string | null>(null);
+  const updateDialogOpen = linkedSignal(() => !isMobile && updateNotice() !== null);
   const bilibiliTvExpiryNotice = createBilibiliTvExpiryNotice({
     show: toasts.showBilibiliTvExpired,
     dismiss: toasts.dismissBilibiliTvExpired,
   });
-  effect(() => {
-    initializeUpdateCheck();
-  });
+  queueMicrotask(initializeUpdateCheck);
 
   return (
     <AppShell
       startup={startup}
+      updateAvailable={!isMobile && updateCandidate() !== null}
+      onOpenUpdate={() => updateDialogOpen.set(true)}
       guardNavigation={props.recording.guardLeave}
       onOpenIptv={iptvBrowse.start}
       onOpeningRoom={prefetch.retain}
       overlay={(onWatch) => (
-        <FeedbackToasts>
-          <>
-            <UpdateNotifier />
+        <>
+          <FeedbackToasts>
+            <If when={isMobile}><UpdateNotifier /></If>
             <LiveStartToasts toasts={toasts} onWatch={onWatch} />
-          </>
-        </FeedbackToasts>
+          </FeedbackToasts>
+          <If when={!isMobile}>
+            <UpdateDialog
+              open={updateDialogOpen()}
+              onClose={() => updateDialogOpen.set(false)}
+              recordingActive={() => props.recording.active().length > 0 || props.recording.hasWork()}
+            />
+          </If>
+        </>
       )}
       history={({ openRoom, openLive, openVideo, openVideoBrowse, state, rememberState, back }) => (
         <HistoryPage

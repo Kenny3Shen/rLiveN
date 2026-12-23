@@ -17,57 +17,6 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
   };
 }
 
-test("关于页下载更新并在用户选择后重启安装", async () => {
-  const versions: string[] = [];
-  const downloads: number[] = [];
-  let restarts = 0;
-  const gate: { release?: () => void } = {};
-  const app = await open("./SettingsPage.test-entry.tsx", {
-    platform: "windows",
-    width: 960,
-    height: 600,
-    modules: {
-      ...nativeModules(),
-      "nsh/updater": {
-      checkForUpdate: async () => {
-        const version = "1.2.2";
-        versions.push(version);
-        await new Promise<void>((resolve) => { gate.release = resolve; });
-        return { version: "1.3.0", url: "https://example.com/rLiveN.apk", canInstall: true, shell: false };
-      },
-      downloadUpdate: async (onProgress?: (progress: { received: number; total?: number }) => void) => {
-        onProgress?.({ received: 512, total: 1024 });
-        downloads.push(1);
-      },
-      installAndRestart: async () => { restarts += 1; },
-        checkForPackage: async () => null,
-        downloadPackage: async () => {},
-        restartToPackage: async () => {},
-      },
-    },
-  });
-  await app.type("id:settings-search", "检查更新");
-  await app.press("id:settings-open-about");
-  await app.waitFor("role:button[检查更新]");
-  expect(versions).toHaveLength(0);
-  const check = app.press("role:button[检查更新]");
-  await app.waitUntil(() => gate.release !== undefined);
-  expect(app.enabled("id:about-update")).toBe(false);
-  expect(app.shows("text:正在检查")).toBe(true);
-  expect(app.texts()).toContain(`v${versions[0]}`);
-  gate.release?.();
-  await check;
-  await app.waitFor("text:发现新版本 1.3.0");
-  await app.press("role:button[下载并安装]");
-  await app.waitFor("role:button[重启安装]");
-  expect(downloads).toEqual([1]);
-  expect(restarts).toBe(0);
-  await app.press("role:button[重启安装]");
-  expect(restarts).toBe(1);
-  expect(app.openedUrls()).toHaveLength(0);
-  expect(versions).toHaveLength(1);
-}, 15_000);
-
 test("关于页统一检查 OTA 更新并在下载后提供重启启用", async () => {
   let checks = 0;
   let downloads = 0;
