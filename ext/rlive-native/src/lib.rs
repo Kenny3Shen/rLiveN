@@ -38,6 +38,7 @@ mod recording;
 mod settings;
 mod store;
 mod types;
+mod unicode;
 mod video;
 mod video_download;
 mod video_library;
@@ -600,5 +601,6 @@ fn native(registry: &mut Registry) {
     registry.module::<live_cast::LiveCast>();
     registry.module::<LiveChat>();
     registry.module::<chat_send::LiveDanmakuSend>();
+    registry.module::<unicode::Unicode>();
     registry.module::<video::Video>();
 }

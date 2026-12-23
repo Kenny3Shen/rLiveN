@@ -40,14 +40,6 @@ jobs:
           printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/keys/release.secret"
           printf '%s\n' "$RELEASE_CERT" > "$RUNNER_TEMP/keys/release.cert"
 
-      - name: 安装前端依赖
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.2'
-
-      - name: 安装锁定依赖
-        run: bun install --frozen-lockfile
-
       - name: 发布 OTA 包和 manifest
         run: |
           mkdir -p dist

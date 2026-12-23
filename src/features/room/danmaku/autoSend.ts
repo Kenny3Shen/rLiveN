@@ -1,4 +1,4 @@
-import { collectGraphemes } from "unicode-segmenter/grapheme";
+import { Unicode } from "rlive-native";
 
 /** 用户可见的文本单位，而不是 UTF-16 码元。 */
 const AUTO_DANMAKU_SEND_MAX_GRAPHEMES = 20;
@@ -64,28 +64,6 @@ function normalizeAutoDanmakuText(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
-/**
- * `Intl.Segmenter` 遵循 Unicode 字素簇边界，家族 emoji、旗帜或字母加组合符号
- * 绝不会跨两条消息被拆开。NSH 的 QuickJS 不提供 `Intl.Segmenter`，
- * 因此用同一 UAX #29 规则的纯 TS 实现兜底，而不是退回码点切分。
- */
-function nativeGraphemeSegmenter(): typeof Intl.Segmenter | null {
-  if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") {
-    return null;
-  }
-  return Intl.Segmenter;
-}
-
-function splitGraphemes(
-  value: string,
-  Segmenter: typeof Intl.Segmenter | null = nativeGraphemeSegmenter(),
-): string[] {
-  if (!Segmenter) return collectGraphemes(value);
-
-  const segmenter = new Segmenter(undefined, { granularity: "grapheme" });
-  return Array.from(segmenter.segment(value), ({ segment }) => segment);
-}
-
 /** JavaScript String.length 正是发送命令执行的同一套 UTF-16 度量。 */
 function utf16Units(value: string): number {
   return value.length;
@@ -115,7 +93,7 @@ export function splitAutoDanmakuText(value: string, maxUtf16Units: number): Auto
   let graphemeCount = 0;
   let currentUtf16Units = 0;
 
-  const graphemes = splitGraphemes(normalized);
+  const graphemes = Unicode.graphemes(normalized);
 
   for (const grapheme of graphemes) {
     const graphemeUtf16Units = utf16Units(grapheme);

@@ -44,6 +44,7 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "process"] }
+unicode-segmentation = "=1.14.0"
 url = "2"
 rusqlite = { version = "0.43", features = ["bundled"] }
 

@@ -25,10 +25,6 @@ jobs:
         run: |
           test "$GITHUB_REF_NAME" = "v$(jq -r .version nsh.json)"
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.2'
-
       - name: 准备 Android SDK、Rust 和 NSH
         run: |
           sudo apt-get update
@@ -41,7 +37,6 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/nsh.tar.gz"
           tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
-          bun install --frozen-lockfile
 
       - name: 编译原生依赖和发行 APK
         run: |

@@ -4,7 +4,7 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ## 工具链
 
-- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1)、Bun、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。
+- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1)、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。Bun 仅用于本地测试包装脚本。
 - 录制、回放需要 MSYS2 和 LLVM/Clang。可设置 `MSYS2_ROOT` 到 MSYS2 根目录，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。首次准备时脚本会通过 `pacman` 补齐 MinGW-w64 工具，并下载、校验和编译 FFmpeg 9.0.2 官方源码。
 - FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；CI 便携包只带录制的 FFmpeg 动态库，不带此工具。
 
@@ -16,9 +16,10 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ```powershell
 nsh --version
-bun install --frozen-lockfile
 & .\scripts\prepare-windows-ffmpeg.ps1
 ```
+
+项目没有 npm 依赖，不需要安装或保留 `node_modules`。
 
 ### FFmpeg 精简范围
 

@@ -2507,6 +2507,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing-subscriber",
+ "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",
 ]
