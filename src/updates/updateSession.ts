@@ -56,13 +56,21 @@ export function checkUpdates(options: { notify?: boolean; silent?: boolean } = {
   progress.set(null);
   const run = (async (): Promise<UpdateCheckResult> => {
     try {
-      const pkg = await checkForPackage({ locale: "zh-CN" });
-      if (pkg) {
-        candidate.set({ kind: "package", update: pkg });
-        status.set("available");
-        if (options.notify) notice.set({ kind: "package", version: pkg.version });
-        return "package";
+      let packageError: unknown;
+      let packageFailed = false;
+      try {
+        const pkg = await checkForPackage({ locale: "zh-CN" });
+        if (pkg) {
+          candidate.set({ kind: "package", update: pkg });
+          status.set("available");
+          if (options.notify) notice.set({ kind: "package", version: pkg.version });
+          return "package";
+        }
+      } catch (reason) {
+        packageFailed = true;
+        packageError = reason;
       }
+
       const app = await checkForUpdate({ locale: "zh-CN" });
       if (app) {
         candidate.set({ kind: "app", update: app });
@@ -70,6 +78,8 @@ export function checkUpdates(options: { notify?: boolean; silent?: boolean } = {
         if (options.notify) notice.set({ kind: "app", version: app.version });
         return "app";
       }
+
+      if (packageFailed) throw packageError;
       candidate.set(null);
       status.set("idle");
       return "none";

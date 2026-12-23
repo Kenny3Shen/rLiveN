@@ -101,6 +101,64 @@ test("关于页统一检查 OTA 更新并在下载后提供重启启用", async 
   expect(restarts).toBe(1);
 }, 15_000);
 
+test("OTA 检查失败时继续检查并展示整包更新", async () => {
+  let packageChecks = 0;
+  let appChecks = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForPackage: async () => {
+          packageChecks += 1;
+          throw new Error("OTA manifest unavailable");
+        },
+        checkForUpdate: async () => {
+          appChecks += 1;
+          return { version: "1.3.0", url: "https://example.com/rLiveN.zip", canInstall: true, shell: false };
+        },
+        downloadPackage: async () => {},
+        downloadUpdate: async () => {},
+        restartToPackage: async () => {},
+        installAndRestart: async () => {},
+      },
+    },
+  });
+  await app.press("id:settings-open-about");
+  await app.press("id:about-update");
+  await app.waitFor("role:button[下载并安装]");
+  await app.waitFor("text:发现新版本 1.3.0");
+  expect(packageChecks).toBe(1);
+  expect(appChecks).toBe(1);
+}, 15_000);
+
+test("OTA 检查失败且整包没有更新时仍报告检查失败", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForPackage: async () => {
+          throw new Error("OTA manifest unavailable");
+        },
+        checkForUpdate: async () => null,
+        downloadPackage: async () => {},
+        downloadUpdate: async () => {},
+        restartToPackage: async () => {},
+        installAndRestart: async () => {},
+      },
+    },
+  });
+  await app.press("id:settings-open-about");
+  await app.press("id:about-update");
+  await app.waitFor("id:about-update-error");
+  expect(app.shows("text:当前已是最新版本")).toBe(false);
+}, 15_000);
+
 test("应用启动时自动检测更新并在关于页显示结果", async () => {
   let checks = 0;
   const app = await open("./SettingsPage.test-entry.tsx", {
