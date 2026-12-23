@@ -79,7 +79,7 @@ export function VideoPlayback(props: {
   const showDanmaku = signal(true);
   const audioOnly = signal(false);
   const panel = signal<SidebarTab>("related");
-  const partsOpen = signal(true);
+  const partsOpen = signal(!isMobile);
   const collectionOpen = signal<boolean | null>(null);
   const windowFill = signal(false);
   const popupOpen = signal(false);
@@ -182,7 +182,7 @@ export function VideoPlayback(props: {
           onPopupChange={popupOpen.set} onMediaSize={mediaSize.set}
           onNextPart={followingPart(data().work, data().part) ? nextPart : undefined}
           onSelectPart={selectPartById} onSelectCollectionPart={selectCollectionPart}
-          partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? data().work.parts.length <= 1}
+          partsOpen={partsOpen()} collectionOpen={collectionOpen() ?? (!isMobile && data().work.parts.length <= 1)}
           onPartsOpenChange={partsOpen.set} onCollectionOpenChange={collectionOpen.set}
           selectedQuality={preferredQuality()} onQuality={preferredQuality.set}
           repeat={repeat()} onRepeat={() => repeat.update((value) => !value)}
@@ -549,7 +549,7 @@ function VideoPartPlayback(props: {
         <VideoStageFrame stacked={mobilePortrait() && props.sidebar}>
         <SeekablePlayer
           controls="video"
-          title={work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title}
+          title={clock().advanced ? (work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title) : ""}
           active={props.active}
           src={lease.state() === "ready" ? lease()?.url : undefined}
           error={lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}

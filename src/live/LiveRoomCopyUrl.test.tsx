@@ -115,7 +115,7 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   ];
 
   await app.waitFor(loading);
-  expect(app.accessibility("id:live-room-title")?.name).toBe("Twitch online");
+  expect(app.texts()).not.toContain("Twitch online");
   expect(app.accessibility(loading)).toMatchObject({
     role: "progressbar",
     name: "正在加载直播流",
@@ -144,8 +144,7 @@ test("首次进房即显示底部横栏，等待房间资料不改变布局", as
   expect(app.layout(bar)).toEqual(bounds);
   expect(app.viewStyle(controls)?.effectiveOpacity).toBe(1);
   await app.waitUntil(() => app.enabled(roomLink));
-  await app.waitFor("id:live-room-title");
-  expect(app.accessibility("id:live-room-title")?.name).toBe("复制房间链接测试");
+  expect(app.texts()).not.toContain("复制房间链接测试");
   await app.waitUntil(() => app.enabled("id:live-audio-only-toggle"));
   await app.waitUntil(() => app.enabled("id:live-room-more-actions"));
   await app.waitUntil(() => app.enabled("id:live-danmaku-toggle"));

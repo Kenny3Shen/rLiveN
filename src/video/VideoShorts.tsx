@@ -27,7 +27,7 @@ export function VideoShorts(props: {
   const dialog = signal(false);
   const popup = signal(false);
   const clean = signal(false);
-  const showDanmaku = signal(false);
+  const showDanmaku = signal(true);
   const followedIds = signal<Set<string>>(new Set());
   const followBusy = signal(false);
   const notice = signal<string | null>(null);

@@ -397,7 +397,16 @@ export function LiveRoomView(props: {
     const room = playback.isCurrentTarget(targetKey(target)) ? currentRoom() : null;
     return room ?? (target.summary ? { ...target.summary, roomId: target.roomId } : null);
   });
+  const roomRequestPending = () => status() === "preparing" || status() === "opening";
+  const loadingLabel = () => {
+    if (status() === "preparing") return "正在读取房间资料";
+    if (status() === "opening") return "正在加载直播流";
+    if (!playableUrl() || playerError() || paused() || pendingKind() !== null) return null;
+    if (!playbackConfirmed()) return "正在加载直播流";
+    return buffering() ? "正在缓冲" : null;
+  };
   const roomTitle = () => {
+    if (loadingLabel()) return "";
     const room = hudRoom();
     if (room) return room.title?.trim() || (mobile && room.userName.trim()) || siteLabel();
     const id = props.target().roomId;
@@ -408,14 +417,6 @@ export function LiveRoomView(props: {
     return room && room.liveStatus !== false && room.online !== undefined && room.online > 0
       ? `${formatOnline(room.online)} 人观看`
       : null;
-  };
-  const roomRequestPending = () => status() === "preparing" || status() === "opening";
-  const loadingLabel = () => {
-    if (status() === "preparing") return "正在读取房间资料";
-    if (status() === "opening") return "正在加载直播流";
-    if (!playableUrl() || playerError() || paused() || pendingKind() !== null) return null;
-    if (!playbackConfirmed()) return "正在加载直播流";
-    return buffering() ? "正在缓冲" : null;
   };
   const controlStatus = () => {
     if (status() === "request-error") return "请求失败";

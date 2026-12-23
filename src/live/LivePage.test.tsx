@@ -279,13 +279,13 @@ test("进房首帧沿用卡片标题、主播、房号和热度，资料返回�
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   await app.press("id:live-room-card-bilibili-bilibili-1");
   await app.waitFor("id:live-room-loading");
-  expect(app.accessibility("id:live-room-title")?.name).toBe("B站 直播 1");
+  expect(app.texts()).not.toContain("B站 直播 1");
   expect(app.shows(hud + " >> text:B站 主播")).toBe(true);
   expect(app.shows(hud + " >> label:B站房间号：bilibili-1")).toBe(true);
   expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(true);
   expect(app.enabled("id:live-room-more-actions")).toBe(false);
   await app.clock!.fastForward(3000);
-  await app.waitFor(hud + " >> text:B站 房间 bilibili-1");
+  expect(app.texts()).toContain("B站 房间 bilibili-1");
   expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(false);
 });
 

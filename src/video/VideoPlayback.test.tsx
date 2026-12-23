@@ -91,6 +91,15 @@ test("桌面播放操作锚定在顶部，Escape 只关闭浮层", async () => {
   expect(app.shows("id:video-playback-actions")).toBe(true);
 }, 15_000);
 
+test("媒体流加载期间顶部 HUD 不显示视频标题", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, modules,
+    reducedMotion: true,
+  });
+  await app.waitFor("id:seekable-player-hud");
+  expect(app.shows("id:seekable-player-hud >> text:竖屏测试视频")).toBe(false);
+}, 15_000);
+
 test("手机竖屏把视频详情放在画面下方，旋转后收起并在返回时恢复", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 412, height: 850, clock: {}, modules,
@@ -121,6 +130,35 @@ test("手机竖屏把视频详情放在画面下方，旋转后收起并在返�
   await app.waitFor("id:video-playback-sidebar");
   expect(app.layout("id:seekable-player")?.height).toBe(player.height);
   expect(app.shows("id:seekable-player")).toBe(true);
+}, 15_000);
+
+test("手机默认收起选区和合集，点按后可以展开", async () => {
+  const parts = [
+    { id: "1", cid: 1, title: "第一集", duration: 120 },
+    { id: "2", cid: 2, title: "第二集", duration: 120 },
+  ];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {},
+    modules: {
+      ...modules,
+      "rlive-native": {
+        ...modules["rlive-native"],
+        "Video.detail": async (_kind: string, id: string) => ({
+          id, kind: "ugc", siteId: "bilibili", title: "多选集测试视频", cover: "", author: "测试作者", duration: 120,
+          description: "", parts, related: [], descriptionSpans: [],
+          collection: { title: "测试合集", parts: [{ ...parts[0], bvid: id }, { ...parts[1], bvid: id }] },
+        }),
+      },
+    },
+    reducedMotion: true,
+  });
+  await app.waitFor("id:seekable-player");
+  expect(app.shows("id:video-parts-list")).toBe(false);
+  expect(app.shows("id:video-collection-list")).toBe(false);
+  await app.press("id:video-parts-toggle");
+  await app.waitFor("id:video-parts-list");
+  await app.press("id:video-collection-toggle");
+  await app.waitFor("id:video-collection-list");
 }, 15_000);
 
 test("横屏详情覆盖画面，关闭键、右滑和系统返回逐层收起", async () => {

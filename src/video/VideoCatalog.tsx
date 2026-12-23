@@ -800,6 +800,7 @@ function VideoAuthorPage(props: {
   const feed = props.feed;
   const state = () => feed.state();
   const items = () => state().items;
+  const headerTitle = () => state().status === "idle" || state().status === "loading" ? "" : `${props.title} 的投稿`;
   const showSkeleton = () => state().status === "loading" && items().length === 0;
   const showError = () => state().status === "error" && items().length === 0;
   const showEmpty = () => state().status === "ready" && items().length === 0;
@@ -808,7 +809,7 @@ function VideoAuthorPage(props: {
     <View class="min-h-0 flex-1" testID="video-author">
       <View class="shrink-0 flex-row items-center gap-3 border-b border-border-subtle px-5 py-2">
         <IconButton icon="arrow-left" label="返回" onPress={props.onBack} />
-        <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{props.title} 的投稿</Text>
+        <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{headerTitle()}</Text>
       </View>
       <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pt-4 ${isMobile ? "px-4 pb-4" : "pb-5 pl-5"}`}>
         <If when={showSkeleton()}>

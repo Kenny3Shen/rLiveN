@@ -30,7 +30,17 @@ pub const HOME_ENTRY_IDS: &[&str] = &["video", "shorts", "iptv"];
 pub const DANMAKU_MERGE_WINDOW_SECONDS_MAX: u32 = 30;
 pub const DANMAKU_FONT_STROKE_MIN: f32 = 0.0;
 pub const DANMAKU_FONT_STROKE_MAX: f32 = 1.5;
-pub const DANMAKU_FONT_STROKE_DEFAULT: f32 = 0.0;
+const fn default_danmaku_font_size(is_mobile: bool) -> u32 {
+    if is_mobile { 12 } else { 20 }
+}
+
+const fn default_danmaku_font_stroke(is_mobile: bool) -> f32 {
+    if is_mobile { 1.0 } else { 0.0 }
+}
+
+const IS_MOBILE_TARGET: bool = cfg!(any(target_os = "android", target_os = "ios"));
+pub const DANMAKU_FONT_SIZE_DEFAULT: u32 = default_danmaku_font_size(IS_MOBILE_TARGET);
+pub const DANMAKU_FONT_STROKE_DEFAULT: f32 = default_danmaku_font_stroke(IS_MOBILE_TARGET);
 pub const ASR_FONT_SIZE_MIN: u32 = 12;
 pub const ASR_FONT_SIZE_MAX: u32 = 48;
 pub const ASR_FONT_SIZE_DEFAULT: u32 = 20;
@@ -422,7 +432,7 @@ impl Default for AppSettings {
             proxy: None,
             danmaku_opacity: 0.8,
             danmaku_font_stroke: DANMAKU_FONT_STROKE_DEFAULT,
-            danmaku_font_size: 20,
+            danmaku_font_size: DANMAKU_FONT_SIZE_DEFAULT,
             danmaku_speed: 100,
             danmaku_area: 0.25,
             danmaku_filter_gifts: true,
@@ -469,6 +479,14 @@ impl Default for AppSettings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mobile_danmaku_defaults_use_compact_font_with_outline() {
+        assert_eq!(default_danmaku_font_size(false), 20);
+        assert_eq!(default_danmaku_font_stroke(false), 0.0);
+        assert_eq!(default_danmaku_font_size(true), 12);
+        assert_eq!(default_danmaku_font_stroke(true), 1.0);
+    }
 
     #[test]
     fn legacy_settings_are_consumed_but_not_written_back() {
