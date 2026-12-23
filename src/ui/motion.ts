@@ -1,4 +1,4 @@
-import { computed, createAnimatedValue, createMotion, Easing, effect, reduceMotion, safeArea, signal, windowSize, type PanEvent, type ViewStyle } from "nsh";
+import { computed, createAnimatedValue, createMotion, Easing, effect, reduceMotion, safeArea, signal, untracked, windowSize, type PanEvent, type ViewStyle } from "nsh";
 
 export const motionDuration = { press: 80, instant: 120, fast: 180, base: 240, slow: 320 } as const;
 export const motionDistance = { small: 4, medium: 8, large: 16 } as const;
@@ -54,6 +54,31 @@ export function createPageTransition() {
       else void motion.play(entranceSpec(direction));
     },
   };
+}
+
+export function createTabTransition(active: () => unknown): ViewStyle {
+  const opacity = createAnimatedValue(1);
+  let initial = true;
+  let last: unknown;
+  effect(() => {
+    const current = active();
+    if (initial) {
+      initial = false;
+      last = current;
+      return;
+    }
+    if (current !== last) {
+      last = current;
+      untracked(() => {
+        if (reduceMotion()) opacity.set(1);
+        else {
+          opacity.set(0);
+          void opacity.timing(1, { duration: motionDuration.fast, easing: Easing.out(Easing.cubic) });
+        }
+      });
+    }
+  });
+  return { opacity };
 }
 
 export function createSidebarReveal(visible: () => boolean): ViewStyle {

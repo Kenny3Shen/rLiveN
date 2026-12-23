@@ -21,7 +21,7 @@ import {
 } from "./liveModel";
 import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, RefreshEmpty, RefreshList, Sheet } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
-import { coverMotion, skeletonMotion } from "../ui/motion";
+import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
 import { liveContentTextStyle } from "../ui/tokens";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
@@ -432,6 +432,7 @@ export function LiveBrowse(props: {
   onScroll: (site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) => void;
 }) {
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
+  const tabTransition = createTabTransition(() => `${props.view()}:${props.siteId()}:${props.selectedCategory()?.id ?? ""}`);
   const capabilities = () => liveSiteCapabilities(props.siteId());
   const hasBrowsableSites = () =>
     !props.sitesLoading() &&
@@ -666,6 +667,7 @@ export function LiveBrowse(props: {
 
       <View
         {...siteSwipe}
+        style={tabTransition}
         testID="live-swipe-area"
         class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
         classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}

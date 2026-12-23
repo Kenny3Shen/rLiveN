@@ -21,7 +21,7 @@ import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "r
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
-import { coverMotion, createPageTransition, skeletonMotion } from "../ui/motion";
+import { coverMotion, createPageTransition, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { liveContentTextStyle } from "../ui/tokens";
@@ -217,18 +217,7 @@ export function VideoCatalog(props: {
   const catalog = props.catalog;
   const view = () => catalog.view();
   const navigation = isMobile ? createPageTransition() : undefined;
-  const results = isMobile ? createPageTransition() : undefined;
-  if (results) {
-    let initial = true;
-    effect(() => {
-      catalog.site();
-      catalog.section();
-      catalog.query();
-      catalog.filters();
-      if (!initial) untracked(() => results.play("fade"));
-      initial = false;
-    });
-  }
+  const results = createTabTransition(() => `${catalog.site()}:${catalog.section()}:${catalog.query()}:${catalog.filters()}`);
   const feed = () => catalog.feed();
   const state = () => feed().state();
   const items = () => state().items;
@@ -462,7 +451,7 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View {...siteSwipe} style={results?.style} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
+        <View {...siteSwipe} style={results} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "" : "-mr-[30px]"}`}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"

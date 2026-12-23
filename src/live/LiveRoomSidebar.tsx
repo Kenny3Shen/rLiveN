@@ -3,7 +3,7 @@ import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { FollowButton, Icon, IconButton } from "../ui";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
-import { colorMotion, createDrawerMotion, createSidebarReveal, skeletonMotion } from "../ui/motion";
+import { colorMotion, createDrawerMotion, createSidebarReveal, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
 import { RoomEntryImage, RoomTransition } from "./roomTransition";
@@ -51,6 +51,7 @@ export function LiveRoomSidebar(props: {
     },
   });
   const transition = RoomTransition();
+  const tabTransition = createTabTransition(() => props.tab);
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
 
   return (
@@ -123,7 +124,7 @@ export function LiveRoomSidebar(props: {
               />
             </If>
           </View>
-          <View {...tabSwipe} panActivation={tabSwipe.panActivation} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+          <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
         </View>
         <If when={overlayOpen()}>
           {() => {

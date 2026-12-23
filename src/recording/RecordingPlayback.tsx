@@ -22,7 +22,7 @@ import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, mediaIconSize, PageTab, PageTabs, type BadgeTone } from "../ui";
 import { MediaPanel } from "../ui/MediaPopup";
 import { mediaSidebarStackClass, SidebarInfoCard, SidebarMetric } from "../ui/MediaSidebar";
-import { colorMotion, fadeMotion, spinMotion } from "../ui/motion";
+import { colorMotion, createTabTransition, fadeMotion, spinMotion } from "../ui/motion";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
@@ -286,6 +286,7 @@ export function RecordingPlayback(props: {
     index: () => (showTrack() ? 1 : 0),
     onIndexChange: (index) => showTrack.set(index === 1),
   });
+  const sidebarTabTransition = createTabTransition(showTrack);
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
@@ -510,7 +511,7 @@ export function RecordingPlayback(props: {
                 </View>
               </If>
             </View>
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} class="min-h-0 min-w-0 flex-1">
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition} class="min-h-0 min-w-0 flex-1">
               <If when={!showTrack()}>
                 <Scroll testID="recording-info-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
                   <SidebarInfoCard testID="recording-info-card">

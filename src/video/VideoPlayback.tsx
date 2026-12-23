@@ -9,7 +9,7 @@ import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
 import { Button, FeedbackToasts, IconButton, MediaActionTile, mediaIconSize, SwapIcon } from "../ui";
-import { createDrawerMotion, createEntrance } from "../ui/motion";
+import { createDrawerMotion, createEntrance, createTabTransition } from "../ui/motion";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
@@ -533,6 +533,7 @@ function VideoPartPlayback(props: {
       if (target && target.id !== props.panel) props.onPanel(target.id);
     },
   });
+  const sidebarTabTransition = createTabTransition(() => props.panel);
 
   cleanup(() => {
     closed = true;
@@ -645,7 +646,7 @@ function VideoPartPlayback(props: {
         <If when={(isMobile && !mobilePortrait()) || props.sidebar}>
           <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"} canCloseSwipe={props.panel === "related"}>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} class="min-h-0 flex-1 flex-col">
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition} class="min-h-0 flex-1 flex-col">
               <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
                 <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
               </View>

@@ -14,7 +14,7 @@ import {
   LIVE_SITE_LABELS,
 } from "./liveModel";
 import { Button, Icon, IconButton } from "../ui";
-import { colorMotion } from "../ui/motion";
+import { colorMotion, createTabTransition } from "../ui/motion";
 import { MediaPopover } from "../ui/MediaPopup";
 import type { DanmakuFavoritesApi, LiveSiteId } from "./types";
 
@@ -74,6 +74,7 @@ export function LiveDanmakuPicker(props: {
   const favoritesApi = props.picker.favorites;
   const open = signal(false);
   const activeTab = signal<PickerTab>("emoji");
+  const tabTransition = createTabTransition(activeTab);
   const favoriteBusy = signal(false);
   const clearing = signal(false);
   const clearArmed = signal(false);
@@ -348,6 +349,7 @@ export function LiveDanmakuPicker(props: {
           </Each>
         </Tabs>
 
+        <View style={tabTransition} class="min-h-0 flex-1 flex-col">
         <If when={activeTab() === "emoji"}>
           <View class="grid grid-cols-4 gap-1">
             <Each of={EMOJIS} key={(emoji) => emoji.value}>
@@ -553,6 +555,7 @@ export function LiveDanmakuPicker(props: {
             </If>
           </View>
         </If>
+        </View>
 
         <If when={feedback()}>
           {(result) => (

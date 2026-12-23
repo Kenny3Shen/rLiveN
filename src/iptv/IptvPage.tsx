@@ -14,7 +14,7 @@ import {
 import { Input, Select, type ScrollbarTheme } from "nsh/base";
 import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
-import { skeletonMotion } from "../ui/motion";
+import { createTabTransition, skeletonMotion } from "../ui/motion";
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
@@ -97,6 +97,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   );
   const channelReveal = createCollectionMotion(collectionColumns, !session.playlistLoaded());
   const groupReveal = createCollectionMotion(undefined, !session.playlistLoaded());
+  const sourceTransition = createTabTransition(() => source().id);
 
   let disposed = false;
   let searchInput: InputRef | null = null;
@@ -335,7 +336,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
             />
           </If>
 
-          <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
+          <View style={sourceTransition} class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
             <CollectionFilters
               label="IPTV 筛选与分组"
               triggerTestID="iptv-filters-toggle"

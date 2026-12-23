@@ -24,7 +24,7 @@ import { createVideoSource, ImageTransition, type VideoImage, type VideoSource }
 import { Button, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
-import { createEntrance, skeletonMotion } from "../ui/motion";
+import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import {
@@ -477,6 +477,7 @@ export function HistoryPage(props: HistoryPageProps) {
       if (target && target !== activeView()) selectView(target);
     },
   });
+  const tabTransition = createTabTransition(activeView);
 
   const backButton = () => props.onBack ? (
     <IconButton icon="arrow-left" label="返回" size="touchIcon" tone="foreground" testID="history-back" onPress={props.onBack} />
@@ -550,7 +551,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View {...tabSwipe} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 ${isMobile ? "px-4" : "pb-5"}`}>
+      <View {...tabSwipe} style={tabTransition} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 ${isMobile ? "px-4" : "pb-5"}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"
