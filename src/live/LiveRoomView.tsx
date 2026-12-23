@@ -750,43 +750,45 @@ export function LiveRoomView(props: {
             onPress={handlePlayerBack}
           />
           <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ pointerEvents: "none" }}>
-            <Text
-              testID="live-room-title"
-              role="header"
-              accessibilityLevel={1}
-              class="min-w-0 shrink truncate text-base font-semibold text-media-controls-foreground"
-              style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
-            >
-              {roomTitle()}
-            </Text>
-            <If when={mobile ? null : hudRoom()}>
-              {(room) => (
-                <View class="min-w-0 shrink flex-row items-center gap-2">
-                  <AnchorAvatar
-                    class="size-6"
-                    name={() => room().userName}
-                    face={() => room().userAvatar}
-                    accessibilityLabel={`${room().userName.trim() || "未知主播"} 的头像`}
-                  />
-                  <Text class="min-w-0 shrink truncate text-sm font-medium text-media-controls-foreground/80">
-                    {room().userName.trim() || "未知主播"}
-                  </Text>
-                  <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-2">
-                    <SiteLogo siteId={props.target().siteId} className="size-3.5" tone="media" />
-                    <Text class="text-xs text-media-controls-foreground/80 tabular-nums" accessibilityLabel={`${siteLabel()}房间号：${room().roomId}`}>
-                      {room().roomId}
+            <If when={!loadingLabel()}>
+              <Text
+                testID="live-room-title"
+                role="header"
+                accessibilityLevel={1}
+                class="min-w-0 shrink truncate text-base font-semibold text-media-controls-foreground"
+                style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
+              >
+                {roomTitle()}
+              </Text>
+              <If when={mobile ? null : hudRoom()}>
+                {(room) => (
+                  <View class="min-w-0 shrink flex-row items-center gap-2">
+                    <AnchorAvatar
+                      class="size-6"
+                      name={() => room().userName}
+                      face={() => room().userAvatar}
+                      accessibilityLabel={`${room().userName.trim() || "未知主播"} 的头像`}
+                    />
+                    <Text class="min-w-0 shrink truncate text-sm font-medium text-media-controls-foreground/80">
+                      {room().userName.trim() || "未知主播"}
                     </Text>
+                    <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-2">
+                      <SiteLogo siteId={props.target().siteId} className="size-3.5" tone="media" />
+                      <Text class="text-xs text-media-controls-foreground/80 tabular-nums" accessibilityLabel={`${siteLabel()}房间号：${room().roomId}`}>
+                        {room().roomId}
+                      </Text>
+                    </View>
+                    <If when={audience()}>
+                      {(label) => (
+                        <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-2">
+                          <Icon name="flame" size={14} tone="accent" />
+                          <Text class="text-xs tabular-nums text-media-controls-foreground/80" accessibilityLabel={`当前热度：${label()}`}>{label()}</Text>
+                        </View>
+                      )}
+                    </If>
                   </View>
-                  <If when={audience()}>
-                    {(label) => (
-                      <View class="shrink-0 flex-row items-center gap-1 border-l border-media-controls-foreground/20 pl-2">
-                        <Icon name="flame" size={14} tone="accent" />
-                        <Text class="text-xs tabular-nums text-media-controls-foreground/80" accessibilityLabel={`当前热度：${label()}`}>{label()}</Text>
-                      </View>
-                    )}
-                  </If>
-                </View>
-              )}
+                )}
+              </If>
             </If>
           </View>
           <If when={props.recording}>

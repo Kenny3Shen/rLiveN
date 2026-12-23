@@ -226,8 +226,9 @@ test("切换直播间时显示等高骨架，资料到达即原位显示主播�
 
   await app.press("id:live-room-follow-open:twitch:200");
   await app.waitFor(skeleton);
-  expect(app.shows("id:live-player-hud >> text:主播乙")).toBe(true);
-  expect(app.shows("id:live-player-hud >> label:Twitch房间号：200")).toBe(true);
+  expect(app.shows("id:live-room-title")).toBe(false);
+  expect(app.shows("id:live-player-hud >> text:主播乙")).toBe(false);
+  expect(app.shows("id:live-player-hud >> label:Twitch房间号：200")).toBe(false);
   expect(app.shows("id:live-player-hud >> text:主播甲")).toBe(false);
   expect(app.layout(card)?.height).toBe(cardHeight);
   expect(app.layout(tabs)?.y).toBe(tabsTop);

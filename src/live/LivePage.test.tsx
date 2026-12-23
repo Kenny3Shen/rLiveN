@@ -271,7 +271,7 @@ test("手机结果区横滑切换启用平台，首尾不循环", async () => {
   expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
 }, 20_000);
 
-test("进房首帧沿用卡片标题、主播、房号和热度，资料返回后以平台为准", async () => {
+test("进房加载期间顶部不显示标题和直播间信息，加载完成后显示平台资料", async () => {
   const app = await openPage(settingsModule(async () => preferences("bilibili", [])), {
     hot: true, openDelay: 3000,
   });
@@ -279,13 +279,16 @@ test("进房首帧沿用卡片标题、主播、房号和热度，资料返回�
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   await app.press("id:live-room-card-bilibili-bilibili-1");
   await app.waitFor("id:live-room-loading");
+  expect(app.shows("id:live-room-title")).toBe(false);
   expect(app.texts()).not.toContain("B站 直播 1");
-  expect(app.shows(hud + " >> text:B站 主播")).toBe(true);
-  expect(app.shows(hud + " >> label:B站房间号：bilibili-1")).toBe(true);
-  expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(true);
+  expect(app.shows(hud + " >> text:B站 主播")).toBe(false);
+  expect(app.shows(hud + " >> label:B站房间号：bilibili-1")).toBe(false);
+  expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(false);
   expect(app.enabled("id:live-room-more-actions")).toBe(false);
   await app.clock!.fastForward(3000);
   expect(app.texts()).toContain("B站 房间 bilibili-1");
+  expect(app.shows(hud + " >> text:B站 主播")).toBe(true);
+  expect(app.shows(hud + " >> label:B站房间号：bilibili-1")).toBe(true);
   expect(app.shows(hud + " >> label:当前热度：1.2万 人观看")).toBe(false);
 });
 
