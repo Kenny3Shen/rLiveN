@@ -253,7 +253,7 @@ function Assert-ReleaseRunnerGraph(
             throw "release runner 依赖了禁止项：$package。依赖树：$treeLog"
         }
     }
-    foreach ($required in @("nsh-platform-windows", "rlive-native", "rlive-iptv-native")) {
+    foreach ($required in @("nsh-platform-windows", "rlive-native")) {
         if ($treeText -notmatch ("(?m)^" + [regex]::Escape($required) + "\s+v")) {
             throw "release runner 依赖树缺少 $required：$treeLog"
         }

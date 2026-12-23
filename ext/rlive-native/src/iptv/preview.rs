@@ -1,7 +1,7 @@
 use reqwest::{Url, header};
 use rlive_stream_proxy::MediaFormat;
 
-use crate::{IptvChannelCheck, PlaybackProtocol};
+use super::{IptvChannelCheck, PlaybackProtocol};
 
 pub(super) async fn open(
     channel: IptvChannelCheck,
@@ -22,10 +22,10 @@ pub(super) async fn open(
             headers.insert(name, value.parse().map_err(|_| "频道请求头无效")?);
         }
     }
-    let route = rlive_native::configured_proxy_route().map_err(|error| error.to_string())?;
-    rlive_native::open_media(&route, upstream, format, headers).await
+    let route = crate::configured_proxy_route().map_err(|error| error.to_string())?;
+    crate::open_media(&route, upstream, format, headers).await
 }
 
 pub(super) fn close(local_url: &str) {
-    rlive_native::close_media(local_url);
+    crate::close_media(local_url);
 }

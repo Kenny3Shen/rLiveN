@@ -1,10 +1,10 @@
-//! 收藏桥通过共享数据库边界的往返验证。
+//! IPTV 收藏桥通过共享数据库边界的往返验证。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use rlive_history::test_support::{TempDir, create_database};
-use rlive_iptv_native::{Iptv, IptvChannel, PlaybackProtocol};
+use rlive_native::{Iptv, IptvChannel, PlaybackProtocol};
 use rusqlite::Connection;
 use serde_json::json;
 use uuid::Uuid;

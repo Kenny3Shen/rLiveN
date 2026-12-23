@@ -1,4 +1,4 @@
-import type { IptvChannelAvailability as NativeAvailability } from "rlive-iptv-native";
+import type { IptvChannelAvailability as NativeAvailability } from "rlive-native";
 import type { IptvChannel } from "./types";
 
 export const IPTV_AVAILABILITY_CHECK_LIMIT = 120;

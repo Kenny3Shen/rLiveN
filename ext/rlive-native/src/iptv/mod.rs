@@ -1,6 +1,6 @@
-//! Windows NSH 的独立 IPTV 桥。
+//! NSH 的 IPTV 桥。
 //!
-//! TSX 从 `rlive-iptv-native` 导入 `Iptv`，复用 `rlive-iptv` 的 M3U 解析、
+//! TSX 从 `rlive-native` 导入 `Iptv`，复用 `rlive-iptv` 的 M3U 解析、
 //! 大小上限、批量检测上限、去重、并发与媒体探测规则。扩展只负责把
 //! `headers` 白名单拆成 JS 侧的 `userAgent` / `referer`，并在共用的
 //! Tokio 运行时上执行网络请求。
@@ -11,8 +11,9 @@ mod preview;
 mod types;
 
 use nsh_core::prelude::*;
-use rlive_native::{client_for_route, configured_proxy_route, run_network};
 use uuid::Uuid;
+
+use crate::{client_for_route, configured_proxy_route, read_database, run_network, write_database};
 
 use types::favorite_record;
 pub use types::{
@@ -45,7 +46,7 @@ impl Iptv {
     /// `protocol` 为空时按频道地址推断。只返回 User-Agent 与 Referer 请求头。
     pub async fn list_favorites(source_id: String) -> Result<Vec<IptvChannel>, String> {
         run_database(move || {
-            rlive_native::read_database(|connection| {
+            read_database(|connection| {
                 rlive_iptv::favorites::list(connection, &source_id)
                     .map(|favorites| favorites.into_iter().map(IptvChannel::from).collect())
                     .map_err(|error| error.to_string())
@@ -62,7 +63,7 @@ impl Iptv {
     pub async fn add_favorite(source_id: String, channel: IptvChannel) -> Result<(), String> {
         run_database(move || {
             let favorite = favorite_record(source_id, channel);
-            rlive_native::write_database(|connection| {
+            write_database(|connection| {
                 rlive_iptv::favorites::add(connection, favorite)
                     .map(|_| ())
                     .map_err(|error| error.to_string())
@@ -74,7 +75,7 @@ impl Iptv {
     /// 取消关注指定频道源下的一条频道。
     pub async fn remove_favorite(source_id: String, channel_url: String) -> Result<(), String> {
         run_database(move || {
-            rlive_native::write_database(|connection| {
+            write_database(|connection| {
                 rlive_iptv::favorites::remove(connection, &source_id, &channel_url)
                     .map_err(|error| error.to_string())
             })
@@ -88,7 +89,7 @@ impl Iptv {
     /// 组合。关注按更新时间从新到旧排列，分组按名称升序排列。
     pub async fn list_favorite_library() -> Result<IptvFavoriteLibrary, String> {
         run_database(move || {
-            rlive_native::read_database(|connection| {
+            read_database(|connection| {
                 let transaction = connection
                     .unchecked_transaction()
                     .map_err(|error| error.to_string())?;
@@ -118,7 +119,7 @@ impl Iptv {
                 .map(|id| id.trim().to_string())
                 .filter(|id| !id.is_empty())
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
-            rlive_native::write_database(|connection| {
+            write_database(|connection| {
                 rlive_iptv::favorites::upsert_group(
                     connection,
                     rlive_iptv::favorites::IptvFavoriteGroupRecord { id, name },
@@ -133,7 +134,7 @@ impl Iptv {
     /// 删除收藏分组，并把原本属于它的关注保留为未分组。
     pub async fn remove_favorite_group(id: String) -> Result<(), String> {
         run_database(move || {
-            rlive_native::write_database(|connection| {
+            write_database(|connection| {
                 rlive_iptv::favorites::remove_group(connection, &id)
                     .map_err(|error| error.to_string())
             })
@@ -148,7 +149,7 @@ impl Iptv {
         group_id: Option<String>,
     ) -> Result<(), String> {
         run_database(move || {
-            rlive_native::write_database(|connection| {
+            write_database(|connection| {
                 rlive_iptv::favorites::set_group(
                     connection,
                     &source_id,
@@ -216,10 +217,4 @@ fn http_client() -> Result<reqwest::Client, String> {
 
 fn iptv_error(error: rlive_iptv::IptvError) -> String {
     error.to_string()
-}
-
-/// 本 crate 导出给 TSX 的 UI 集。
-#[native_module("rlive-iptv-native")]
-fn native(registry: &mut Registry) {
-    registry.module::<Iptv>();
 }

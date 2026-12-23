@@ -1,4 +1,4 @@
-import { Iptv, type IptvChannel as NativeChannel } from "rlive-iptv-native";
+import { Iptv, type IptvChannel as NativeChannel } from "rlive-native";
 import { diagnose } from "./diagnostics";
 import type { IptvFollowLibraryApi } from "./follow/types";
 import type { IptvChannel, IptvPageProps } from "./iptv/types";

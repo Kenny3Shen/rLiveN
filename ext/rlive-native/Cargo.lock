@@ -2492,6 +2492,7 @@ dependencies = [
  "rlive-follow",
  "rlive-history",
  "rlive-image-cache",
+ "rlive-iptv",
  "rlive-lan-sync",
  "rlive-live",
  "rlive-profile",
@@ -2509,6 +2510,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-segmentation",
  "url",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

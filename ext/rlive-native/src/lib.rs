@@ -23,6 +23,7 @@ mod display_power;
 mod douyu_checkin;
 mod follow;
 mod images;
+mod iptv;
 mod live;
 mod live_captions;
 mod live_captions_audio;
@@ -55,18 +56,24 @@ pub use follow::{
     AnchorFollowItem, AnchorFollowLiveStarted, AnchorFollowRefreshStatus, AnchorFollows,
     AnchorTagItem,
 };
+pub use iptv::{
+    Iptv, IptvChannel, IptvChannelAvailability, IptvChannelCheck, IptvFavoriteEntry,
+    IptvFavoriteGroup, IptvFavoriteLibrary, PlaybackProtocol,
+};
 pub use live::{
     Live, LiveCategory, LivePreparedRoom, LiveRoomItem, LiveRoomPage, LiveRoomSession,
     LiveRoomSource, LiveSubCategory,
 };
 pub use live_captions::{LiveCaptionSnapshot, LiveCaptions};
-pub use network::{close_media, open_media, run_network};
-pub use rlive_live::http_client::client_for_route;
+pub(crate) use network::run_network;
+pub use network::{close_media, open_media};
+pub(crate) use rlive_live::http_client::client_for_route;
+pub(crate) use settings::configured_proxy_route;
 pub use settings::{
     DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences, LiveSitePreferences, ProxySettings,
-    StartupPreferences, configured_proxy_route,
+    StartupPreferences,
 };
-pub use store::{read_database, write_database};
+pub(crate) use store::{read_database, write_database};
 pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem};
 
 /// 原生窗口与现有安装共用的本机设置。
@@ -592,6 +599,7 @@ fn native(registry: &mut Registry) {
     registry.module::<video_library::VideoLibrary>();
     registry.module::<video_download::VideoDownloads>();
     registry.module::<images::ImageCache>();
+    registry.module::<Iptv>();
     registry.module::<profile::Profile>();
     registry.module::<qr_transfer::ProfileQr>();
     registry.module::<recording::Recording>();

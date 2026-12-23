@@ -328,6 +328,61 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
 }
 
 #[test]
+fn iptv_methods_expose_the_page_and_preview_contracts() {
+    let typescript = declarations();
+    for line in [
+        "loadPlaylist(sourceUrl: string): Promise<(IptvChannel)[]>;",
+        "checkChannels(checks: (IptvChannelCheck)[]): Promise<(IptvChannelAvailability)[]>;",
+        "openPreview(channel: IptvChannelCheck, protocol: PlaybackProtocol): Promise<string>;",
+        "closePreview(localUrl: string): void;",
+        "listFavorites(sourceId: string): Promise<(IptvChannel)[]>;",
+        "addFavorite(sourceId: string, channel: IptvChannel): Promise<void>;",
+        "removeFavorite(sourceId: string, channelUrl: string): Promise<void>;",
+        "listFavoriteLibrary(): Promise<IptvFavoriteLibrary>;",
+        "saveFavoriteGroup(name: string, id?: string | null): Promise<IptvFavoriteGroup>;",
+        "removeFavoriteGroup(id: string): Promise<void>;",
+        "setFavoriteGroup(sourceId: string, channelUrl: string, groupId?: string | null): Promise<void>;",
+        "export declare const Iptv: IptvModule;",
+    ] {
+        assert!(
+            typescript.contains(line),
+            "missing {line:?} in\n{typescript}"
+        );
+    }
+}
+
+#[test]
+fn iptv_channel_availability_and_favorite_library_contracts_stay_flattened() {
+    let typescript = declarations();
+    for line in [
+        "export interface IptvChannel {",
+        "logo?: string | null;",
+        "protocol: PlaybackProtocol;",
+        "userAgent?: string | null;",
+        "referer?: string | null;",
+        "available: boolean;",
+        "latencyMs: number;",
+        "httpStatus?: number | null;",
+        "message?: string | null;",
+        "export type PlaybackProtocol = \"flv\" | \"hls\" | \"mpeg_ts\" | \"native\" | \"unknown\";",
+        "export interface IptvFavoriteLibrary {",
+        "favorites: (IptvFavoriteEntry)[];",
+        "groups: (IptvFavoriteGroup)[];",
+        "export interface IptvFavoriteEntry {",
+        "sourceId: string;",
+        "favoriteGroupId?: string | null;",
+        "updatedAt: number;",
+        "channel: IptvChannel;",
+        "export interface IptvFavoriteGroup {",
+    ] {
+        assert!(
+            typescript.contains(line),
+            "missing {line:?} in\n{typescript}"
+        );
+    }
+}
+
+#[test]
 fn records_use_camel_case_fields_and_every_export_is_documented() {
     let typescript = declarations();
     for line in [

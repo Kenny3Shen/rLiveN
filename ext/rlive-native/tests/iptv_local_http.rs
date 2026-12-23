@@ -1,4 +1,4 @@
-//! 用本机 HTTP 服务验证导出模块的 async 端到端行为。
+//! 用本机 HTTP 服务验证 IPTV 导出模块的 async 端到端行为。
 
 use std::future::Future;
 use std::io::{Read, Write};
@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use rlive_history::test_support::{TempDir, create_database};
-use rlive_iptv_native::{Iptv, IptvChannelCheck, PlaybackProtocol};
+use rlive_native::{Iptv, IptvChannelCheck, PlaybackProtocol};
 use rlive_settings::{
     SETTINGS_KEY,
     model::{AppSettings, ProxyMode},

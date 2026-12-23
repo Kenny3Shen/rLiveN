@@ -1,4 +1,4 @@
-import type { PlaybackProtocol } from "rlive-iptv-native";
+import type { PlaybackProtocol } from "rlive-native";
 
 type InferredPlaybackProtocol = Exclude<PlaybackProtocol, "unknown">;
 

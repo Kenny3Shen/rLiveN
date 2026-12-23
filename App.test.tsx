@@ -4,15 +4,13 @@ import type { VideoSearchFilters } from "rlive-native";
 const desktop = { platform: "windows", width: 1280, height: 720, clock: {} } as const;
 const minimumWindow = { ...desktop, width: 960, height: 600 };
 const transitionCover = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='54'%3E%3Crect width='96' height='54' fill='skyblue'/%3E%3C/svg%3E";
-const emptyIptv = {
-  "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
-  "Iptv.loadPlaylist": async () => [],
-};
 const baseNativeModules = {
   "AppStorage.initialize": () => undefined,
   "AnchorFollows.list": async () => [],
   "AnchorFollows.listTags": async () => [],
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
+  "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
+  "Iptv.loadPlaylist": async () => [],
   "Recording.active": [],
   "Recording.pollAutoTargets": async () => [],
   "Settings.getStartupPreferences": async () => { throw new Error("未提供启动快照"); },
@@ -851,7 +849,6 @@ test("主播关注读取失败可重试，缺库时引导到历史并等待用�
         "Database.creationTarget": async () => "rlive.db",
         "Database.create": async () => { created = true; },
       },
-      "rlive-iptv-native": emptyIptv,
     },
   });
   await app.press("id:nav-follow");
@@ -870,7 +867,7 @@ test("最小窗口放大文字后可用键盘切到最后一个直播平台，�
     ...minimumWindow,
     fontScale: 1.5,
     reducedMotion: true,
-    modules: { "rlive-native": baseNativeModules, "rlive-iptv-native": emptyIptv },
+    modules: { "rlive-native": baseNativeModules },
   });
   await app.waitFor("id:live-search-open");
   expect(app.shows("id:live-search-open >> text:搜索")).toBe(true);
@@ -899,8 +896,8 @@ test("Windows 外壳、设置入口与键盘焦点导航", async () => {
     ...desktop,
     colorScheme: "dark",
     modules: {
-      "rlive-native": baseNativeModules,
-      "rlive-iptv-native": {
+      "rlive-native": {
+        ...baseNativeModules,
         "Iptv.listFavoriteLibrary": async () => {
           favoriteRequests++;
           return { favorites: [], groups: [] };
@@ -1032,8 +1029,6 @@ test("主导航切页保留直播和 IPTV 的在途列表请求，但取消离�
             hasMore: false,
           };
         },
-      },
-      "rlive-iptv-native": {
         "Iptv.listFavorites": async () => [],
         "Iptv.loadPlaylist": async () => {
           requests.playlist++;
@@ -1089,8 +1084,6 @@ test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新�
         "Live.browse": async () => { requests.live++; return { items: [], hasMore: false }; },
         "Live.categories": async () => { requests.categories++; return []; },
         "Video.browse": async () => { requests.video++; return { items: [], hasMore: false }; },
-      },
-      "rlive-iptv-native": {
         "Iptv.listFavorites": async () => [],
         "Iptv.loadPlaylist": async () => {
           requests.iptv++;
@@ -1684,7 +1677,6 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
           };
         },
       },
-      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -1762,7 +1754,6 @@ test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统",
           setCalls.push(theme);
         },
       },
-      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -1810,7 +1801,6 @@ test("主题读取失败时默认跟随系统，写入失败提示仅本次生�
           if (failWrites) throw new Error("settings read only");
         },
       },
-      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -1863,7 +1853,6 @@ test("历史记录按原生直播能力标记 B站与抖音可进房", async () 
           },
         ],
       },
-      "rlive-iptv-native": emptyIptv,
     },
   });
 
@@ -1918,8 +1907,6 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
           stopped = id;
           return { ...findItem(id), status: "completed" };
         },
-      },
-      "rlive-iptv-native": {
         "Iptv.listFavoriteLibrary": async () => ({ favorites: [], groups: [] }),
         "Iptv.loadPlaylist": async () => channels,
         "Iptv.openPreview": async () => "http://127.0.0.1:43210/iptv",

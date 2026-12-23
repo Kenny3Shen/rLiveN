@@ -52,7 +52,7 @@ nsh run --target windows
 bun run test:nsh
 bun run test:nsh src/live/LivePage.test.tsx --filter 转圈
 bun run test:iptv
-cargo test --locked --manifest-path ext/rlive-iptv-native/Cargo.toml --test local_http
+cargo test --locked --manifest-path ext/rlive-native/Cargo.toml --test iptv_local_http
 ```
 
 开发复验与发行前验收入口见[集成检查](integration/README.md)。窗口能启动和无界面测试通过均不代替 Windows 媒体验证。诊断截图、日志和数据库只放在忽略目录中。

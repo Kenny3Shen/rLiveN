@@ -28,8 +28,7 @@
     }
   },
   "dependencies": {
-    "rlive-native": { "path": "ext/rlive-native" },
-    "rlive-iptv-native": { "path": "ext/rlive-iptv-native" }
+    "rlive-native": { "path": "ext/rlive-native" }
   },
   "capabilities": {
     "application": true,
