@@ -3,6 +3,7 @@ import { Tab, Tabs } from "nsh/base";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { IconButton } from "./IconButton";
+import { IndicatorBadge } from "./IndicatorBadge";
 import { colorMotion } from "./motion";
 import { isMobile } from "../shell/device";
 
@@ -95,6 +96,7 @@ export function PageTabs(props: {
 export function PageTab(props: {
   label: string;
   count?: string;
+  badge?: string;
   selected: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
@@ -131,6 +133,9 @@ export function PageTab(props: {
       </Text>
       <If when={props.count}>
         <Text class="shrink-0 text-xs leading-5 tabular-nums text-muted-foreground group-selected:text-foreground">{props.count}</Text>
+      </If>
+      <If when={props.badge}>
+        <IndicatorBadge label={props.badge} testID={props.testID && `${props.testID}-badge`} />
       </If>
     </Tab>
   );

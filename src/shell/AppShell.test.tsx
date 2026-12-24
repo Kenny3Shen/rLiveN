@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { visibleMobileTabs } from "./mobileTabs";
+import { indicatorCountLabel } from "../ui/IndicatorBadge";
 
 test("移动端避开刘海和侧边栏，键盘替代底部导航且不叠加手势区", async () => {
   const app = await open("./AppShell.test-entry.tsx", {
@@ -52,4 +53,72 @@ test("移动端视频和 IPTV 入口按各自设置显示，其他页签顺序�
   expect(titles(false, true)).toEqual(["直播", "关注", "IPTV", "设置"]);
   expect(titles(true, false)).toEqual(["直播", "关注", "视频", "设置"]);
   expect(titles(false, false)).toEqual(["直播", "关注", "设置"]);
+});
+
+test("桌面侧栏显示任务数字角标与更新圆点，任务结束后清除", async () => {
+  const app = await open("./AppShell.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { recordingCount: 2, downloadCount: 1, updateAvailable: true } },
+  });
+  await app.waitFor("id:live-route");
+  expect(app.shows("id:nav-follow-badge")).toBe(true);
+  expect(app.shows("id:nav-settings-badge-dot")).toBe(true);
+  expect(app.shows("id:nav-update-badge-dot")).toBe(true);
+  expect(app.accessibility("id:nav-follow")?.description).toBe("3 个进行中任务");
+  expect(app.accessibility("id:nav-settings")?.description).toBe("发现新版本");
+
+  await app.press("id:nav-follow");
+  await app.waitFor("text:anchors");
+  await app.press("id:follow-test-clear-tasks");
+  await app.waitUntil(() => !app.shows("id:nav-follow-badge"));
+});
+
+test("仅录制任务活跃时从其他页面进入关注直达录制页签，已在关注页不自动跳转", async () => {
+  const app = await open("./AppShell.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { recordingCount: 2 } },
+  });
+  await app.waitFor("id:live-route");
+  await app.press("id:nav-follow");
+  await app.waitFor("text:recording");
+
+  await app.press("id:follow-test-select-anchors");
+  await app.waitFor("text:anchors");
+  await app.press("id:nav-follow");
+  await app.wait(50);
+  expect(app.texts()).toContain("anchors");
+});
+
+test("仅下载任务活跃时从其他页面进入关注直达下载页签", async () => {
+  const app = await open("./AppShell.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { downloadCount: 3 } },
+  });
+  await app.waitFor("id:live-route");
+  await app.press("id:nav-follow");
+  await app.waitFor("text:downloads");
+});
+
+test("录制与下载同时活跃时从其他页面进入关注保留原页签", async () => {
+  const app = await open("./AppShell.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { recordingCount: 1, downloadCount: 2 } },
+  });
+  await app.waitFor("id:live-route");
+  await app.press("id:nav-follow");
+  await app.waitFor("text:anchors");
+});
+
+test("任务计数徽标超过 99 显示 99+", () => {
+  expect(indicatorCountLabel(1)).toBe("1");
+  expect(indicatorCountLabel(99)).toBe("99");
+  expect(indicatorCountLabel(100)).toBe("99+");
 });

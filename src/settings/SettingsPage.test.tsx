@@ -50,6 +50,28 @@ test("关于页统一检查 OTA 更新并在下载后提供重启启用", async 
   expect(restarts).toBe(1);
 }, 15_000);
 
+test("设置概览在发现更新时标记关于 rLiveN", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: { params: { autoUpdateCheck: true } },
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForPackage: async () => ({ version: "1.3.0", build: 5 }),
+        checkForUpdate: async () => null,
+        downloadUpdate: async () => {},
+        installAndRestart: async () => {},
+        downloadPackage: async () => {},
+        restartToPackage: async () => {},
+      },
+    },
+  });
+  await app.waitFor("id:settings-about-update-badge");
+  expect(app.accessibility("id:settings-open-about")?.description).toBe("发现新版本 1.3.0");
+}, 15_000);
+
 test("OTA 检查失败时继续检查并展示整包更新", async () => {
   let packageChecks = 0;
   let appChecks = 0;

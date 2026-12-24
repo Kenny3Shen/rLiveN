@@ -1,6 +1,7 @@
 import { linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Icon, Select } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
+import { Downloads } from "./session";
 import { DownloadCover } from "./DownloadCover";
 import { isMobile } from "../shell/device";
 import type { DownloadItem, DownloadTarget } from "./types";
@@ -11,6 +12,7 @@ export function DownloadDialog(props: {
   onOpenChange: (open: boolean) => void;
   onStarted?: (item: DownloadItem) => void;
 }) {
+  const downloads = Downloads();
   const busy = signal(false);
   const activeTarget = () => props.open ? props.target : null;
   const error = linkedSignal<string | null>(() => { activeTarget(); return null; });
@@ -54,7 +56,7 @@ export function DownloadDialog(props: {
     busy.set(true);
     error.set(null);
     try {
-      const item = await downloadsApi.start({
+      const request = {
         kind: target.kind,
         contentId: target.contentId,
         partId: target.partId,
@@ -63,7 +65,8 @@ export function DownloadDialog(props: {
         cover: target.cover ?? "",
         author: target.author ?? "",
         duration: target.duration ?? 0,
-      });
+      };
+      const item = downloads ? await downloads.start(request) : await downloadsApi.start(request);
       props.onStarted?.(item);
       props.onOpenChange(false);
     } catch (reason) {

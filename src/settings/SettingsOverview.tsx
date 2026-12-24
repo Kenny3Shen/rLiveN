@@ -1,9 +1,10 @@
 import { computed, Text, View } from "nsh";
-import { Button, EmptyState, Icon, Input, type IconName } from "../ui";
+import { Button, EmptyState, Icon, IndicatorBadge, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
 import { createEntrance } from "../ui/motion";
 import { SettingsScroll } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
+import { updateCandidate } from "../updates/updateSession";
 
 export type SettingsSectionId =
   | "home"
@@ -142,6 +143,12 @@ function SettingsOverviewRow(props: {
   last: boolean;
   onOpen: () => void;
 }) {
+  const pendingUpdate = () => props.available && props.entry.key === "about" ? updateCandidate() : null;
+  const accessibilityDescription = () => {
+    if (!props.available) return props.reason;
+    const found = pendingUpdate();
+    return found ? `发现新版本 ${found.update.version}` : undefined;
+  };
   return (
     <View class="relative">
       <Button
@@ -150,7 +157,7 @@ function SettingsOverviewRow(props: {
         disabled={!props.available}
         onPress={props.available ? props.onOpen : undefined}
         accessibilityLabel={props.entry.label}
-        accessibilityDescription={props.available ? undefined : props.reason}
+        accessibilityDescription={accessibilityDescription()}
         accessibilityHint={props.available ? undefined : props.reason}
         class={`h-16 w-full flex-row items-center gap-3 rounded-none px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${
           props.available
@@ -166,6 +173,9 @@ function SettingsOverviewRow(props: {
         <Text class="min-w-0 flex-1 truncate text-sm font-medium leading-5 text-foreground">
           {props.entry.label}
         </Text>
+        <If when={pendingUpdate()}>
+          <IndicatorBadge label="新版本" ring="card" testID="settings-about-update-badge" />
+        </If>
         <If
           when={props.available}
           else={

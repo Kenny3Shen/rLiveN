@@ -1,10 +1,20 @@
-import { mount, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "../ui";
 import { AppShell } from "./AppShell";
 
 function TestEntry() {
+  const params = host.params as {
+    recordingCount?: number;
+    downloadCount?: number;
+    updateAvailable?: boolean;
+  } | undefined;
+  const recordingCount = signal(params?.recordingCount ?? 0);
+  const downloadCount = signal(params?.downloadCount ?? 0);
   return (
     <AppShell
+      updateAvailable={params?.updateAvailable === true}
+      activeRecordingCount={() => recordingCount()}
+      activeDownloadCount={() => downloadCount()}
       history={() => (
         <View testID="history-page" class="flex-1 p-4">
           <Text>观看记录</Text>
@@ -27,6 +37,14 @@ function TestEntry() {
             label="打开主播房间"
             testID="follow-test-open-room"
             onPress={() => actions.openRoom({ siteId: "twitch", roomId: "alpha" })}
+          />
+          <Button
+            label="清除活跃任务"
+            testID="follow-test-clear-tasks"
+            onPress={() => {
+              recordingCount.set(0);
+              downloadCount.set(0);
+            }}
           />
         </View>
       )}

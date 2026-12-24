@@ -13,6 +13,7 @@ const baseNativeModules = {
   "Iptv.loadPlaylist": async () => [],
   "Recording.active": [],
   "Recording.pollAutoTargets": async () => [],
+  "VideoDownloads.list": async () => [],
   "Settings.getStartupPreferences": async () => { throw new Error("未提供启动快照"); },
   "Settings.getTheme": async () => "system",
   "Settings.setTheme": async () => undefined,

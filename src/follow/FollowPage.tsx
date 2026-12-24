@@ -5,7 +5,8 @@ import type { RoomImage } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
-import { Icon, PageHeader, PageTab, PageTabs } from "../ui";
+import { Downloads } from "../downloads";
+import { Icon, indicatorCountLabel, PageHeader, PageTab, PageTabs } from "../ui";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { createTabTransition } from "../ui/motion";
 import { AnchorFollowPage } from "./AnchorFollowPage";
@@ -34,6 +35,9 @@ export function FollowPage(props: {
   const iptvPlaying = signal(false);
   const recordingPlaying = signal(false);
   const downloadPlaying = signal(false);
+  const downloads = Downloads();
+  const recordingActiveCount = () => props.recording?.active().length ?? 0;
+  const downloadActiveCount = () => downloads?.activeCount() ?? 0;
   const mobileViews = (): readonly FollowView[] => [
     "anchors",
     "iptv",
@@ -82,7 +86,9 @@ export function FollowPage(props: {
             <If when={props.recording}>
               {(recording) => (
                 <PageTab
-                  label={recording().active().length ? `录制 (${recording().active().length})` : "录制"}
+                  label="录制"
+                  badge={recordingActiveCount() > 0 ? indicatorCountLabel(recordingActiveCount()) : undefined}
+                  accessibilityDescription={recordingActiveCount() > 0 ? `${recordingActiveCount()} 个进行中的录制任务` : undefined}
                   icon={<Icon name="cassette-tape" size={16} tone={props.view === "recording" ? "foreground" : "muted"} />}
                   selected={props.view === "recording"}
                   testID="follow-tab-recording"
@@ -93,6 +99,8 @@ export function FollowPage(props: {
             <If when={props.downloads !== undefined}>
               <PageTab
                 label="下载"
+                badge={downloadActiveCount() > 0 ? indicatorCountLabel(downloadActiveCount()) : undefined}
+                accessibilityDescription={downloadActiveCount() > 0 ? `${downloadActiveCount()} 个进行中的下载任务` : undefined}
                 icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
                 selected={props.view === "downloads"}
                 testID="follow-tab-downloads"

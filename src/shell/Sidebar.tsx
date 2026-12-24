@@ -10,7 +10,7 @@ import {
   View,
 } from "nsh";
 import type { HomeEntryControls } from "../settings/homeEntryPreference";
-import { IconButton, layout } from "../ui";
+import { IconButton, indicatorCountLabel, layout } from "../ui";
 import { NavigationButton } from "../ui/NavigationButton";
 import { motionDuration } from "../ui/motion";
 import { setThemePreference } from "../settings/themePreference";
@@ -30,6 +30,9 @@ const fixedFooterHeight =
 function SidebarItem(props: {
   item: SidebarNavigationItem;
   selected: boolean;
+  badge?: string;
+  dot?: boolean;
+  accessibilityDescription?: string;
   onPress: () => void;
 }) {
   return (
@@ -39,6 +42,9 @@ function SidebarItem(props: {
       selected={props.selected}
       disabled={!props.item.available}
       disabledReason={props.item.available ? undefined : `${props.item.label}，尚未迁移`}
+      badge={props.badge}
+      dot={props.dot}
+      accessibilityDescription={props.accessibilityDescription}
       testID={`nav-${props.item.id}`}
       onPress={props.onPress}
     />
@@ -69,8 +75,20 @@ export function Sidebar(props: {
   homeEntry: HomeEntryControls;
   multiRoomAvailable?: boolean;
   updateAvailable?: boolean;
+  recordingActiveCount?: () => number;
+  downloadActiveCount?: () => number;
   onOpenUpdate?: () => void;
 }) {
+  const activeTaskCount = () => (props.recordingActiveCount?.() ?? 0) + (props.downloadActiveCount?.() ?? 0);
+  const followBadge = () => {
+    const count = activeTaskCount();
+    return count > 0 ? indicatorCountLabel(count) : undefined;
+  };
+  const followDescription = () => {
+    const count = activeTaskCount();
+    return count > 0 ? `${count} 个进行中任务` : undefined;
+  };
+  const updateDescription = () => props.updateAvailable ? "发现新版本" : undefined;
   const primaryItems = computed(() =>
     primaryNavigation
       .filter((item) => (
@@ -170,6 +188,8 @@ export function Sidebar(props: {
             <SidebarItem
               item={item()}
               selected={item().destination === props.destination}
+              badge={item().id === "follow" ? followBadge() : undefined}
+              accessibilityDescription={item().id === "follow" ? followDescription() : undefined}
               onPress={() => {
                 const destination = item().destination;
                 if (destination) props.onSelect(destination);
@@ -183,6 +203,8 @@ export function Sidebar(props: {
               icon="download"
               label="升级"
               selected={false}
+              dot={props.updateAvailable}
+              accessibilityDescription={updateDescription()}
               testID="nav-update"
               onPress={props.onOpenUpdate}
             />
@@ -198,6 +220,8 @@ export function Sidebar(props: {
               <SidebarItem
                 item={item()}
                 selected={item().destination === props.destination}
+                dot={item().id === "settings" && props.updateAvailable}
+                accessibilityDescription={item().id === "settings" ? updateDescription() : undefined}
                 onPress={() => {
                   const destination = item().destination;
                   if (destination) props.onSelect(destination);

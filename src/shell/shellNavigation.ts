@@ -17,6 +17,8 @@ export type ShellNavigationOptions = {
   guardNavigation?: (navigate: () => void) => void;
   onOpenIptv?: () => void;
   onOpeningRoom?: (target: LiveRoomTarget) => void;
+  activeRecordingCount?: () => number;
+  activeDownloadCount?: () => number;
 };
 
 export function createShellNavigation(
@@ -50,7 +52,18 @@ export function createShellNavigation(
     else update();
   }
 
+  function selectFollowViewForActiveTasks() {
+    const recordings = options.activeRecordingCount?.() ?? 0;
+    const downloads = options.activeDownloadCount?.() ?? 0;
+    const current = followView();
+    const currentActive = (current === "recording" && recordings > 0) || (current === "downloads" && downloads > 0);
+    if (currentActive) return;
+    if (recordings > 0 && downloads === 0) followView.set("recording");
+    else if (downloads > 0 && recordings === 0) followView.set("downloads");
+  }
+
   function select(next: ShellDestination) {
+    const enteringFollow = next === "follow" && destination() !== "follow";
     navigate(() => {
       if (next === "history") historyOrigin = destination() === "follow" ? "follow" : "settings";
       if (next === "iptv") options.onOpenIptv?.();
@@ -59,6 +72,7 @@ export function createShellNavigation(
       mobilePagePlayerActive.set(false);
       historyState.set(null);
       followState = null;
+      if (enteringFollow) selectFollowViewForActiveTasks();
       route.set({ kind: "page", destination: next });
     });
   }

@@ -1,8 +1,6 @@
 import {
   cleanup,
   computed,
-  effect,
-  resource,
   signal,
   Text,
   View,
@@ -27,6 +25,7 @@ import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMo
 import { Progress } from "../ui/Progress";
 import { skeletonMotion } from "../ui/motion";
 import { downloadsApi, downloadMessage } from "./api";
+import { Downloads, createDownloadsSession } from "./session";
 import { DownloadCover } from "./DownloadCover";
 import { DownloadPlayback } from "./DownloadPlayback";
 import {
@@ -34,7 +33,6 @@ import {
   downloadQualityLabel,
   downloadStatusLabel,
   downloadStatusTone,
-  isDownloadActive,
   isDownloadUnfinished,
 } from "./format";
 import type { DownloadItem } from "./types";
@@ -97,16 +95,16 @@ export function DownloadsPage(props: {
   onPlayingChange?: (playing: boolean) => void;
 }) {
   const scope = signal<Scope>("all");
-  const revision = signal(0);
   const playing = signal<DownloadItem | null>(null);
   const deleting = signal<DownloadItem | null>(null);
   const busy = signal<string | null>(null);
   const notice = signal<{ text: string; error: boolean } | null>(null);
   const reveal = createCollectionMotion();
+  const contextDownloads = Downloads();
+  const downloads = contextDownloads ?? createDownloadsSession();
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  const saved = resource(revision, () => downloadsApi.list());
-  const rows = () => saved() ?? [];
-  const loading = computed(() => saved() === undefined && saved.loading());
+  const rows = () => downloads.items() ?? [];
+  const loading = computed(() => downloads.items() === undefined && downloads.loading());
   const scopedItems = computed(() => {
     const all = rows();
     return scope() === "completed"
@@ -133,13 +131,6 @@ export function DownloadsPage(props: {
     props.onPlayingChange?.(false);
   });
 
-  effect(() => {
-    if (saved.loading() || saved.state() === "errored") return;
-    if (!rows().some((item) => isDownloadActive(item.status))) return;
-    const timer = setTimeout(() => void saved.refetch(), 1000);
-    return () => clearTimeout(timer);
-  });
-
   function notify(text: string, error = false) {
     clearTimeout(noticeTimer);
     notice.set({ text, error });
@@ -161,7 +152,6 @@ export function DownloadsPage(props: {
     try {
       await operation();
       if (success) notify(success);
-      await saved.refetch();
     } catch (error) {
       notify(downloadMessage(error), true);
     } finally {
@@ -175,7 +165,7 @@ export function DownloadsPage(props: {
     await action(
       item,
       async () => {
-        await downloadsApi.remove(item.id);
+        await downloads.remove(item.id);
         deleting.set(null);
       },
       "下载已删除",
@@ -285,37 +275,37 @@ export function DownloadsPage(props: {
                 <DownloadSkeleton />
               </If>
 
-              <If when={saved.state() === "errored" && saved() === undefined}>
+              <If when={downloads.error() !== undefined && downloads.items() === undefined}>
                 <EmptyState
                   collection
                   testID="downloads-error"
                   title="下载列表加载失败"
-                  description={downloadMessage(saved.error())}
+                  description={downloadMessage(downloads.error())}
                   icon="circle-alert"
                   action={
                     <Button
                       label="重试"
                       size="sm"
                       testID="downloads-retry"
-                      onPress={() => void saved.refetch()}
+                      onPress={() => void downloads.refresh()}
                     />
                   }
                 />
               </If>
 
-              <If when={saved.state() === "errored" && saved() !== undefined}>
+              <If when={downloads.error() !== undefined && downloads.items() !== undefined}>
                 <View
                   testID="downloads-refresh-error"
                   class="flex-row items-center gap-2 rounded-lg border border-border bg-card p-3"
                 >
                   <Text role="alert" class="min-w-0 flex-1 text-sm text-destructive">
-                    {downloadMessage(saved.error())}
+                    {downloadMessage(downloads.error())}
                   </Text>
                   <Button
                     label="重试"
                     size="sm"
                     testID="downloads-refresh-retry"
-                    onPress={() => void saved.refetch()}
+                    onPress={() => void downloads.refresh()}
                   />
                 </View>
               </If>
@@ -324,13 +314,13 @@ export function DownloadsPage(props: {
                 when={
                   !scopedItems().length &&
                   !loading() &&
-                  saved() !== undefined
+                  downloads.items() !== undefined
                 }
               >
                 <RefreshEmpty
-                  refreshing={saved.loading()}
-                  refreshDisabled={saved.loading()}
-                  onRefresh={() => void saved.refetch()}
+                  refreshing={downloads.loading()}
+                  refreshDisabled={downloads.loading()}
+                  onRefresh={() => void downloads.refresh()}
                 >
                   <EmptyState
                     collection
@@ -362,9 +352,9 @@ export function DownloadsPage(props: {
                   each={scopedItems()}
                   keyExtractor={(item) => item.id}
                   estimatedItemSize={108}
-                  refreshing={saved.loading()}
-                  refreshDisabled={saved.loading()}
-                  onRefresh={() => void saved.refetch()}
+                  refreshing={downloads.loading()}
+                  refreshDisabled={downloads.loading()}
+                  onRefresh={() => void downloads.refresh()}
                 >
                   {(read, index) => (
                     <CollectionRevealItem reveal={reveal} index={index}>
@@ -393,7 +383,7 @@ export function DownloadsPage(props: {
                               label="暂停"
                               testID={`download-pause:${read().id}`}
                               disabled={busy() !== null}
-                              onPress={() => void action(read(), () => downloadsApi.pause(read().id), "已暂停下载")}
+                              onPress={() => void action(read(), () => downloads.pause(read().id), "已暂停下载")}
                             />
                           </If>
                           <If when={read().status === "paused" || read().status === "failed"}>
@@ -402,7 +392,7 @@ export function DownloadsPage(props: {
                               label={read().status === "failed" ? "重试" : "继续"}
                               testID={`download-resume:${read().id}`}
                               disabled={busy() !== null}
-                              onPress={() => void action(read(), () => downloadsApi.resume(read().id), "已继续下载")}
+                              onPress={() => void action(read(), () => downloads.resume(read().id), "已继续下载")}
                             />
                           </If>
                           <If when={read().status === "completed"}>

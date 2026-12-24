@@ -8,6 +8,7 @@ export { FloatingAction } from "./FloatingAction";
 export { FollowButton } from "./FollowButton";
 export { RefreshEmpty, RefreshList } from "./RefreshList";
 export { Icon, SwapIcon, type IconName, type IconSize } from "./Icon";
+export { IndicatorBadge, indicatorCountLabel } from "./IndicatorBadge";
 export { IconButton, mediaIconSize } from "./IconButton";
 export { LoadingIndicator } from "./LoadingIndicator";
 export { MediaActionTile } from "./MediaActionTile";

@@ -4,7 +4,7 @@ import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
 import "./assets/GEIST-LICENSE.txt?url";
 import theme from "./theme.json";
-import { DownloadsPage } from "./src/downloads";
+import { createDownloadsSession, Downloads, DownloadsPage } from "./src/downloads";
 import { FollowPage } from "./src/follow/FollowPage";
 import { createAnchorFollowsApi } from "./src/follow/anchorFollowsApi";
 import { IptvFollowPage } from "./src/follow/IptvFollowPage";
@@ -56,6 +56,7 @@ function App(props: { recording: RecordingController }) {
   const liveStartNotifications = createLiveStartNotifications(toasts, startup);
   const follows = createAnchorFollowsApi(liveStartNotifications);
   const videoCatalog = createVideoCatalog();
+  const downloads = createDownloadsSession();
   const iptvBrowse = createIptvBrowseSession(loadPlaylist);
   const videoFollowGroup = signal<string | null>(null);
   const updateDialogOpen = linkedSignal(() => !isMobile && updateNotice() !== null);
@@ -66,9 +67,12 @@ function App(props: { recording: RecordingController }) {
   queueMicrotask(initializeUpdateCheck);
 
   return (
-    <AppShell
+    <Downloads.Provider value={downloads}>
+      <AppShell
       startup={startup}
       updateAvailable={!isMobile && updateCandidate() !== null}
+      activeRecordingCount={() => props.recording.active().length}
+      activeDownloadCount={() => downloads.activeCount()}
       onOpenUpdate={() => updateDialogOpen.set(true)}
       guardNavigation={props.recording.guardLeave}
       onOpenIptv={iptvBrowse.start}
@@ -202,7 +206,8 @@ function App(props: { recording: RecordingController }) {
           )}
         />
       )}
-    />
+      />
+    </Downloads.Provider>
   );
 }
 

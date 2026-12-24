@@ -7,6 +7,7 @@ import type { HistoryPageState } from "../history/historyModel";
 import type { LiveRoomTarget } from "../live/types";
 import type { RoomImage } from "../live/roomTransition";
 import { createImageTransition, ReturnImage, ImageTransition, type VideoImage } from "../ui/imageTransition";
+import { indicatorCountLabel } from "../ui/IndicatorBadge";
 import {
   createHomeEntryControls,
   type HomeEntryControls,
@@ -91,6 +92,11 @@ export function AppShell(props: ShellNavigationOptions & {
   const transition = createImageTransition();
   const navigation = createShellNavigation(props, transition);
   const { destination, roomTarget, select, backFromHistory, onWindowFillChange, onMobilePlayerChange } = navigation;
+  const activeTaskCount = () => (props.activeRecordingCount?.() ?? 0) + (props.activeDownloadCount?.() ?? 0);
+  const followBadge = () => {
+    const count = activeTaskCount();
+    return count > 0 ? indicatorCountLabel(count) : undefined;
+  };
   const homeEntry = createHomeEntryControls(Boolean(props.video), props.startup);
   const tabs = computed(() => visibleMobileTabs(homeEntry.video?.visible() ?? false, homeEntry.iptv.visible()));
   const mobileSelectedIndex = computed(() => {
@@ -148,6 +154,8 @@ export function AppShell(props: ShellNavigationOptions & {
             homeEntry={homeEntry}
             multiRoomAvailable={Boolean(props.multiRoom)}
             updateAvailable={props.updateAvailable}
+            recordingActiveCount={props.activeRecordingCount}
+            downloadActiveCount={props.activeDownloadCount}
             onOpenUpdate={props.onOpenUpdate}
           />
         </If>
@@ -235,6 +243,11 @@ export function AppShell(props: ShellNavigationOptions & {
             items={tabs().map((tab) => ({
               title: tab.title,
               icon: <TabBarIcon svg={mobileTabIcons[tab.icon]} />,
+              badge: tab.destination === "follow"
+                ? followBadge()
+                : tab.destination === "settings" && props.updateAvailable
+                  ? ""
+                  : undefined,
             }))}
             selectedIndex={mobileSelectedIndex()}
             onChange={({ index }) => {
