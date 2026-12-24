@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-label="rLiveN 原生架构分层图">
+  <defs>
+    <style>
+      .sans { font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif; }
+      .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, 'SF Mono', monospace; }
+    </style>
+    <linearGradient id="archBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0C101C"/>
+      <stop offset="100%" stop-color="#12192D"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#6E86FF"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#46D496"/>
+    </marker>
+  </defs>
+
+  <!-- Outer background -->
+  <rect width="1120" height="340" rx="20" fill="url(#archBg)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="338.5" rx="19.25" fill="none" stroke="#25304F" stroke-width="1.5"/>
+
+  <!-- Title -->
+  <text x="36" y="42" class="sans" font-size="19" font-weight="700" fill="#F2F5FC">单进程混合原生架构</text>
+  <text x="224" y="42" class="sans" font-size="13" font-weight="500" fill="#8B97B8">UI 线程零阻塞 I/O，Rust 类型自动生成桥接，本机回环中继与独立录制链路</text>
+
+  <!-- ==================== Column 1: NSH Native UI ==================== -->
+  <g transform="translate(36, 66)">
+    <rect width="236" height="242" rx="14" fill="#151C31" stroke="#2C3B66" stroke-width="1.2"/>
+    <rect x="16" y="16" width="84" height="22" rx="6" fill="#212E55"/>
+    <text x="58" y="31" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#A5B8FF">NSH 0.10.1</text>
+    <text x="16" y="60" class="sans" font-size="15" font-weight="700" fill="#EFF3FC">原生视图与交互层</text>
+    <text x="16" y="80" class="mono" font-size="10.5" fill="#7E8DB2">QuickJS + TSX Signals</text>
+
+    <rect x="16" y="96" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="113" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">Windows &amp; Android 原生组件</text>
+    <text x="28" y="127" class="sans" font-size="10" fill="#8C99BA">系统焦点环、键盘快捷键与触屏手势</text>
+
+    <rect x="16" y="142" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="159" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">细粒度响应式 &amp; 120Hz 飘屏</text>
+    <text x="28" y="173" class="sans" font-size="10" fill="#8C99BA">组件运行一次，支持共享封面过渡</text>
+
+    <rect x="16" y="188" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="205" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">平台原生媒体运行时</text>
+    <text x="28" y="219" class="sans" font-size="10" fill="#8C99BA">仅以媒体时钟正向推进确认起播</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="278" y1="150" x2="314" y2="150" stroke="#6E86FF" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="316" y1="176" x2="280" y2="176" stroke="#6E86FF" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="297" y="139" text-anchor="middle" class="mono" font-size="9.5" fill="#9BB0FF">类型桥接</text>
+
+  <!-- ==================== Column 2: Rust Extension ==================== -->
+  <g transform="translate(322, 66)">
+    <rect width="236" height="242" rx="14" fill="#151C31" stroke="#2C3B66" stroke-width="1.2"/>
+    <rect x="16" y="16" width="102" height="22" rx="6" fill="#252C4A"/>
+    <text x="67" y="31" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#C4B5FF">rlive-native</text>
+    <text x="16" y="60" class="sans" font-size="15" font-weight="700" fill="#EFF3FC">Rust 原生扩展编排</text>
+    <text x="16" y="80" class="mono" font-size="10.5" fill="#7E8DB2">#[native_module] 异步运行时</text>
+
+    <rect x="16" y="96" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="113" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">会话生命周期与并发隔离</text>
+    <text x="28" y="127" class="sans" font-size="10" fill="#8C99BA">直播预取、换线保流与离页即释放</text>
+
+    <rect x="16" y="142" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="159" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">设备端 CrispASR 语音字幕</text>
+    <text x="28" y="173" class="sans" font-size="10" fill="#8C99BA">进程树音频采样（Qwen3-ASR / xASR）</text>
+
+    <rect x="16" y="188" width="204" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="205" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">SQLite 事务与加密局域网同步</text>
+    <text x="28" y="219" class="sans" font-size="10" fill="#8C99BA">rLive 旧库无损迁移与扫码配对</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="564" y1="163" x2="600" y2="163" stroke="#46D496" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+  <!-- ==================== Column 3: Domain Crates & Media Relay ==================== -->
+  <g transform="translate(608, 66)">
+    <rect width="248" height="242" rx="14" fill="#151C31" stroke="#2B4D4B" stroke-width="1.2"/>
+    <rect x="16" y="16" width="92" height="22" rx="6" fill="#193833"/>
+    <text x="62" y="31" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#7CE8B7">crates/*</text>
+    <text x="16" y="60" class="sans" font-size="15" font-weight="700" fill="#EFF3FC">领域服务与媒体管线</text>
+    <text x="16" y="80" class="mono" font-size="10.5" fill="#7E8DB2">纯 Rust 协议链 + 精简 FFmpeg</text>
+
+    <rect x="16" y="96" width="216" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="113" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">站点解析与实时弹幕状态机</text>
+    <text x="28" y="127" class="mono" font-size="9.5" fill="#8C99BA">rlive-live / rlive-video / danmaku</text>
+
+    <rect x="16" y="142" width="216" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="159" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">本机回环媒体中继（零转码）</text>
+    <text x="28" y="173" class="sans" font-size="10" fill="#8C99BA">FLV→HLS 分片拼接与 DASH→fMP4</text>
+
+    <rect x="16" y="188" width="216" height="38" rx="8" fill="#1A233D" stroke="#29365B" stroke-width="1"/>
+    <text x="28" y="205" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">独立录制、下载与 ASS 导出</text>
+    <text x="28" y="219" class="sans" font-size="10" fill="#8C99BA">FFmpeg SDK (&lt;4 MiB) 流复制直出</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="862" y1="163" x2="898" y2="163" stroke="#6E86FF" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- ==================== Column 4: Multi-Source & Local Ecosystem ==================== -->
+  <g transform="translate(906, 66)">
+    <rect width="178" height="242" rx="14" fill="#151C31" stroke="#2A365B" stroke-width="1.2"/>
+    <text x="16" y="34" class="sans" font-size="14" font-weight="700" fill="#EFF3FC">多源接入与投送</text>
+
+    <rect x="16" y="50" width="146" height="40" rx="8" fill="#1A233D"/>
+    <text x="26" y="67" class="sans" font-size="11" font-weight="600" fill="#FF9EB5">7 大直播平台</text>
+    <text x="26" y="81" class="sans" font-size="9.5" fill="#8C99BA">B站 / 斗鱼 / 虎牙 / 抖音 等</text>
+
+    <rect x="16" y="98" width="146" height="40" rx="8" fill="#1A233D"/>
+    <text x="26" y="115" class="sans" font-size="11" font-weight="600" fill="#9BB0FF">在线点播与短视频</text>
+    <text x="26" y="129" class="sans" font-size="9.5" fill="#8C99BA">B站视频 / 番剧 / Story / AcFun</text>
+
+    <rect x="16" y="146" width="146" height="40" rx="8" fill="#1A233D"/>
+    <text x="26" y="163" class="sans" font-size="11" font-weight="600" fill="#7CE8B7">IPTV 与 DLNA 投屏</text>
+    <text x="26" y="177" class="sans" font-size="9.5" fill="#8C99BA">M3U 清单 / 直链 / 电视渲染器</text>
+
+    <rect x="16" y="194" width="146" height="34" rx="8" fill="#1A233D"/>
+    <text x="26" y="215" class="sans" font-size="11" font-weight="600" fill="#FFD485">签名 OTA 与整包升级</text>
+  </g>
+</svg>

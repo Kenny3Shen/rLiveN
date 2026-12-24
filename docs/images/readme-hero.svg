@@ -1,0 +1,364 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-label="rLiveN 原生桌面与移动端产品总览">
+  <defs>
+    <style>
+      .sans { font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif; }
+      .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, 'SF Mono', monospace; }
+    </style>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0E18"/>
+      <stop offset="55%" stop-color="#101526"/>
+      <stop offset="100%" stop-color="#13192D"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="0.22" cy="0.24" r="0.5">
+      <stop offset="0%" stop-color="#6E86FF" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#6E86FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="0.82" cy="0.72" r="0.45">
+      <stop offset="0%" stop-color="#3CD28D" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#3CD28D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stageBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171E33"/>
+      <stop offset="48%" stop-color="#0F1423"/>
+      <stop offset="100%" stop-color="#1D1834"/>
+    </linearGradient>
+    <radialGradient id="stageGlow" cx="0.45" cy="0.46" r="0.55">
+      <stop offset="0%" stop-color="#5B78FF" stop-opacity="0.26"/>
+      <stop offset="60%" stop-color="#9A5BFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0F1423" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="phoneCardA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#273663"/>
+      <stop offset="100%" stop-color="#19213C"/>
+    </linearGradient>
+    <linearGradient id="phoneCardB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4A274F"/>
+      <stop offset="100%" stop-color="#1F1C36"/>
+    </linearGradient>
+    <linearGradient id="phoneCardC" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1D3F4B"/>
+      <stop offset="100%" stop-color="#172235"/>
+    </linearGradient>
+    <linearGradient id="phoneCardD" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3D3122"/>
+      <stop offset="100%" stop-color="#1D1F33"/>
+    </linearGradient>
+    <filter id="winShadow" x="-6%" y="-6%" width="114%" height="118%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#03050A" flood-opacity="0.62"/>
+    </filter>
+    <filter id="phoneShadow" x="-12%" y="-10%" width="126%" height="126%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020308" flood-opacity="0.72"/>
+    </filter>
+    <clipPath id="desktopClip">
+      <rect x="44" y="42" width="760" height="446" rx="14"/>
+    </clipPath>
+    <clipPath id="phoneClip">
+      <rect x="836" y="76" width="240" height="416" rx="26"/>
+    </clipPath>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1120" height="560" rx="20" fill="url(#canvasBg)"/>
+  <rect width="1120" height="560" rx="20" fill="url(#glowLeft)"/>
+  <rect width="1120" height="560" rx="20" fill="url(#glowRight)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="558.5" rx="19.25" fill="none" stroke="#26304D" stroke-width="1.5"/>
+
+  <!-- ==================== Windows Native Window ==================== -->
+  <g filter="url(#winShadow)">
+    <g clip-path="url(#desktopClip)">
+      <!-- Window surface -->
+      <rect x="44" y="42" width="760" height="446" fill="#0F131F"/>
+
+      <!-- Hidden-style native title bar (36px) -->
+      <rect x="44" y="42" width="760" height="34" fill="#131827"/>
+      <line x1="44" y1="76" x2="804" y2="76" stroke="#242C44" stroke-width="1"/>
+      <rect x="58" y="51" width="16" height="16" rx="4" fill="#5D78FF"/>
+      <polygon points="64,55 64,63 70.5,59" fill="#FFFFFF"/>
+      <text x="82" y="63" class="sans" font-size="12.5" font-weight="600" fill="#EAEFFA">rLiveN</text>
+      <rect x="132" y="50" width="96" height="18" rx="9" fill="#1C2540" stroke="#2F3D69" stroke-width="1"/>
+      <text x="180" y="62.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#9BB0FF">Windows 原生</text>
+
+      <!-- Window caption controls -->
+      <line x1="726" y1="59" x2="736" y2="59" stroke="#8E9AB8" stroke-width="1.3"/>
+      <rect x="753" y="54" width="9" height="9" fill="none" stroke="#8E9AB8" stroke-width="1.3"/>
+      <path d="M780 54l9 9M789 54l-9 9" stroke="#8E9AB8" stroke-width="1.3"/>
+
+      <!-- Left Navigation Rail (60px) -->
+      <rect x="44" y="76" width="60" height="412" fill="#141929"/>
+      <line x1="104" y1="76" x2="104" y2="488" stroke="#242C44" stroke-width="1"/>
+
+      <!-- Active Nav: 直播 -->
+      <rect x="52" y="88" width="44" height="46" rx="10" fill="#232F54"/>
+      <circle cx="74" cy="104" r="3" fill="#8EA6FF"/>
+      <path d="M68 99a8 8 0 0 0 0 10M80 99a8 8 0 0 1 0 10" fill="none" stroke="#8EA6FF" stroke-width="1.6" stroke-linecap="round"/>
+      <text x="74" y="126" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#BAC8FF">直播</text>
+
+      <!-- Nav: 视频 -->
+      <rect x="66" y="149" width="16" height="12" rx="2.5" fill="none" stroke="#8B96B5" stroke-width="1.5"/>
+      <polygon points="72.5,152.5 72.5,157.5 77,155" fill="#8B96B5"/>
+      <text x="74" y="176" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">视频</text>
+
+      <!-- Nav: IPTV -->
+      <rect x="66" y="199" width="16" height="12" rx="2.5" fill="none" stroke="#8B96B5" stroke-width="1.5"/>
+      <path d="M70 195l4 4 4-4" fill="none" stroke="#8B96B5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="74" y="226" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">IPTV</text>
+
+      <!-- Nav: 多画面 -->
+      <rect x="66" y="247" width="7" height="6" rx="1.2" fill="none" stroke="#8B96B5" stroke-width="1.4"/>
+      <rect x="75" y="247" width="7" height="6" rx="1.2" fill="none" stroke="#8B96B5" stroke-width="1.4"/>
+      <rect x="66" y="255" width="7" height="6" rx="1.2" fill="none" stroke="#8B96B5" stroke-width="1.4"/>
+      <rect x="75" y="255" width="7" height="6" rx="1.2" fill="none" stroke="#8B96B5" stroke-width="1.4"/>
+      <text x="74" y="276" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">多画面</text>
+
+      <!-- Nav: 关注 -->
+      <path d="M74 311l-5.5-5.2a3.6 3.6 0 0 1 5.1-5.1l.4.4.4-.4a3.6 3.6 0 0 1 5.1 5.1Z" fill="none" stroke="#8B96B5" stroke-width="1.5" stroke-linejoin="round"/>
+      <text x="74" y="326" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">关注</text>
+
+      <!-- Nav: 历史 -->
+      <circle cx="74" cy="354" r="6.5" fill="none" stroke="#8B96B5" stroke-width="1.5"/>
+      <path d="M74 350.5v3.8l2.5 1.5" fill="none" stroke="#8B96B5" stroke-width="1.5" stroke-linecap="round"/>
+      <text x="74" y="375" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">历史</text>
+
+      <!-- Bottom Nav: 设置 -->
+      <circle cx="74" cy="452" r="5.5" fill="none" stroke="#8B96B5" stroke-width="1.5"/>
+      <circle cx="74" cy="452" r="2" fill="#8B96B5"/>
+      <text x="74" y="473" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8B96B5">设置</text>
+
+      <!-- ==================== Main Video Stage ==================== -->
+      <rect x="104" y="76" width="484" height="376" fill="url(#stageBg)"/>
+      <rect x="104" y="76" width="484" height="376" fill="url(#stageGlow)"/>
+
+      <!-- Subtle stage visual artwork (abstract live stream scene) -->
+      <circle cx="346" cy="248" r="96" fill="#5D78FF" fill-opacity="0.09"/>
+      <circle cx="346" cy="248" r="62" fill="#7D94FF" fill-opacity="0.12"/>
+      <path d="M104 356 Q 230 316 346 344 T 588 326 L 588 452 L 104 452 Z" fill="#0B0F1C" fill-opacity="0.58"/>
+
+      <!-- Top HUD bar -->
+      <rect x="114" y="86" width="464" height="36" rx="10" fill="#0E1322" fill-opacity="0.76" stroke="#2A3556" stroke-width="1"/>
+      <rect x="124" y="95" width="42" height="18" rx="5" fill="#FB7299" fill-opacity="0.20" stroke="#FB7299" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="145" y="107.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#FF97B5">Bilibili</text>
+      <text x="175" y="108" class="sans" font-size="12.5" font-weight="600" fill="#F2F5FC">官方赛事主舞台（原画 60fps）</text>
+
+      <!-- Recording active pill in HUD -->
+      <rect x="424" y="94" width="82" height="20" rx="10" fill="#3A1822" stroke="#E05268" stroke-width="1"/>
+      <circle cx="436" cy="104" r="3.5" fill="#FF5D73"/>
+      <text x="470" y="107.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#FFB3BE">REC 18:42</text>
+
+      <!-- DLNA / Audio-only quick pill -->
+      <rect x="514" y="94" width="54" height="20" rx="10" fill="#1A2238" stroke="#313F66" stroke-width="1"/>
+      <text x="541" y="107.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#B9C6E8">投屏</text>
+
+      <!-- 120Hz Danmaku Overlay -->
+      <!-- Self / SC pinned center track -->
+      <rect x="242" y="132" width="208" height="24" rx="12" fill="#171F38" fill-opacity="0.86" stroke="#7A92FF" stroke-width="1.2"/>
+      <text x="346" y="147.5" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#E8EEFF">原生 120Hz 飘屏流畅不掉帧</text>
+
+      <!-- Scrolling Danmaku tracks -->
+      <text x="132" y="177" class="sans" font-size="13" font-weight="700" fill="#FFFFFF" fill-opacity="0.90">前排打卡！原画线路秒开</text>
+      <rect x="284" y="164" width="32" height="17" rx="8.5" fill="#1E2742" fill-opacity="0.85"/>
+      <text x="300" y="176" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#9DB2FF">×12</text>
+
+      <text x="372" y="196" class="sans" font-size="13" font-weight="700" fill="#8CE8FF" fill-opacity="0.92">本地语音字幕 + 实时双语翻译太实用了</text>
+      <text x="168" y="216" class="sans" font-size="12.5" font-weight="700" fill="#FFE082" fill-opacity="0.90">边看边录，还能直接导出 ASS 弹幕轨</text>
+
+      <!-- Local ASR Live Captions Box (CrispASR) -->
+      <rect x="136" y="328" width="420" height="68" rx="12" fill="#0B0F1C" fill-opacity="0.86" stroke="#33436E" stroke-width="1"/>
+      <rect x="148" y="337" width="84" height="17" rx="5" fill="#1E2B4D"/>
+      <text x="190" y="349" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#98B0FF">本地语音字幕</text>
+      <text x="240" y="349" class="sans" font-size="10" font-weight="500" fill="#8D9AB8">Qwen3-ASR 进程音频直采 / 自动翻译</text>
+      <text x="148" y="369" class="sans" font-size="12" font-weight="600" fill="#F3F6FD">Welcome back to the finals, round three starts right now.</text>
+      <text x="148" y="386" class="sans" font-size="11.5" font-weight="500" fill="#9BE7C4">欢迎回到总决赛现场，第三局比赛现在正式开始。</text>
+
+      <!-- Bottom Player Control Bar -->
+      <rect x="114" y="406" width="464" height="36" rx="10" fill="#0E1322" fill-opacity="0.84" stroke="#263150" stroke-width="1"/>
+      <!-- Pause icon -->
+      <rect x="128" y="418" width="3" height="12" rx="1" fill="#EAEFFA"/>
+      <rect x="135" y="418" width="3" height="12" rx="1" fill="#EAEFFA"/>
+      <!-- Volume & clock -->
+      <path d="M150 421h3l4-3v12l-4-3h-3z" fill="#CBD5EE"/>
+      <text x="166" y="428" class="mono" font-size="11" font-weight="500" fill="#CBD5EE">02:14:36</text>
+
+      <!-- Center Danmaku input -->
+      <rect x="232" y="413" width="184" height="22" rx="11" fill="#171F35" stroke="#2E3B61" stroke-width="1"/>
+      <text x="246" y="427.5" class="sans" font-size="10.5" fill="#7F8CAE">发送弹幕，可选快捷表情与收藏</text>
+
+      <!-- Right badges: 原画 / 飘屏 / 字幕 / 全屏 -->
+      <rect x="426" y="414" width="38" height="20" rx="6" fill="#202B4A"/>
+      <text x="445" y="427.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#B8C7FF">原画</text>
+      <rect x="468" y="414" width="38" height="20" rx="6" fill="#202B4A"/>
+      <text x="487" y="427.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#B8C7FF">弹幕</text>
+      <rect x="510" y="414" width="38" height="20" rx="6" fill="#233B38" stroke="#39846E" stroke-width="1"/>
+      <text x="529" y="427.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#8CF0C3">字幕</text>
+      <rect x="554" y="417" width="14" height="14" rx="2.5" fill="none" stroke="#CBD5EE" stroke-width="1.4"/>
+
+      <!-- Copy link bottom strip (41 DIP equivalent) -->
+      <rect x="104" y="452" width="700" height="36" fill="#131827"/>
+      <line x1="104" y1="452" x2="804" y2="452" stroke="#242C44" stroke-width="1"/>
+      <text x="120" y="474" class="sans" font-size="11" font-weight="500" fill="#8B96B5">媒体时钟确认起播 / 本机回环流中继 / 2、4、6 路桌面多画面</text>
+      <rect x="646" y="460" width="70" height="20" rx="6" fill="#1B233B" stroke="#2D3A5E" stroke-width="1"/>
+      <text x="681" y="473.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#C5D0EC">复制链接</text>
+      <rect x="722" y="460" width="70" height="20" rx="6" fill="#1B233B" stroke="#2D3A5E" stroke-width="1"/>
+      <text x="757" y="473.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#C5D0EC">复制直链</text>
+
+      <!-- ==================== Right Sidebar (216px) ==================== -->
+      <rect x="588" y="76" width="216" height="376" fill="#141929"/>
+      <line x1="588" y1="76" x2="588" y2="452" stroke="#242C44" stroke-width="1"/>
+
+      <!-- Streamer header card -->
+      <circle cx="614" cy="103" r="15" fill="#28355E" stroke="#536CE0" stroke-width="1.2"/>
+      <text x="614" y="107.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#DCE4FF">赛</text>
+      <text x="637" y="99" class="sans" font-size="12" font-weight="600" fill="#EEF2FC">官方赛事直播间</text>
+      <text x="637" y="115" class="mono" font-size="10.5" fill="#8B96B5">#214908  48.6万</text>
+      <rect x="752" y="91" width="42" height="22" rx="11" fill="#60283F"/>
+      <text x="773" y="105.5" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#FFC4D9">已关注</text>
+      <line x1="588" y1="129" x2="804" y2="129" stroke="#242C44" stroke-width="1"/>
+
+      <!-- Sidebar tabs -->
+      <text x="624" y="149" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#9BB0FF">弹幕</text>
+      <line x1="608" y1="157" x2="640" y2="157" stroke="#7E96FF" stroke-width="2"/>
+      <text x="696" y="149" text-anchor="middle" class="sans" font-size="11.5" font-weight="500" fill="#8B96B5">关注</text>
+      <text x="768" y="149" text-anchor="middle" class="sans" font-size="11.5" font-weight="500" fill="#8B96B5">设置</text>
+      <line x1="588" y1="158" x2="804" y2="158" stroke="#242C44" stroke-width="1"/>
+
+      <!-- Chat messages -->
+      <g class="sans" font-size="11">
+        <text x="600" y="180" fill="#7EA0FF" font-weight="600">星海旅人：</text>
+        <text x="655" y="180" fill="#DCE2F2">原生客户端内存占用真低</text>
+
+        <text x="600" y="206" fill="#FF9EB5" font-weight="600">Mika_07：</text>
+        <text x="654" y="206" fill="#DCE2F2">切清晰度不断流太舒服了</text>
+
+        <!-- Self echoed message with primary border -->
+        <rect x="596" y="220" width="198" height="26" rx="7" fill="#1C2540" stroke="#6E86FF" stroke-opacity="0.7" stroke-width="1"/>
+        <text x="604" y="237" fill="#9EB2FF" font-weight="600">我：</text>
+        <text x="626" y="237" fill="#F0F4FF">原生 120Hz 飘屏流畅不掉帧</text>
+
+        <text x="600" y="266" fill="#7CE2B3" font-weight="600">KuroNeko：</text>
+        <text x="662" y="266" fill="#DCE2F2">右键就能开后台自动录制</text>
+
+        <text x="600" y="292" fill="#FFB870" font-weight="600">北风吹雪：</text>
+        <text x="655" y="292" fill="#DCE2F2">B站视频和短视频也能直接看</text>
+
+        <text x="600" y="318" fill="#B59CFF" font-weight="600">凌霄：</text>
+        <text x="634" y="318" fill="#DCE2F2">扫码就能把配置同步到手机</text>
+      </g>
+
+      <!-- Live follow quick status card inside sidebar bottom -->
+      <rect x="598" y="344" width="196" height="96" rx="10" fill="#192036" stroke="#283354" stroke-width="1"/>
+      <text x="610" y="364" class="sans" font-size="10.5" font-weight="600" fill="#9AA8CA">同组直播中（快速换房）</text>
+      <circle cx="614" cy="385" r="4" fill="#39D98A"/>
+      <text x="624" y="389" class="sans" font-size="11" font-weight="500" fill="#E5EAF7">阿狸今天也在播</text>
+      <text x="782" y="389" text-anchor="end" class="mono" font-size="10" fill="#7CE2B3">01:42</text>
+      <circle cx="614" cy="413" r="4" fill="#39D98A"/>
+      <text x="624" y="417" class="sans" font-size="11" font-weight="500" fill="#E5EAF7">TechRadio 晚间台</text>
+      <text x="782" y="417" text-anchor="end" class="mono" font-size="10" fill="#7CE2B3">IPTV</text>
+    </g>
+    <!-- Desktop window outer border -->
+    <rect x="44" y="42" width="760" height="446" rx="14" fill="none" stroke="#2E395C" stroke-width="1.5"/>
+  </g>
+
+  <!-- ==================== Android Native App Frame ==================== -->
+  <g filter="url(#phoneShadow)">
+    <g clip-path="url(#phoneClip)">
+      <rect x="836" y="76" width="240" height="416" fill="#111625"/>
+
+      <!-- Status bar -->
+      <rect x="836" y="76" width="240" height="28" fill="#151B2E"/>
+      <text x="852" y="94" class="mono" font-size="10" font-weight="600" fill="#CBD5EE">20:40</text>
+      <rect x="932" y="83" width="48" height="12" rx="6" fill="#0B0E18"/>
+      <text x="1060" y="94" text-anchor="end" class="sans" font-size="9.5" font-weight="600" fill="#9BB0FF">Android</text>
+
+      <!-- Site Tabs -->
+      <rect x="836" y="104" width="240" height="34" fill="#151B2E"/>
+      <text x="862" y="125" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#9BB0FF">B站</text>
+      <line x1="848" y1="136" x2="876" y2="136" stroke="#7E96FF" stroke-width="2"/>
+      <text x="904" y="125" text-anchor="middle" class="sans" font-size="11.5" font-weight="500" fill="#8B96B5">斗鱼</text>
+      <text x="946" y="125" text-anchor="middle" class="sans" font-size="11.5" font-weight="500" fill="#8B96B5">虎牙</text>
+      <text x="988" y="125" text-anchor="middle" class="sans" font-size="11.5" font-weight="500" fill="#8B96B5">抖音</text>
+      <circle cx="1054" cy="121" r="6" fill="none" stroke="#9AA8CA" stroke-width="1.5"/>
+      <line x1="1058.5" y1="125.5" x2="1063" y2="130" stroke="#9AA8CA" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="836" y1="138" x2="1076" y2="138" stroke="#242C44" stroke-width="1"/>
+
+      <!-- Category pills -->
+      <rect x="848" y="147" width="46" height="22" rx="11" fill="#25325B"/>
+      <text x="871" y="161.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#C3D0FF">推荐</text>
+      <rect x="900" y="147" width="52" height="22" rx="11" fill="#1A2136"/>
+      <text x="926" y="161.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8E9BB9">网游竞技</text>
+      <rect x="958" y="147" width="52" height="22" rx="11" fill="#1A2136"/>
+      <text x="984" y="161.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8E9BB9">单机主机</text>
+      <rect x="1016" y="147" width="48" height="22" rx="11" fill="#1A2136"/>
+      <text x="1040" y="161.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="500" fill="#8E9BB9">知识区</text>
+
+      <!-- Two-column live cards grid -->
+      <!-- Card 1 -->
+      <rect x="848" y="179" width="104" height="106" rx="11" fill="#182036" stroke="#263152" stroke-width="1"/>
+      <rect x="848" y="179" width="104" height="60" rx="11" fill="url(#phoneCardA)"/>
+      <rect x="908" y="220" width="38" height="14" rx="5" fill="#121724" fill-opacity="0.88"/>
+      <text x="927" y="230.5" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#FF9E44">12.4万</text>
+      <text x="855" y="255" class="sans" font-size="10.5" font-weight="600" fill="#EDF1FA">周末独立游戏之夜</text>
+      <text x="855" y="273" class="sans" font-size="9.5" fill="#8B96B5">林间电台</text>
+
+      <!-- Card 2 -->
+      <rect x="960" y="179" width="104" height="106" rx="11" fill="#182036" stroke="#263152" stroke-width="1"/>
+      <rect x="960" y="179" width="104" height="60" rx="11" fill="url(#phoneCardB)"/>
+      <rect x="1020" y="220" width="38" height="14" rx="5" fill="#121724" fill-opacity="0.88"/>
+      <text x="1039" y="230.5" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#FF9E44">8.9万</text>
+      <text x="967" y="255" class="sans" font-size="10.5" font-weight="600" fill="#EDF1FA">深夜 Rust 编译器开发</text>
+      <text x="967" y="273" class="sans" font-size="9.5" fill="#8B96B5">CodeCraft</text>
+
+      <!-- Card 3 -->
+      <rect x="848" y="295" width="104" height="106" rx="11" fill="#182036" stroke="#263152" stroke-width="1"/>
+      <rect x="848" y="295" width="104" height="60" rx="11" fill="url(#phoneCardC)"/>
+      <rect x="908" y="336" width="38" height="14" rx="5" fill="#121724" fill-opacity="0.88"/>
+      <text x="927" y="346.5" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#FF9E44">5.2万</text>
+      <text x="855" y="371" class="sans" font-size="10.5" font-weight="600" fill="#EDF1FA">4K 城市夜景慢直播</text>
+      <text x="855" y="389" class="sans" font-size="9.5" fill="#8B96B5">SkylineCam</text>
+
+      <!-- Card 4 -->
+      <rect x="960" y="295" width="104" height="106" rx="11" fill="#182036" stroke="#263152" stroke-width="1"/>
+      <rect x="960" y="295" width="104" height="60" rx="11" fill="url(#phoneCardD)"/>
+      <rect x="1020" y="336" width="38" height="14" rx="5" fill="#121724" fill-opacity="0.88"/>
+      <text x="1039" y="346.5" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#FF9E44">21.0万</text>
+      <text x="967" y="371" class="sans" font-size="10.5" font-weight="600" fill="#EDF1FA">交响乐团现场音乐会</text>
+      <text x="967" y="389" class="sans" font-size="9.5" fill="#8B96B5">古典之声</text>
+
+      <!-- QR Sync toast pill -->
+      <rect x="848" y="410" width="216" height="28" rx="9" fill="#1A2639" stroke="#2F5475" stroke-width="1"/>
+      <circle cx="862" cy="424" r="4" fill="#3CD28D"/>
+      <text x="873" y="428" class="sans" font-size="10" font-weight="600" fill="#CBE7FF">局域网扫码加密同步与触屏手势</text>
+
+      <!-- Android System Bottom TabBar -->
+      <rect x="836" y="446" width="240" height="46" fill="#151B2E"/>
+      <line x1="836" y1="446" x2="1076" y2="446" stroke="#242C44" stroke-width="1"/>
+      <text x="860" y="473" text-anchor="middle" class="sans" font-size="10" font-weight="700" fill="#9BB0FF">直播</text>
+      <text x="908" y="473" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#8B96B5">关注</text>
+      <text x="956" y="473" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#8B96B5">视频</text>
+      <text x="1004" y="473" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#8B96B5">IPTV</text>
+      <text x="1052" y="473" text-anchor="middle" class="sans" font-size="10" font-weight="500" fill="#8B96B5">设置</text>
+    </g>
+    <rect x="836" y="76" width="240" height="416" rx="26" fill="none" stroke="#34426B" stroke-width="2"/>
+  </g>
+
+  <!-- ==================== Bottom Feature Strip ==================== -->
+  <g transform="translate(44, 506)">
+    <rect x="0" y="0" width="194" height="32" rx="16" fill="#151C31" stroke="#2A365B" stroke-width="1"/>
+    <circle cx="18" cy="16" r="4" fill="#7D94FF"/>
+    <text x="30" y="20" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">NSH 原生视图无 WebView</text>
+
+    <rect x="206" y="0" width="210" height="32" rx="16" fill="#151C31" stroke="#2A365B" stroke-width="1"/>
+    <circle cx="224" cy="16" r="4" fill="#FF7A9E"/>
+    <text x="236" y="20" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">7 大直播平台 + 点播 + IPTV</text>
+
+    <rect x="428" y="0" width="206" height="32" rx="16" fill="#151C31" stroke="#2A365B" stroke-width="1"/>
+    <circle cx="446" cy="16" r="4" fill="#3CD28D"/>
+    <text x="458" y="20" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">本地语音字幕与自动录制</text>
+
+    <rect x="646" y="0" width="190" height="32" rx="16" fill="#151C31" stroke="#2A365B" stroke-width="1"/>
+    <circle cx="664" cy="16" r="4" fill="#FFB85C"/>
+    <text x="676" y="20" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">桌面 6 路同屏与 DLNA 投屏</text>
+
+    <rect x="848" y="0" width="184" height="32" rx="16" fill="#151C31" stroke="#2A365B" stroke-width="1"/>
+    <circle cx="866" cy="16" r="4" fill="#63D8FF"/>
+    <text x="878" y="20" class="sans" font-size="11.5" font-weight="600" fill="#DCE4FA">Windows 与 Android 互通</text>
+  </g>
+</svg>
