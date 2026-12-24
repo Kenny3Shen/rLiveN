@@ -72,6 +72,24 @@ export function RecordingSettingsSection() {
     void operation(task, "录制保存位置已更新");
   }
 
+  async function pickStorageDirectory(currentPath: string) {
+    if (busy()) return;
+    busy.set(true);
+    notify(null);
+    try {
+      const picked = await Recording.pickStorage(path().trim() || currentPath || null);
+      if (picked) path.set(picked);
+    } catch (error) {
+      notify({
+        text: recordingMessage(error),
+        kind: "error",
+        retry: () => void pickStorageDirectory(currentPath),
+      });
+    } finally {
+      busy.set(false);
+    }
+  }
+
   return (
     <>
       <SettingsSectionFrame
@@ -92,6 +110,9 @@ export function RecordingSettingsSection() {
                 <Input
                   class={`${inputClass} ${isMobile ? "w-28" : "w-24"}`}
                   value={draft()[field().key] ?? ""}
+                  keyboardType="numeric"
+                  autoComplete="off"
+                  autoCorrect={false}
                   disabled={busy()}
                   accessibilityLabel={field().title}
                   onChange={({ value }) => {
@@ -115,8 +136,11 @@ export function RecordingSettingsSection() {
           {(current) => (
             <View class="gap-3 p-4">
               <Text class="text-sm text-muted-foreground">{current().availableBytes == null ? "无法读取可用空间" : `可用空间 ${formatByteSize(current().availableBytes!)}`}</Text>
-              <Input class={inputClass} value={path()} disabled={busy()} accessibilityLabel="录制保存目录" onChange={({ value }) => { path.set(value); notify(null); }} />
+              <Input class={inputClass} value={path()} autoComplete="off" autoCorrect={false} disabled={busy()} accessibilityLabel="录制保存目录" onChange={({ value }) => { path.set(value); notify(null); }} />
               <View class="flex-row flex-wrap justify-end gap-2">
+                <If when={!isMobile}>
+                  <Button label="选择目录" size="sm" testID="recording-settings-pick-storage" disabled={busy()} onPress={() => void pickStorageDirectory(current().path)} />
+                </If>
                 <Button label="打开目录" size="sm" disabled={busy()} onPress={() => void Recording.revealStorage().catch((error) => notify({ text: recordingMessage(error), kind: "error" }))} />
                 <Button label="恢复默认" size="sm" disabled={busy() || current().isDefault} onPress={() => changeStorage(null)} />
                 <Button label="移动录制到此目录" size="sm" variant="commit" class={isMobile ? "w-full" : undefined} disabled={busy() || !path().trim() || path().trim() === current().path} onPress={() => changeStorage(path().trim())} />

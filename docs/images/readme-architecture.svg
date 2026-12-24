@@ -28,7 +28,7 @@
   <g transform="translate(36, 66)">
     <rect width="236" height="242" rx="14" fill="#151C31" stroke="#2C3B66" stroke-width="1.2"/>
     <rect x="16" y="16" width="84" height="22" rx="6" fill="#212E55"/>
-    <text x="58" y="31" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#A5B8FF">NSH 0.10.1</text>
+    <text x="58" y="31" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#A5B8FF">NSH 0.11.0</text>
     <text x="16" y="60" class="sans" font-size="15" font-weight="700" fill="#EFF3FC">原生视图与交互层</text>
     <text x="16" y="80" class="mono" font-size="10.5" fill="#7E8DB2">QuickJS + TSX Signals</text>
 

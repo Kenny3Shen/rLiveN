@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/Kenny3Shen/rLiveN/releases"><img src="https://img.shields.io/github/v/release/Kenny3Shen/rLiveN?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=5E79FF" alt="最新版本" /></a>
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20x64%20%7C%20Android%208.0%2B-29B87A" alt="支持平台" />
-  <img src="https://img.shields.io/badge/%E6%9E%B6%E6%9E%84-NSH%200.10.1%20%2B%20Rust-7C6BFF" alt="技术架构" />
+  <img src="https://img.shields.io/badge/%E6%9E%B6%E6%9E%84-NSH%200.11.0%20%2B%20Rust-7C6BFF" alt="技术架构" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MITNC--1.0-475569" alt="许可协议" /></a>
 </p>
 
@@ -179,7 +179,7 @@
 | **Windows x64**（Win 10 1809+ / Win 11） | `rLiveN.zip` | 完整解压便携包后直接运行 `rLiveN.exe`，请保留同目录下的 `nsh/` 与录制用 FFmpeg DLL。 |
 | **Android 8.0 及以上** | `rLiveN.apk` | 单一 APK 同时包含 `arm64-v8a` 与 `x86_64` 原生库，下载到设备后直接安装。 |
 
-- **应用内更新与 OTA**：应用启动时自动检查签名 OTA 热更新包与正式版整包。Windows 发现新版时会弹窗提示（也可稍后从左侧导航栏的「升级」或「设置 → 关于 rLiveN」继续），支持应用内下载并一键重启启用/安装；Android 的 OTA 更新在下次启动生效，整包更新调用系统下载并交由系统安装器处理。需要试用未发布构建时，可按 [发布流程](docs/zh/发布流程.md) 从 GitHub Actions 下载产物。
+- **应用内更新与 OTA**：应用启动时自动检查签名 OTA 热更新包与正式版整包（均支持增量补丁加速下载）。Windows 发现新版时会弹窗提示（也可稍后从左侧导航栏的「升级」或「设置 → 关于 rLiveN」继续），支持应用内下载并一键重启启用/安装；Android 的 OTA 更新在下次启动生效，整包更新支持按设备架构在应用内校验下载并调起系统安装器（清单回退链接仍可由浏览器下载）。需要试用未发布构建时，可按 [发布流程](docs/zh/发布流程.md) 从 GitHub Actions 下载产物。
 - **Windows 外部 FFmpeg 提示**：Windows 版在**播放 FLV 直播**（斗鱼、虎牙、AcFun）或旧版系统回退兼容语音字幕路径时，需在系统中配置可执行的 `ffmpeg.exe`（加入 `PATH` 环境变量，或通过 `RLIVE_FFMPEG_PATH` 指定路径；便携包内置的精简 DLL 专供录制与回放重封装使用）。Android 版已内置进程内 FFmpeg 管道，无需额外配置。
 - **从旧版 rLive 无损迁移**：Windows 首次启动时，若尚未创建 rLiveN 数据库且仅检测到一份兼容的旧版 rLive（SQLite v9）数据库，应用会[自动以只读快照迁移至独立新库](docs/zh/用户指南.md#从-rlive-迁移数据库)并完整保留旧库。全新安装无旧库时，可在「历史」页点击「创建本机数据库」，或在「设置 → 数据管理」中手动导入旧库或配置档案。
 
@@ -199,9 +199,9 @@
 
 ## 开发与构建
 
-项目基于 [Native Shell](https://nsh.dev/) `0.10.1` 的 mixed 脚手架，仓库可完全独立编译，无需检出旧版工程，也无需安装任何 npm 依赖。
+项目基于 [Native Shell](https://nsh.dev/) `0.11.0` 的 mixed 脚手架，仓库可完全独立编译，无需检出旧版工程，也无需安装任何 npm 依赖。
 
-- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.10.1 与精简 FFmpeg SDK，在隔离数据目录下运行 `nsh run --target windows`。
+- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.11.0 与精简 FFmpeg SDK，在隔离数据目录下运行 `nsh run --target windows`。
 - **Android 调试**：按 [Android 调试指南](docs/zh/Android调试.md) 在 Linux 或 WSL 中配置 Android SDK / NDK，编译原生依赖后运行 `scripts/run-android.sh`。
 - **发行打包**：正式版仅由 GitHub Actions 自动编译、校验并签名发布，流程详见 [发布流程](docs/zh/发布流程.md)。
 

@@ -188,6 +188,8 @@ export function AssExportDialog(props: {
                       testID="recording-ass-font-name"
                       value={current().fontName}
                       maxLength={80}
+                      autoComplete="off"
+                      autoCorrect={false}
                       accessibilityLabel="ASS 弹幕字体"
                       accessibilityHint="填写系统已安装的字体名称，外部播放器找不到时会使用字体回退。"
                       placeholder="例如 Microsoft YaHei"
@@ -337,6 +339,8 @@ export function AssExportDialog(props: {
                     testID="recording-ass-shield-rules"
                     value={shieldDraft()}
                     multiline
+                    autoComplete="off"
+                    autoCorrect={false}
                     accessibilityLabel="ASS 屏蔽关键词"
                     accessibilityHint="每行一条，连续空行会被忽略；最多 100 条，每条最多 200 个字符。"
                     placeholder="广告\n联系方式"
@@ -488,6 +492,9 @@ function AssNumberField(props: {
       <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring">
         <Input
           value={displayedText()}
+          keyboardType="decimal-pad"
+          autoComplete="off"
+          autoCorrect={false}
           accessibilityLabel={`ASS ${props.label}`}
           accessibilityHint={`${props.min} 至 ${props.max} ${props.unit}${props.step ? `，步进 ${props.step}` : ""}`}
           onFocus={() => {

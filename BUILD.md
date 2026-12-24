@@ -4,7 +4,7 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ## 工具链
 
-- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1)、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。Bun 仅用于本地测试包装脚本。
+- Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0)、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。Bun 仅用于本地测试包装脚本。
 - 录制、回放需要 MSYS2 和 LLVM/Clang。可设置 `MSYS2_ROOT` 到 MSYS2 根目录，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。首次准备时脚本会通过 `pacman` 补齐 MinGW-w64 工具，并下载、校验和编译 FFmpeg 9.0.2 官方源码。
 - FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；CI 便携包只带录制的 FFmpeg 动态库，不带此工具。
 
@@ -40,7 +40,7 @@ nsh run --target windows
 
 已有窗口运行时，不要关闭其他实例；用 `nsh run --target windows --port 0` 启用独立端口。
 
-若工作树保留过已移除的 `prepare-nsh-debug.ts` 所创建的 `.cargo/config.toml` 与 `.cargo/rlive-nsh-0.10.0`，Cargo 会继续应用 `nsh-core 0.10.0` 路径覆盖并发出依赖告警。删除这两项即可恢复官方 0.10.1 依赖；`scripts/sync-to-windows.sh` 会清理内容仍与旧脚本一致的 Windows 镜像覆盖。
+若工作树保留过已移除的 `prepare-nsh-debug.ts` 所创建的 `.cargo/config.toml` 与 `.cargo/rlive-nsh-0.10.0`，Cargo 会继续应用 `nsh-core 0.10.0` 路径覆盖并发出依赖告警。删除这两项即可恢复官方 0.11.0 依赖；`scripts/sync-to-windows.sh` 会清理内容仍与旧脚本一致的 Windows 镜像覆盖。
 
 ## 聚焦检查
 

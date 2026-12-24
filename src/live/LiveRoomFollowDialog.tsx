@@ -93,6 +93,7 @@ export function LiveRoomFollowDialog(props: {
                 accessibilityLabel="新建分组名称"
                 placeholder="分组名称"
                 maxLength={32}
+                autoCorrect={false}
                 disabled={busy()}
                 class="min-h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 onChange={({ value }) => { name.set(value); createError.set(null); }}

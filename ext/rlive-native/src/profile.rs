@@ -3,8 +3,7 @@ use std::io::{Cursor, ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use nsh_core::element::{pick_paths, pick_save_path};
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 use rlive_history::{HistoryError, Result as StoreResult};
 use rlive_lan_sync::{LanSyncManager, LanSyncSessionInfo, LanSyncSessionState, receive_profile};
@@ -74,11 +73,11 @@ pub struct Profile;
 impl Profile {
     /// 用系统文件对话框保存 rLive 配置档案，返回是否保存。
     pub async fn export_archive() -> Result<bool, String> {
-        let picker = SaveDialog::new()
+        let Some(path) = file_dialog()
             .title("导出 rLive 配置档案")
             .file_name("rlive-profile.json")
-            .filter(profile_filter());
-        let Some(path) = pick_save_path(picker)
+            .filter(profile_filter())
+            .save_file()
             .await
             .map_err(|_| "无法打开系统保存对话框。".to_owned())?
         else {
@@ -90,13 +89,12 @@ impl Profile {
 
     /// 选择并事务合并旧版可读的配置档案，取消时不写入数据库。
     pub async fn import_archive() -> Result<Option<ImportedProfileSummary>, String> {
-        let picker = OpenDialog::files()
+        let Some(path) = file_dialog()
             .title("导入 rLive 配置档案")
-            .filter(profile_filter());
-        let Some(path) = pick_paths(picker)
+            .filter(profile_filter())
+            .open_file()
             .await
             .map_err(|_| "无法打开系统文件对话框。".to_owned())?
-            .and_then(|paths| paths.into_iter().next())
         else {
             return Ok(None);
         };

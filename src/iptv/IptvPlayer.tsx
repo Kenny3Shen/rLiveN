@@ -9,6 +9,7 @@ import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscree
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createStageTap } from "../player/touch";
 import {
   PlayerAudioControls,
@@ -215,6 +216,17 @@ export function IptvPlayer(props: {
     playback.togglePause();
     chrome.reveal();
   }
+
+  bindPlayerMediaSession({
+    active: () => started() && media() !== null && mediaIssue() === null && status() !== "ended",
+    paused,
+    title: displayTitle,
+    artist: () => (direct() ? undefined : channel().group?.trim() || undefined),
+    album: () => (direct() ? "IPTV" : sourceLabel() || "IPTV"),
+    onPlay: () => { if (paused()) togglePause(); },
+    onPause: () => { if (!paused()) togglePause(); },
+    onStop: () => { if (!paused()) togglePause(); },
+  });
 
   function toggleAudioOnly() {
     if (!canControl() || direct()) return;

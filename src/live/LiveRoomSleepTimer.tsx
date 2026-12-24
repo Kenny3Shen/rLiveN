@@ -204,6 +204,8 @@ export function LiveRoomSleepTimerPanel(props: { timer: LiveRoomSleepTimer }) {
                 value={minutesDraft()}
                 keyboardType="numeric"
                 maxLength={4}
+                autoComplete="off"
+                autoCorrect={false}
                 placeholder="自定义"
                 onChange={({ value }) => {
                   minutesDraft.set(value.replace(/\D/g, ""));

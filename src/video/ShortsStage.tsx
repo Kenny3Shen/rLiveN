@@ -24,6 +24,7 @@ import { MediaHoverPopover } from "../ui/MediaPopup";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { fadeMotion, motionDuration } from "../ui/motion";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createPlayerFullscreen } from "../player/fullscreen";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
@@ -165,6 +166,17 @@ export function ShortsStage(props: {
     if (!available()) return;
     paused.update((value) => !value);
   }
+
+  bindPlayerMediaSession({
+    active: () => isActive() && available() && advanced(),
+    paused,
+    title: () => props.currentItem?.title ?? "",
+    artist: () => props.currentItem?.author,
+    album: () => "哔哩哔哩短视频",
+    onPlay: () => { if (paused()) togglePause(); },
+    onPause: () => { if (!paused()) togglePause(); },
+    onStop: () => { if (!paused()) togglePause(); },
+  });
 
   function updateLength(seconds: number) {
     if (Number.isFinite(seconds) && seconds > 0) length.set(seconds);

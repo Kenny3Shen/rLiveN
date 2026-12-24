@@ -9,6 +9,8 @@ import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
+import { holdDisplayAwake } from "../player/displayAwake";
+import { bindPlayerMediaSession } from "../player/mediaSession";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
@@ -276,6 +278,17 @@ export function RecordingPlayback(props: {
 
   const hudUser = () => props.item.userName.trim() || "本地录制";
   const siteLabel = () => props.item.siteId ? SITE_LABELS[props.item.siteId] ?? props.item.siteId : "IPTV";
+  holdDisplayAwake(() => canControl() && advanced() && !paused() && !buffering() && !ended() && !error());
+  bindPlayerMediaSession({
+    active: () => canControl() && advanced() && !error(),
+    paused: () => paused() || ended(),
+    title: () => props.item.title,
+    artist: () => props.item.userName.trim() || undefined,
+    album: () => `${siteLabel()}录制回放`,
+    onPlay: () => { if (paused() || ended()) togglePause(); },
+    onPause: () => { if (!paused() && !ended()) togglePause(); },
+    onStop: () => { if (!paused() && !ended()) togglePause(); },
+  });
   const user = () => props.item.siteId ? props.item.userName.trim() || siteLabel() : props.item.title;
   const face = () => props.item.userAvatar?.trim() || props.item.cover;
   const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;

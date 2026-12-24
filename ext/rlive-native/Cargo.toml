@@ -16,7 +16,7 @@ libraries = ["../../build/android/qr/qrscanner.jar", "../../build/android/qr/zxi
 [dependencies]
 async-trait = "0.1.91"
 base64 = "0.23"
-nsh-core = "=0.10.1"
+nsh-core = "=0.11.0"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
@@ -55,7 +55,7 @@ rlive-download = { path = "../../crates/rlive-download", features = ["ffmpeg"] }
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
-nsh-core = { version = "=0.10.1", features = ["declarations"] }
+nsh-core = { version = "=0.11.0", features = ["declarations"] }
 rlive-history = { path = "../../crates/rlive-history", features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -67,4 +67,4 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-nsh = { package = "nsh-platform-android", version = "=0.10.1", default-features = false }
+nsh = { package = "nsh-platform-android", version = "=0.11.0", default-features = false }

@@ -72,6 +72,8 @@ export function DownloadPlayback(props: {
       <SeekablePlayer
         controls="offline"
         title={props.item.title}
+        mediaArtist={props.item.author}
+        mediaAlbum="离线缓存"
         src={currentUrl()}
         resume={resume()}
         duration={duration()}

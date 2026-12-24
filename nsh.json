@@ -34,6 +34,7 @@
     "application": true,
     "openUrl": { "schemes": ["http", "https"] },
     "clipboard": true,
+    "mediaSession": true,
     "notifications": true,
     "windows": { "kinds": ["normal"], "max": 2 },
     "network": { "hosts": ["*"] }

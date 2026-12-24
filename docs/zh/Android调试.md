@@ -2,9 +2,9 @@
 
 ## 环境
 
-在 x86_64 Linux 或 WSL 上准备 NSH 0.10.1、Rust、JDK 17、Android SDK 和 NDK 29。将 adb 加入 PATH，设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。交叉编译需要 make、Perl、pkg-config、libclang、curl、tar、xz 和 sha256sum。宿主也需要能构建桌面 Rust 扩展的 FFmpeg 开发库，供 NSH 生成类型。
+在 x86_64 Linux 或 WSL 上准备 NSH 0.11.0、Rust、JDK 17、Android SDK 和 NDK 29。将 adb 加入 PATH，设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。交叉编译需要 make、Perl、pkg-config、libclang、curl、tar、xz 和 sha256sum。宿主也需要能构建桌面 Rust 扩展的 FFmpeg 开发库，供 NSH 生成类型。
 
-NSH 0.10.1 构建宿主需要 Android SDK Platform 35 的 android.jar，即使模拟器运行 API 36 也需要它。可用 `sdkmanager "platforms;android-35"` 准备。若本地已在 build/android/sdk 缓存了包含该平台及工具的 SDK，可在运行脚本时将 ANDROID_HOME 和 ANDROID_SDK_ROOT 同时指向它。
+NSH 0.11.0 构建宿主需要 Android SDK Platform 36 的 android.jar。可用 `sdkmanager "platforms;android-36"` 准备。若本地已在 build/android/sdk 缓存了包含该平台及工具的 SDK，可在运行脚本时将 ANDROID_HOME 和 ANDROID_SDK_ROOT 同时指向它。
 
 使用空白测试 AVD，避免导入个人数据。下面以 API 36 的 x86_64 模拟器为例。脚本根据设备主 ABI 选择 x86_64 或 arm64-v8a。
 
@@ -25,7 +25,7 @@ scripts/run-android.sh --port 18879
 
 ## 存储与验收
 
-Android 系统播放器通过 `http://127.0.0.1:<端口>` 读取应用内媒体中继。NSH 0.10.1 仅在 Debug 宿主默认放行回环 HTTP，正式包需在 `nsh.json` 设置 `android.usesCleartextTraffic`。该开关允许应用级明文 HTTP，不只限于回环地址；中继仍只监听本机，外部源优先使用 HTTPS。验收时必须测试正式 APK 的实际播放时钟，不能只看频道清单是否加载成功。
+Android 系统播放器通过 `http://127.0.0.1:<端口>` 读取应用内媒体中继。NSH 0.11.0 仅在 Debug 宿主默认放行回环 HTTP，正式包需在 `nsh.json` 设置 `android.usesCleartextTraffic`。该开关允许应用级明文 HTTP，不只限于回环地址；中继仍只监听本机，外部源优先使用 HTTPS。验收时必须测试正式 APK 的实际播放时钟，不能只看频道清单是否加载成功。
 
 AppStorage.initialize 在引擎线程取得应用私有目录。数据库、录制、日志放在数据目录，封面和 FLV 转封装临时文件放在缓存目录。卸载 Debug 宿主会移除这些数据。
 

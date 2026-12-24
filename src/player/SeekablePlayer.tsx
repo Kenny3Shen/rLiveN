@@ -7,6 +7,7 @@ import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, M
 import { formatMediaTime, MediaTimeline } from "../ui/MediaTimeline";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
+import { bindPlayerMediaSession } from "./mediaSession";
 import { createPlayerFullscreen, isPortraitMediaSize } from "./fullscreen";
 import { mobilePortrait } from "./mobileLayout";
 import { PlayerAudioControls } from "./PlayerAudioControls";
@@ -30,6 +31,8 @@ export function SeekablePlayer(props: {
   stageActions?: JSX.Element;
   mediaInfo?: JSX.Element;
   title: string;
+  mediaArtist?: string;
+  mediaAlbum?: string;
   src?: string;
   resume?: number;
   duration?: number;
@@ -76,7 +79,6 @@ export function SeekablePlayer(props: {
   const rate = signal(1);
   const brightness = signal(100);
   const verticalAdjustment = signal<string | null>(null);
-  const locked = signal(false);
   const shorts = props.controls === "shorts";
   const audioOpen = signal(false);
   const chaptersOpen = signal(false);
@@ -116,8 +118,9 @@ export function SeekablePlayer(props: {
     canEscapeWindowed: isActive,
     mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
-  effect(() => {
-    if (!fullScreen()) locked.set(false);
+  const locked = linkedSignal(() => {
+    fullScreen();
+    return false;
   });
   function toggleNativeFullScreen() {
     if (fullScreen() || available()) toggleFullScreen();
@@ -172,6 +175,17 @@ export function SeekablePlayer(props: {
     } else paused.update((value) => !value);
     chrome.reveal();
   }
+
+  bindPlayerMediaSession({
+    active: () => isActive() && available() && advanced(),
+    paused: () => paused() || ended(),
+    title: () => props.title,
+    artist: () => props.mediaArtist,
+    album: () => props.mediaAlbum,
+    onPlay: () => { if (paused() || ended()) togglePause(); },
+    onPause: () => { if (!paused() && !ended()) togglePause(); },
+    onStop: () => { if (!paused() && !ended()) togglePause(); },
+  });
 
   function resetSourcePlayback() {
     lastClock = null;

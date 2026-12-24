@@ -1,0 +1,105 @@
+import { expect, open, test } from "nsh/test";
+import type { MediaMetadata, MediaSessionPlaybackState } from "nsh";
+
+interface SessionSnapshot {
+  metadata: MediaMetadata | null;
+  nativeMetadata: MediaMetadata | null;
+  playbackState: MediaSessionPlaybackState;
+  nativePlaybackState: MediaSessionPlaybackState;
+  hasPlay: boolean;
+  hasPause: boolean;
+  hasStop: boolean;
+}
+
+async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<SessionSnapshot> {
+  await app.press("id:read-snapshot");
+  const raw = app.texts("id:media-session-snapshot")[0] ?? "";
+  return JSON.parse(raw) as SessionSnapshot;
+}
+
+test("播放器媒体会话在激活、叠加、暂停和卸载时同步并释放系统 MediaSession", async () => {
+  const app = await open("./mediaSession.test-entry.tsx", {
+    platform: "windows",
+  });
+
+  await app.waitFor("id:toggle-pause-primary");
+  expect(await readSnapshot(app)).toEqual({
+    metadata: {
+      title: "直播间测试",
+      artist: "测试主播",
+      album: "哔哩哔哩",
+    },
+    nativeMetadata: {
+      title: "直播间测试",
+      artist: "测试主播",
+      album: "哔哩哔哩",
+    },
+    playbackState: "playing",
+    nativePlaybackState: "playing",
+    hasPlay: true,
+    hasPause: true,
+    hasStop: true,
+  });
+
+  await app.press("id:system-pause");
+  expect(await readSnapshot(app)).toMatchObject({
+    playbackState: "paused",
+    nativePlaybackState: "paused",
+  });
+  expect(app.texts("id:media-action-log")).toEqual(["primary:pause"]);
+
+  // 叠加次级播放器后接管顶层会话，卸载后恢复主播放器状态
+  await app.press("id:toggle-secondary");
+  await app.waitFor("id:toggle-pause-secondary");
+  expect(await readSnapshot(app)).toMatchObject({
+    metadata: {
+      title: "短视频测试",
+      artist: "次级作者",
+      album: "短视频",
+    },
+    nativeMetadata: {
+      title: "短视频测试",
+      artist: "次级作者",
+      album: "短视频",
+    },
+    playbackState: "playing",
+    nativePlaybackState: "playing",
+  });
+
+  await app.press("id:toggle-secondary");
+  await app.waitFor("id:toggle-pause-secondary", { state: "gone" });
+  expect(await readSnapshot(app)).toMatchObject({
+    metadata: {
+      title: "直播间测试",
+      artist: "测试主播",
+      album: "哔哩哔哩",
+    },
+    nativeMetadata: {
+      title: "直播间测试",
+      artist: "测试主播",
+      album: "哔哩哔哩",
+    },
+    playbackState: "paused",
+    nativePlaybackState: "paused",
+  });
+
+  await app.press("id:system-play");
+  expect(await readSnapshot(app)).toMatchObject({
+    playbackState: "playing",
+    nativePlaybackState: "playing",
+  });
+  expect(app.texts("id:media-action-log")).toEqual(["primary:pause,primary:play"]);
+
+  // 全部播放器卸载后清空系统媒体元数据、状态与动作处理器
+  await app.press("id:toggle-primary");
+  await app.waitFor("id:toggle-pause-primary", { state: "gone" });
+  expect(await readSnapshot(app)).toEqual({
+    metadata: null,
+    nativeMetadata: null,
+    playbackState: "none",
+    nativePlaybackState: "none",
+    hasPlay: false,
+    hasPause: false,
+    hasStop: false,
+  });
+});

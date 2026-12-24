@@ -46,8 +46,7 @@ mod video_library;
 
 use std::path::{Path, PathBuf};
 
-use nsh_core::element::pick_paths;
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 pub use chat::{LiveChat, LiveChatBatch, LiveChatMessage, LiveChatSpan, LiveSuperChatInfo};
@@ -483,13 +482,12 @@ impl Database {
 
     /// 选择旧版 rLive 数据库。已有本机库时先确认覆盖，取消返回 `null`，成功返回记录数。
     pub async fn import_rlive_database() -> Result<Option<u64>, String> {
-        let picker = OpenDialog::files()
+        let Some(path) = file_dialog()
             .title("导入 rLive 数据库")
-            .filter(FileFilter::new("rLive 数据库", ["db"]));
-        let Some(path) = pick_paths(picker)
+            .filter(FileFilter::new("rLive 数据库", ["db"]))
+            .open_file()
             .await
             .map_err(|_| "无法打开系统文件对话框。".to_owned())?
-            .and_then(|paths| paths.into_iter().next())
         else {
             return Ok(None);
         };

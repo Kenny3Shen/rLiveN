@@ -551,6 +551,8 @@ function VideoPartPlayback(props: {
         <SeekablePlayer
           controls="video"
           title={clock().advanced ? (work.parts.length > 1 ? `${work.title}  ${part.title}` : work.title) : ""}
+          mediaArtist={work.author}
+          mediaAlbum={work.siteId === "acfun" ? "AcFun" : "哔哩哔哩"}
           active={props.active}
           src={lease.state() === "ready" ? lease()?.url : undefined}
           error={lease.state() === "errored" ? videoErrorText(lease.error(), "无法获取视频流。") : null}

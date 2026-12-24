@@ -36,6 +36,7 @@ export function AboutSettingsSection(props: {
   }
 
   const busy = () => updateStatus() === "checking" || updateStatus() === "downloading";
+  const isAndroidInstall = () => platform.os === "android";
   const label = () => {
     const current = updateStatus();
     const found = updateCandidate();
@@ -43,7 +44,7 @@ export function AboutSettingsSection(props: {
     if (current === "downloading") return `正在下载${updateProgress() === null ? "" : ` ${updateProgress()}%`}`;
     if (current === "ready" && found) {
       if (found.kind === "package") return platform.os === "android" || platform.os === "ios" ? "下次启动生效" : "重启启用更新";
-      return "重启安装";
+      return isAndroidInstall() ? "安装更新" : "重启安装";
     }
     if (current === "available" && found) {
       if (found.kind === "app" && found.update.canInstall) return "下载并安装";
@@ -57,7 +58,10 @@ export function AboutSettingsSection(props: {
     if (!found) return current === "error" ? "检查更新失败" : current === "checking" ? "正在检查更新" : undefined;
     if (current === "checking") return "正在检查更新";
     if (current === "downloading") return "正在下载更新";
-    if (current === "ready") return found.kind === "package" ? "界面更新已准备好，重启后生效" : "新版本已下载，重启后安装";
+    if (current === "ready") {
+      if (found.kind === "package") return "界面更新已准备好，重启后生效";
+      return isAndroidInstall() ? "安装包已下载，点击调起系统安装器" : "新版本已下载，重启后安装";
+    }
     if (current === "available") return found.kind === "package" ? `发现 OTA 更新 ${found.update.version}` : `发现新版本 ${found.update.version}`;
     return undefined;
   };
@@ -75,7 +79,13 @@ export function AboutSettingsSection(props: {
     if (current === "available") {
       const result = await downloadFoundUpdate();
       if (result === "opened") notifyUpdate({ kind: "success", text: "已打开更新下载页面" });
-      else if (result === "downloaded") notifyUpdate({ kind: "success", text: "更新已下载，准备好后可重启安装" });
+      else if (result === "downloaded") {
+        const found = updateCandidate();
+        const text = found?.kind === "app" && isAndroidInstall()
+          ? "安装包已下载，可点击安装更新"
+          : "更新已下载，准备好后可重启安装";
+        notifyUpdate({ kind: "success", text });
+      }
       else if (result === "error") notifyUpdate({ kind: "error", text: updateError() ?? "下载更新失败，请稍后重试", retry: handleUpdatePress, retryLabel: "重新下载" });
       return;
     }

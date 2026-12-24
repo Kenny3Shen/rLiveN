@@ -486,6 +486,31 @@ impl Recording {
         .await
     }
 
+    /// 打开系统文件夹选择对话框，供桌面端选择录制保存目录；取消返回 null。
+    pub async fn pick_storage(directory: Option<String>) -> Result<Option<String>, String> {
+        let mut dialog = file_dialog().title("选择录制保存目录");
+        if let Some(dir) = directory
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+        {
+            let candidate = PathBuf::from(dir);
+            if candidate.is_dir() {
+                dialog = dialog.directory(candidate);
+            }
+        }
+        let Some(path) = dialog
+            .open_folder()
+            .await
+            .map_err(|_| "无法打开系统文件夹选择对话框。".to_owned())?
+        else {
+            return Ok(None);
+        };
+        path.into_os_string()
+            .into_string()
+            .map(Some)
+            .map_err(|_| "所选目录路径不是有效的 UTF-8 文本。".to_owned())
+    }
+
     /// 在资源管理器中打开当前录制保存目录。
     pub async fn reveal_storage() -> Result<(), String> {
         let path = with_library(|manager| {

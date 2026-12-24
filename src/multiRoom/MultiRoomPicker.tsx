@@ -237,6 +237,7 @@ export function MultiRoomPicker(props: {
                     siteId() === "youtube" ? "视频 ID、@频道或直播链接" : "输入房间号"
                   }
                   autoComplete="off"
+                  autoCorrect={false}
                   submitBehavior="submit"
                   disabled={manualPending() || full()}
                   accessibilityLabel="直播间房号"

@@ -31,7 +31,7 @@ jobs:
 
       - uses: native-shell/setup-nsh@v1
         with:
-          version: '0.10.1'
+          version: '0.11.0'
 
       - name: 确定发行标签
         run: |
@@ -91,20 +91,48 @@ jobs:
         env:
           UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
         run: |
+          set -euo pipefail
           : "${UPDATE_KEY:?缺少 NSH_UPDATE_KEY}"
           printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update.secret"
           win_zip=$(find windows -name "*-windows-x86_64.zip" -print -quit)
+          shopt -s nullglob
+          android_apks=(android/*-android-*.apk)
+          archives=("$win_zip" "${android_apks[@]}")
+          prev_args=()
+          prev_tag=$(gh api "repos/$REPO/releases?per_page=20" --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"$TAG\")][0].tag_name // empty" 2>/dev/null || true)
+          if [[ -n "$prev_tag" ]]; then
+            mkdir -p previous
+            gh release download "$prev_tag" -R "$REPO" -p '*-windows-x86_64.zip' -p '*.nshpkg' -D previous --clobber >/dev/null 2>&1 || true
+            for prev_win in previous/*-windows-x86_64.zip; do
+              prev_args+=(--previous "$prev_win")
+            done
+            for prev_pkg in previous/*.nshpkg; do
+              prev_args+=(--previous-package "$prev_pkg")
+            done
+          fi
           mkdir -p dist
-          nsh update-manifest "$win_zip" \
+          if ! nsh update-manifest "${archives[@]}" \
             --package "$OTA_PACKAGE" \
+            "${prev_args[@]}" \
             --link "android=https://github.com/$REPO/releases/download/$TAG/rLiveN.apk" \
             --notes CHANGES.md \
             --key "$RUNNER_TEMP/update.secret" \
             --base-url "https://github.com/$REPO/releases/download/$TAG" \
-            -o dist
+            -o dist; then
+            echo "回退为不含增量补丁的完整 manifest"
+            rm -rf dist && mkdir -p dist
+            nsh update-manifest "${archives[@]}" \
+              --package "$OTA_PACKAGE" \
+              --link "android=https://github.com/$REPO/releases/download/$TAG/rLiveN.apk" \
+              --notes CHANGES.md \
+              --key "$RUNNER_TEMP/update.secret" \
+              --base-url "https://github.com/$REPO/releases/download/$TAG" \
+              -o dist
+          fi
 
       - name: 创建或更新 Release
         run: |
+          set -euo pipefail
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "rLiveN ${TAG#v}" --notes-file CHANGES.md
           fi
@@ -112,7 +140,10 @@ jobs:
           setup=$(find windows -name 'rLiveN-setup.exe' -print -quit)
           portable=$(find windows -name 'rLiveN.zip' -print -quit)
           apk=$(find android -name 'rLiveN.apk' -print -quit)
-          assets=("$win_zip" "$apk" "$OTA_PACKAGE" dist/latest.json dist/latest.json.sig)
+          shopt -s nullglob
+          android_apks=(android/*-android-*.apk)
+          patches=(dist/*.patch dist/*.nshpatch)
+          assets=("$win_zip" "$apk" "${android_apks[@]}" "$OTA_PACKAGE" dist/latest.json dist/latest.json.sig "${patches[@]}")
           [[ -n "$setup" ]] && assets+=("$setup")
           [[ -n "$portable" ]] && assets+=("$portable")
           gh release upload "$TAG" -R "$REPO" "${assets[@]}" --clobber

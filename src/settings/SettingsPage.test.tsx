@@ -254,6 +254,86 @@ test("录制偏好在切换或提交字段后自动保存", async () => {
   expect(app.shows("label:保存录制设置")).toBe(false);
 }, 15_000);
 
+test("桌面端录制设置支持通过原生对话框选择保存目录并移动录制", async () => {
+  const pickedArgs: (string | null | undefined)[] = [];
+  const movedTo: (string | null)[] = [];
+  let currentPath = "C:\\Videos";
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 600,
+    host: { params: { recordingEnabled: true } },
+    modules: nativeModules({
+      "Recording.preferences": async () => ({
+        includeDanmaku: true,
+        maxConcurrent: 2,
+        splitMinutes: 0,
+        timeoutSeconds: 10,
+        reconnectSeconds: 5,
+        hlsRetries: 3,
+      }),
+      "Recording.storage": async () => ({ path: currentPath, isDefault: currentPath === "C:\\Videos", availableBytes: 2_000_000 }),
+      "Recording.pickStorage": async (directory?: string | null) => {
+        pickedArgs.push(directory);
+        return pickedArgs.length === 1 ? null : "D:\\Recordings";
+      },
+      "Recording.setStorage": async (next: string | null) => {
+        movedTo.push(next);
+        currentPath = next ?? "C:\\Videos";
+      },
+    }),
+  });
+
+  await app.press("id:settings-open-recording");
+  await app.waitFor("id:recording-settings-pick-storage");
+  await app.press("id:recording-settings-pick-storage");
+  await app.waitUntil(() => pickedArgs.length === 1 && app.enabled("id:recording-settings-pick-storage"));
+  expect(pickedArgs[0]).toBe("C:\\Videos");
+  expect(app.value("label:录制保存目录")).toBe("C:\\Videos");
+  expect(app.enabled("role:button[移动录制到此目录]")).toBe(false);
+
+  await app.press("id:recording-settings-pick-storage");
+  await app.waitUntil(() => app.value("label:录制保存目录") === "D:\\Recordings");
+  expect(app.enabled("role:button[移动录制到此目录]")).toBe(true);
+  await app.press("role:button[移动录制到此目录]");
+  await app.waitFor("text:录制保存位置已更新");
+  expect(movedTo).toEqual(["D:\\Recordings"]);
+}, 15_000);
+
+test("Android 关于页支持 APK 应用内下载并调起系统安装器", async () => {
+  let downloads = 0;
+  let installs = 0;
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android",
+    width: 412,
+    height: 850,
+    modules: {
+      ...nativeModules(),
+      "nsh/updater": {
+        checkForPackage: async () => null,
+        checkForUpdate: async () => ({
+          version: "1.3.0",
+          url: "https://example.com/rLiveN-1.3.0-android-aarch64.apk",
+          canInstall: true,
+          shell: false,
+        }),
+        downloadUpdate: async () => { downloads += 1; },
+        installAndRestart: async () => { installs += 1; },
+      },
+    },
+  });
+
+  await app.press("id:settings-open-about");
+  await app.press("id:about-update");
+  await app.waitFor("role:button[下载并安装]");
+  await app.press("id:about-update");
+  await app.waitFor("role:button[安装更新]");
+  await app.waitFor("text:安装包已下载，点击调起系统安装器");
+  expect(downloads).toBe(1);
+  await app.press("id:about-update");
+  expect(installs).toBe(1);
+}, 15_000);
+
 test("平台开关读取共享平台列表，成功后用返回值刷新", async () => {
   let disabled = ["huya", "youtube"];
   const calls: { siteId: string; enabled: boolean }[] = [];

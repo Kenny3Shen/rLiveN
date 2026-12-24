@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      NSH_VERSION: '0.10.1'
+      NSH_VERSION: '0.11.0'
     steps:
       - uses: actions/checkout@v6
 

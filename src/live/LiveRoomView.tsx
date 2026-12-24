@@ -33,6 +33,7 @@ import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createStageTap } from "../player/touch";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController, RecordingTarget } from "../recording/recordingController";
@@ -177,7 +178,6 @@ export function LiveRoomView(props: {
   const fixedTracks = new Set<number>();
   const brightness = signal(100);
   const verticalAdjustment = signal<string | null>(null);
-  const locked = signal(false);
 
   let disposed = false;
   let followSwitchKey: string | null = null;
@@ -465,8 +465,9 @@ export function LiveRoomView(props: {
   } : undefined;
   const sidebarButtonLabel = () => (sidebarOpen() ? "收起侧栏" : "打开侧栏");
   const fullScreenLabel = () => (fullScreen() ? "退出全屏" : "全屏");
-  effect(() => {
-    if (!fullScreen()) locked.set(false);
+  const locked = linkedSignal(() => {
+    fullScreen();
+    return false;
   });
 
   effect(() => {
@@ -497,6 +498,22 @@ export function LiveRoomView(props: {
     playback.togglePause();
     chrome.reveal();
   }
+
+  bindPlayerMediaSession({
+    active: () =>
+      !exiting() &&
+      status() === "ready" &&
+      playbackConfirmed() &&
+      playerError() === null &&
+      playableUrl() !== null,
+    paused,
+    title: () => hudRoom()?.title?.trim() || roomTitle() || siteLabel(),
+    artist: () => hudRoom()?.userName?.trim() || undefined,
+    album: siteLabel,
+    onPlay: () => { if (paused()) togglePlaybackPause(); },
+    onPause: () => { if (!paused()) togglePlaybackPause(); },
+    onStop: () => { if (!paused()) togglePlaybackPause(); },
+  });
 
   function stepPlaybackVolume(direction: 1 | -1) {
     if (playbackUnavailable()) return;
