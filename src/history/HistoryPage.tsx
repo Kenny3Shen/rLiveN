@@ -13,6 +13,7 @@ import {
   untracked,
   View,
   windowSize,
+  type Accessor,
   type ListRef,
   type Resource,
 } from "nsh";
@@ -118,6 +119,8 @@ export function HistoryPage(props: HistoryPageProps) {
   const notice = signal<Notice | null>(null);
   const removingKey = signal<string | null>(null);
   const clearing = signal(false);
+  const failedWatchCovers = signal<ReadonlySet<string>>(new Set());
+  const failedVideoCovers = signal<ReadonlySet<string>>(new Set());
   const creatingDatabase = signal(false);
   const databaseCreateError = signal<string | null>(null);
   let watchList: ListRef | null = null;
@@ -194,8 +197,9 @@ export function HistoryPage(props: HistoryPageProps) {
     visibleSiteIds: visibleSiteIds(),
   }));
 
-  const liveRows = computed(() =>
-    buildHistoryTimeline(liveHistory() ?? [], {
+  const liveRows = computed<TimelineRow<HistoryItem>[]>((previous) => {
+    if (activeView() !== "watch") return previous ?? [];
+    return buildHistoryTimeline(liveHistory() ?? [], {
       ...timelineFilters(),
       getTimestamp: (item) => item.watchedAt,
       getSearchFields: (item) => [
@@ -206,8 +210,8 @@ export function HistoryPage(props: HistoryPageProps) {
       ],
       getSiteId: (item) => item.siteId,
       itemKey: watchItemKey,
-    }),
-  );
+    });
+  });
 
   effect(() => {
     if (!initialWatchScroll || watchScrollRestored || activeView() !== "watch") return;
@@ -221,8 +225,9 @@ export function HistoryPage(props: HistoryPageProps) {
     }
   });
 
-  const videoRows = computed(() =>
-    buildHistoryTimeline(videoHistory() ?? [], {
+  const videoRows = computed<TimelineRow<VideoHistoryItem>[]>((previous) => {
+    if (activeView() !== "video") return previous ?? [];
+    return buildHistoryTimeline(videoHistory() ?? [], {
       ...timelineFilters(),
       getTimestamp: (item) => item.watchedAt,
       getSearchFields: (item) => [
@@ -236,8 +241,8 @@ export function HistoryPage(props: HistoryPageProps) {
       ],
       getSiteId: videoSiteId,
       itemKey: videoItemKey,
-    }),
-  );
+    });
+  });
 
   effect(() => {
     if (!initialVideoScroll || videoScrollRestored || activeView() !== "video") return;
@@ -251,8 +256,9 @@ export function HistoryPage(props: HistoryPageProps) {
     }
   });
 
-  const danmakuRows = computed(() =>
-    buildHistoryTimeline(danmakuHistory() ?? [], {
+  const danmakuRows = computed<TimelineRow<DanmakuSendHistoryItem>[]>((previous) => {
+    if (activeView() !== "danmaku") return previous ?? [];
+    return buildHistoryTimeline(danmakuHistory() ?? [], {
       ...timelineFilters(),
       getTimestamp: (item) => item.sentAt,
       getSearchFields: (item) => [
@@ -264,8 +270,8 @@ export function HistoryPage(props: HistoryPageProps) {
       ],
       getSiteId: (item) => item.siteId,
       itemKey: danmakuItemKey,
-    }),
-  );
+    });
+  });
 
   effect(() => {
     activeView();
@@ -359,7 +365,16 @@ export function HistoryPage(props: HistoryPageProps) {
     platformFilter.set("all");
   }
 
+  function clearFailedCovers(view: HistoryView) {
+    if (view === "watch" && failedWatchCovers().size > 0) {
+      failedWatchCovers.set(new Set());
+    } else if (view === "video" && failedVideoCovers().size > 0) {
+      failedVideoCovers.set(new Set());
+    }
+  }
+
   function refreshActive() {
+    clearFailedCovers(activeView());
     if (disabledSiteIdsResource.state() === "errored") {
       void disabledSiteIdsResource.refetch();
     }
@@ -367,8 +382,12 @@ export function HistoryPage(props: HistoryPageProps) {
   }
 
   function refetchAllHistory() {
+    clearFailedCovers("watch");
     liveHistory.refetch();
-    if (videoRequested()) videoHistory.refetch();
+    if (videoRequested()) {
+      clearFailedCovers("video");
+      videoHistory.refetch();
+    }
     if (danmakuRequested()) danmakuHistory.refetch();
     void disabledSiteIdsResource.refetch();
   }
@@ -627,6 +646,11 @@ export function HistoryPage(props: HistoryPageProps) {
                     transitionClip={() => watchList}
                     onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
                     canOpen={props.canOpenRoom}
+                    failedCovers={failedWatchCovers}
+                    onCoverError={(url) => {
+                      if (!url || failedWatchCovers().has(url)) return;
+                      failedWatchCovers.update((current) => new Set(current).add(url));
+                    }}
                     onRemove={(item) => void removeLiveHistory(item)}
                   />
                 </CollectionRevealItem>
@@ -714,6 +738,11 @@ export function HistoryPage(props: HistoryPageProps) {
                     removingKey={removingKey}
                     transitionClip={() => videoList}
                     onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
+                    failedCovers={failedVideoCovers}
+                    onCoverError={(url) => {
+                      if (!url || failedVideoCovers().has(url)) return;
+                      failedVideoCovers.update((current) => new Set(current).add(url));
+                    }}
                     onRemove={(item) => void removeVideoHistory(item)}
                   />
                 </CollectionRevealItem>
@@ -1027,6 +1056,8 @@ function WatchTimelineRow(props: {
   transitionClip?: () => ListRef | null;
   onOpen?: HistoryPageProps["onOpenRoom"];
   canOpen?: (siteId: string) => boolean;
+  failedCovers: Accessor<ReadonlySet<string>>;
+  onCoverError: (url: string) => void;
   onRemove: (item: HistoryItem) => void;
 }) {
   return (
@@ -1042,6 +1073,8 @@ function WatchTimelineRow(props: {
           transitionClip={props.transitionClip}
           onOpen={props.onOpen}
           canOpen={props.canOpen}
+          failedCovers={props.failedCovers}
+          onCoverError={props.onCoverError}
           onRemove={props.onRemove}
         />
       )}
@@ -1056,6 +1089,8 @@ function WatchCard(props: {
   transitionClip?: () => ListRef | null;
   onOpen?: HistoryPageProps["onOpenRoom"];
   canOpen?: (siteId: string) => boolean;
+  failedCovers: Accessor<ReadonlySet<string>>;
+  onCoverError: (url: string) => void;
   onRemove: (item: HistoryItem) => void;
 }) {
   const title = () => props.item().title || "未命名直播间";
@@ -1067,10 +1102,9 @@ function WatchCard(props: {
     props.canOpen?.(props.item().siteId) !== false;
   const removing = () => props.removingKey() === key();
   const busy = () => props.removingKey() !== null;
-  const failedCover = signal<string | null>(null);
   const cover = () => {
     const url = props.item().cover;
-    return failedCover() === url ? "" : url;
+    return props.failedCovers().has(url) ? "" : url;
   };
   const prefetchTarget = (): LiveRoomTarget | null => {
     if (!openable()) return null;
@@ -1100,7 +1134,7 @@ function WatchCard(props: {
     <View class="min-w-0 flex-1 flex-row items-center gap-3">
       <Cover
         cover={cover}
-        onError={() => failedCover.set(props.item().cover)}
+        onError={() => props.onCoverError(props.item().cover)}
         fallback="clock-3"
         site={() => props.item().siteId}
         transition={transition}
@@ -1179,6 +1213,8 @@ function VideoTimelineRow(props: {
   removingKey: () => string | null;
   transitionClip?: () => ListRef | null;
   onOpen?: (item: VideoHistoryItem, image?: VideoImage) => void;
+  failedCovers: Accessor<ReadonlySet<string>>;
+  onCoverError: (url: string) => void;
   onRemove: (item: VideoHistoryItem) => void;
 }) {
   return (
@@ -1192,6 +1228,8 @@ function VideoTimelineRow(props: {
           removingKey={props.removingKey}
           transitionClip={props.transitionClip}
           onOpen={props.onOpen}
+          failedCovers={props.failedCovers}
+          onCoverError={props.onCoverError}
           onRemove={props.onRemove}
         />
       )}
@@ -1204,6 +1242,8 @@ function VideoCard(props: {
   removingKey: () => string | null;
   transitionClip?: () => ListRef | null;
   onOpen?: (item: VideoHistoryItem, image?: VideoImage) => void;
+  failedCovers: Accessor<ReadonlySet<string>>;
+  onCoverError: (url: string) => void;
   onRemove: (item: VideoHistoryItem) => void;
 }) {
   const title = () => props.item().title || "未命名视频";
@@ -1212,10 +1252,9 @@ function VideoCard(props: {
   const openable = () => props.onOpen !== undefined;
   const removing = () => props.removingKey() === key();
   const busy = () => props.removingKey() !== null;
-  const failedCover = signal<string | null>(null);
   const cover = () => {
     const url = props.item().cover;
-    return failedCover() === url ? "" : url;
+    return props.failedCovers().has(url) ? "" : url;
   };
   const transition = createVideoSource("history", key, cover, props.transitionClip);
   const hasDuration = () => props.item().duration > 0;
@@ -1228,7 +1267,7 @@ function VideoCard(props: {
     <View class="min-w-0 flex-1 flex-row items-center gap-3">
       <Cover
         cover={cover}
-        onError={() => failedCover.set(props.item().cover)}
+        onError={() => props.onCoverError(props.item().cover)}
         fallback="monitor-play"
         site={() => videoSiteId(props.item())}
         transition={transition}
