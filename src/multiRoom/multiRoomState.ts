@@ -165,44 +165,40 @@ export function createMultiRoomState(
 
   function updateAudio(key: string, volume: number, muted: boolean) {
     const normalized = normalizeMultiRoomVolume(volume);
-    slots.update((current) =>
-      current.map((room) =>
-        room?.key === key
-          ? {
-              ...room,
-              volume: normalized,
-              muted: muted || normalized === 0,
-            }
-          : room,
-      ),
-    );
+    const nextMuted = muted || normalized === 0;
+    const current = slots();
+    const index = current.findIndex((room) => room?.key === key);
+    const room = current[index];
+    if (!room || (room.volume === normalized && room.muted === nextMuted)) return;
+    const next = current.slice();
+    next[index] = { ...room, volume: normalized, muted: nextMuted };
+    slots.set(next);
   }
 
   function updateMetadata(key: string, room: LiveRoomItem) {
     const title = room.title.trim();
     const userName = room.userName.trim();
     const cover = room.cover.trim();
-    slots.update((current) =>
-      current.map((entry) => {
-        if (!entry || entry.key !== key) return entry;
-        const nextTitle = title || entry.title;
-        const nextUserName = userName || entry.userName;
-        const nextCover = cover || entry.cover;
-        if (
-          entry.title === nextTitle &&
-          entry.userName === nextUserName &&
-          entry.cover === nextCover
-        ) {
-          return entry;
-        }
-        return {
-          ...entry,
-          title: nextTitle,
-          userName: nextUserName,
-          cover: nextCover,
-        };
-      }),
-    );
+    const current = slots();
+    const index = current.findIndex((entry) => entry?.key === key);
+    const entry = current[index];
+    if (!entry) return;
+    const nextTitle = title || entry.title;
+    const nextUserName = userName || entry.userName;
+    const nextCover = cover || entry.cover;
+    if (
+      entry.title === nextTitle &&
+      entry.userName === nextUserName &&
+      entry.cover === nextCover
+    ) return;
+    const next = current.slice();
+    next[index] = {
+      ...entry,
+      title: nextTitle,
+      userName: nextUserName,
+      cover: nextCover,
+    };
+    slots.set(next);
   }
 
   function setLayout(next: MultiRoomLayout): boolean {

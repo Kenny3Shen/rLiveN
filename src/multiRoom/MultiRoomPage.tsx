@@ -1,4 +1,4 @@
-import { Text, View, type ViewStyle } from "nsh";
+import { computed, Text, View, type ViewStyle } from "nsh";
 import { Switch } from "nsh/base";
 import type { LiveApi } from "../live/types";
 import {
@@ -73,14 +73,15 @@ function EmptySlot(props: {
 
 export function MultiRoomPage(props: MultiRoomPageProps) {
   const state = createMultiRoomState(props.onWindowFillChange);
-  const entries = () =>
-    visibleMultiRoomSlots(state.slots(), state.layout(), state.filled());
-  const activeKeys = () =>
-    new Set(
-      state
-        .slots()
-        .flatMap((room) => (room ? [room.key] : [])),
-    );
+  const entries = computed(() =>
+    visibleMultiRoomSlots(state.slots(), state.layout(), state.filled())
+  );
+  const roomEntries = computed(() =>
+    entries().filter((slot) => slot.kind === "room")
+  );
+  const activeKeys = computed(() => new Set(
+    state.slots().flatMap((room) => (room ? [room.key] : [])),
+  ));
 
   function openPicker() {
     state.pickerOpen.set(true);
@@ -325,7 +326,7 @@ export function MultiRoomPage(props: MultiRoomPageProps) {
                 class="min-w-0 flex-1 flex-row items-center gap-3 overflow-hidden"
               >
                 <Each
-                  of={entries().filter((slot) => slot.kind === "room")}
+                  of={roomEntries()}
                   key={(slot) =>
                     slot.kind === "room" ? slot.room.key : String(slot.slotIndex)
                   }

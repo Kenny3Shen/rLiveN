@@ -1,13 +1,14 @@
 import {
   cleanup,
+  computed,
   effect,
   linkedSignal,
+  List,
   resource,
   reduceMotion,
   signal,
   Text,
   View,
-  Scroll,
 } from "nsh";
 import { Dialog, Input, Select } from "nsh/base";
 import {
@@ -96,12 +97,13 @@ export function MultiRoomPicker(props: {
   );
 
   const full = () => props.roomCount() >= props.layout();
-  const candidates = () =>
+  const candidates = computed(() =>
     sortAnchorFollowsByStatus(
       (followList() ?? []).filter(
         (item): item is NativeFollow => isNativeAnchorSite(item.siteId),
       ),
-    ) as NativeFollow[];
+    ) as NativeFollow[],
+  );
 
   cleanup(() => {
     disposed = true;
@@ -325,78 +327,77 @@ export function MultiRoomPicker(props: {
             </View>
           </If>
           <If when={!followList.error() && candidates().length > 0}>
-            <Scroll class="min-h-0 flex-1 rounded-lg border border-border-subtle bg-muted/15">
-              <View class="gap-0.5 p-1">
-                <Each
-                  of={candidates()}
-                  key={(item) => multiRoomKey(item.siteId, item.roomId)}
-                >
-                  {(item) => {
-                    const key = () => multiRoomKey(item().siteId, item().roomId);
-                    const testKey = () => `${item().siteId}:${item().roomId}`;
-                    const added = () => props.activeKeys().has(key());
-                    const name = () =>
-                      anchorDisplayName(item().userName, item().roomId);
-                    return (
-                      <View
-                        testID={`multi-room-picker-follow:${testKey()}`}
-                        class="flex-row items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/60"
-                      >
-                        <AnchorAvatar
-                          face={() => item().face ?? null}
-                          name={name}
-                          class="size-8"
-                        />
-                        <View class="min-w-0 flex-1 gap-0.5">
-                          <Text class="truncate text-sm font-medium text-foreground">
-                            {name()}
-                          </Text>
-                          <View class="flex-row items-center gap-1">
-                            <Text class="text-xs text-muted-foreground">
-                              {anchorFollowSiteLabel(item().siteId)}
-                            </Text>
-                            <Badge
-                              label={anchorFollowShortStatusLabel(item().liveStatus)}
-                              tone={
-                                item().liveStatus === true
-                                  ? "success"
-                                  : item().liveStatus === false
-                                    ? "muted"
-                                    : "outline"
-                              }
-                              pill
-                            />
-                          </View>
-                        </View>
-                        <Button
-                          variant={added() ? "ghost" : "secondary"}
-                          size="sm"
-                          label={added() ? "已添加" : full() ? "已满" : "加入"}
-                          disabled={added() || full()}
-                          accessibilityLabel={
-                            added()
-                              ? `${name()}已添加`
-                              : full()
-                                ? "多画面已满"
-                                : `将${name()}加入多画面`
+            <List
+              each={candidates()}
+              keyExtractor={(item) => multiRoomKey(item.siteId, item.roomId)}
+              estimatedItemSize={44}
+              class="min-h-0 flex-1 rounded-lg border border-border-subtle bg-muted/15"
+              contentClass="gap-0.5 p-1"
+            >
+              {(item) => {
+                const key = () => multiRoomKey(item().siteId, item().roomId);
+                const testKey = () => `${item().siteId}:${item().roomId}`;
+                const added = () => props.activeKeys().has(key());
+                const name = () =>
+                  anchorDisplayName(item().userName, item().roomId);
+                return (
+                  <View
+                    testID={`multi-room-picker-follow:${testKey()}`}
+                    class="flex-row items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/60"
+                  >
+                    <AnchorAvatar
+                      face={() => item().face ?? null}
+                      name={name}
+                      class="size-8"
+                    />
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="truncate text-sm font-medium text-foreground">
+                        {name()}
+                      </Text>
+                      <View class="flex-row items-center gap-1">
+                        <Text class="text-xs text-muted-foreground">
+                          {anchorFollowSiteLabel(item().siteId)}
+                        </Text>
+                        <Badge
+                          label={anchorFollowShortStatusLabel(item().liveStatus)}
+                          tone={
+                            item().liveStatus === true
+                              ? "success"
+                              : item().liveStatus === false
+                                ? "muted"
+                                : "outline"
                           }
-                          testID={`multi-room-picker-add:${testKey()}`}
-                          onPress={() =>
-                            add({
-                              siteId: item().siteId,
-                              roomId: item().roomId,
-                              title: item().userName,
-                              userName: item().userName,
-                              cover: item().face,
-                            })
-                          }
+                          pill
                         />
                       </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </Scroll>
+                    </View>
+                    <Button
+                      variant={added() ? "ghost" : "secondary"}
+                      size="sm"
+                      label={added() ? "已添加" : full() ? "已满" : "加入"}
+                      disabled={added() || full()}
+                      accessibilityLabel={
+                        added()
+                          ? `${name()}已添加`
+                          : full()
+                            ? "多画面已满"
+                            : `将${name()}加入多画面`
+                      }
+                      testID={`multi-room-picker-add:${testKey()}`}
+                      onPress={() =>
+                        add({
+                          siteId: item().siteId,
+                          roomId: item().roomId,
+                          title: item().userName,
+                          userName: item().userName,
+                          cover: item().face,
+                        })
+                      }
+                    />
+                  </View>
+                );
+              }}
+            </List>
           </If>
         </View>
 
