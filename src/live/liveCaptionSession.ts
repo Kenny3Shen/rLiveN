@@ -81,6 +81,19 @@ function normalizedSpeakerId(value: number | null): number | null {
   return Number.isInteger(value) && (value ?? 0) > 0 ? value : null;
 }
 
+function sameDisplayLine(
+  current: LiveCaptionDisplayLine | null,
+  next: LiveCaptionDisplayLine | null,
+) {
+  return current === null
+    ? next === null
+    : next !== null &&
+      current.id === next.id &&
+      current.text === next.text &&
+      current.speakerId === next.speakerId &&
+      current.partial === next.partial;
+}
+
 export function createLiveCaptionSession(options: {
   playbackUrl: () => string | null;
   canRun: () => boolean;
@@ -407,16 +420,18 @@ export function createLiveCaptionSession(options: {
       return { id, text: segment.text, speakerId: normalizedSpeakerId(segment.speakerId ?? null), translation: null, partial: false };
     });
     if (segments.length) session.lastSequence = segments[segments.length - 1].seq;
+    const pending = snapshot.partial?.trim() || null;
+    const nextPartial = pending ? {
+      id: `${session.displayId}:partial:${session.lastSequence}`,
+      text: pending, speakerId: nextSpeakerId, partial: true,
+    } : null;
+    const nextFallback = nextText && !session.lastSequence && !pending ? {
+      id: `${session.displayId}:fallback`, text: nextText, speakerId: nextSpeakerId, partial: true,
+    } : null;
     batch(() => {
       if (incoming.length) finalizedLines.update((lines) => [...lines, ...incoming].slice(-2));
-      const pending = snapshot.partial?.trim() || null;
-      currentPartial.set(pending ? {
-        id: `${session.displayId}:partial:${session.lastSequence}`,
-        text: pending, speakerId: nextSpeakerId, partial: true,
-      } : null);
-      fallbackLine.set(nextText && !session.lastSequence && !pending ? {
-        id: `${session.displayId}:fallback`, text: nextText, speakerId: nextSpeakerId, partial: true,
-      } : null);
+      if (!sameDisplayLine(untracked(currentPartial), nextPartial)) currentPartial.set(nextPartial);
+      if (!sameDisplayLine(untracked(fallbackLine), nextFallback)) fallbackLine.set(nextFallback);
       syncLegacyTranslation();
     });
     enqueueTranslations(incoming);
@@ -433,7 +448,7 @@ export function createLiveCaptionSession(options: {
 
       let snapshot: LiveCaptionSnapshot;
       try {
-        snapshot = await LiveCaptions.snapshot(session.sessionId);
+        snapshot = await LiveCaptions.snapshot(session.sessionId, session.lastSequence);
       } catch (error) {
         if (!isCurrent()) return;
         current = null;

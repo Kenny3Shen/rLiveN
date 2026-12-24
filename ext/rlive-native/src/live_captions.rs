@@ -119,12 +119,20 @@ impl LiveCaptions {
             .map_err(|_| "字幕任务意外结束".to_owned())?
     }
 
-    /// 读取当前会话快照；会话停止或标识失效时返回错误。
-    pub async fn snapshot(session_id: String) -> Result<LiveCaptionSnapshot, String> {
+    /// 读取当前会话快照；传入 `after_seq` 时只返回其后的定稿。
+    ///
+    /// 会话停止或标识失效时返回错误。
+    pub async fn snapshot(
+        session_id: String,
+        after_seq: Option<u64>,
+    ) -> Result<LiveCaptionSnapshot, String> {
         let session_id = session_id.trim();
         let shared =
             current_session(session_id).ok_or_else(|| "字幕会话已结束，请重新开启".to_owned())?;
-        Ok(shared.snapshot())
+        Ok(match after_seq {
+            Some(seq) => shared.snapshot_after(seq),
+            None => shared.snapshot(),
+        })
     }
 
     /// 停止指定会话，释放音频采样或等待 FFmpeg 退出并重置流式识别状态。
@@ -699,6 +707,10 @@ impl SessionShared {
     }
 
     fn snapshot(&self) -> LiveCaptionSnapshot {
+        self.snapshot_after(0)
+    }
+
+    fn snapshot_after(&self, after_seq: u64) -> LiveCaptionSnapshot {
         let state = self
             .state
             .lock()
@@ -712,7 +724,12 @@ impl SessionShared {
             message: state.message.clone(),
             speaker_id: (!expired).then_some(state.speaker_id).flatten(),
             font_size: self.font_size,
-            segments: state.segments.iter().cloned().collect(),
+            segments: state
+                .segments
+                .iter()
+                .filter(|segment| segment.seq > after_seq)
+                .cloned()
+                .collect(),
             partial: (!expired).then(|| state.partial.clone()).flatten(),
         }
     }
@@ -906,6 +923,25 @@ mod tests {
         let snapshot = shared.snapshot();
         assert!(snapshot.partial.is_none());
         assert_eq!(snapshot.segments.len(), 1);
+    }
+
+    #[test]
+    fn snapshot_after_returns_only_new_committed_segments() {
+        let shared = SessionShared::new(28);
+        shared.apply(&AsrTranscribeResult {
+            segments: vec![
+                committed("第一句", None),
+                committed("第二句", Some(1)),
+                committed("第三句", None),
+            ],
+            partial: Some("下一句".into()),
+        });
+
+        let snapshot = shared.snapshot_after(2);
+        assert_eq!(snapshot.segments.len(), 1);
+        assert_eq!(snapshot.segments[0].seq, 3);
+        assert_eq!(snapshot.segments[0].text, "第三句");
+        assert_eq!(snapshot.partial.as_deref(), Some("下一句"));
     }
 
     #[test]
