@@ -73,7 +73,11 @@ export function createVideoDanmaku(props: {
     const unique = new Map<string, VideoDanmakuItem>();
     for (const segment of segments.values()) {
       for (const item of segment) {
-        if (!item.content.trim() || ![1, 2, 3, 4, 5, 6].includes(item.mode) || words.some((word) => item.content.toLowerCase().includes(word))) continue;
+        if (!item.content.trim() || item.mode < 1 || item.mode > 6) continue;
+        if (words.length > 0) {
+          const lower = item.content.toLowerCase();
+          if (words.some((word) => lower.includes(word))) continue;
+        }
         unique.set(danmakuKey(item), item);
       }
     }
