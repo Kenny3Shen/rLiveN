@@ -372,6 +372,32 @@ test("手机缺库时可从主播关注前往观看记录", async () => {
   await app.waitUntil(() => app.texts().join(" ").includes("open:history"));
 });
 
+test("手机关注页显示视频页签，并将筛选图标按钮放在顶部页签栏右侧", async () => {
+  const app = await open("./FollowPage.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, reducedMotion: true,
+    modules: settingsModule(async () => []),
+  });
+  await app.waitFor("id:follow-tab-video");
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-open:twitch:alpha");
+
+  const tab = app.layout("id:follow-tab-anchors")!;
+  const filterBtn = app.layout("id:collection-filters-toggle")!;
+  expect(filterBtn).toMatchObject({ width: 48, height: 48 });
+  expect(filterBtn.x + filterBtn.width).toBeGreaterThan(360);
+  expect(Math.abs((filterBtn.y + filterBtn.height / 2) - (tab.y + tab.height / 2))).toBeLessThanOrEqual(2);
+  expect(app.texts().join("\n")).not.toContain("筛选与分组");
+
+  await app.press("id:collection-filters-toggle");
+  await app.waitFor("id:anchor-follow-group-filter");
+  await app.press("id:collection-filters-done");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-group-filter"));
+
+  await app.press("id:follow-tab-video");
+  await app.waitFor("id:follow-test-video-stub");
+  expect(app.accessibility("id:follow-tab-video")?.selected).toBe(true);
+}, 15_000);
+
 test("手机长按关注卡打开底部菜单，选择分组不进房", async () => {
   const app = await open("./FollowPage.test-entry.tsx", {
     platform: "android", width: 412, height: 850, reducedMotion: true,

@@ -1,9 +1,35 @@
-import { Keyboard, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { cleanup, context, Keyboard, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import type { ScrollbarTheme } from "nsh/base";
 import { Button } from "./Button";
 import { Sheet } from "./Sheet";
 import { Icon, type IconName } from "./Icon";
 import { layout } from "./tokens";
 import { isMobile } from "../shell/device";
+
+export const collectionListClass = `min-h-0 flex-1 ${isMobile ? "-mr-3" : "-mr-5"}`;
+export const collectionListPaddingRight = isMobile ? 12 : 20;
+export const collectionScrollbar: ScrollbarTheme = {
+  mode: "hover",
+  minThumbLength: 48,
+  vertical: {
+    class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
+    thumbClass: "rounded-full bg-muted-foreground/40",
+  },
+};
+
+export type CollectionFilterHeaderEntry = {
+  label: () => string;
+  summary: () => string | undefined;
+  open: () => boolean;
+  triggerTestID: () => string;
+  onOpen: () => void;
+};
+
+export type CollectionFilterHeaderSlot = {
+  register: (entry: CollectionFilterHeaderEntry) => () => void;
+};
+
+export const CollectionFilterHeader = context<CollectionFilterHeaderSlot | undefined>(undefined);
 
 export function collectionColumns(minimumWidth = 272): number {
   const availableWidth = isMobile
@@ -30,29 +56,47 @@ export function CollectionFilters(props: {
   }
   const open = signal(false);
   const search = props.search;
+  const headerSlot = CollectionFilterHeader();
+  const useHeaderTrigger = Boolean(headerSlot && !search);
+  if (headerSlot && !search) {
+    cleanup(headerSlot.register({
+      label: () => props.label,
+      summary: () => props.summary,
+      open,
+      triggerTestID: () => props.triggerTestID ?? "collection-filters-toggle",
+      onOpen: () => { Keyboard.dismiss(); open.set(true); },
+    }));
+  }
   const highlighted = () => open() || Boolean(props.summary);
   return (
     <>
-      <View class="shrink-0 flex-row items-center gap-2">
-        {search}
-        <Button
-          variant={highlighted() ? "ghost" : "secondary"}
-          size="touch"
-          selected={highlighted()}
-          accessibilityState={{ expanded: open() }}
-          accessibilityLabel={`筛选与分组：${props.summary || props.label}`}
-          testID={props.triggerTestID ?? "collection-filters-toggle"}
-          onPress={() => { Keyboard.dismiss(); open.set(true); }}
-        >
-          <Icon name="list-filter" size={18} tone={highlighted() ? "selection-foreground" : "foreground"} />
-          <Text class={`text-base font-medium ${highlighted() ? "text-selection-foreground" : "text-foreground"}`}>
-            {search ? "筛选" : "筛选与分组"}
-          </Text>
-        </Button>
-        <If when={!search && props.summary}>
-          <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.summary}</Text>
-        </If>
-      </View>
+      <If when={!useHeaderTrigger}>
+        <View class="shrink-0 flex-row items-center gap-2">
+          {search}
+          <Button
+            variant={highlighted() ? "ghost" : "secondary"}
+            size="touch"
+            selected={highlighted()}
+            accessibilityState={{ expanded: open() }}
+            accessibilityLabel={`筛选与分组：${props.summary || props.label}`}
+            testID={props.triggerTestID ?? "collection-filters-toggle"}
+            onPress={() => { Keyboard.dismiss(); open.set(true); }}
+          >
+            <Icon name="list-filter" size={18} tone={highlighted() ? "selection-foreground" : "foreground"} />
+            <Text class={`text-base font-medium ${highlighted() ? "text-selection-foreground" : "text-foreground"}`}>
+              {search ? "筛选" : "筛选与分组"}
+            </Text>
+          </Button>
+          <If when={!search && props.summary}>
+            <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.summary}</Text>
+          </If>
+        </View>
+      </If>
+      <If when={useHeaderTrigger && props.summary}>
+        <Text testID="collection-filters-summary" class="shrink-0 truncate px-1 text-xs text-muted-foreground">
+          {props.summary}
+        </Text>
+      </If>
       <Sheet
         open={open()}
         onOpenChange={({ open: next }) => open.set(next)}

@@ -253,6 +253,11 @@ function TestEntry() {
         onOpenRoom={(target) => {
           opened.set(`${target.siteId}:${target.roomId}`);
         }}
+        video={() => (
+          <View testID="follow-test-video-stub" class="flex-1 p-4">
+            <Text>视频关注占位</Text>
+          </View>
+        )}
         iptv={(onPlayingChange) => (
           <IptvFollowPage
             onBrowse={() => {}}

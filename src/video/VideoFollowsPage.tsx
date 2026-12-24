@@ -17,6 +17,7 @@ import {
   followCardHeader,
   followCardHeight,
   followCardListClass,
+  followCardListContentStyle,
 } from "../follow/FollowCard";
 import { FollowSkeleton } from "../follow/FollowSkeleton";
 import {
@@ -29,6 +30,7 @@ import {
   collectionColumns,
   CollectionLayout,
   CollectionOption,
+  collectionScrollbar,
   EmptyState,
   Icon,
   IconButton,
@@ -38,6 +40,7 @@ import {
 } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion, spinMotion } from "../ui/motion";
+import { isMobile } from "../shell/device";
 import {
   VIDEO_FOLLOW_UNGROUPED_ID,
   VIDEO_FOLLOW_UNGROUPED_NAME,
@@ -325,6 +328,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
     >
       <CollectionLayout
         sidebarLabel="视频关注分组"
+        filterSummary={isMobile ? groupRows().find((group) => group.id === effectiveGroup())?.name : undefined}
         sidebarTestID="video-follow-group-filter"
         sidebar={
           <>
@@ -503,7 +507,8 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
             numColumns={collectionColumns()}
             estimatedItemSize={followCardHeight}
             class={followCardListClass}
-            contentStyle={{ gap: 10, padding: 1 }}
+            contentStyle={followCardListContentStyle}
+            scrollbar={collectionScrollbar}
             refreshing={loaded.loading()}
             refreshDisabled={interactionBlocked() || loaded.loading()}
             onRefresh={refresh}

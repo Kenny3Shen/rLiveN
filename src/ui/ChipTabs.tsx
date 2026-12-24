@@ -3,13 +3,15 @@ import { Tab, Tabs } from "nsh/base";
 import { colorMotion } from "./motion";
 
 export function ChipTabs(props: { label: string; align?: "start" | "center"; compact?: boolean; children?: JSX.Element }) {
+  const height = () => (props.compact ? (platform.desktop ? "h-7" : "h-8") : "h-full");
+  const indicatorInset = () => (props.compact ? "inset-y-0" : platform.desktop ? "inset-y-2.5" : "inset-y-2");
   return (
-    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class={`min-w-0 flex-1 ${props.compact ? "h-7" : "h-full"}`} contentClass="h-full grow flex-row">
+    <Scroll horizontal fadingEdgeLength={12} scrollbar={false} class={`min-w-0 flex-1 ${height()}`} contentClass="h-full grow flex-row">
       <Tabs
         accessibilityLabel={props.label}
         orientation="horizontal"
         class={`h-full shrink-0 flex-row items-center gap-1 ${props.align === "start" ? "px-px" : "mx-auto px-0.5"}`}
-        indicatorClass={`rounded-lg bg-selection ${props.compact ? "inset-y-0" : "inset-y-2.5"}`}
+        indicatorClass={`rounded-lg bg-selection ${indicatorInset()}`}
       >
         {props.children}
       </Tabs>
@@ -45,7 +47,8 @@ export function ChipTab(props: {
         selected={props.selected}
         accessibilityLabel={props.label}
         testID={props.testID}
-        class={`group ${platform.desktop ? "h-7" : "h-12"} ${!platform.desktop && props.fitLabel ? "px-3" : "px-2"} flex-row items-center justify-center rounded-lg hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${colorMotion}`}
+        hitSlop={platform.desktop ? undefined : { top: 8, bottom: 8 }}
+        class={`group ${platform.desktop ? "h-7" : "h-8"} ${!platform.desktop && props.fitLabel ? "px-3" : "px-2"} flex-row items-center justify-center rounded-lg hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${colorMotion}`}
         onPress={() => {
           reveal();
           props.onPress();

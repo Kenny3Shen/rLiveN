@@ -155,11 +155,11 @@ test("手机窄屏保留两列、两行标题和独立的触屏入口", async ()
   expect(app.layout(card + " >> text:B站 直播 1")!.height).toBeGreaterThanOrEqual(40);
   expect(app.spanStyle(card + " >> text:B站 直播 1").fontSize).toBe(14);
   expect(app.spanStyle(card + " >> text:B站 主播").fontSize).toBe(13);
-  expect(app.layout("id:live-category-recommend")!.height).toBeGreaterThanOrEqual(48);
+  expect(app.layout("id:live-category-bar")!.height).toBe(40);
+  expect(app.layout("id:live-category-recommend")!.height).toBe(32);
   expect(app.layout("id:live-category-recommend")!.width).toBeLessThan(80);
-  for (const entry of ["id:live-category-open", "id:live-search-open"]) {
-    expect(app.layout(entry)).toMatchObject({ width: 48, height: 48 });
-  }
+  expect(app.layout("id:live-category-open")).toMatchObject({ width: 40, height: 40 });
+  expect(app.layout("id:live-search-open")).toMatchObject({ width: 48, height: 48 });
   await app.press("id:live-search-open");
   expect(app.layout("id:live-search-back")).toMatchObject({ width: 48, height: 48 });
 });

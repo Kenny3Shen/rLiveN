@@ -22,7 +22,7 @@ import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomT
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { createVideoSource, ImageTransition, type VideoImage, type VideoSource } from "../ui/imageTransition";
-import { Button, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, collectionScrollbar, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
 import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
@@ -570,7 +570,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View {...tabSwipe} style={tabTransition} class={`mx-auto min-h-0 w-full max-w-3xl flex-1 ${isMobile ? "px-4" : "pb-5"}`}>
+      <View {...tabSwipe} style={tabTransition} class={`min-h-0 w-full flex-1 ${isMobile ? "" : "pb-5"}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"
@@ -623,7 +623,8 @@ export function HistoryPage(props: HistoryPageProps) {
               keyExtractor={(row) => row.key}
               estimatedItemSize={WATCH_CARD_ESTIMATE}
               class="min-h-0 flex-1"
-              contentClass="gap-2.5 pb-4"
+              contentClass="gap-2.5 px-4 pb-4"
+              scrollbar={collectionScrollbar}
               ref={(node) => { watchList = node; }}
               refreshing={liveHistory.state() === "refreshing"}
               refreshDisabled={activeView() !== "watch" || liveLoading() || liveHistory.state() === "refreshing"}
@@ -639,20 +640,22 @@ export function HistoryPage(props: HistoryPageProps) {
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={watchReveal} index={index}>
-                  <WatchTimelineRow
-                    row={row}
-                    removingKey={removingKey}
-                    prefetch={props.prefetch}
-                    transitionClip={() => watchList}
-                    onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
-                    canOpen={props.canOpenRoom}
-                    failedCovers={failedWatchCovers}
-                    onCoverError={(url) => {
-                      if (!url || failedWatchCovers().has(url)) return;
-                      failedWatchCovers.update((current) => new Set(current).add(url));
-                    }}
-                    onRemove={(item) => void removeLiveHistory(item)}
-                  />
+                  <View class="mx-auto w-full max-w-3xl">
+                    <WatchTimelineRow
+                      row={row}
+                      removingKey={removingKey}
+                      prefetch={props.prefetch}
+                      transitionClip={() => watchList}
+                      onOpen={props.onOpenRoom ? openHistoryRoom : undefined}
+                      canOpen={props.canOpenRoom}
+                      failedCovers={failedWatchCovers}
+                      onCoverError={(url) => {
+                        if (!url || failedWatchCovers().has(url)) return;
+                        failedWatchCovers.update((current) => new Set(current).add(url));
+                      }}
+                      onRemove={(item) => void removeLiveHistory(item)}
+                    />
+                  </View>
                 </CollectionRevealItem>
               )}
             </RefreshList>
@@ -718,7 +721,8 @@ export function HistoryPage(props: HistoryPageProps) {
               keyExtractor={(row) => row.key}
               estimatedItemSize={VIDEO_CARD_ESTIMATE}
               class="min-h-0 flex-1"
-              contentClass="gap-2.5 pb-4"
+              contentClass="gap-2.5 px-4 pb-4"
+              scrollbar={collectionScrollbar}
               refreshing={videoHistory.state() === "refreshing"}
               refreshDisabled={activeView() !== "video" || videoLoading() || videoHistory.state() === "refreshing"}
               onRefresh={refreshActive}
@@ -733,18 +737,20 @@ export function HistoryPage(props: HistoryPageProps) {
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={videoReveal} index={index}>
-                  <VideoTimelineRow
-                    row={row}
-                    removingKey={removingKey}
-                    transitionClip={() => videoList}
-                    onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
-                    failedCovers={failedVideoCovers}
-                    onCoverError={(url) => {
-                      if (!url || failedVideoCovers().has(url)) return;
-                      failedVideoCovers.update((current) => new Set(current).add(url));
-                    }}
-                    onRemove={(item) => void removeVideoHistory(item)}
-                  />
+                  <View class="mx-auto w-full max-w-3xl">
+                    <VideoTimelineRow
+                      row={row}
+                      removingKey={removingKey}
+                      transitionClip={() => videoList}
+                      onOpen={props.onOpenVideo ? openHistoryVideo : undefined}
+                      failedCovers={failedVideoCovers}
+                      onCoverError={(url) => {
+                        if (!url || failedVideoCovers().has(url)) return;
+                        failedVideoCovers.update((current) => new Set(current).add(url));
+                      }}
+                      onRemove={(item) => void removeVideoHistory(item)}
+                    />
+                  </View>
                 </CollectionRevealItem>
               )}
             </RefreshList>
@@ -810,7 +816,8 @@ export function HistoryPage(props: HistoryPageProps) {
               keyExtractor={(row) => row.key}
               estimatedItemSize={DANMAKU_CARD_ESTIMATE}
               class="min-h-0 flex-1"
-              contentClass="gap-2.5 pb-4"
+              contentClass="gap-2.5 px-4 pb-4"
+              scrollbar={collectionScrollbar}
               refreshing={danmakuHistory.state() === "refreshing"}
               refreshDisabled={activeView() !== "danmaku" || danmakuLoading() || danmakuHistory.state() === "refreshing"}
               onRefresh={refreshActive}
@@ -818,12 +825,14 @@ export function HistoryPage(props: HistoryPageProps) {
             >
               {(row, index) => (
                 <CollectionRevealItem reveal={danmakuReveal} index={index}>
-                  <DanmakuTimelineRow
-                    row={row}
-                    prefetch={props.prefetch}
-                    onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
-                    canOpenRoom={props.canOpenRoom}
-                  />
+                  <View class="mx-auto w-full max-w-3xl">
+                    <DanmakuTimelineRow
+                      row={row}
+                      prefetch={props.prefetch}
+                      onOpenRoom={props.onOpenRoom ? openHistoryRoom : undefined}
+                      canOpenRoom={props.canOpenRoom}
+                    />
+                  </View>
                 </CollectionRevealItem>
               )}
             </RefreshList>

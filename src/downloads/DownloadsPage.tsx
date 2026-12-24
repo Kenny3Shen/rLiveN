@@ -11,6 +11,8 @@ import {
   Badge,
   Button,
   CollectionLayout,
+  collectionListClass,
+  collectionScrollbar,
   Dialog,
   EmptyState,
   Icon,
@@ -24,6 +26,7 @@ import {
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Progress } from "../ui/Progress";
 import { skeletonMotion } from "../ui/motion";
+import { isMobile } from "../shell/device";
 import { downloadsApi, downloadMessage } from "./api";
 import { Downloads, createDownloadsSession } from "./session";
 import { DownloadCover } from "./DownloadCover";
@@ -192,6 +195,7 @@ export function DownloadsPage(props: {
           <View testID="downloads-page" class="relative min-h-0 flex-1">
             <CollectionLayout
               sidebarLabel="下载筛选"
+              filterSummary={isMobile && scope() !== "all" ? scopeOptions().find((entry) => entry.value === scope())?.label : undefined}
               sidebarTestID="downloads-filter"
               sidebar={
                 <>
@@ -347,8 +351,9 @@ export function DownloadsPage(props: {
                 <RefreshList
                   testID="downloads-list"
                   accessibilityLabel="下载任务列表"
-                  class="min-h-0 flex-1"
-                  contentClass="gap-3 px-px pt-px pb-px"
+                  class={collectionListClass}
+                  contentClass={isMobile ? "gap-3 pl-px pr-3 pt-px pb-px" : "gap-3 pl-px pr-5 pt-px pb-px"}
+                  scrollbar={collectionScrollbar}
                   each={scopedItems()}
                   keyExtractor={(item) => item.id}
                   estimatedItemSize={108}

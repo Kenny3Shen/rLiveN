@@ -1,7 +1,18 @@
 export { Badge, type BadgeTone } from "./Badge";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
 export { ChipTab, ChipTabs } from "./ChipTabs";
-export { CollectionFilters, CollectionLayout, CollectionOption, collectionColumns } from "./CollectionLayout";
+export {
+  CollectionFilterHeader,
+  CollectionFilters,
+  CollectionLayout,
+  CollectionOption,
+  collectionColumns,
+  collectionListClass,
+  collectionListPaddingRight,
+  collectionScrollbar,
+  type CollectionFilterHeaderEntry,
+  type CollectionFilterHeaderSlot,
+} from "./CollectionLayout";
 export { EmptyState } from "./EmptyState";
 export { FeedbackToasts, useFeedback } from "./FeedbackToasts";
 export { FloatingAction } from "./FloatingAction";

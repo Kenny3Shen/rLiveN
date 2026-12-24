@@ -588,7 +588,7 @@ export function LiveBrowse(props: {
       </If>
 
       <View
-        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-3" : "pl-5 pr-[30px] pt-4"}`}
+        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-2" : "pl-5 pr-[30px] pt-4"}`}
         classList={{ hidden: !isMobile && (catalogOpen() || (showCategoryBar() && !refreshWarning())) }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>

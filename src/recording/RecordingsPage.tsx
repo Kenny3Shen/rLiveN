@@ -6,7 +6,7 @@ import { isSiteId, LIVE_SITE_IDS, SITE_LABELS, type SiteId } from "../shared/sit
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createLiveCoverSource } from "../live/liveCoverSource";
 import { PlayerActionButton } from "../player/PlayerActionBar";
-import { Badge, Button, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
+import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
 import { AssExportDialog } from "./AssExportDialog";
@@ -200,8 +200,9 @@ export function RecordingsPage(props: {
         </View>
       </If>
       <RefreshList
-        class="min-h-0 flex-1"
-        contentClass="gap-3 px-px pt-px pb-px"
+        class={collectionListClass}
+        contentClass={isMobile ? "gap-3 pl-px pr-3 pt-px pb-px" : "gap-3 pl-px pr-5 pt-px pb-px"}
+        scrollbar={collectionScrollbar}
         each={items()}
         keyExtractor={(item) => item.id}
         estimatedItemSize={isMobile ? 176 : 108}

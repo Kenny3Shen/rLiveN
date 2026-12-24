@@ -1,11 +1,18 @@
 import { Text, View, type ContextMenuEvent, type JSX } from "nsh";
-import { Button, IconButton } from "../ui";
+import { Button, collectionListClass, collectionListPaddingRight, IconButton } from "../ui";
 import { colorMotion, spinMotion } from "../ui/motion";
 
 const cardRadius = "rounded-[16.8px]";
 
 export const followCardHeight = 96;
-export const followCardListClass = "-mt-px min-h-0 flex-1";
+export const followCardListClass = `-mt-px ${collectionListClass}`;
+export const followCardListContentStyle = {
+  gap: 10,
+  paddingLeft: 1,
+  paddingRight: collectionListPaddingRight,
+  paddingTop: 1,
+  paddingBottom: 1,
+} as const;
 export const followCardFrame = `relative min-w-0 shrink-0 gap-2 ${cardRadius} bg-card p-3 ring-1 ring-border-subtle`;
 export const followCardHeader = "h-11 min-w-0 shrink-0 flex-row gap-2.5";
 export const followCardFooter = "h-5 min-w-0 shrink-0 flex-row items-center gap-1.5";

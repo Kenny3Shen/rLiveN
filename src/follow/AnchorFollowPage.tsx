@@ -27,7 +27,7 @@ import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
-import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
+import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { isMobile } from "../shell/device";
 import {
@@ -47,7 +47,7 @@ import {
 import { AnchorAvatar } from "./AnchorAvatar";
 import { AnchorStatusBadge } from "./AnchorStatusBadge";
 import { AnchorActions } from "./AnchorActions";
-import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
+import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass, followCardListContentStyle } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
 import type {
@@ -779,7 +779,8 @@ export function AnchorFollowPage(props: {
             contentOffset={
               pendingScrollTop() === undefined ? undefined : { y: pendingScrollTop() }
             }
-            contentStyle={{ gap: 10, padding: 1 }}
+            contentStyle={followCardListContentStyle}
+            scrollbar={collectionScrollbar}
             onScroll={(event) => {
               if (Math.abs(listScrollTop - event.offset.y) > 0.5) transition?.cancelOnScroll();
               listScrollTop = event.offset.y;

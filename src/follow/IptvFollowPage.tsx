@@ -16,9 +16,9 @@ import { IptvPlayer } from "../iptv/IptvPlayer";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
-import { Button, collectionColumns, CollectionLayout, CollectionOption, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
+import { Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
-import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass } from "./FollowCard";
+import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass, followCardListContentStyle } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
 import { IptvFollowGroupDialog } from "./IptvFollowGroupDialog";
@@ -489,7 +489,8 @@ export function IptvFollowPage(props: {
                   numColumns={collectionColumns()}
                   estimatedItemSize={followCardHeight}
                   class={followCardListClass}
-                  contentStyle={{ gap: 10, padding: 1 }}
+                  contentStyle={followCardListContentStyle}
+                  scrollbar={collectionScrollbar}
                   refreshing={loaded.loading()}
                   refreshDisabled={busy()}
                   onRefresh={refresh}

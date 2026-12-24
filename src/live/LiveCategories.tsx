@@ -18,8 +18,8 @@ export function LiveCategoryBar(props: Props & {
 }) {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
-    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-13 pl-4 pr-1" : "h-10 px-5"}`}>
-      <ChipTabs label="直播分类" align="start" compact={!isMobile}>
+    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 pl-4 pr-1" : "h-10 px-5"}`}>
+      <ChipTabs label="直播分类" align="start" compact>
         <ChipTab
           label="推荐"
           fitLabel={isMobile}
@@ -46,14 +46,26 @@ export function LiveCategoryBar(props: Props & {
         <Button label="重试加载分类" size={isMobile ? "touch" : "sm"} variant="ghost" onPress={props.onRetry} />
       </If>
       <If when={strip().hasCatalog}>
-        <PageAction
-          icon="layout-grid"
-          label="全部分类"
-          quiet
-          testID="live-category-open"
-          viewRef={props.catalogRef}
-          onPress={props.onOpenCatalog}
-        />
+        {isMobile ? (
+          <IconButton
+            icon="layout-grid"
+            size="icon"
+            tone="foreground"
+            label="全部分类"
+            testID="live-category-open"
+            viewRef={props.catalogRef}
+            onPress={props.onOpenCatalog}
+          />
+        ) : (
+          <PageAction
+            icon="layout-grid"
+            label="全部分类"
+            quiet
+            testID="live-category-open"
+            viewRef={props.catalogRef}
+            onPress={props.onOpenCatalog}
+          />
+        )}
       </If>
     </View>
   );

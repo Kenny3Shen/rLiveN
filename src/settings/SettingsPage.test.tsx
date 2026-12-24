@@ -586,12 +586,12 @@ test("960x600 下设置页可滚动，主题和代理仍可操作", async () => 
   });
 
   await app.waitFor("id:settings-open-platform");
-  expect(app.layout("id:settings-scroll")).toMatchObject({
-    x: 20,
-    y: 20,
-    width: 920,
-    height: 560,
-  });
+  const scroll = app.layout("id:settings-scroll")!;
+  const scrollbar = app.layout("label:设置列表滚动条")!;
+  const row = app.layout("id:settings-open-platform")!;
+  expect(scroll).toMatchObject({ x: 0, y: 0, width: 960, height: 600 });
+  expect(Math.abs(scrollbar.x + scrollbar.width - 960)).toBeLessThanOrEqual(1);
+  expect(row.x + row.width).toBeLessThanOrEqual(scrollbar.x);
 
   expect(app.enabled("id:settings-open-home")).toBe(false);
   expect(app.accessibility("id:settings-open-home")?.description).toBe(

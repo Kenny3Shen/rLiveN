@@ -9,6 +9,7 @@ const settingsScrollbar: ScrollbarTheme = {
   vertical: {
     class: "absolute inset-y-0 right-0 w-2.5 px-0.5",
     thumbClass: "rounded-full bg-muted-foreground/40",
+    accessibilityLabel: "设置列表滚动条",
   },
 };
 
@@ -21,16 +22,20 @@ export function SettingsScroll(props: {
   children?: JSX.Element;
 }) {
   return (
-    <View testID={props.frameTestID} style={props.style} class={`min-h-0 flex-1 ${isMobile ? props.header ? "px-4" : "p-4" : "p-5"}`}>
-      {props.header}
+    <View testID={props.frameTestID} style={props.style} class="min-h-0 flex-1">
+      <If when={props.header}>
+        <View class={isMobile ? "shrink-0 px-4" : "shrink-0 px-5 pt-5"}>{props.header}</View>
+      </If>
       <Scroll
         testID={props.testID}
-        class="mx-auto min-h-0 w-full max-w-6xl flex-1"
-        contentClass={`${isMobile ? "" : "pr-2.5"} ${props.contentClass ?? ""}`}
+        class="min-h-0 w-full flex-1"
+        contentClass={isMobile ? (props.header ? "px-4 py-4" : "p-4") : "p-5"}
         scrollbar={settingsScrollbar}
         scrollbarInset={{ top: 12, bottom: 12 }}
       >
-        {props.children}
+        <View class={`mx-auto min-h-full w-full max-w-6xl flex-col ${props.contentClass ?? ""}`}>
+          {props.children}
+        </View>
       </Scroll>
     </View>
   );

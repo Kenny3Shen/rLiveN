@@ -18,7 +18,7 @@ export function SettingsDetail(props: {
   const entrance = createEntrance("forward");
 
   const header = (
-    <View class={`${isMobile ? "h-14 shrink-0" : "-mr-2.5 pb-4"} flex-row items-center gap-3 border-b border-border-subtle`}>
+    <View class={`${isMobile ? "h-14 shrink-0" : "pb-4"} flex-row items-center gap-3 border-b border-border-subtle`}>
       <View class="size-11 shrink-0 justify-center">
         <Button
           variant="ghost"
@@ -42,7 +42,7 @@ export function SettingsDetail(props: {
   );
   return (
     <SettingsScroll testID={`${prefix()}-scroll`} frameTestID="settings-detail" header={isMobile ? header : undefined}
-      contentClass={isMobile ? "py-4" : "gap-5"} style={entrance}>
+      contentClass={isMobile ? undefined : "gap-5"} style={entrance}>
       {isMobile ? null : header}
       <FeedbackToasts>
         <View class="w-full max-w-4xl flex-col gap-4">{props.children}</View>
