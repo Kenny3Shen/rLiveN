@@ -35,6 +35,27 @@ function sourceKey(target: RecordingTarget) {
     : `iptv:${target.channel.id}`;
 }
 
+function sameRecording(left: NativeRecordingItem, right: NativeRecordingItem | undefined) {
+  return right !== undefined &&
+    left.id === right.id &&
+    left.sourceKey === right.sourceKey &&
+    left.siteId === right.siteId &&
+    left.roomId === right.roomId &&
+    left.title === right.title &&
+    left.userName === right.userName &&
+    left.cover === right.cover &&
+    left.userAvatar === right.userAvatar &&
+    left.protocol === right.protocol &&
+    left.status === right.status &&
+    left.startedAt === right.startedAt &&
+    left.durationMs === right.durationMs &&
+    left.sizeBytes === right.sizeBytes &&
+    left.includeDanmaku === right.includeDanmaku &&
+    left.continueOnLeave === right.continueOnLeave &&
+    left.danmakuCount === right.danmakuCount &&
+    left.error === right.error;
+}
+
 export function createRecordingController() {
   const active = signal<NativeRecordingItem[]>([]);
   const pending = signal<ReadonlySet<string>>(new Set());
@@ -58,7 +79,9 @@ export function createRecordingController() {
     if (disposed || exiting()) return;
     const next = Recording.active().filter((item) => item.status === "recording");
     const before = active();
-    active.set(next);
+    if (before.length !== next.length || before.some((item, index) => !sameRecording(item, next[index]))) {
+      active.set(next);
+    }
     if (before.length !== next.length || before.some((item, index) => item.id !== next[index]?.id)) {
       revision.update((value) => value + 1);
     }
