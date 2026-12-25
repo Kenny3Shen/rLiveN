@@ -412,6 +412,28 @@ test("手机默认收起选区和合集，点按后可以展开", async () => {
   await app.waitFor("id:video-collection-list");
 }, 15_000);
 
+test("手机视频侧栏设置滑块只调数值，右滑正文返回弹幕", async () => {
+  const appearance = { opacity: 0.8, area: 0.25, fontSize: 12, speed: 100, fontStroke: 1 };
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getDanmakuAppearance": async () => appearance,
+      "Settings.setDanmakuAppearance": async (opacity: number) => ({ ...appearance, opacity }),
+    } },
+  });
+  await app.waitFor("id:video-sidebar-settings");
+  await app.press("id:video-sidebar-settings");
+  await app.waitFor("id:settings-danmaku-opacity");
+  await app.drag("label:不透明度", { x: 120, y: 0 });
+  await app.waitFor("id:settings-danmaku-opacity-value >> text:100%");
+  expect(app.accessibility("id:video-sidebar-settings")?.selected).toBe(true);
+  await app.drag("text:视频飘屏", { x: 120, y: 0 });
+  await app.waitFor("id:video-danmaku-list");
+  await app.drag("id:video-danmaku-list", { x: -120, y: 0 });
+  await app.waitFor("id:settings-danmaku-appearance");
+}, 15_000);
+
 test("横屏详情覆盖画面，关闭键、右滑和系统返回逐层收起", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 850, height: 412, clock: {}, modules,
@@ -427,7 +449,8 @@ test("横屏详情覆盖画面，关闭键、右滑和系统返回逐层收起",
   await app.drop();
   await app.waitFor("id:video-sidebar-close");
   await app.press("id:video-sidebar-settings");
-  await app.drag("id:video-playback-sidebar", { x: 120, y: 0 });
+  await app.drag("text:视频飘屏", { x: 120, y: 0 });
+  await app.waitFor("id:video-danmaku-list");
   expect(app.shows("id:video-sidebar-backdrop")).toBe(true);
   await app.press("id:video-sidebar-related");
   await app.press("id:video-sidebar-close");

@@ -39,6 +39,8 @@ export function SettingsSlider(props: {
         class={props.compact ? "relative min-w-0 flex-1" : "relative shrink-0"}
         style={props.compact ? undefined : { width: fixedWidth }}
         onLayout={props.compact ? ({ bounds }) => measuredRailWidth.set(bounds.size.width) : undefined}
+        onStartShouldSetResponder={isMobile && props.compact ? () => true : undefined}
+        onResponderTerminationRequest={isMobile && props.compact ? () => false : undefined}
       >
         <View
           accessible={false}

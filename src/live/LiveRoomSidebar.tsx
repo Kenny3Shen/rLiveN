@@ -41,7 +41,7 @@ export function LiveRoomSidebar(props: {
     onClose: () => props.onClose?.(),
   }) : undefined;
   const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && props.visible && !overlayOpen() && props.tab !== "settings",
+    enabled: () => isMobile && props.visible && !overlayOpen(),
     count: () => roomTabs.length,
     index: () => roomTabs.findIndex((tab) => tab.id === props.tab),
     direction: () => (mode() === "drawer" && props.tab === "chat" ? "left" : undefined),

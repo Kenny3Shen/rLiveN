@@ -524,7 +524,7 @@ function VideoPartPlayback(props: {
 
   const canDownload = () => kind !== "acfun" && lease.state() === "ready";
   const sidebarSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && props.sidebar && props.panel !== "settings" && !commentDialogOpen() && !filterOpen(),
+    enabled: () => isMobile && props.sidebar && !commentDialogOpen() && !filterOpen(),
     count: () => SIDEBAR_TABS.length,
     index: () => SIDEBAR_TABS.findIndex((tab) => tab.id === props.panel),
     direction: () => (isMobile && !mobilePortrait() && props.panel === "related" ? "left" : undefined),

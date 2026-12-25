@@ -46,6 +46,21 @@ async function openFollowTab(app: TestApp) {
   await app.waitFor("id:live-room-follow-open:twitch:200");
 }
 
+test("手机直播侧栏可在关注和设置之间往返横滑，末页不循环", async () => {
+  const app = await open("./LiveRoomFollow.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, reducedMotion: true,
+  });
+  await app.press("id:live-room-tab-follow");
+  await app.waitFor("id:live-room-follow-panel");
+  await app.drag("id:live-room-follow-panel", { x: -140, y: 0 });
+  await app.waitFor("id:live-room-settings-scroll");
+  await app.drag("id:live-room-settings-scroll", { x: -140, y: 0 });
+  expect(app.accessibility("id:live-room-tab-settings")?.selected).toBe(true);
+  await app.drag("text:播放质量", { x: 140, y: 0 });
+  await app.waitFor("id:live-room-follow-panel");
+  expect(app.accessibility("id:live-room-tab-follow")?.selected).toBe(true);
+}, 15_000);
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`直播间侧栏关注按钮、徽章和取消关注弹窗与关注页一致（${colorScheme}）`, async () => {
     const options = { platform: "windows", width: 1200, height: 800, reducedMotion: true } as const;
