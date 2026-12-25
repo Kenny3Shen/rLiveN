@@ -190,6 +190,7 @@ export function PlayerTouchSurface(props: {
         props.seek?.onPreview(null);
         if (target !== null) props.seek?.onSeek(target);
         if (held) props.onHold?.(false);
+        held = false;
         if (wasActive || suppressPress) props.onActivity?.();
         touchId = undefined;
       }}
@@ -202,6 +203,7 @@ export function PlayerTouchSurface(props: {
       }}
       onPressUp={() => {
         if (held) props.onHold?.(false);
+        held = false;
       }}
       onPress={(event) => {
         if (!held && !suppressPress) props.onPress(event);
