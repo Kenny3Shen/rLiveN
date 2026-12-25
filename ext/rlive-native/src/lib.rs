@@ -83,9 +83,41 @@ pub struct Settings;
 
 #[module]
 impl Settings {
-    #[doc = "一次读取首页启动所需的偏好，不缓存后续设置变更。"]
-    pub async fn get_startup_preferences() -> Result<StartupPreferences, String> {
-        run(|| store::read(None, settings::get_startup_preferences)).await
+    #[doc = "读取首页偏好。传入 true 时不读磁盘推荐，由 getStartupRecommendations 并行加载。"]
+    pub async fn get_startup_preferences(
+        defer_recommendations: Option<bool>,
+    ) -> Result<StartupPreferences, String> {
+        run(move || {
+            store::read(None, |connection| {
+                settings::get_startup_preferences(
+                    connection,
+                    defer_recommendations.unwrap_or(false),
+                )
+            })
+        })
+        .await
+    }
+
+    #[doc = "只读取与指定平台和当前授权状态匹配的公开首页推荐。"]
+    pub async fn get_startup_recommendations(site_id: String) -> Option<LiveRoomPage> {
+        #[cfg(any(target_os = "android", windows))]
+        {
+            blocking(move || {
+                let directory = live_startup_cache::directory().ok()?;
+                live_startup_cache::load(&directory, &site_id, || {
+                    store::read(None, live_startup_cache::allows_public_bilibili).unwrap_or(false)
+                })
+                .map(Into::into)
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        #[cfg(not(any(target_os = "android", windows)))]
+        {
+            let _ = site_id;
+            None
+        }
     }
 
     /// 为 NSH 0.9 的主题 token 恢复完整的字体回退列表。

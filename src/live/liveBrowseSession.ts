@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, resource, signal, untracked } from "nsh";
 import { Settings } from "rlive-native";
-import type { StartupRead } from "../settings/startupPreferences";
+import type { StartupRead, StartupRecommendations } from "../settings/startupPreferences";
 import {
   isDirectRoomInput,
   prepareSearchResults,
@@ -37,6 +37,8 @@ type LoadMode = "clear" | "keep" | "append";
 type BrowseKey = `${LiveResultKind}:${LiveSiteId}`;
 
 const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", statusFilter: "all", directError: null };
+const STARTUP_CATEGORY_SETTLE_DELAY_MS = 50;
+const STARTUP_CATEGORY_FALLBACK_MS = 500;
 
 let pendingDefaultWrite: Promise<void> | undefined;
 
@@ -58,22 +60,18 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
   const defaultSaveFailed = signal(false);
   let canSaveDefault = false;
   let latestSelection = 0;
-  let initialRooms: { site: string; rooms: LiveRoomItem[]; hasMore: boolean } | undefined;
+  let initialRecommendations: StartupRecommendations | undefined;
+  let startupBrowseSite: LiveSiteId | undefined;
+  let activeInitialBrowse: BrowseKey | undefined;
+  let categoryTimer: { handle: ReturnType<typeof setTimeout>; waiting: boolean } | undefined;
   const sitePreferences = resource(async () => {
     const first = startup;
     startup = undefined;
-    initialRooms = undefined;
     if (pendingDefaultWrite) await pendingDefaultWrite;
     try {
       const saved = first && !pendingDefaultWrite ? await first : null;
       const preferences = saved?.liveSites ?? await Settings.getLiveSitePreferences();
-      if (saved?.recommendations?.items.length) {
-        initialRooms = {
-          site: preferences.defaultSite,
-          rooms: saved.recommendations.items.map((item) => ({ ...item, liveStatus: item.liveStatus ?? null })),
-          hasMore: saved.recommendations.hasMore,
-        };
-      }
+      initialRecommendations = saved?.recommendations;
       canSaveDefault = true;
       return preferences;
     } catch (error) {
@@ -111,7 +109,13 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
 
   cleanup(() => {
     disposed = true;
+    clearCategoryTimer();
   });
+
+  function clearCategoryTimer() {
+    if (categoryTimer !== undefined) clearTimeout(categoryTimer.handle);
+    categoryTimer = undefined;
+  }
 
   async function loadBrowse(
     targetSite: LiveSiteId,
@@ -144,10 +148,14 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       collection.update((current) => ({ ...current, [targetSite]: next(current[targetSite]) }));
     };
     const previous = collection()[targetSite];
-    const cached = kind === "browse" && previous.status === "idle" && initialRooms?.site === targetSite
-      ? initialRooms : undefined;
-    initialRooms = undefined;
     const previousRooms = mode === "append" ? previous.rooms : [];
+    const cachedRecommendations = kind === "browse" && previous.status === "idle" && targetSite === sitePreferences()?.defaultSite
+      ? initialRecommendations : undefined;
+    initialRecommendations = undefined;
+    if (cachedRecommendations) {
+      activeInitialBrowse = key;
+    }
+    let cachedShown = false;
     const expired = () => disposed || request !== requestIds.get(key);
     update((current) => ({
       ...current,
@@ -157,9 +165,23 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       page: mode === "clear" ? page : current.page,
       status: mode === "append" ? "loading-more" : "loading",
       error: null,
-      rooms: cached?.rooms ?? (mode === "clear" ? [] : current.rooms),
-      hasMore: cached?.hasMore ?? (mode === "clear" ? false : current.hasMore),
+      rooms: mode === "clear" ? [] : current.rooms,
+      hasMore: mode === "clear" ? false : current.hasMore,
     }));
+    if (cachedRecommendations) {
+      void cachedRecommendations.then((cached) => {
+        if (expired() || !cached?.items.length || !isLiveSiteEnabled(targetSite, disabledSiteIds())) return;
+        const status = collection()[targetSite].status;
+        if (status !== "loading" && status !== "error") return;
+        cachedShown = true;
+        update((current) => ({
+          ...current,
+          status: "ready",
+          rooms: cached.items.map((item) => ({ ...item, liveStatus: item.liveStatus ?? null })),
+          hasMore: cached.hasMore,
+        }));
+      });
+    }
 
     try {
       const target =
@@ -192,7 +214,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
           rooms = prepareSearchResults(result.items, keyword, scope, (item) => ({ ...item, siteId: targetSite }), statusFilter);
         }
       }
-      const resetScroll = !cached && kind !== "search" && mode !== "append";
+      const resetScroll = !cachedShown && kind !== "search" && mode !== "append";
       if (resetScroll) scrollOffsets.delete(key);
       update((current) => ({
         ...current, page, rooms,
@@ -205,7 +227,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       const message = errorMessage(error, "直播列表加载失败。");
       update((current) => {
         if (mode === "append") return { ...current, status: "more-error", error: message };
-        if (mode === "keep" && (current.rooms.length > 0 || current.hasMore)) {
+        if ((cachedShown || mode === "keep") && (current.rooms.length > 0 || current.hasMore)) {
           return {
             ...current,
             status: previous.status === "more-error" ? "more-error" : "ready",
@@ -220,10 +242,13 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
           hasMore: false,
         };
       });
+    } finally {
+      if (activeInitialBrowse === key && !expired()) activeInitialBrowse = undefined;
     }
   }
 
   async function loadCategories(targetSite: LiveSiteId) {
+    clearCategoryTimer();
     const current = directories()[targetSite];
     if (current?.status === "loading" || !liveSiteCapabilities(targetSite).categories) return;
     const update = (next: CategoryDirectory) => {
@@ -235,6 +260,25 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     } catch (error) {
       update({ items: [], status: "error", error: errorMessage(error, "分类加载失败。") });
     }
+  }
+
+  function ensureCategories(targetSite: LiveSiteId) {
+    if (targetSite in directories() || !liveSiteCapabilities(targetSite).categories) return;
+    if (targetSite !== startupBrowseSite || view() === "catalog") {
+      untracked(() => { void loadCategories(targetSite); });
+      return;
+    }
+    const status = results.browse()[targetSite].status;
+    const waiting = status === "idle" || status === "loading";
+    if (categoryTimer && (waiting || !categoryTimer.waiting)) return;
+    clearCategoryTimer();
+    categoryTimer = {
+      waiting,
+      handle: setTimeout(() => {
+        categoryTimer = undefined;
+        if (!disposed && siteId() === targetSite && view() !== "search") void loadCategories(targetSite);
+      }, waiting ? STARTUP_CATEGORY_FALLBACK_MS : STARTUP_CATEGORY_SETTLE_DELAY_MS),
+    };
   }
 
   function ensureLoaded(inRoom: boolean) {
@@ -262,11 +306,13 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
         return;
       }
     }
-    if (inRoom) return;
-    const activeView = view();
-    if (activeView !== "search" && !(currentSite in directories())) {
-      untracked(() => { void loadCategories(currentSite); });
+    if (inRoom) {
+      clearCategoryTimer();
+      return;
     }
+    const activeView = view();
+    if (activeView === "browse") startupBrowseSite ??= currentSite;
+    if (activeView !== "search") ensureCategories(currentSite);
     if (activeView === "catalog") return;
     const kind = resultKind();
     if (kind === "search") {
@@ -289,6 +335,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     dismissLiveRoomPreview();
     if (search().directError !== null) search.update((current) => ({ ...current, directError: null }));
     batch(() => {
+      clearCategoryTimer();
       siteId.set(next);
       if (view() === "catalog" && !liveSiteCapabilities(next).categories) view.set("browse");
     });
@@ -336,6 +383,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
 
   function openSearch() {
     dismissLiveRoomPreview();
+    clearCategoryTimer();
     clearSearch();
     view.set("search");
   }
@@ -355,7 +403,12 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
 
   function refresh() {
     const kind = resultKind();
-    if (currentResults().status === "loading" || currentResults().status === "loading-more") return;
+    const key: BrowseKey = `${kind}:${siteId()}`;
+    if (
+      currentResults().status === "loading" ||
+      currentResults().status === "loading-more" ||
+      activeInitialBrowse === key
+    ) return;
     if (kind !== "search" && directories()[siteId()]?.status === "error") void loadCategories(siteId());
     void loadBrowse(siteId(), kind, kind === "search" ? currentResults().page : 1, "keep");
   }
@@ -374,6 +427,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
 
   function loadMore(site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) {
     if (site !== siteId() || kind !== resultKind()) return;
+    if (activeInitialBrowse === `${kind}:${site}`) return;
     const current = currentResults();
     if (current.revision !== revision || !current.hasMore || current.status !== (retry ? "more-error" : "ready")) return;
     void loadBrowse(site, kind, current.page + 1, "append");
@@ -434,8 +488,9 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     selectSite,
     reloadSites: sitePreferences.refetch,
     invalidateBilibili() {
-      if (initialRooms?.site === "bilibili") initialRooms = undefined;
+      if (sitePreferences()?.defaultSite === "bilibili") initialRecommendations = undefined;
       const key = "browse:bilibili";
+      if (activeInitialBrowse === key) activeInitialBrowse = undefined;
       requestIds.set(key, (requestIds.get(key) ?? 0) + 1);
       scrollOffsets.delete(key);
       results.browse.update((current) => ({ ...current, bilibili: initialBrowseBySite().bilibili }));

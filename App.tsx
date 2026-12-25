@@ -48,10 +48,7 @@ function App(props: { recording: RecordingController }) {
   const startup = platform.os === "android" || platform.os === "windows" ? readStartupPreferences() : undefined;
   const liveBrowse = createLiveBrowseSession(liveApi, startup);
   initializeThemePreference(startup);
-  initializePlayerAudioPreference();
-  initializeLiveRoomPrefetchPreference(startup);
   const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
-  void DouyuCheckin.start().catch(() => {});
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts, startup);
   const follows = createAnchorFollowsApi(liveStartNotifications);
@@ -64,7 +61,13 @@ function App(props: { recording: RecordingController }) {
     show: toasts.showBilibiliTvExpired,
     dismiss: toasts.dismissBilibiliTvExpired,
   });
-  queueMicrotask(initializeUpdateCheck);
+  const backgroundFrame = requestAnimationFrame(() => {
+    initializePlayerAudioPreference();
+    initializeLiveRoomPrefetchPreference(startup);
+    void DouyuCheckin.start().catch(() => {});
+    initializeUpdateCheck();
+  });
+  cleanup(() => cancelAnimationFrame(backgroundFrame));
 
   return (
     <Downloads.Provider value={downloads}>

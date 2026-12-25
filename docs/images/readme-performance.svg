@@ -88,7 +88,7 @@
     <text x="380" y="87" class="mono" font-size="10.5" fill="#8E9AB8">1163.5 ms</text>
     <!-- New bar: 31ms -> 10px (min visible 12px) -->
     <rect x="22" y="93" width="12" height="10" rx="5" fill="url(#greenBar)"/>
-    <text x="42" y="102" class="mono" font-size="11" font-weight="700" fill="#E8FFF4">31 ms（命中 60s 公开推荐缓存）</text>
+    <text x="42" y="102" class="mono" font-size="11" font-weight="700" fill="#E8FFF4">31 ms（命中 15m 公开推荐缓存）</text>
 
     <!-- Group 2: Android Home Binding -->
     <text x="22" y="128" class="sans" font-size="12" font-weight="600" fill="#D5DDF2">Android 16 首页首帧 → 卡片绑定</text>

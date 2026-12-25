@@ -10,6 +10,22 @@ export type IptvChannelFilter = {
   query: string;
 };
 
+export type IptvChannelSummary = {
+  groupOptions: IptvGroupOption[];
+  playableCount: number;
+  headerCount: number;
+};
+
+type ChannelMetadata = {
+  name: string;
+  group: string;
+  normalizedName?: string;
+  groups: readonly string[];
+  normalizedGroups: readonly string[];
+};
+
+const metadataCache = new WeakMap<IptvChannel, ChannelMetadata>();
+
 function normalize(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase().trim();
 }
@@ -18,18 +34,27 @@ function searchTerms(query: string): string[] {
   return [...new Set(normalize(query).split(/\s+/).filter(Boolean))];
 }
 
-function channelGroups(group: string): string[] {
-  const labels = group
+function channelMetadata(channel: IptvChannel): ChannelMetadata {
+  const cached = metadataCache.get(channel);
+  if (cached?.name === channel.name && cached.group === channel.group) return cached;
+  const labels = channel.group
     .split(";")
     .map((label) => label.trim())
     .filter(Boolean);
-  if (labels.length === 0) return ["未分组"];
+  if (labels.length === 0) labels.push("未分组");
 
   const unique = new Map<string, string>();
   for (const label of labels) {
     unique.set(normalize(label), label);
   }
-  return [...unique.values()];
+  const metadata = {
+    name: channel.name,
+    group: channel.group,
+    groups: [...unique.values()],
+    normalizedGroups: [...unique.keys()],
+  };
+  metadataCache.set(channel, metadata);
+  return metadata;
 }
 
 function termScore(name: string, groups: readonly string[], term: string): number | null {
@@ -42,25 +67,40 @@ function termScore(name: string, groups: readonly string[], term: string): numbe
   return null;
 }
 
-/** 分类选项只构建一次，按观众最常使用的分组排序。 */
-export function getIptvGroupOptions(channels: readonly IptvChannel[]): IptvGroupOption[] {
-  const counts = new Map<string, IptvGroupOption>();
-  for (const channel of channels) {
-    for (const group of channelGroups(channel.group)) {
-      const key = normalize(group);
-      const current = counts.get(key);
-      if (current) {
-        current.count += 1;
-      } else {
-        counts.set(key, { value: group, count: 1 });
-      }
+function countChannelGroups(metadata: ChannelMetadata, counts: Map<string, IptvGroupOption>) {
+  for (let index = 0; index < metadata.groups.length; index++) {
+    const key = metadata.normalizedGroups[index];
+    const current = counts.get(key);
+    if (current) {
+      current.count += 1;
+    } else {
+      counts.set(key, { value: metadata.groups[index], count: 1 });
     }
   }
+}
 
+function sortedGroupOptions(counts: Map<string, IptvGroupOption>): IptvGroupOption[] {
   return [...counts.values()].sort((a, b) => {
     const countDifference = b.count - a.count;
     return countDifference !== 0 ? countDifference : a.value.localeCompare(b.value, "zh-Hans-CN");
   });
+}
+
+export function getIptvChannelSummary(
+  channels: readonly IptvChannel[],
+  isPlayable: (channel: IptvChannel) => boolean,
+): IptvChannelSummary {
+  const counts = new Map<string, IptvGroupOption>();
+  let playableCount = 0;
+  let headerCount = 0;
+  for (const channel of channels) {
+    countChannelGroups(channelMetadata(channel), counts);
+    if (isPlayable(channel)) playableCount += 1;
+    if (Object.values(channel.headers ?? {}).some((value) => value.trim().length > 0)) {
+      headerCount += 1;
+    }
+  }
+  return { groupOptions: sortedGroupOptions(counts), playableCount, headerCount };
 }
 
 /**
@@ -76,16 +116,17 @@ export function filterIptvChannels(
   const normalizedGroup = normalize(group);
   if (terms.length === 0) {
     return channels.filter((channel) =>
-      channelGroups(channel.group).some((label) => normalize(label) === normalizedGroup),
+      channelMetadata(channel).normalizedGroups.includes(normalizedGroup),
     );
   }
   const matches: { channel: IptvChannel; score: number; index: number }[] = [];
 
   channels.forEach((channel, index) => {
-    const groups = channelGroups(channel.group).map(normalize);
+    const metadata = channelMetadata(channel);
+    const groups = metadata.normalizedGroups;
     if (group !== "all" && !groups.includes(normalizedGroup)) return;
 
-    const name = normalize(channel.name);
+    const name = metadata.normalizedName ??= normalize(channel.name);
     let score = 0;
     for (const term of terms) {
       const matchScore = termScore(name, groups, term);

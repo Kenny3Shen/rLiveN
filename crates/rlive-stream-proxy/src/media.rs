@@ -99,9 +99,55 @@ fn shareable_url(url: &Url) -> bool {
 
 struct HlsState {
     first_manifest: Mutex<Option<oneshot::Receiver<reqwest::Result<Response>>>>,
+    first_segment: Mutex<Option<FirstSegment>>,
     resources: HlsResources,
     pin: ManifestPin,
     diagnostic: Option<Arc<HlsDiagnostic>>,
+}
+
+struct FirstSegment {
+    path: String,
+    response: oneshot::Receiver<Response>,
+}
+
+impl HlsState {
+    async fn claim_segment(&self, path: &str, head: &str) -> Option<Response> {
+        let segment = {
+            let mut slot = self.first_segment.lock().unwrap();
+            if slot.as_ref()?.path != path || !reusable_first_segment_request(head) {
+                return None;
+            }
+            slot.take()?
+        };
+        segment.response.await.ok()
+    }
+
+    async fn prefetch_segment(
+        &self,
+        client: &Client,
+        url: Url,
+        mut sender: oneshot::Sender<Response>,
+    ) {
+        let fetch = async {
+            let request = client
+                .get(url)
+                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::RANGE, "bytes=0-");
+            tokio::select! {
+                _ = sender.closed() => {}
+                result = request.send() => {
+                    if let Ok(response) = result && response.status().is_success() {
+                        let _ = sender.send(response);
+                    }
+                }
+            }
+        };
+        let expire = async {
+            tokio::time::sleep(MANIFEST_CLAIM_WINDOW).await;
+            self.first_segment.lock().unwrap().take();
+        };
+        tokio::join!(fetch, expire);
+    }
 }
 
 struct Preview {
@@ -175,6 +221,7 @@ impl MediaRelay {
                 "application/octet-stream",
                 Some(HlsState {
                     first_manifest: Mutex::new(receiver),
+                    first_segment: Mutex::new(None),
                     resources: HlsResources::default(),
                     pin: ManifestPin::default(),
                     diagnostic: HlsDiagnostic::open(),
@@ -311,6 +358,38 @@ fn live_hls_prefix(local_url: &str) -> Option<String> {
     Some(format!("/{id}"))
 }
 
+fn first_local_segment(
+    manifest: &str,
+    local_base: &str,
+    resources: &HlsResources,
+) -> Option<(String, Url)> {
+    let uri = hls::first_static_segment(manifest)?;
+    let path = uri.strip_prefix(local_base)?;
+    let url = Url::parse(&resources.resolve_path(path).ok()?).ok()?;
+    Some((path.to_owned(), url))
+}
+
+fn reusable_first_segment_request(head: &str) -> bool {
+    let mut range_seen = false;
+    for (name, value) in head
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+    {
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("range") {
+            if range_seen || !value.trim().eq_ignore_ascii_case("bytes=0-") {
+                return false;
+            }
+            range_seen = true;
+        } else if name.to_ascii_lowercase().starts_with("if-") {
+            return false;
+        }
+    }
+    range_seen
+}
+
 impl Preview {
     async fn prefetch_manifest(
         self: Arc<Self>,
@@ -408,19 +487,29 @@ impl Preview {
             }
             request
         };
-        let response = match self.hls.as_ref().filter(|_| primary) {
-            Some(hls) => {
+        let mut first_playback = false;
+        let response = match &self.hls {
+            Some(hls) if primary => {
                 let first = if method == "GET" {
                     hls.first_manifest.lock().unwrap().take()
                 } else {
                     None
                 };
                 match first {
-                    Some(receiver) => receiver.await.map_err(|_| "清单请求已取消")?,
+                    Some(receiver) => {
+                        first_playback = true;
+                        receiver.await.map_err(|_| "清单请求已取消")?
+                    }
                     None => hls.pin.send(url.into(), build).await,
                 }
             }
-            None => build(url.into()).send().await,
+            Some(hls) if cfg!(any(windows, test)) && method == "GET" && !known_manifest => {
+                match hls.claim_segment(path, &head).await {
+                    Some(response) => Ok(response),
+                    None => build(url.into()).send().await,
+                }
+            }
+            _ => build(url.into()).send().await,
         };
         let Ok(mut response) = response else {
             let result =
@@ -496,11 +585,29 @@ impl Preview {
                     &hls.resources,
                     Some(&missing),
                 );
+                let segment = if cfg!(any(windows, test))
+                    && first_playback
+                    && let Some((path, url)) =
+                        first_local_segment(&body, &self.local_base, &hls.resources)
+                    && !hls::is_hls_manifest(&url, "")
+                {
+                    let (sender, response) = oneshot::channel();
+                    *hls.first_segment.lock().unwrap() = Some(FirstSegment { path, response });
+                    Some((url, sender))
+                } else {
+                    None
+                };
                 let result = hls::write_manifest_response(&mut socket, 200, "OK", &body, || {
                     diagnostic.local(200);
                 })
                 .await;
                 diagnostic.record_response(&result, 200, body.len() as u64);
+                drop(socket);
+                if result.is_ok()
+                    && let Some((url, sender)) = segment
+                {
+                    hls.prefetch_segment(&self.client, url, sender).await;
+                }
                 return result;
             }
         }
@@ -570,10 +677,10 @@ fn response_header(response: &Response, name: header::HeaderName) -> Option<&str
 mod tests {
     use super::{
         Client, MediaFormat, MediaRelay, ShareableSource, Url, hls, live_hls_prefix, local_http,
-        shareable_url,
+        reusable_first_segment_request, shareable_url,
     };
     use std::time::Duration;
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::timeout;
 
@@ -598,6 +705,10 @@ mod tests {
     }
 
     async fn accept_manifest(origin: &TcpListener) -> TcpStream {
+        accept_request(origin, "get /index.m3u8 ").await.0
+    }
+
+    async fn accept_request(origin: &TcpListener, expected: &str) -> (TcpStream, String) {
         timeout(Duration::from_secs(3), async {
             let (mut socket, _) = origin.accept().await.unwrap();
             let request = local_http::read_request_head(&mut socket, 8192)
@@ -605,13 +716,42 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
-            assert!(request.starts_with("get /index.m3u8 "));
+            assert!(request.starts_with(expected), "{request}");
             assert!(request.contains("accept-encoding: identity"));
-            socket
+            (socket, request)
         })
         .await
         .unwrap()
     }
+
+    async fn write_media_response(
+        socket: &mut TcpStream,
+        status: &str,
+        content_type: &str,
+        body: &[u8],
+    ) {
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        socket.write_all(body).await.unwrap();
+        socket.flush().await.unwrap();
+    }
+
+    const STATIC_MANIFEST: &str = concat!(
+        "#EXTM3U\n",
+        "#EXT-X-VERSION:3\n",
+        "#EXT-X-TARGETDURATION:4\n",
+        "#EXTINF:4,\n",
+        "first.ts\n",
+        "#EXT-X-ENDLIST\n",
+    );
 
     #[tokio::test]
     async fn playback_consumes_first_manifest_once_then_refreshes() {
@@ -667,6 +807,78 @@ mod tests {
         }
     }
 
+    async fn static_playback() -> (MediaRelay, Client, TcpListener, String, TcpStream) {
+        let (relay, client, origin, local) = playback().await;
+        let mut entry = accept_manifest(&origin).await;
+        hls::write_manifest_response(&mut entry, 200, "OK", STATIC_MANIFEST, || {})
+            .await
+            .unwrap();
+        drop(entry);
+        let body = client
+            .get(local)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let segment = hls::first_static_segment(&body).unwrap().to_owned();
+        let (socket, request) = accept_request(&origin, "get /first.ts ").await;
+        assert!(request.contains("range: bytes=0-\r\n"));
+        (relay, client, origin, segment, socket)
+    }
+
+    #[tokio::test]
+    async fn static_playback_prefetches_and_reuses_first_segment() {
+        let (relay, client, _origin, segment, mut socket) = static_playback().await;
+        let request = client.get(segment).header("Range", "bytes=0-").send();
+        let upstream = write_media_response(&mut socket, "200 OK", "video/mp2t", b"prefetched");
+        let (response, ()) = tokio::join!(request, upstream);
+        assert_eq!(response.unwrap().text().await.unwrap(), "prefetched");
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn prefetch_failure_and_other_range_fall_back_to_upstream() {
+        let (relay, client, origin, segment, mut socket) = static_playback().await;
+        write_media_response(&mut socket, "503 Service Unavailable", "text/plain", b"").await;
+        drop(socket);
+        for (range, status) in [("bytes=0-3", "206 Partial Content"), ("bytes=0-", "200 OK")] {
+            let request = client.get(&segment).header("Range", range).send();
+            let upstream = async {
+                let (mut socket, request) = accept_request(&origin, "get /first.ts ").await;
+                assert!(request.contains(&format!("range: {range}\r\n")));
+                write_media_response(&mut socket, status, "video/mp2t", b"data").await;
+            };
+            let (response, ()) = tokio::join!(request, upstream);
+            assert_eq!(response.unwrap().text().await.unwrap(), "data");
+        }
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn closing_playback_or_missing_claim_releases_segment() {
+        for close in [true, false] {
+            let (relay, _client, _origin, _segment, mut socket) = static_playback().await;
+            if close {
+                assert!(relay.close_all_and_wait().await);
+            } else {
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+            let mut byte = [0];
+            let read = timeout(Duration::from_secs(3), socket.read(&mut byte))
+                .await
+                .unwrap();
+            assert!(matches!(read, Ok(0) | Err(_)));
+            assert!(relay.close_all_and_wait().await);
+        }
+    }
+
     #[test]
     fn live_hls_prefix_accepts_only_loopback_session_urls() {
         let id = "00000000-0000-4000-8000-000000000000";
@@ -698,6 +910,26 @@ mod tests {
             .is_none()
         );
         assert!(live_hls_prefix("http://127.0.0.1:4123/not-a-uuid/index.m3u8").is_none());
+    }
+
+    #[test]
+    fn prefetched_segment_requires_exact_range_and_no_conditions() {
+        assert!(reusable_first_segment_request(
+            "GET /segment.ts HTTP/1.1\r\nRange: bytes=0-\r\n\r\n"
+        ));
+        assert!(!reusable_first_segment_request(
+            "GET /segment.ts HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        ));
+        for header in [
+            "Range: bytes=0-3",
+            "Range: bytes=0-\r\nRange: bytes=0-",
+            "Range: bytes=0-, bytes=2-",
+            "If-Range: etag",
+            "If-None-Match: etag",
+        ] {
+            let head = format!("GET /segment.ts HTTP/1.1\r\nRange: bytes=0-\r\n{header}\r\n\r\n");
+            assert!(!reusable_first_segment_request(&head), "{header}");
+        }
     }
 
     #[test]

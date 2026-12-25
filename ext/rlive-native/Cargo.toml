@@ -67,5 +67,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+log = "0.4"
 nsh = { package = "nsh-platform-android", version = "=0.11.0", default-features = false }
 ndk-context = "0.1.1"

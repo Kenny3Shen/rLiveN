@@ -37,14 +37,29 @@ fn install(paths: StoragePaths) -> Result<(), String> {
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn initialize_from_engine() -> Result<(), String> {
+    #[cfg(all(target_os = "android", debug_assertions))]
+    let started = std::time::Instant::now();
     let paths = prepare(nsh_core::data_dir(), nsh_core::cache_dir())?;
+    #[cfg(all(target_os = "android", debug_assertions))]
+    let directories = started.elapsed();
     rlive_history::configure_data_directory(&paths.data_dir).map_err(|error| error.to_string())?;
     rlive_stream_proxy::configure_temp_directory(&paths.cache_dir)
         .map_err(|error| error.to_string())?;
     install(paths)?;
-    if let Some(target) = crate::store::creation_target() {
-        crate::store::create_database(&target).map_err(|error| error.to_string())?;
+    #[cfg(all(target_os = "android", debug_assertions))]
+    let database_started = std::time::Instant::now();
+    let target = crate::store::creation_target();
+    if let Some(path) = &target {
+        crate::store::create_database(path).map_err(|error| error.to_string())?;
     }
+    #[cfg(all(target_os = "android", debug_assertions))]
+    log::info!(
+        "AppStorage.initialize directories_us={} database_us={} created={} total_us={}",
+        directories.as_micros(),
+        database_started.elapsed().as_micros(),
+        target.is_some(),
+        started.elapsed().as_micros(),
+    );
     Ok(())
 }
 

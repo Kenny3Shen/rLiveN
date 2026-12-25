@@ -130,6 +130,8 @@ test("载入真实列表、搜索过滤，并把检测请求与结果交给页�
   const app = await openPage();
 
   await app.waitFor("text:新闻直播");
+  expect(app.shows("text:3 个可原生播放")).toBe(true);
+  expect(app.shows("text:1 个频道需要请求头")).toBe(true);
   expect(app.shows("text:体育直播")).toBe(true);
   expect(app.shows("text:带请求头的直播")).toBe(true);
   expect(app.texts().join("\n")).toContain(

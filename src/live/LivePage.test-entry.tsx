@@ -1,5 +1,5 @@
 import { host, mount, signal, Text, View } from "nsh";
-import { LivePage } from "./LivePage";
+import { createLiveBrowseSession, LivePage } from "./LivePage";
 import type {
   LiveApi,
   LiveRoomItem,
@@ -57,7 +57,11 @@ function TestEntry() {
     appendDelay?: number;
     openDelay?: number;
     categoriesDelay?: number;
+    browseDelay?: number;
     categoryNames?: string[];
+    cachedStartup?: boolean;
+    cacheDelay?: number;
+    failBrowseOnce?: boolean;
     prefetch?: boolean;
   };
   const target = signal<LiveRoomTarget | null>(
@@ -65,6 +69,7 @@ function TestEntry() {
   );
   const calls = signal<string[]>([]);
   let nextPageFailed = false;
+  let browseAttempts = 0;
 
   function delay(milliseconds: number) {
     return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -110,6 +115,9 @@ function TestEntry() {
   const api: LiveApi = {
     browse: async (siteId, keyword, page) => {
       record(`browse:${siteId}:${keyword ?? ""}:${page}`);
+      browseAttempts += 1;
+      if (params.browseDelay) await delay(params.browseDelay);
+      if (params.failBrowseOnce && browseAttempts === 1) throw new Error("推荐刷新失败");
       if (page > 1 && params.appendDelay) await delay(params.appendDelay);
       return feedPage(siteId, page);
     },
@@ -154,6 +162,24 @@ function TestEntry() {
     },
   };
 
+  const cachedRoom = { ...roomFor("bilibili", 99), roomId: "cached" };
+  const recommendation = params.cachedStartup
+    ? params.cacheDelay
+      ? delay(params.cacheDelay).then(() => ({ items: [cachedRoom], hasMore: false }))
+      : Promise.resolve({ items: [cachedRoom], hasMore: false })
+    : Promise.resolve(null);
+  const session = params.cachedStartup
+    ? createLiveBrowseSession(api, Promise.resolve({
+        theme: "dark",
+        liveSites: { defaultSite: "bilibili", disabledSiteIds: [] },
+        recommendations: recommendation,
+        liveRoomPrefetchEnabled: false,
+        liveStartNotificationsEnabled: false,
+        iptvEntryVisible: false,
+        videoEntryVisible: false,
+      }))
+    : undefined;
+
   return (
     <View class="min-h-0 flex-1 flex-col">
       <Text testID="live-test-calls" class="px-5 py-2 text-sm text-muted-foreground">
@@ -161,6 +187,7 @@ function TestEntry() {
       </Text>
       <LivePage
         api={api}
+        session={session}
         prefetch={prefetch}
         target={target()}
         onOpen={(next) => {

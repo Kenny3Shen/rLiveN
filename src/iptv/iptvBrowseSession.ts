@@ -8,14 +8,12 @@ import {
   type IptvAvailabilityFilter,
   type IptvAvailabilityState,
 } from "../features/iptv/availability";
-import {
-  filterIptvChannels,
-  getIptvGroupOptions,
-} from "../features/iptv/filterChannels";
+import { filterIptvChannels, getIptvChannelSummary } from "../features/iptv/filterChannels";
 import {
   DEFAULT_PLAYLIST_SOURCE,
   type PlaylistSource,
 } from "../features/iptv/playlistSource";
+import { iptvPlaybackSupport } from "./playback";
 import type { IptvChannel, IptvPageProps } from "./types";
 
 const EMPTY_CHANNELS: readonly IptvChannel[] = [];
@@ -68,7 +66,6 @@ export function createIptvBrowseSession(
   const playlistChannels = computed<readonly IptvChannel[]>(
     () => loadedPlaylist()?.channels ?? EMPTY_CHANNELS,
   );
-  const playlistLoaded = computed(() => playlist() !== undefined);
   const playlistLoading = computed(() => {
     if (loadedPlaylist()) return false;
     const state = playlist.state();
@@ -206,7 +203,10 @@ export function createIptvBrowseSession(
   }
 
   function createChannelFilters(baseChannels: Accessor<readonly IptvChannel[]>) {
-    const groupOptions = computed(() => getIptvGroupOptions(baseChannels()));
+    const summary = computed(() =>
+      getIptvChannelSummary(baseChannels(), (channel) => iptvPlaybackSupport(channel).playable),
+    );
+    const groupOptions = () => summary().groupOptions;
     const effectiveGroup = computed(() =>
       group() === "all" || groupOptions().some((option) => option.value === group())
         ? group()
@@ -225,13 +225,12 @@ export function createIptvBrowseSession(
     const hasFilters = computed(
       () => query().trim().length > 0 || effectiveGroup() !== "all" || availabilityFilter() !== "all",
     );
-    return { groupOptions, effectiveGroup, matchingChannels, channels, hasFilters };
+    return { summary, groupOptions, effectiveGroup, matchingChannels, channels, hasFilters };
   }
 
   return {
     start: () => started.set(true),
     source: () => source(),
-    playlistLoaded,
     playlistChannels,
     playlistLoading,
     playlistRefreshing,

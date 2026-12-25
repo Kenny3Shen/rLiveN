@@ -46,6 +46,7 @@ const baseNativeModules = {
 async function checkStartupPreferences(platform: "android" | "windows") {
   let snapshots = 0;
   let individualReads = 0;
+  const cacheReads: string[] = [];
   const requests: string[] = [];
   const room = { roomId: "cached", title: "历史推荐", userName: "主播", online: 1, cover: "" };
   const readFlag = async () => { individualReads++; return true; };
@@ -54,14 +55,18 @@ async function checkStartupPreferences(platform: "android" | "windows") {
     modules: {
       "rlive-native": {
         ...baseNativeModules,
-        "Settings.getStartupPreferences": async () => {
+        "Settings.getStartupPreferences": async (defer: boolean) => {
+          if (!defer) throw new Error("启动偏好不应等待推荐缓存");
           snapshots++;
           return {
             theme: "dark", liveSites: { defaultSite: "huya", disabledSiteIds: ["bilibili"] },
             liveRoomPrefetchEnabled: false, liveStartNotificationsEnabled: false,
             iptvEntryVisible: false, videoEntryVisible: false,
-            recommendations: { items: [room], hasMore: false },
           };
+        },
+        "Settings.getStartupRecommendations": async (site: string) => {
+          cacheReads.push(site);
+          return { items: [room], hasMore: false };
         },
         "Settings.getTheme": async () => { individualReads++; return "system"; },
         "Settings.getLiveRoomPrefetchEnabled": readFlag,
@@ -78,6 +83,7 @@ async function checkStartupPreferences(platform: "android" | "windows") {
   await app.waitFor("id:live-room-card-huya-fresh");
   expect(app.shows("id:live-room-card-huya-cached")).toBe(false);
   expect(requests.join(",")).toBe("huya");
+  expect(cacheReads.join(",")).toBe("huya");
   expect(snapshots).toBe(1);
   expect(individualReads).toBe(0);
   if (platform === "windows") {

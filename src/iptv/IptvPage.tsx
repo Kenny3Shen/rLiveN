@@ -13,7 +13,6 @@ import {
 } from "nsh";
 import { Input, Select, type ScrollbarTheme } from "nsh/base";
 import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
-import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { createTabTransition, skeletonMotion } from "../ui/motion";
 import {
   iptvCheckIdentity,
@@ -30,7 +29,6 @@ import { CustomSourceDialog } from "./CustomSourceDialog";
 import { IptvChannelCard } from "./IptvChannelCard";
 import { IptvPlayer } from "./IptvPlayer";
 import { createIptvFavoritesSession } from "./iptvFavoritesSession";
-import { iptvPlaybackSupport } from "./playback";
 import type { IptvPageProps } from "./types";
 import { isMobile } from "../shell/device";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
@@ -95,8 +93,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const effectiveBrowseMode = computed<IptvBrowseMode>(() =>
     favoritesApi !== undefined && browseMode() === "favorites" ? "favorites" : "all",
   );
-  const channelReveal = createCollectionMotion(collectionColumns, !session.playlistLoaded());
-  const groupReveal = createCollectionMotion(undefined, !session.playlistLoaded());
   const sourceTransition = createTabTransition(() => source().id);
 
   let disposed = false;
@@ -128,7 +124,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   const isFavoritesMode = computed(() => effectiveBrowseMode() === "favorites");
   const channels = computed(() => (isFavoritesMode() ? favorites.channels() : playlistChannels()));
-  const { groupOptions, effectiveGroup, matchingChannels, channels: filteredChannels, hasFilters } =
+  const { summary: channelSummary, groupOptions, effectiveGroup, matchingChannels, channels: filteredChannels, hasFilters } =
     session.createChannelFilters(channels);
   const browseLoading = computed(() => (isFavoritesMode() ? favorites.loading() : playlistLoading()));
   const browseRefreshing = computed(() =>
@@ -146,15 +142,6 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     isFavoritesMode()
       ? (favorites.unavailableText() ?? "关注列表暂时无法读取，请稍后重试。")
       : "请检查网络或播放列表地址，然后重试。",
-  );
-  const playableCount = computed(
-    () => channels().filter((channel) => iptvPlaybackSupport(channel).playable).length,
-  );
-  const headerCount = computed(
-    () =>
-      channels().filter((channel) =>
-        Object.values(channel.headers ?? {}).some((value) => value.trim().length > 0),
-      ).length,
   );
   const groupItems = computed(() => [
     { value: "all", count: channels().length },
@@ -440,21 +427,19 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 contentOffset={isMobile ? undefined : { y: session.groupOffset() }}
                 onScroll={isMobile ? undefined : ({ offset }) => { session.saveGroupOffset(offset.y); }}
               >
-                {(item, index) => (
-                  <CollectionRevealItem reveal={groupReveal} index={index}>
-                    <CollectionOption
-                      label={item().value === "all" ? "全部频道" : item().value}
-                      count={item().count}
-                      selected={effectiveGroup() === item().value}
-                      icon={item().value === "all" ? "layers-3" : item().value === "未分组" ? "inbox" : "folder-open"}
-                      onPress={() => setGroup(item().value)}
-                    />
-                  </CollectionRevealItem>
+                {(item) => (
+                  <CollectionOption
+                    label={item().value === "all" ? "全部频道" : item().value}
+                    count={item().count}
+                    selected={effectiveGroup() === item().value}
+                    icon={item().value === "all" ? "layers-3" : item().value === "未分组" ? "inbox" : "folder-open"}
+                    onPress={() => setGroup(item().value)}
+                  />
                 )}
               </List>
-              <Text class="px-2 text-xs text-muted-foreground">{playableCount()} 个可原生播放</Text>
-              <If when={headerCount() > 0}>
-                <Text class="px-2 text-xs text-muted-foreground">{headerCount()} 个频道需要请求头</Text>
+              <Text class="px-2 text-xs text-muted-foreground">{channelSummary().playableCount} 个可原生播放</Text>
+              <If when={channelSummary().headerCount > 0}>
+                <Text class="px-2 text-xs text-muted-foreground">{channelSummary().headerCount} 个频道需要请求头</Text>
               </If>
               <If when={progress()}>
                 {(current) => (
@@ -586,16 +571,14 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   onRefresh={refreshBrowse}
                   onScroll={({ offset }) => { session.saveChannelOffset(offset.y); }}
                 >
-                  {(channel, index) => (
-                    <CollectionRevealItem reveal={channelReveal} index={index}>
-                      <IptvChannelCard
-                        channel={channel}
-                        availability={availability}
-                        onOpen={openChannel}
-                        favoriteState={favorites.rowState}
-                        onToggleFavorite={(channel) => void favorites.toggle(channel)}
-                      />
-                    </CollectionRevealItem>
+                  {(channel) => (
+                    <IptvChannelCard
+                      channel={channel}
+                      availability={availability}
+                      onOpen={openChannel}
+                      favoriteState={favorites.rowState}
+                      onToggleFavorite={(channel) => void favorites.toggle(channel)}
+                    />
                   )}
                 </RefreshList>
               </If>

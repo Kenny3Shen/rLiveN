@@ -244,14 +244,11 @@ pub(crate) fn get_video_entry_visible(connection: &Connection) -> Result<bool> {
 
 fn get_home_entry_visible(connection: &Connection, id: &str) -> Result<bool> {
     let settings = read_preserved_settings(connection)?;
-    Ok(home_entry_visible(&settings, id))
+    Ok(home_entry_visible(&settings.hidden_home_entry_ids, id))
 }
 
-fn home_entry_visible(settings: &AppSettings, id: &str) -> bool {
-    !settings
-        .hidden_home_entry_ids
-        .iter()
-        .any(|entry_id| entry_id == id)
+fn home_entry_visible(hidden: &[String], id: &str) -> bool {
+    !hidden.iter().any(|entry_id| entry_id == id)
 }
 
 pub(crate) fn set_iptv_entry_visible(connection: &Connection, visible: bool) -> Result<bool> {
@@ -270,7 +267,7 @@ fn set_home_entry_visible(connection: &Connection, id: &str, visible: bool) -> R
     } else {
         AppSettings::default()
     };
-    if home_entry_visible(&settings, id) == visible {
+    if home_entry_visible(&settings.hidden_home_entry_ids, id) == visible {
         return Ok(visible);
     }
     if visible {
@@ -634,15 +631,57 @@ pub struct StartupPreferences {
     pub video_entry_visible: bool,
 }
 
-pub(crate) fn get_startup_preferences(connection: &Connection) -> Result<StartupPreferences> {
-    let settings = read_settings(connection)?;
+#[derive(serde::Deserialize)]
+struct StartupFields {
+    theme: String,
+    default_site: String,
+    disabled_site_ids: Vec<String>,
+    #[serde(default)]
+    hidden_home_entry_ids: Vec<String>,
+    #[serde(default = "default_startup_prefetch")]
+    live_room_prefetch_enabled: bool,
+    #[serde(default)]
+    live_start_notifications_enabled: bool,
+}
+
+fn default_startup_prefetch() -> bool {
+    AppSettings::default().live_room_prefetch_enabled
+}
+
+impl From<AppSettings> for StartupFields {
+    fn from(settings: AppSettings) -> Self {
+        Self {
+            theme: settings.theme,
+            default_site: settings.default_site,
+            disabled_site_ids: settings.disabled_site_ids,
+            hidden_home_entry_ids: settings.hidden_home_entry_ids,
+            live_room_prefetch_enabled: settings.live_room_prefetch_enabled,
+            live_start_notifications_enabled: settings.live_start_notifications_enabled,
+        }
+    }
+}
+
+pub(crate) fn get_startup_preferences(
+    connection: &Connection,
+    defer_recommendations: bool,
+) -> Result<StartupPreferences> {
+    let settings: StartupFields = match saved(connection)? {
+        Some(raw) if defer_recommendations => {
+            serde_json::from_str(&raw).map_err(|_| unsupported_settings_error())?
+        }
+        Some(raw) => decode(&raw)?.into(),
+        None => AppSettings::default().into(),
+    };
     #[cfg(any(target_os = "android", windows))]
-    let recommendations = crate::live_startup_cache::directory()
-        .ok()
-        .and_then(|directory| {
-            crate::live_startup_cache::load(&directory, connection, &settings.default_site)
-                .map(Into::into)
-        });
+    let recommendations = (!defer_recommendations)
+        .then(|| {
+            use crate::live_startup_cache::{allows_public_bilibili, directory, load};
+            load(&directory().ok()?, &settings.default_site, || {
+                allows_public_bilibili(connection).unwrap_or(false)
+            })
+            .map(Into::into)
+        })
+        .flatten();
     #[cfg(not(any(target_os = "android", windows)))]
     let recommendations = None;
     Ok(StartupPreferences {
@@ -650,8 +689,11 @@ pub(crate) fn get_startup_preferences(connection: &Connection) -> Result<Startup
         theme: normalize_saved_theme(&settings.theme).to_owned(),
         live_room_prefetch_enabled: settings.live_room_prefetch_enabled,
         live_start_notifications_enabled: settings.live_start_notifications_enabled,
-        iptv_entry_visible: home_entry_visible(&settings, IPTV_HOME_ENTRY_ID),
-        video_entry_visible: home_entry_visible(&settings, VIDEO_HOME_ENTRY_ID),
+        iptv_entry_visible: home_entry_visible(&settings.hidden_home_entry_ids, IPTV_HOME_ENTRY_ID),
+        video_entry_visible: home_entry_visible(
+            &settings.hidden_home_entry_ids,
+            VIDEO_HOME_ENTRY_ID,
+        ),
         live_sites: LiveSitePreferences {
             default_site: settings.default_site,
             disabled_site_ids: settings.disabled_site_ids,
@@ -1300,7 +1342,10 @@ mod tests {
                 iptv_entry_visible: get_iptv_entry_visible(&connection).unwrap(),
                 video_entry_visible: get_video_entry_visible(&connection).unwrap(),
             };
-            assert_eq!(get_startup_preferences(&connection).unwrap(), expected);
+            assert_eq!(
+                get_startup_preferences(&connection, true).unwrap(),
+                expected
+            );
             assert_eq!(saved(&connection).unwrap(), before);
         };
         check();
@@ -1320,6 +1365,19 @@ mod tests {
             )
             .unwrap();
         check();
+        connection
+            .execute_batch(
+                "UPDATE settings_kv SET value = json_remove(value, '$.hidden_home_entry_ids',
+                '$.live_room_prefetch_enabled', '$.live_start_notifications_enabled')",
+            )
+            .unwrap();
+        check();
+        connection
+            .execute_batch(
+                "UPDATE settings_kv SET value = json_remove(value, '$.disabled_site_ids')",
+            )
+            .unwrap();
+        assert!(get_startup_preferences(&connection, true).is_err());
     }
 
     #[test]

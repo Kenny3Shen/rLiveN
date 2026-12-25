@@ -56,6 +56,74 @@ async function openMobilePage(
   });
 }
 
+test("启动缓存先展示并与推荐请求并行，分类在列表出现后加载", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { cachedStartup: true, cacheDelay: 100, browseDelay: 1_000 },
+  );
+  const calls = () => app.texts().join("\n");
+
+  await app.waitUntil(() => calls().includes("browse:bilibili::1"));
+  expect(calls()).not.toContain("categories:bilibili");
+  await app.clock!.fastForward(100);
+  await app.waitFor("id:live-room-card-bilibili-cached");
+  expect(app.shows("id:live-browse-loading")).toBe(false);
+  await app.waitUntil(() => calls().includes("categories:bilibili"));
+
+  await app.clock!.fastForward(1_000);
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  expect(app.shows("id:live-room-card-bilibili-cached")).toBe(false);
+}, 15_000);
+
+test("启动缓存刷新失败时保留列表并可重试", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { cachedStartup: true, cacheDelay: 50, browseDelay: 100, failBrowseOnce: true },
+  );
+  const calls = () => app.texts().join("\n");
+
+  await app.waitUntil(() => calls().includes("browse:bilibili::1"));
+  await app.clock!.fastForward(50);
+  await app.waitFor("id:live-room-card-bilibili-cached");
+  await app.clock!.fastForward(50);
+  await app.waitFor("id:live-browse-warning");
+  expect(app.shows("id:live-room-card-bilibili-cached")).toBe(true);
+  expect(calls()).toContain("推荐刷新失败");
+
+  await app.press("id:live-browse-warning-retry");
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.waitFor("id:live-browse-warning", { state: "gone" });
+}, 15_000);
+
+test("推荐网络先完成时丢弃晚到的启动缓存", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { cachedStartup: true, cacheDelay: 200 },
+  );
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.clock!.fastForward(200);
+  await app.waitUntil(() => app.texts().join("\n").includes("browse:bilibili::1"));
+  expect(app.shows("id:live-room-card-bilibili-cached")).toBe(false);
+  expect(app.shows("id:live-room-card-bilibili-bilibili-1")).toBe(true);
+}, 15_000);
+
+test("推荐未完成时分类由有限延迟兜底加载", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { browseDelay: 2_000 },
+  );
+  const calls = () => app.texts().join("\n");
+
+  await app.waitUntil(() => calls().includes("browse:bilibili::1"));
+  expect(calls()).not.toContain("categories:bilibili");
+  await app.clock!.fastForward(499);
+  expect(calls()).not.toContain("categories:bilibili");
+  await app.clock!.fastForward(1);
+  await app.waitUntil(() => calls().includes("categories:bilibili"));
+  expect(app.shows("id:live-browse-loading")).toBe(true);
+}, 15_000);
+
 test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操作", async () => {
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),
@@ -241,6 +309,7 @@ test("手机关闭分类面板保留推荐，选择分类后收起面板并更�
   expect(app.shows("id:live-room-card-bilibili-bilibili-1")).toBe(true);
   await app.press("id:live-category-open");
   await app.waitFor("id:live-catalog-option-game-strategy");
+  expect(app.texts().join("\n").match(/categories:bilibili/g)).toHaveLength(1);
   await app.press("id:live-catalog-option-game-strategy");
   await app.waitFor("id:live-category-catalog", { state: "gone" });
   await app.waitUntil(() => app.texts().join("\n").includes("category:bilibili:strategy:1"));

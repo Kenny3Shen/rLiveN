@@ -75,11 +75,9 @@ export function IptvChannelCard(props: {
         />
 
         <View class="min-w-0 flex-1 gap-0.5">
-          <View class="flex-row items-center gap-2">
-            <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {name()}
-            </Text>
-          </View>
+          <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+            {name()}
+          </Text>
           <View class="min-w-0 flex-row items-center gap-2">
             <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{group()}</Text>
             <Text class={`min-w-0 shrink truncate text-xs ${availabilityClass(availabilityState())}`}>

@@ -287,6 +287,34 @@ pub(crate) fn manifest_kind(manifest: &str) -> Option<HlsDiagnosticKind> {
     media.then_some(HlsDiagnosticKind::Media)
 }
 
+pub(crate) fn first_static_segment(manifest: &str) -> Option<&str> {
+    let mut complete = false;
+    let mut have_duration = false;
+    let mut first = None;
+    for line in manifest.lines().map(str::trim) {
+        match line.split_once(':').map_or(line, |(tag, _)| tag) {
+            "#EXTM3U"
+            | "#EXT-X-VERSION"
+            | "#EXT-X-TARGETDURATION"
+            | "#EXT-X-MEDIA-SEQUENCE"
+            | "#EXT-X-INDEPENDENT-SEGMENTS"
+            | "#EXT-X-BITRATE"
+            | "#EXT-X-PROGRAM-DATE-TIME" => {}
+            "#EXTINF" => have_duration = true,
+            "#EXT-X-ENDLIST" => complete = true,
+            "#EXT-X-PLAYLIST-TYPE" if line == "#EXT-X-PLAYLIST-TYPE:VOD" => complete = true,
+            tag if tag.starts_with("#EXT") => return None,
+            _ if line.is_empty() || line.starts_with('#') => {}
+            _ if have_duration => {
+                first.get_or_insert(line);
+                have_duration = false;
+            }
+            _ => return None,
+        }
+    }
+    first.filter(|_| complete)
+}
+
 /// 每个播放会话的有界资源表，只接受该会话清单中已登记的 HTTP(S) 地址。
 pub struct HlsResources {
     next_id: AtomicU64,
@@ -576,6 +604,35 @@ mod tests {
 
         assert_eq!(manifest_kind("#EXTM3U\n"), None);
         assert_eq!(manifest_kind("not a playlist"), None);
+    }
+
+    #[test]
+    fn first_segment_prefetch_skips_live_master_and_special_media() {
+        let ready = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-TARGETDURATION:4\n",
+            "#EXTINF:4,\n",
+            "first.ts\n",
+            "#EXT-X-ENDLIST\n",
+        );
+        assert_eq!(first_static_segment(ready), Some("first.ts"));
+        assert_eq!(
+            first_static_segment("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:4,\na.ts\n"),
+            Some("a.ts")
+        );
+        for skipped in [
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n",
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nchild.m3u8\n",
+            "#EXTM3U\n#EXT-X-BYTERANGE:10@0\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\na.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-GAP\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-PART:DURATION=1,URI=\"a.ts\"\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXT-X-START:TIME-OFFSET=4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n",
+        ] {
+            assert!(first_static_segment(skipped).is_none(), "{skipped}");
+        }
     }
 
     #[test]
