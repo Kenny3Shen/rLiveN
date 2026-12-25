@@ -211,7 +211,8 @@ test("视频卡片长按只开菜单，文章链接与编号保留平台前缀",
   expect(app.shows(article)).toBe(true);
 }, 15_000);
 
-test("手机短视频独立切换画幅，评论从底部展开，详情返回保留当前条目", async () => {
+test("短视频按请求顺序播放，评论从底部展开，详情返回保留当前条目", async () => {
+  const requests: unknown[][] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
     host: { params: { catalog: true } },
@@ -219,12 +220,14 @@ test("手机短视频独立切换画幅，评论从底部展开，详情返回�
       ...modules["rlive-native"],
       "Settings.getVideoRecommendApi": async () => "app",
       "Video.browse": async () => ({ items: [], hasMore: false }),
-      "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => ({
-        items: (portrait ? [1, 2] : [3]).map((cid) => ({
+      "Video.shorts": async (...args: unknown[]) => {
+        requests.push(args);
+        return { items: [3, 1, 2].map((cid) => ({
           id: `BV${cid}`, kind: "ugc", siteId: "bilibili", title: `推荐片${cid}`, cid: 1, aid: `${cid}`,
           author: "作者", authorId: "100", duration: 60, cover: "", playCount: 80,
-        })), hasMore: false,
-      }),
+          orientation: cid === 3 ? "landscape" : "portrait",
+        })), hasMore: false };
+      },
       "Video.open": async (_kind: string, id: string) => ({ sessionId: id, url: `https://example.test/${id}.mp4` }),
       "VideoLibrary.videoFollowList": async () => [],
       "VideoLibrary.videoFollowGroupList": async () => [],
@@ -239,14 +242,16 @@ test("手机短视频独立切换画幅，评论从底部展开，详情返回�
   expect(app.shows(entry)).toBe(false);
   await app.press("id:video-site-bilibili");
   await app.press(entry);
-  await app.waitFor("推荐片1");
+  await app.waitFor("推荐片3");
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.every((args) => args.length === 3)).toBe(true);
+  expect(app.shows("id:shorts-portrait")).toBe(false);
+  expect(app.shows("id:shorts-mixed")).toBe(false);
   expect(app.layout("id:shorts-action-rail")!.y).toBeGreaterThanOrEqual(64);
   expect(app.layout("id:shorts-info")!.y + app.layout("id:shorts-info")!.height).toBeLessThanOrEqual(app.layout("id:shorts-bottom-bar")!.y);
   await app.drag("id:shorts-gestures", { x: 0, y: -100 });
-  await app.waitFor("推荐片2");
-  await app.press("id:shorts-mixed");
-  await app.waitFor("推荐片3");
-  await app.press("id:shorts-portrait");
+  await app.waitFor("推荐片1");
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
   await app.waitFor("推荐片2");
   await app.press("id:shorts-comment-button");
   await app.waitFor("id:video-comments");

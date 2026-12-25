@@ -99,26 +99,30 @@ test("从当前片进入时立即展示，并用首屏请求补充去重后的�
   expect(feed.current()?.id).toBe("next");
 });
 
-test("长页裁剪始终保留当前片，前后位置换算正确", async () => {
+test("长页只裁剪已播放的历史，首屏与续页都按返回顺序播完", async () => {
+  const seeds: Array<string | null> = [];
   const feed = createShortsFeed("seed", () => true, {
     limit: 3,
     prefetchDistance: 0,
-    fetcher: async (seed, more) =>
-      more
-        ? { items: [card("d"), card("e"), card("f"), card("g")], hasMore: true }
-        : { items: [card("a"), card("b"), card("c")], hasMore: true },
+    fetcher: async (seed, more) => {
+      seeds.push(seed);
+      return more
+        ? { items: [card("d"), card("e"), card("f"), card("g")], hasMore: false }
+        : { items: [card("a"), card("b"), card("c"), card("d")], hasMore: true };
+    },
   });
 
   feed.start();
   await flush();
-  feed.next();
-  feed.next();
-  expect(feed.current()?.id).toBe("c");
-  await flush();
-  expect(feed.current()?.id).toBe("c");
-  expect(feed.hasPrevious()).toBe(true);
-  feed.next();
-  expect(feed.current()?.id).toBe("d");
+  expect(feed.current()?.id).toBe("a");
+  for (const id of ["b", "c", "d", "e", "f", "g"]) {
+    const previous = feed.current();
+    feed.next();
+    await flush();
+    expect(feed.current()?.id).toBe(id);
+    expect(feed.previousItem()).toBe(previous);
+  }
+  expect(seeds).toEqual(["seed", "d"]);
 });
 
 test("后台预取失败不显示等待和错误，用户到尾部后才接手显示", async () => {

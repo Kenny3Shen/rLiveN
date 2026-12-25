@@ -66,10 +66,8 @@ export function ShortsStage(props: {
   onStepReady?: (trigger: (direction: -1 | 1) => void) => void;
   onClock?: (clock: PlaybackClock) => void;
   onSeekReady?: (seek: (position: number) => void) => void;
-  hudActions?: JSX.Element;
   mediaInfo?: JSX.Element;
   actionRail?: JSX.Element;
-  stepControls?: JSX.Element;
   statusBanner?: JSX.Element;
   centerAction?: JSX.Element;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
@@ -522,10 +520,9 @@ export function ShortsStage(props: {
       {/* 顶部通知/等待横幅 */}
       {props.statusBanner}
 
-      {/* 顶部 HUD：左侧返回，右侧竖屏/混合页签 */}
       <View
         testID="seekable-player-hud"
-        class="absolute inset-x-0 top-0 z-20 flex-row items-center justify-between gap-2 px-3 pb-2 pt-2"
+        class="absolute inset-x-0 top-0 z-20 flex-row items-center px-3 py-2"
         style={{
           pointerEvents: "box-none",
           ...(mobileFullscreenActive() ? {
@@ -544,14 +541,11 @@ export function ShortsStage(props: {
           class="bg-media-stage/40"
           onPress={back}
         />
-        <View class="flex-row items-center gap-2" style={{ pointerEvents: "box-none" }}>
-          {props.hudActions}
-        </View>
       </View>
 
       {/* 右侧竖排互动栏（清屏时淡出） */}
       <View
-        class={`absolute z-20 items-center ${mobile ? "bottom-[84px] right-3" : "bottom-20 right-16"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        class={`absolute z-20 items-center ${mobile ? "bottom-[84px] right-3" : "bottom-20 right-4"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
         style={{
           pointerEvents: props.clean ? "none" : "box-none",
           ...(mobile && mobileFullscreenActive() ? {
@@ -564,20 +558,9 @@ export function ShortsStage(props: {
         {props.actionRail}
       </View>
 
-      {/* 最右侧垂直居中的上下切换胶囊（清屏时淡出） */}
-      <If when={!mobile}>
-        <View
-          class={`absolute inset-y-0 right-4 z-20 justify-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-          style={{ pointerEvents: props.clean ? "none" : "box-none" }}
-          accessibilityElementsHidden={props.clean}
-        >
-          {props.stepControls}
-        </View>
-      </If>
-
       {/* 左下悬浮信息区（清屏时淡出） */}
       <View
-        class={`absolute z-20 ${mobile ? "bottom-[76px] left-3 right-20" : "bottom-16 left-5 right-36"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        class={`absolute z-20 ${mobile ? "bottom-[76px] left-3 right-20" : "bottom-16 left-5 right-20"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
         style={{
           pointerEvents: props.clean ? "none" : "box-none",
           ...(mobile && mobileFullscreenActive() ? {
@@ -659,8 +642,16 @@ export function ShortsStage(props: {
             </View>
           </If>
 
-          <If when={!mobile}>
-            <View class="shrink-0 flex-row items-center gap-1">
+          <View class="shrink-0 flex-row items-center gap-1">
+            <IconButton
+              icon={props.showDanmaku ? "message-square-text" : "message-square-off"}
+              label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
+              size="media"
+              selected={props.showDanmaku}
+              testID="shorts-danmaku-toggle"
+              onPress={props.onToggleDanmaku}
+            />
+            <If when={!mobile}>
               <MediaHoverPopover
                 open={rateOpen()}
                 disabled={() => !available()}
@@ -670,13 +661,12 @@ export function ShortsStage(props: {
                 radiusClass="rounded-xl"
                 popupClass="w-28 gap-0.5 p-1.5"
                 trigger={(events) => (
-                  <Button
+                  <IconButton
                     {...events}
-                    variant="media"
-                    size="compact"
+                    icon="gauge"
+                    size="media"
                     testID="shorts-rate-toggle"
-                    label={rate() === 1 ? "倍速" : `${rate()}x`}
-                    accessibilityLabel={`播放倍速 ${rate()} 倍`}
+                    label={`播放倍速 ${rate()} 倍`}
                     disabled={!available()}
                     viewRef={(node) => { rateTrigger = node; }}
                   />
@@ -690,6 +680,7 @@ export function ShortsStage(props: {
                         size="compact"
                         label={`${value()}x`}
                         selected={rate() === value()}
+                        class="selected:bg-media-control-hover"
                         onPress={() => {
                           rate.set(value());
                           rateOpen.set(false);
@@ -700,22 +691,22 @@ export function ShortsStage(props: {
                 </View>
               </MediaHoverPopover>
 
-              <Button
-                variant="media"
-                size="compact"
+              <IconButton
+                icon={autoNext() ? "list-video" : "repeat-1"}
+                size="media"
                 testID="shorts-autonext-toggle"
-                label={autoNext() ? "连播" : "循环"}
-                accessibilityLabel={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
+                label={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
+                tooltip={autoNext() ? "切换为单集循环" : "切换为自动连播"}
                 selected={autoNext()}
                 onPress={() => autoNext.update((value) => !value)}
               />
 
-              <Button
-                variant="media"
-                size="compact"
+              <IconButton
+                icon={props.clean ? "eye" : "eye-off"}
+                size="media"
                 testID="shorts-clean-toggle"
-                label={props.clean ? "显示界面" : "清屏"}
-                accessibilityLabel={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
+                label={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
+                tooltip={props.clean ? "退出清屏" : "清屏"}
                 selected={props.clean}
                 onPress={props.onToggleClean}
               />
@@ -728,21 +719,8 @@ export function ShortsStage(props: {
                 disabled={!available() && !fullScreen()}
                 onPress={toggleNativeFullScreen}
               />
-            </View>
-          </If>
-
-          <If when={mobile}>
-            <View class="shrink-0 flex-row items-center gap-1">
-              <IconButton
-                icon={props.showDanmaku ? "message-square-text" : "message-square-off"}
-                label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
-                size="media"
-                tone="media"
-                swap
-                selected={props.showDanmaku}
-                testID="shorts-danmaku-toggle"
-                onPress={props.onToggleDanmaku}
-              />
+            </If>
+            <If when={mobile}>
               <MediaHoverMenu
                 open={rateOpen()}
                 disabled={() => !available()}
@@ -842,8 +820,8 @@ export function ShortsStage(props: {
                   }}
                 />
               </MediaHoverMenu>
-            </View>
-          </If>
+            </If>
+          </View>
         </View>
       </View>
     </View>

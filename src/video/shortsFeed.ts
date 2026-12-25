@@ -9,7 +9,6 @@ export type ShortsPageFetcher = (
 
 export interface ShortsFeedOptions {
   initial?: VideoCard;
-  portraitOnly?: boolean;
   limit?: number;
   prefetchDistance?: number;
   fetcher?: ShortsPageFetcher;
@@ -57,7 +56,7 @@ export function createShortsFeed(
   const limit = Math.max(2, Math.floor(options.limit ?? DEFAULT_LIMIT));
   const prefetchDistance = Math.max(0, Math.floor(options.prefetchDistance ?? DEFAULT_PREFETCH_DISTANCE));
   const fetchPage: ShortsPageFetcher =
-    options.fetcher ?? ((cursor, more) => NativeVideo.shorts("bilibili", cursor, more, options.portraitOnly));
+    options.fetcher ?? ((cursor, more) => NativeVideo.shorts("bilibili", cursor, more));
   const initialSeed = seed.trim() || null;
   const initial = options.initial && playable(options.initial) ? options.initial : undefined;
   const state = signal<State>({
@@ -83,16 +82,20 @@ export function createShortsFeed(
   function merge(old: State, incoming: VideoCard[]) {
     const merged = [...old.items];
     const buffered = new Set(old.items.map((item) => item.id));
-    const start = Math.max(0, old.index - Math.floor((limit - 1) / 2));
     for (const card of options.visibleCards?.(incoming) ?? incoming) {
-      if (merged.length >= start + limit) break;
       if (!playable(card) || buffered.has(card.id) || known.has(card.id)) continue;
       buffered.add(card.id);
       remember(card.id);
       merged.push(card);
     }
-    const removed = Math.max(0, merged.length - limit);
-    return { items: merged.slice(removed), index: old.index - removed, added: merged.length - old.items.length };
+    return { items: merged, added: merged.length - old.items.length };
+  }
+
+  function trimHistory(items: VideoCard[], index: number) {
+    const keepBehind = Math.floor((limit - 1) / 2);
+    const removed = Math.min(items.length - limit, index - keepBehind);
+    if (removed <= 0) return { items, index };
+    return { items: items.slice(removed), index: index - removed };
   }
 
   function visibleFailure(current: State, waiting: boolean): boolean {
@@ -121,8 +124,7 @@ export function createShortsFeed(
       const exhausted = response.hasMore === false;
       const advance = old.waiting && active() && page.added > 0;
       state.set({
-        items: page.items,
-        index: page.index + (advance ? 1 : 0),
+        ...trimHistory(page.items, old.index + (advance ? 1 : 0)),
         initialLoading: false,
         waiting: false,
         error: page.added ? "" : !page.items.length ? "没有可播放的短视频"
@@ -194,7 +196,7 @@ export function createShortsFeed(
     if (disposed || cancelWhenInactive()) return;
     const current = state();
     if (current.index + 1 < current.items.length) {
-      state.set({ ...current, index: current.index + 1, error: "", showError: false });
+      state.set({ ...current, ...trimHistory(current.items, current.index + 1), error: "", showError: false });
       ensurePrefetch();
       return;
     }

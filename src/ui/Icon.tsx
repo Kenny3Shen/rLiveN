@@ -28,11 +28,13 @@ import ellipsisIcon from "./icons/ellipsis.svg";
 import expandIcon from "./icons/expand.svg";
 import externalLinkIcon from "./icons/external-link.svg";
 import eyeIcon from "./icons/eye.svg";
+import eyeOffIcon from "./icons/eye-off.svg";
 import flameIcon from "./icons/flame.svg";
 import flameFilledIcon from "./icons/flame-filled.svg";
 import folderCogIcon from "./icons/folder-cog.svg";
 import followIcon from "./icons/follow.svg";
 import folderOpenIcon from "./icons/folder-open.svg";
+import gaugeIcon from "./icons/gauge.svg";
 import hashIcon from "./icons/hash.svg";
 import headphonesIcon from "./icons/headphones.svg";
 import heartFilledIcon from "./icons/heart-filled.svg";
@@ -44,6 +46,7 @@ import iptvIcon from "./icons/iptv.svg";
 import layoutGridIcon from "./icons/layout-grid.svg";
 import layers3Icon from "./icons/layers-3.svg";
 import listFilterIcon from "./icons/list-filter.svg";
+import listVideoIcon from "./icons/list-video.svg";
 import liveIcon from "./icons/live.svg";
 import link2Icon from "./icons/link-2.svg";
 import lockIcon from "./icons/lock.svg";
@@ -51,6 +54,7 @@ import lockOpenIcon from "./icons/lock-open.svg";
 import loaderCircleIcon from "./icons/loader-circle.svg";
 import maximize2Icon from "./icons/maximize-2.svg";
 import mediaSettingsIcon from "./icons/media-settings.svg";
+import messageCircleIcon from "./icons/message-circle.svg";
 import messageSquareOffIcon from "./icons/message-square-off.svg";
 import messageSquarePlusIcon from "./icons/message-square-plus.svg";
 import messageSquareTextIcon from "./icons/message-square-text.svg";
@@ -69,6 +73,7 @@ import playIcon from "./icons/play.svg";
 import plusIcon from "./icons/plus.svg";
 import radioIcon from "./icons/radio.svg";
 import refreshCwIcon from "./icons/refresh-cw.svg";
+import repeatOneIcon from "./icons/repeat-1.svg";
 import scrollTextIcon from "./icons/scroll-text.svg";
 import searchIcon from "./icons/search.svg";
 import searchXIcon from "./icons/search-x.svg";
@@ -124,11 +129,13 @@ const sources = {
   expand: expandIcon,
   "external-link": externalLinkIcon,
   eye: eyeIcon,
+  "eye-off": eyeOffIcon,
   flame: flameIcon,
   "flame-filled": flameFilledIcon,
   follow: followIcon,
   "folder-cog": folderCogIcon,
   "folder-open": folderOpenIcon,
+  gauge: gaugeIcon,
   hash: hashIcon,
   headphones: headphonesIcon,
   "heart-filled": heartFilledIcon,
@@ -140,6 +147,7 @@ const sources = {
   "layout-grid": layoutGridIcon,
   "layers-3": layers3Icon,
   "list-filter": listFilterIcon,
+  "list-video": listVideoIcon,
   live: liveIcon,
   "link-2": link2Icon,
   lock: lockIcon,
@@ -147,6 +155,7 @@ const sources = {
   "loader-circle": loaderCircleIcon,
   "maximize-2": maximize2Icon,
   "media-settings": mediaSettingsIcon,
+  "message-circle": messageCircleIcon,
   "message-square-off": messageSquareOffIcon,
   "message-square-plus": messageSquarePlusIcon,
   "message-square-text": messageSquareTextIcon,
@@ -165,6 +174,7 @@ const sources = {
   plus: plusIcon,
   radio: radioIcon,
   "refresh-cw": refreshCwIcon,
+  "repeat-1": repeatOneIcon,
   "scroll-text": scrollTextIcon,
   search: searchIcon,
   "search-x": searchXIcon,

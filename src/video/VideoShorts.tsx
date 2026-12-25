@@ -7,8 +7,8 @@ import { formatOnline } from "../live/liveModel";
 import { createPlayerFullscreen } from "../player/fullscreen";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { isMobile } from "../shell/device";
-import { Button, Icon, IconButton, LoadingIndicator, Sheet, SwapIcon, Tab, Tabs, type IconName } from "../ui";
-import { createEntrance, iconMotion, spinMotion } from "../ui/motion";
+import { Button, Icon, IconButton, LoadingIndicator, Sheet, SwapIcon, TooltipHint, type IconName } from "../ui";
+import { createEntrance, spinMotion } from "../ui/motion";
 import { createShortsFeed } from "./shortsFeed";
 import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { createShortsPlayback } from "./shortsPlayback";
@@ -43,22 +43,13 @@ export function VideoShorts(props: {
 
   const popupOpen = () => popup() || dialog() || (isMobile && comments());
   const canStep = () => props.active && !popupOpen();
-  const initial = props.route.initial;
-  const portrait = signal(!initial || initial.orientation === "portrait");
-  const vertical = createShortsFeed(props.route.id, () => portrait() && canStep(), {
+  const feed = createShortsFeed(props.route.id, canStep, {
     visibleCards: visibleVideoCards,
-    initial: portrait() ? initial : undefined,
-    portraitOnly: true,
+    initial: props.route.initial,
   });
-  const mixed = createShortsFeed(props.route.id, () => !portrait() && canStep(), {
-    visibleCards: visibleVideoCards,
-    initial: portrait() ? undefined : initial,
-    portraitOnly: false,
-  });
-  const feed = () => portrait() ? vertical : mixed;
-  const card = computed(() => feed().current());
-  const prevCard = computed(() => feed().previousItem());
-  const nextCard = computed(() => feed().nextItem());
+  const card = computed(feed.current);
+  const prevCard = computed(feed.previousItem);
+  const nextCard = computed(feed.nextItem);
   const entries = computed(() => card() ? [card()!] : []);
   const clock = signal<PlaybackClock>({ position: 0, duration: 0, advanced: false, running: false, seeking: false, rate: 1 });
   const resume = linkedSignal(() => {
@@ -116,8 +107,6 @@ export function VideoShorts(props: {
     });
   }
 
-  const tabClass = `${isMobile ? "min-h-12" : "min-h-7"} rounded-full px-3 hover:bg-media-control-hover active:bg-media-control-hover`;
-
   // 加载本机已关注 UP 主集合
   effect(() => {
     if (!props.active) return;
@@ -130,11 +119,7 @@ export function VideoShorts(props: {
   effect(() => {
     if (videoAuthorBlocksLoading()) return;
     canStep();
-    portrait();
-    untracked(() => {
-      vertical.start();
-      mixed.start();
-    });
+    untracked(feed.start);
   });
 
   function saveProgress() {
@@ -198,7 +183,7 @@ export function VideoShorts(props: {
 
   function retry(position: number) {
     const item = card();
-    if (!item) return feed().retry();
+    if (!item) return feed.retry();
     if (clock().advanced) resume.set(position);
     sessions.retry(item);
   }
@@ -256,8 +241,8 @@ export function VideoShorts(props: {
 
   function commitStep(direction: -1 | 1) {
     if (!canStep() || !card()) return;
-    if (direction < 0) feed().previous();
-    else feed().next();
+    if (direction < 0) feed.previous();
+    else feed.next();
   }
 
   function requestStep(direction: -1 | 1) {
@@ -283,13 +268,13 @@ export function VideoShorts(props: {
         currentItem={card()}
         previousItem={prevCard()}
         nextItem={nextCard()}
-        hasPrevious={feed().hasPrevious()}
+        hasPrevious={feed.hasPrevious()}
         src={playback()?.url}
         previousSrc={sessions.get(prevCard())?.url}
         nextSrc={sessions.get(nextCard())?.url}
         resume={resume()}
         loadingLabel="正在加载短视频"
-        error={!card() ? feed().error() : playback()?.error}
+        error={!card() ? feed.error() : playback()?.error}
         clean={clean()}
         onToggleClean={() => clean.update((value) => !value)}
         showDanmaku={showDanmaku()}
@@ -303,43 +288,16 @@ export function VideoShorts(props: {
         onStepReady={(fn) => { triggerStageStep = fn; }}
         onClock={onClock}
         onSeekReady={(jump) => { seek = jump; }}
-        hudActions={
-          <Tabs
-            accessibilityLabel="短视频画幅"
-            orientation="horizontal"
-            class="rounded-full bg-media-stage/55 p-0.5"
-            indicatorClass="inset-y-0.5 rounded-full bg-media-control-hover"
-          >
-            <Tab
-              accessibilityLabel="竖屏"
-              selected={portrait()}
-              testID="shorts-portrait"
-              onPress={() => portrait.set(true)}
-              class={tabClass}
-            >
-              <Text class="text-xs font-medium text-media-controls-foreground/75 group-selected:text-media-controls-foreground">竖屏</Text>
-            </Tab>
-            <Tab
-              accessibilityLabel="混合"
-              selected={!portrait()}
-              testID="shorts-mixed"
-              onPress={() => portrait.set(false)}
-              class={tabClass}
-            >
-              <Text class="text-xs font-medium text-media-controls-foreground/75 group-selected:text-media-controls-foreground">混合</Text>
-            </Tab>
-          </Tabs>
-        }
         statusBanner={
-          <If when={notice() || feed().waiting() || (card() && feed().error())}>
+          <If when={notice() || feed.waiting() || (card() && feed.error())}>
             <View class={`absolute inset-x-0 z-30 items-center ${isMobile ? "top-20 px-3" : "top-14"}`}
               style={{ pointerEvents: "box-none", marginTop: isMobile && fullscreen.fullScreen() ? safeArea().top : 0 }}>
               <View class="max-w-md flex-row items-center gap-2 rounded-full bg-media-popover px-3.5 py-1.5 shadow-lg">
                 <If when={notice()} else={
-                  <If when={feed().waiting()} else={
+                  <If when={feed.waiting()} else={
                     <>
-                      <Text role="alert" class="min-w-0 shrink text-xs text-media-controls-foreground">{feed().error()}</Text>
-                      <Button variant="media" size="compact" label="重试" onPress={() => feed().retry()} />
+                      <Text role="alert" class="min-w-0 shrink text-xs text-media-controls-foreground">{feed.error()}</Text>
+                      <Button variant="media" size="compact" label="重试" onPress={feed.retry} />
                     </>
                   }>
                     <LoadingIndicator tone="media" label="正在加载下一条短视频" />
@@ -362,108 +320,77 @@ export function VideoShorts(props: {
           <If when={card()}>
             {(item) => (
               <ShortsActionRail>
-                {/* 1. 作者头像 + 快捷关注角标 */}
+                <If when={!isMobile}>
+                  <ShortsRailButton
+                    icon="chevron-up"
+                    label="上一条短视频"
+                    tooltip="上一条短视频 (↑)"
+                    disabled={!feed.hasPrevious()}
+                    onPress={() => requestStep(-1)}
+                  />
+                  <ShortsRailButton
+                    icon="chevron-down"
+                    label="下一条短视频"
+                    tooltip="下一条短视频 (↓)"
+                    disabled={feed.waiting()}
+                    onPress={() => requestStep(1)}
+                  />
+                </If>
                 <View class="relative items-center pb-2.5">
-                  <BaseButton
+                  <Button
+                    variant="mediaPlain"
+                    size="touchIcon"
                     testID="shorts-author-avatar"
                     accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
                     disabled={!item().authorId}
                     onPress={() => openAuthor(item())}
-                    class={`size-[52px] rounded-full border-2 border-media-controls-foreground/95 bg-media-stage/45 p-0.5 shadow-lg shadow-media-stage/35 ${iconMotion} focus-visible:ring-2 focus-visible:ring-ring`}
+                    class="size-[52px] rounded-full"
                   >
-                    <AnchorAvatar class="size-full" name={() => item().author} face={() => item().authorAvatar} />
-                  </BaseButton>
+                    <AnchorAvatar mediaOverlay class="size-full" name={() => item().author} face={() => item().authorAvatar} />
+                  </Button>
                   <If when={item().authorId}>
                     <Button
-                      variant={currentFollowed() ? "media" : "follow"}
+                      variant="mediaPlain"
                       size="iconXs"
                       testID="shorts-follow-button"
                       accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
                       selected={currentFollowed()}
                       loading={followBusy()}
                       onPress={() => void toggleFollow(item())}
-                      class={`absolute bottom-0 rounded-full border-2 border-media-stage shadow-md shadow-media-stage/35 ${currentFollowed() ? "bg-media-stage/70" : ""}`}
+                      class="absolute bottom-0 rounded-full"
                     >
                       <SwapIcon
                         name={followBusy() ? "loader-circle" : currentFollowed() ? "check" : "plus"}
-                        size={14}
-                        tone={currentFollowed() ? "media" : "follow-foreground"}
+                        size={20}
+                        tone="media"
                         class={followBusy() ? spinMotion : undefined}
                       />
                     </Button>
                   </If>
                 </View>
-
-                {/* 2. 评论 */}
                 <ShortsRailButton
                   testID="shorts-comment-button"
-                  icon="scroll-text"
-                  label={item().commentCount ? formatOnline(item().commentCount!) : "评论"}
-                  accessibilityLabel={comments() ? "收起评论" : "查看评论"}
+                  icon={comments() ? "x" : "message-circle"}
+                  count={item().commentCount}
+                  label={comments() ? "收起评论" : "查看评论"}
                   selected={comments()}
                   viewRef={(node) => { commentTrigger = node; }}
                   onPress={() => comments() ? closeComments() : comments.set(true)}
                 />
-
-                {/* 3. 桌面飘屏弹幕 */}
-                <If when={!isMobile}>
-                  <ShortsRailButton
-                    testID="shorts-danmaku-button"
-                    icon={showDanmaku() ? "message-square-text" : "message-square-off"}
-                    swap
-                    label={showDanmaku() ? "弹幕开" : "弹幕"}
-                    accessibilityLabel={showDanmaku() ? "关闭飘屏" : "开启飘屏"}
-                    selected={showDanmaku()}
-                    onPress={() => showDanmaku.update((shown) => !shown)}
-                  />
-                </If>
-
-                {/* 4. 复制链接（分享位） */}
                 <ShortsRailButton
                   testID="shorts-share-button"
-                  icon="share-2"
-                  label="复制链接"
-                  accessibilityLabel="复制视频链接"
+                  icon="link-2"
+                  label="复制视频链接"
                   onPress={() => void copyLink(item())}
                 />
-
-                {/* 5. 视频详情 */}
                 <ShortsRailButton
                   testID="shorts-detail-button"
                   icon="external-link"
-                  label="详情"
-                  accessibilityLabel="打开视频详情"
+                  label="打开视频详情"
                   onPress={openDetail}
                 />
               </ShortsActionRail>
             )}
-          </If>
-        }
-        stepControls={
-          <If when={card()}>
-            <View
-              testID="shorts-step-capsule"
-              class="gap-1 rounded-full border border-media-controls-foreground/15 bg-media-stage/55 p-1"
-            >
-              <IconButton
-                icon="chevron-up"
-                label="上一条短视频"
-                tooltip="上一条短视频 (↑)"
-                size="media"
-                placement="left"
-                disabled={!feed().hasPrevious()}
-                onPress={() => requestStep(-1)}
-              />
-              <IconButton
-                icon="chevron-down"
-                label="下一条短视频"
-                tooltip="下一条短视频 (↓)"
-                size="media"
-                placement="left"
-                disabled={feed().waiting()}
-                onPress={() => requestStep(1)}
-              />
-            </View>
           </If>
         }
         renderOverlay={(mediaClock) => (
@@ -525,57 +452,41 @@ function ShortsActionRail(props: { children: JSX.Element }) {
       </Scroll>
     );
   }
-  return <View testID="shorts-action-rail" class="items-center gap-3.5" style={{ pointerEvents: "box-none" }}>{props.children}</View>;
+  return <View testID="shorts-action-rail" class="items-center gap-2" style={{ pointerEvents: "box-none" }}>{props.children}</View>;
 }
 
 function ShortsRailButton(props: {
   icon: IconName;
-  swap?: boolean;
   label: string;
-  accessibilityLabel: string;
+  tooltip?: string;
+  count?: number | null;
+  disabled?: boolean;
   selected?: boolean;
   testID?: string;
   viewRef?: (node: ViewRef | null) => void;
   onPress: () => void;
 }) {
-  if (isMobile) {
-    return (
-      <Button
-        testID={props.testID}
-        variant="media"
-        size="touchIcon"
-        class="rounded-full p-0"
-        accessibilityLabel={props.accessibilityLabel}
-        selected={props.selected}
-        onPress={props.onPress}
-      >
-        <If when={props.swap} else={<Icon name={props.icon} size={24} tone="media" />}>
-          <SwapIcon name={props.icon} size={24} tone="media" />
-        </If>
-      </Button>
-    );
-  }
+  const count = () => props.count != null && props.count >= 0 ? formatOnline(props.count) : undefined;
   return (
-    <View class="items-center gap-1">
-      <BaseButton
-        testID={props.testID}
-        ref={props.viewRef}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityState={{ selected: Boolean(props.selected) }}
-        onPress={props.onPress}
-        class={`size-11 items-center justify-center rounded-full border border-media-controls-foreground/15 bg-media-stage/45 hover:bg-media-control-hover active:bg-media-control-hover selected:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring ${iconMotion}`}
-      >
-        <If when={props.swap} else={<Icon name={props.icon} size={20} tone="media" />}>
-          <SwapIcon name={props.icon} size={20} tone="media" />
+    <Button
+      testID={props.testID}
+      variant="mediaPlain"
+      size="touchIcon"
+      viewRef={props.viewRef}
+      accessibilityLabel={props.label}
+      accessibilityDescription={count() ? `${count()} 条评论` : undefined}
+      tooltip={isMobile ? undefined : <TooltipHint label={props.tooltip ?? props.label} placement="left" />}
+      disabled={props.disabled}
+      selected={props.selected}
+      onPress={props.onPress}
+    >
+      <View class="items-center gap-0.5">
+        <SwapIcon name={props.icon} size={24} tone="media" />
+        <If when={count()}>
+          {(value) => <Text class="text-xs font-medium tabular-nums text-media-controls-foreground">{value()}</Text>}
         </If>
-      </BaseButton>
-      <Text
-        class="text-xs font-medium text-media-controls-foreground/90"
-        style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
-      >
-        {props.label}
-      </Text>
-    </View>
+      </View>
+    </Button>
   );
 }
 

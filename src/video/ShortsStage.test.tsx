@@ -11,7 +11,8 @@ const cards = [1, 2, 3].map((index) => ({
   duration: 60,
   publishedAt: 0,
   playCount: 0,
-  orientation: "portrait",
+  orientation: index === 2 ? "landscape" : "portrait",
+  commentCount: 12,
   cid: index,
   aid: String(index + 10),
 }));
@@ -35,20 +36,35 @@ const modules = {
   },
 };
 
-async function openShorts() {
+async function openShorts(platform: "android" | "windows" = "android") {
+  const mobile = platform === "android";
   const app = await open("./VideoPlayback.test-entry.tsx", {
-    platform: "android",
-    width: 360,
-    height: 780,
+    platform,
+    width: mobile ? 360 : 1280,
+    height: mobile ? 780 : 720,
     clock: {},
     reducedMotion: true,
-    safeArea: { top: 40, bottom: 32, left: 0, right: 0 },
+    ...(mobile ? { safeArea: { top: 40, bottom: 32, left: 0, right: 0 } } : {}),
     host: { params: { catalog: true } },
     modules,
   });
   await app.waitFor("id:video-shorts-open");
   await app.press("id:video-shorts-open");
   await app.waitFor("id:shorts-info >> text:短片1");
+  expect(app.shows("id:shorts-portrait")).toBe(false);
+  expect(app.shows("id:shorts-mixed")).toBe(false);
+  expect(app.shows("id:shorts-step-capsule")).toBe(false);
+  expect(app.shows("id:shorts-danmaku-button")).toBe(false);
+  expect(app.shows("id:shorts-action-rail >> text:12")).toBe(true);
+  for (const text of ["评论", "复制链接", "详情"]) {
+    expect(app.shows(`id:shorts-action-rail >> text:${text}`)).toBe(false);
+  }
+  const buttons = ["shorts-author-avatar", "shorts-follow-button", "shorts-comment-button", "shorts-share-button", "shorts-detail-button"];
+  for (const id of buttons) {
+    const style = app.viewStyle(`id:${id}`)!;
+    expect(style.backgroundColor).toBe(undefined);
+    expect(style.borderWidths).toBe(undefined);
+  }
   return app;
 }
 
@@ -78,14 +94,10 @@ test("手机短视频只接受竖向换片，轻点和长按不会误切，横�
 
 test("手机短视频底栏不溢出，播放设置菜单可切换条目、清屏和全屏", async () => {
   const app = await openShorts();
-  expect(app.shows("id:shorts-step-capsule")).toBe(false);
+  expect(app.shows("id:shorts-action-rail >> label:下一条短视频")).toBe(false);
   expect(app.shows("id:shorts-rate-toggle")).toBe(false);
   expect(app.shows("id:shorts-playback-settings")).toBe(true);
   expect(app.shows("id:video-danmaku-composer")).toBe(true);
-  expect(app.shows("id:shorts-danmaku-button")).toBe(false);
-  expect(app.shows("id:shorts-comment-button >> text:评论")).toBe(false);
-  expect(app.shows("text:复制链接")).toBe(false);
-  expect(app.shows("text:详情")).toBe(false);
 
   const avatar = app.layout("id:shorts-author-avatar")!;
   const follow = app.layout("id:shorts-follow-button")!;
@@ -153,4 +165,52 @@ test("手机短视频底栏不溢出，播放设置菜单可切换条目、清�
   expect(fullscreenControls.y + fullscreenControls.height).toBeLessThanOrEqual(780 - 32);
   await app.waitFor("id:video-danmaku-composer");
   expect(app.shows("label:退出全屏")).toBe(true);
+}, 15_000);
+
+test("桌面短视频按列表顺序播放，换片与互动同列且底栏只保留图标", async () => {
+  const app = await openShorts("windows");
+  const previous = app.layout("id:shorts-action-rail >> label:上一条短视频")!;
+  const next = app.layout("id:shorts-action-rail >> label:下一条短视频")!;
+  const avatar = app.layout("id:shorts-author-avatar")!;
+  const center = avatar.x + avatar.width / 2;
+  expect(previous.x + previous.width / 2).toBe(center);
+  expect(next.x + next.width / 2).toBe(center);
+  expect(next.y).toBeGreaterThanOrEqual(previous.y + previous.height);
+  expect(next.y + next.height).toBeLessThanOrEqual(avatar.y);
+  expect(app.enabled("label:上一条短视频")).toBe(false);
+  await app.hover("label:下一条短视频");
+  const hovered = app.viewStyle("label:下一条短视频")!;
+  expect(hovered.backgroundColor).toBe(undefined);
+  expect(hovered.borderWidths).toBe(undefined);
+  expect(hovered.opacity).toBeLessThan(1);
+  expect(app.accessibility("id:shorts-comment-button")?.name).toBe("查看评论");
+  expect(app.accessibility("id:shorts-share-button")?.name).toBe("复制视频链接");
+  expect(app.accessibility("id:shorts-detail-button")?.name).toBe("打开视频详情");
+
+  const bar = app.layout("id:shorts-bottom-bar")!;
+  const toggle = app.layout("id:shorts-danmaku-toggle")!;
+  expect(toggle.y).toBeGreaterThanOrEqual(bar.y);
+  expect(toggle.y + toggle.height).toBeLessThanOrEqual(bar.y + bar.height);
+  expect(app.shows("id:shorts-rate-toggle >> text:倍速")).toBe(false);
+  expect(app.shows("id:shorts-autonext-toggle >> text:循环")).toBe(false);
+  expect(app.shows("id:shorts-clean-toggle >> text:清屏")).toBe(false);
+  expect(app.accessibility("id:shorts-rate-toggle")?.name).toBe("播放倍速 1 倍");
+  expect(app.accessibility("id:shorts-clean-toggle")?.name).toContain("清屏");
+  await app.press("id:shorts-rate-toggle");
+  await app.waitFor("text:1.5x");
+  await app.press("text:1.5x");
+  await app.waitFor("label:播放倍速 1.5 倍");
+  expect(app.shows("id:shorts-rate-toggle >> text:1.5x")).toBe(false);
+  await app.press("id:shorts-autonext-toggle");
+  await app.waitFor("label:播完自动连播，点击切换单集循环");
+  expect(app.shows("id:shorts-autonext-toggle >> text:连播")).toBe(false);
+
+  await app.press("label:下一条短视频");
+  await app.waitFor("id:shorts-info >> text:短片2");
+  await app.press("label:下一条短视频");
+  await app.waitFor("id:shorts-info >> text:短片3");
+  await app.press("label:上一条短视频");
+  await app.waitFor("id:shorts-info >> text:短片2");
+  await app.press("id:shorts-danmaku-toggle");
+  await app.waitFor("label:开启飘屏");
 }, 15_000);

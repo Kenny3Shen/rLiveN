@@ -1,6 +1,7 @@
 import { Image, linkedSignal, resource, Text, View, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
 import { createRoomSource, type RoomSource } from "../live/roomTransition";
+import { Icon } from "../ui/Icon";
 
 /**
  * 主播头像。关注页与直播间顶部共用同一套缓存与首字回退。
@@ -13,6 +14,7 @@ export function AnchorAvatar(props: {
   siteId?: () => string;
   roomId?: () => string;
   class?: string;
+  mediaOverlay?: boolean;
   testID?: string;
   imageTestID?: string;
   accessibilityLabel?: string;
@@ -64,9 +66,13 @@ export function AnchorAvatar(props: {
       testID={rootTestID()}
       accessible={props.accessibilityLabel ? true : undefined}
       accessibilityLabel={props.accessibilityLabel}
-      class={`relative shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ${props.class ?? "size-11"}`}
+      class={`relative shrink-0 items-center justify-center overflow-hidden rounded-full ${props.mediaOverlay ? "" : "bg-muted"} ${props.class ?? "size-11"}`}
     >
-      <If when={source()} else={<Text class="text-sm font-medium text-muted-foreground">{initial()}</Text>}>
+      <If when={source()} else={
+        <If when={props.mediaOverlay} else={<Text class="text-sm font-medium text-muted-foreground">{initial()}</Text>}>
+          <Icon name="user-round" size={32.4} tone="media" />
+        </If>
+      }>
         {(value) => (
           <Image
             testID={imageTestID()}
@@ -78,7 +84,9 @@ export function AnchorAvatar(props: {
           />
         )}
       </If>
-      <View accessible={false} class="absolute inset-0 rounded-full border border-border/80" />
+      <If when={!props.mediaOverlay}>
+        <View accessible={false} class="absolute inset-0 rounded-full border border-border/80" />
+      </If>
     </View>
   );
 }

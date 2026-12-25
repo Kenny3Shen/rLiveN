@@ -1354,18 +1354,19 @@ test("B 站推荐切换接口只刷新推荐，保存失败保留原列表并可
   expect(app.shows("id:video-api-app")).toBe(false);
 });
 
-test("短视频默认只看竖屏，混合画幅单独取流，切回保留位置", async () => {
-  const filters: boolean[] = [];
+test("短视频不按画幅筛选，按推荐顺序播放并跳过已屏蔽作者", async () => {
+  let requests = 0;
   const opened: string[] = [];
   const app = await open("./App.tsx", {
     ...minimumWindow,
     modules: { "rlive-native": {
       ...baseNativeModules,
       "Settings.getBlockedVideoAuthors": async () => [{ platform: "bilibili", authorId: "42", name: "已屏蔽" }],
-      "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => {
-        filters.push(portrait);
-        const items = (portrait ? [1, 2] : [3]).map((cid) => ({
-          id: `BV${cid}`, kind: "ugc", siteId: "bilibili", cid, title: `画幅测试${cid}`, author: "作者", cover: "", duration: 60,
+      "Video.shorts": async () => {
+        requests++;
+        const items = ["landscape", "portrait", "unknown"].map((orientation, index) => ({
+          id: `BV${index + 1}`, kind: "ugc", siteId: "bilibili", cid: index + 1, title: `画幅测试${index + 1}`,
+          author: "作者", cover: "", duration: 60, orientation,
         }));
         return { items: [{ ...items[0], id: "hidden", title: "已屏蔽的短片", authorId: "42" }, ...items], hasMore: false };
       },
@@ -1379,14 +1380,14 @@ test("短视频默认只看竖屏，混合画幅单独取流，切回保留位�
   await app.press("id:nav-video");
   await app.press("id:video-shorts-open");
   await app.waitFor("画幅测试1");
-  expect(app.accessibility("id:shorts-portrait")?.selected).toBe(true);
+  expect(app.shows("label:短视频画幅")).toBe(false);
   await app.press("label:下一条短视频");
   await app.waitFor("画幅测试2");
-  await app.press("id:shorts-mixed");
+  await app.press("label:下一条短视频");
   await app.waitFor("画幅测试3");
-  await app.press("id:shorts-portrait");
+  await app.press("label:上一条短视频");
   await app.waitFor("画幅测试2");
-  expect(filters).toEqual([true, false]);
+  expect(requests).toBe(1);
   expect(opened.includes("hidden")).toBe(false);
 });
 
