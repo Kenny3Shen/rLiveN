@@ -84,7 +84,7 @@ export function ContextMenuItem(props: Pick<MenuItemProps,
       indicator={null}
     >
       <Icon name={own.icon} size={isMobile ? 20 : 16} tone={props.destructive ? "destructive" : "popover"} />
-      <Text class={`min-w-0 flex-1 truncate ${isMobile ? "text-base" : "text-sm"} ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>
+      <Text class={`min-w-0 flex-1 truncate text-left ${isMobile ? "text-base" : "text-sm"} ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>
         {own.label}
       </Text>
       <If when={own.submenu}><Icon name="chevron-right" size={16} /></If>

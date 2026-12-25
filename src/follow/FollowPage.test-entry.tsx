@@ -1,5 +1,6 @@
 import { host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { Button } from "../ui";
+import { createRecordingController } from "../recording/recordingController";
 import { FollowPage } from "./FollowPage";
 import { IptvFollowPage } from "./IptvFollowPage";
 import type { AnchorFollowApi, AnchorFollowItem, AnchorTag, FollowView, IptvFavorite } from "./types";
@@ -42,15 +43,19 @@ const INITIAL_CHANNELS: IptvFavorite[] = [{
 function TestEntry() {
   const appearance = host.params?.appearance;
   if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
-  const { checkLiveStatus, manyLive, missingDatabase } = host.params as {
+  const { autoRecord, checkLiveStatus, manyLive, missingDatabase } = host.params as {
+    autoRecord?: boolean;
     missingDatabase?: boolean;
     checkLiveStatus?: boolean;
     manyLive?: boolean;
   };
   const view = signal<FollowView>("iptv");
+  const recording = autoRecord == null ? undefined : createRecordingController();
   const baseRows = checkLiveStatus
     ? INITIAL_FOLLOWS.map((item) => item.roomId === "alpha" ? { ...item, liveStatus: false } : item)
-    : INITIAL_FOLLOWS;
+    : autoRecord == null
+      ? INITIAL_FOLLOWS
+      : INITIAL_FOLLOWS.map((item) => item.roomId === "alpha" ? { ...item, autoRecord } : item);
   const bulkRows: AnchorFollowItem[] = Array.from({ length: 16 }, (_, index) => ({
     siteId: "bilibili",
     roomId: `bulk-${index}`,
@@ -249,6 +254,7 @@ function TestEntry() {
         prefetch={prefetch}
         onViewChange={view.set}
         follows={follows}
+        recording={recording}
         onOpenHistory={() => record("open:history")}
         onOpenRoom={(target) => {
           opened.set(`${target.siteId}:${target.roomId}`);

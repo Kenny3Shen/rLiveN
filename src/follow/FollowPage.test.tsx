@@ -481,10 +481,6 @@ for (const autoRecord of [false, true]) {
     await app.waitFor("id:anchor-follow-open:twitch:alpha");
     await app.longPress("id:anchor-follow-open:twitch:alpha");
     await app.waitFor("id:anchor-action-自动录制");
-    JSON.stringify(app.layoutTree(), (key, node) => {
-      if (node?.testID?.startsWith("anchor-action-")) console.log(JSON.stringify(node));
-      return node;
-    });
     expect(app.accessibility("id:anchor-action-自动录制")?.checked).toBe(String(autoRecord));
     expect(app.layout("id:anchor-action-自动录制 >> text:自动录制")!.x)
       .toBe(app.layout("id:anchor-action-开始录制 >> text:开始录制")!.x);
