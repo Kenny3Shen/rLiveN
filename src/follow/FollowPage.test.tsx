@@ -465,6 +465,32 @@ test("手机关注页显示视频页签，并将筛选图标按钮放在顶部�
   expect(app.accessibility("id:follow-tab-video")?.selected).toBe(true);
 }, 15_000);
 
+for (const autoRecord of [false, true]) {
+  test(`手机长按关注卡时自动录制${autoRecord ? "开启" : "关闭"}与开始录制左对齐`, async () => {
+    const app = await open("./FollowPage.test-entry.tsx", {
+      platform: "android", width: 412, height: 850, reducedMotion: true,
+      host: { params: { autoRecord } },
+      modules: {
+        "rlive-native": {
+          "Settings.getDisabledSiteIds": async () => [],
+          "Recording.pollAutoTargets": async () => [],
+        },
+      },
+    });
+    await app.press("id:follow-tab-anchors");
+    await app.waitFor("id:anchor-follow-open:twitch:alpha");
+    await app.longPress("id:anchor-follow-open:twitch:alpha");
+    await app.waitFor("id:anchor-action-自动录制");
+    JSON.stringify(app.layoutTree(), (key, node) => {
+      if (node?.testID?.startsWith("anchor-action-")) console.log(JSON.stringify(node));
+      return node;
+    });
+    expect(app.accessibility("id:anchor-action-自动录制")?.checked).toBe(String(autoRecord));
+    expect(app.layout("id:anchor-action-自动录制 >> text:自动录制")!.x)
+      .toBe(app.layout("id:anchor-action-开始录制 >> text:开始录制")!.x);
+  }, 15_000);
+}
+
 test("手机长按关注卡打开底部菜单，选择分组不进房", async () => {
   const app = await open("./FollowPage.test-entry.tsx", {
     platform: "android", width: 412, height: 850, reducedMotion: true,
@@ -474,9 +500,22 @@ test("手机长按关注卡打开底部菜单，选择分组不进房", async ()
   const card = "id:anchor-follow-open:twitch:alpha";
   await app.waitFor(card);
   await app.longPress(card);
-  await app.waitFor("text:移至分组");
-  await app.press("text:移至分组");
-  await app.press("text:音乐");
+  await app.waitFor("id:anchor-action-move");
+  await app.press("id:anchor-action-move");
+  await app.press("id:anchor-action-group-music");
+  await app.waitFor("text:已将 主播甲 移至音乐");
+  expect(app.shows(card)).toBe(true);
+}, 15_000);
+
+test("桌面右键关注卡打开统一菜单，选择分组不进房", async () => {
+  const app = await openPage();
+  await app.press("id:follow-tab-anchors");
+  const card = "id:anchor-follow-open:twitch:alpha";
+  await app.waitFor(card);
+  await app.rightClick(card);
+  await app.waitFor("id:anchor-action-move");
+  await app.press("id:anchor-action-move");
+  await app.press("id:anchor-action-group-music");
   await app.waitFor("text:已将 主播甲 移至音乐");
   expect(app.shows(card)).toBe(true);
 }, 15_000);

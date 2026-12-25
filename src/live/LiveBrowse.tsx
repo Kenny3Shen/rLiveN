@@ -909,11 +909,6 @@ function LiveRoomCard(props: {
           sourceClip: () => props.clip?.() ?? null,
         } : undefined);
       }}
-      onContextMenu={isMobile ? undefined : (event) => {
-        leave();
-        cancelPrefetch();
-        props.actions.open(target(), props.room(), event.pagePosition);
-      }}
     >
       <View
         ref={(node) => { coverRef = node; }}
@@ -988,26 +983,21 @@ function LiveRoomCard(props: {
       onFocusIn={schedulePrefetch}
       onFocusOut={cancelPrefetch}
     >
-      {isMobile ? (
-        <ContextMenu
-          presentation="sheet"
-          trigger={card}
-          grabber
-          grabberAccessibilityLabel="房间操作"
-          popupClass="rounded-b-none pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-          onOpenChange={({ open }) => {
-            if (open) {
-              leave();
-              cancelPrefetch();
-              props.actions.openMenu();
-            } else {
-              props.actions.closeMenu();
-            }
-          }}
-        >
-          <LiveRoomCardMenu entries={() => props.actions.entries(target(), props.room())} />
-        </ContextMenu>
-      ) : card}
+      <ContextMenu
+        trigger={card}
+        grabberAccessibilityLabel="房间操作"
+        onOpenChange={({ open }) => {
+          if (open) {
+            leave();
+            cancelPrefetch();
+            props.actions.openMenu();
+          } else {
+            props.actions.closeMenu();
+          }
+        }}
+      >
+        <LiveRoomCardMenu entries={() => props.actions.entries(target(), props.room())} />
+      </ContextMenu>
     </View>
   );
 }

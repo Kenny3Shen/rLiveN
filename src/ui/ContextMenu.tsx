@@ -1,23 +1,27 @@
 import { reduceMotion, signal, split, type Placement } from "nsh";
 import { ContextMenu as BaseContextMenu, type ContextMenuProps } from "nsh/base";
+import { menuPopupClass, menuPresentation } from "./Menu";
 import { anchoredMotion } from "./overlayMotion";
-import { backdropClass, focusClass, grabberClass, popupClass } from "./styles";
+import { backdropClass, focusClass, grabberClass } from "./styles";
 
 export type { ContextMenuProps } from "nsh/base";
 
 export function ContextMenu(props: ContextMenuProps) {
   const [own, native] = split(props, [
+    "presentation", "grabber",
     "popupClass", "popupStartingClass", "popupEndingClass",
     "popupStyle", "popupStartingStyle", "popupEndingStyle",
     "backdropClass", "grabberClass",
   ]);
   const placed = signal<Placement | null>(null);
   const motion = () => anchoredMotion(placed() ?? "bottom", "start");
-  const usesSheet = () => props.presentation === "sheet";
+  const usesSheet = () => (own.presentation ?? menuPresentation) === "sheet";
   return (
     <BaseContextMenu
       {...native}
-      popupClass={`${popupClass} min-w-48 p-1 ${own.popupClass ?? ""}`}
+      presentation={own.presentation ?? menuPresentation}
+      grabber={own.grabber ?? usesSheet()}
+      popupClass={`${menuPopupClass(usesSheet())} ${own.popupClass ?? ""}`}
       popupStyle={usesSheet() ? own.popupStyle : [own.popupStyle, motion().style]}
       popupStartingClass={own.popupStartingClass}
       popupStartingStyle={usesSheet() || reduceMotion() ? own.popupStartingStyle : [own.popupStartingStyle, motion().startingStyle]}

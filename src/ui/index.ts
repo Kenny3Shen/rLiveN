@@ -53,6 +53,7 @@ export { Sheet, type SheetDetent, type SheetProps } from "./Sheet";
 export { Tab, Tabs, type TabProps, type TabsProps } from "./Tabs";
 export { Radio, RadioGroup, type AppRadioProps, type RadioGroupProps, type RadioProps } from "./Radio";
 export {
+  ContextMenuItem,
   Menu,
   MenuItem,
   MenuSeparator,

@@ -59,6 +59,7 @@ test("手机短视频只接受竖向换片，轻点和长按不会误切，横�
   await app.longPress("id:shorts-gestures");
   expect(app.shows("id:shorts-info >> text:短片1")).toBe(true);
   expect(app.shows("label:暂停")).toBe(true);
+  expect(app.shows("label:播放")).toBe(false);
 
   await app.drag("id:shorts-gestures", { x: -140, y: 0 });
   expect(app.shows("id:shorts-info >> text:短片1")).toBe(true);

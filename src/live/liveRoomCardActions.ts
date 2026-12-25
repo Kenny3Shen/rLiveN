@@ -1,16 +1,8 @@
-import { Clipboard, cleanup, openUrl, signal, type ClipboardWrite, type ImageAsset, type Point } from "nsh";
-import { Menu as DesktopMenu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
+import { Clipboard, cleanup, openUrl, signal, type ClipboardWrite } from "nsh";
 import { sortFollowGroups, type FollowGroup } from "../features/follow/followGroups";
 import { anchorFollowDisplayName } from "../follow/anchorFollowModel";
 import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
 import type { IconName } from "../ui";
-import banIcon from "../ui/icons/ban.svg";
-import externalLinkIcon from "../ui/icons/external-link.svg";
-import folderOpenIcon from "../ui/icons/folder-open.svg";
-import followIcon from "../ui/icons/follow.svg";
-import hashIcon from "../ui/icons/hash.svg";
-import link2Icon from "../ui/icons/link-2.svg";
-import listFilterIcon from "../ui/icons/list-filter.svg";
 import { normalizePublicRoomUrl } from "./liveModel";
 import type { LiveApi, LiveRoomItem, LiveRoomTarget } from "./types";
 
@@ -69,19 +61,6 @@ function clipboardNotice(result: ClipboardWrite, label: string): CardNotice {
   }
 }
 
-function desktopIcon(icon: IconName): ImageAsset {
-  switch (icon) {
-    case "link-2": return link2Icon;
-    case "hash": return hashIcon;
-    case "ban": return banIcon;
-    case "folder-open": return folderOpenIcon;
-    case "list-filter": return listFilterIcon;
-    case "external-link": return externalLinkIcon;
-    case "follow":
-    default: return followIcon;
-  }
-}
-
 export function createLiveRoomCardActions(options: {
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
@@ -97,13 +76,11 @@ export function createLiveRoomCardActions(options: {
 
   let disposed = false;
   let generation = 0;
-  let openSequence = 0;
   let followLoad: Promise<void> | null = null;
 
   cleanup(() => {
     disposed = true;
     generation += 1;
-    openSequence += 1;
     menuVisible.set(false);
   });
 
@@ -165,7 +142,6 @@ export function createLiveRoomCardActions(options: {
 
   function reset(): void {
     generation += 1;
-    openSequence += 1;
     menuVisible.set(false);
     currentNotice.set(null);
   }
@@ -403,61 +379,7 @@ export function createLiveRoomCardActions(options: {
     return result;
   }
 
-  function desktopItems(target: LiveRoomTarget, room: LiveRoomItem): DesktopMenuItem[] {
-    return entries(target, room).map((entry): DesktopMenuItem => {
-      if (entry.type === "separator") return { type: "separator" };
-      if (entry.type === "submenu") {
-        return {
-          label: entry.label,
-          icon: desktopIcon(entry.icon),
-          submenu: entry.items.map((item) => ({
-            label: item.label,
-            icon: desktopIcon(item.icon),
-            disabled: item.disabled,
-            destructive: item.destructive,
-            onSelect: item.onSelect,
-          })),
-        };
-      }
-      return {
-        label: entry.label,
-        icon: desktopIcon(entry.icon),
-        disabled: entry.disabled,
-        destructive: entry.destructive,
-        onSelect: entry.onSelect,
-      };
-    });
-  }
-
-  async function showDesktopMenu(
-    token: number,
-    target: LiveRoomTarget,
-    room: LiveRoomItem,
-    point: Point,
-  ): Promise<void> {
-    try {
-      await refreshFollows();
-      if (disposed || token !== openSequence) return;
-      await DesktopMenu.popup(desktopItems(target, room), point);
-    } catch {
-      if (!disposed && token === openSequence) {
-        currentNotice.set({ text: "无法打开房间操作菜单，请重试。", failed: true });
-      }
-    } finally {
-      if (!disposed && token === openSequence) menuVisible.set(false);
-    }
-  }
-
-  function open(target: LiveRoomTarget, room: LiveRoomItem, point: Point): void {
-    if (disposed) return;
-    const token = ++openSequence;
-    menuVisible.set(true);
-    currentNotice.set(null);
-    void showDesktopMenu(token, target, room, point);
-  }
-
   return {
-    open,
     openMenu,
     closeMenu,
     menuOpen: () => menuVisible(),

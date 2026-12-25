@@ -11,7 +11,6 @@ import {
   type ListRef,
 } from "nsh";
 import { Select } from "nsh/base";
-import { Menu as DesktopMenu } from "nsh/desktop";
 import { Settings } from "rlive-native";
 import {
   ALL_FOLLOW_GROUP_ID,
@@ -954,11 +953,18 @@ function AnchorFollowRow(props: {
         removing={removing()}
         onOpen={() => props.onOpen(item(), roomSource?.image())}
         onRemove={() => props.onRemove(item())}
-        onContextMenu={isMobile ? undefined : (event) => {
-          cancelPrefetch();
-          const menu = anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange);
-          if (menu.length) void DesktopMenu.popup(menu, event.pagePosition).catch(() => undefined);
-        }}
+        menu={(trigger) => (
+          <AnchorActions
+            trigger={trigger}
+            recording={() => anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange)}
+            groups={props.groups}
+            groupID={groupID}
+            busy={() => props.busy() || props.checking()}
+            onOpen={cancelPrefetch}
+            onMove={(next) => props.onMove(item(), next)}
+            onRemove={() => props.onRemove(item())}
+          />
+        )}
       >
         <AnchorStatusBadge
           testID={`anchor-follow-live-status:${itemID()}`}
@@ -1008,17 +1014,5 @@ function AnchorFollowRow(props: {
       </FollowCard>
     </View>
   );
-  if (!isMobile) return card;
-  return (
-    <AnchorActions
-      trigger={card}
-      recording={() => anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange)}
-      groups={props.groups}
-      groupID={groupID}
-      busy={() => props.busy() || props.checking()}
-      onOpen={cancelPrefetch}
-      onMove={(next) => props.onMove(item(), next)}
-      onRemove={() => props.onRemove(item())}
-    />
-  );
+  return card;
 }

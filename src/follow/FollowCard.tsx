@@ -1,4 +1,4 @@
-import { Text, View, type ContextMenuEvent, type JSX } from "nsh";
+import { Text, View, type JSX } from "nsh";
 import { Button, collectionListClass, collectionListPaddingRight, IconButton } from "../ui";
 import { colorMotion, spinMotion } from "../ui/motion";
 
@@ -33,10 +33,21 @@ export function FollowCard(props: {
   removing: boolean;
   onOpen: () => void;
   onRemove: () => void;
-  onContextMenu?: (event: ContextMenuEvent) => void;
+  menu?: (trigger: JSX.Element) => JSX.Element;
   children: JSX.Element;
 }) {
   const controlID = (action: string) => `${props.kind}-follow-${action}:${props.itemID}`;
+  const open = (
+    <Button
+      variant="card"
+      class={`absolute inset-0 ${cardRadius} p-0 active:bg-foreground/10`}
+      testID={controlID("open")}
+      disabled={props.openDisabled}
+      accessibilityLabel={props.openLabel}
+      accessibilityHint={props.openHint}
+      onPress={props.onOpen}
+    />
+  );
 
   return (
     <View
@@ -47,16 +58,7 @@ export function FollowCard(props: {
       <If when={props.live}>
         <View class="pointer-events-none absolute inset-y-3 left-0 w-0.5 rounded-r-full bg-success" />
       </If>
-      <Button
-        variant="card"
-        class={`absolute inset-0 ${cardRadius} p-0 active:bg-foreground/10`}
-        testID={controlID("open")}
-        disabled={props.openDisabled}
-        accessibilityLabel={props.openLabel}
-        accessibilityHint={props.openHint}
-        onPress={props.onOpen}
-        onContextMenu={props.onContextMenu}
-      />
+      {props.menu ? props.menu(open) : open}
 
       <View class={followCardHeader} style={{ pointerEvents: "box-none" }}>
         <View class={`pointer-events-none h-10 min-w-0 flex-1 flex-row items-center gap-2.5 ${props.openDisabled ? "opacity-40" : ""}`}>

@@ -1,39 +1,10 @@
 import { colorScheme, Text, token, View } from "nsh";
-import { isMobile } from "../shell/device";
 import { resolveDanmakuListUserColor } from "../shared/danmakuColor";
-import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
+import { Button, ContextMenuItem, Menu } from "../ui";
 import { DanmakuRichText } from "./danmakuContent";
 import type { LiveChatMessage } from "./types";
 
 const CHAT_FONT_SIZE = 14;
-
-function ChatAction(props: {
-  label: string;
-  accessibleName?: string;
-  icon: IconName;
-  destructive?: boolean;
-  disabled?: boolean;
-  testID?: string;
-  onSelect?: () => void;
-}) {
-  return (
-    <MenuItem
-      class={`${isMobile ? "min-h-12" : "h-7"} flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-muted focus:bg-muted disabled:opacity-50`}
-      accessibilityLabel={props.accessibleName ?? props.label}
-      disabled={props.disabled}
-      destructive={props.destructive}
-      testID={props.testID}
-      onSelect={props.onSelect}
-    >
-      <Icon name={props.icon} size={14} tone={props.destructive ? "destructive" : "popover"} />
-      <Text
-        class={`text-[12.8px] font-medium leading-[18.3px] ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
-      >
-        {props.label}
-      </Text>
-    </MenuItem>
-  );
-}
 
 export function LiveChatRow(props: {
   message: LiveChatMessage;
@@ -62,9 +33,7 @@ export function LiveChatRow(props: {
       placement="left"
       align="start"
       offset={5}
-      presentation={isMobile ? "sheet" : "popover"}
-      grabber={isMobile}
-      popupClass={isMobile ? "rounded-t-2xl pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "w-40 rounded-xl border border-border bg-popover p-1"}
+      grabberAccessibilityLabel="弹幕操作"
       trigger={
         <Button
           variant="card"
@@ -88,30 +57,30 @@ export function LiveChatRow(props: {
         </Button>
       }
     >
-      <View testID="live-chat-actions" accessibilityLabel={`${user()} 的弹幕操作`} class="gap-1">
-        <ChatAction label="复制" icon="copy" onSelect={props.onCopy} />
-        <ChatAction
+      <View testID="live-chat-actions" accessibilityLabel={`${user()} 的弹幕操作`}>
+        <ContextMenuItem label="复制" icon="copy" onSelect={props.onCopy} />
+        <ContextMenuItem
           label="收藏"
           icon="star"
-          accessibleName={props.canFavorite ? "收藏弹幕" : "当前消息不能收藏"}
+          accessibilityLabel={props.canFavorite ? "收藏弹幕" : "当前消息不能收藏"}
           testID="live-chat-favorite"
           disabled={!props.canFavorite}
           onSelect={props.onFavorite}
         />
-        <ChatAction
+        <ContextMenuItem
           label="+1"
           icon="message-square-plus"
-          accessibleName={props.repeatAccessibleName}
+          accessibilityLabel={props.repeatAccessibleName}
           testID="live-chat-repeat"
           disabled={!props.canRepeat}
           onSelect={props.canRepeat ? props.onRepeat : undefined}
         />
-        <ChatAction
+        <ContextMenuItem
           label="屏蔽"
           icon="ban"
           testID="live-chat-block-user"
           destructive
-          accessibleName={props.canBlock ? `屏蔽 ${user()}` : `不能屏蔽 ${user()}`}
+          accessibilityLabel={props.canBlock ? `屏蔽 ${user()}` : `不能屏蔽 ${user()}`}
           disabled={!props.canBlock}
           onSelect={props.onBlock}
         />

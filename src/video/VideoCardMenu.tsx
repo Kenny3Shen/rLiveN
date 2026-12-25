@@ -1,7 +1,6 @@
-import { Clipboard, openUrl, Text, type JSX } from "nsh";
+import { Clipboard, openUrl, type JSX } from "nsh";
 import type { VideoCard } from "rlive-native";
-import { isMobile } from "../shell/device";
-import { ContextMenu, Icon, MenuItem, MenuSeparator, useFeedback } from "../ui";
+import { ContextMenu, ContextMenuItem, MenuSeparator, useFeedback } from "../ui";
 import { videoPageId, videoPageUrl, workRoute, type VideoRoute } from "./routes";
 
 export function createVideoCardActions() {
@@ -31,13 +30,7 @@ type CardMenuProps = {
 
 export function VideoCardMenu(props: CardMenuProps & { trigger: JSX.Element }) {
   return (
-    <ContextMenu
-      trigger={props.trigger}
-      presentation={isMobile ? "sheet" : "popover"}
-      grabber={isMobile}
-      grabberAccessibilityLabel="卡片操作"
-      popupClass={isMobile ? "rounded-b-none pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : undefined}
-    >
+    <ContextMenu trigger={props.trigger} grabberAccessibilityLabel="卡片操作">
       <CardMenuItems item={props.item} actions={props.actions} onAuthor={props.onAuthor} />
     </ContextMenu>
   );
@@ -49,35 +42,23 @@ function CardMenuItems(props: CardMenuProps) {
   const currentUrl = () => { const value = route(); return value ? videoPageUrl(value.kind, value.id) : ""; };
   const currentNumber = () => { const value = route(); return value ? videoPageId(value.kind, value.id) : ""; };
   const authorId = () => route()?.kind === "ugc" && (props.allowAuthor?.() ?? true) ? props.item().authorId?.trim() : undefined;
+  function openAuthor() {
+    const mid = authorId();
+    if (mid) props.onAuthor?.({ kind: "author", id: mid, title: props.item().author || mid });
+  }
+
   return (
     <>
-      <MenuItem onSelect={() => void props.actions.copy(noun() + "链接", currentUrl())}>
-        <Icon name="link-2" size={16} tone="popover" />
-        <Text class="text-popover-foreground">复制{noun()}链接</Text>
-      </MenuItem>
-      <MenuItem onSelect={() => void props.actions.copy(noun() + "编号", currentNumber())}>
-        <Icon name="hash" size={16} tone="popover" />
-        <Text class="text-popover-foreground">复制{noun()}编号</Text>
-      </MenuItem>
+      <ContextMenuItem icon="link-2" label={`复制${noun()}链接`} onSelect={() => void props.actions.copy(noun() + "链接", currentUrl())} />
+      <ContextMenuItem icon="hash" label={`复制${noun()}编号`} onSelect={() => void props.actions.copy(noun() + "编号", currentNumber())} />
       <If when={() => props.item().title.trim()}>
-        <MenuItem onSelect={() => void props.actions.copy("标题", props.item().title.trim())}>
-          <Icon name="copy" size={16} tone="popover" />
-          <Text class="text-popover-foreground">复制标题</Text>
-        </MenuItem>
+        <ContextMenuItem icon="copy" label="复制标题" onSelect={() => void props.actions.copy("标题", props.item().title.trim())} />
       </If>
       <MenuSeparator />
       <If when={() => Boolean(props.onAuthor && authorId())}>
-        {() => (
-          <MenuItem onSelect={() => { const mid = authorId(); if (mid) props.onAuthor?.({ kind: "author", id: mid, title: props.item().author || mid }); }}>
-            <Icon name="user-round" size={16} tone="popover" />
-            <Text class="text-popover-foreground">查看作者投稿</Text>
-          </MenuItem>
-        )}
+        <ContextMenuItem icon="user-round" label="查看作者投稿" onSelect={openAuthor} />
       </If>
-      <MenuItem onSelect={() => void props.actions.openBrowser(currentUrl())}>
-        <Icon name="external-link" size={16} tone="popover" />
-        <Text class="text-popover-foreground">在浏览器中打开</Text>
-      </MenuItem>
+      <ContextMenuItem icon="external-link" label="在浏览器中打开" onSelect={() => void props.actions.openBrowser(currentUrl())} />
     </>
   );
 }

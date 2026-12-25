@@ -88,7 +88,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const roomCancel = `${roomDialog}-cancel`;
     const roomConfirm = `${roomDialog}-confirm`;
     await room.rightClick("id:live-room-follow-open:twitch:200");
-    await room.chooseMenuItem("取消关注");
+    await room.press("id:anchor-action-unfollow");
     await room.waitFor(roomDialog);
 
     const description = "text:这位主播将从关注列表中移除。";
@@ -145,7 +145,7 @@ test("直播间关注侧栏右键取消关注先确认，取消和 Escape 不写
   const confirm = `${dialog}-confirm`;
 
   await app.rightClick(row);
-  await app.chooseMenuItem("取消关注");
+  await app.press("id:anchor-action-unfollow");
   await app.waitFor(dialog);
   expect(app.texts().join("\n")).toContain("取消关注「主播甲」？");
   expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
@@ -156,7 +156,7 @@ test("直播间关注侧栏右键取消关注先确认，取消和 Escape 不写
   expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
 
   await app.rightClick(row);
-  await app.chooseMenuItem("取消关注");
+  await app.press("id:anchor-action-unfollow");
   await app.waitFor(dialog);
   await app.keyboard.press("escape");
   await app.waitFor(dialog, { state: "gone" });
@@ -164,7 +164,7 @@ test("直播间关注侧栏右键取消关注先确认，取消和 Escape 不写
   expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
 
   await app.rightClick(row);
-  await app.chooseMenuItem("取消关注");
+  await app.press("id:anchor-action-unfollow");
   await app.waitFor(confirm);
   await app.press(confirm);
   await app.waitFor(dialog, { state: "gone" });
@@ -189,7 +189,7 @@ test("侧栏取消关注提交时保持弹窗并禁用重复操作，失败后�
   const confirm = `${dialog}-confirm`;
 
   await app.rightClick(row);
-  await app.chooseMenuItem("取消关注");
+  await app.press("id:anchor-action-unfollow");
   await app.waitFor(confirm);
   await app.press(confirm);
   expect(app.shows(dialog)).toBe(true);

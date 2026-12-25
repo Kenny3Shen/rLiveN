@@ -98,11 +98,12 @@ export function SeekablePlayer(props: {
   const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
-  const accelerated = linkedSignal(() => {
+  const holdingSpeed = linkedSignal(() => {
+    props.src;
     if (shorts) props.itemKey;
-    running();
     return false;
   });
+  const accelerated = computed(() => holdingSpeed() && running() && !popupOpen());
   const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
     position: position(), duration: duration(), rate: playbackRate(), advanced: advanced(), seeking: seekPending(),
@@ -381,7 +382,7 @@ export function SeekablePlayer(props: {
           onPress={(event) => { if (!popupOpen()) tap(event); }}
           seek={{ enabled: () => available() && loaded() && duration() > 0, position, duration, onPreview: preview.set, onSeek: seek }}
           canHold={() => running() && !popupOpen()}
-          onHold={accelerated.set} onActivity={chrome.reveal}
+          onHold={holdingSpeed.set} onActivity={chrome.reveal}
           locked={() => locked() || !isActive() || popupOpen()}
         />
       </If>
@@ -389,7 +390,7 @@ export function SeekablePlayer(props: {
         <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
       </If>
       <If when={shorts}>
-        <ShortsGestures locked={locked} onPress={pressStage} onStep={step} onHold={(held) => accelerated.set(held && running() && !popupOpen())} />
+        <ShortsGestures locked={locked} onPress={pressStage} onStep={step} onHold={holdingSpeed.set} />
         <If when={accelerated()}>
           <View class="absolute inset-x-0 top-14 items-center" style={{ pointerEvents: "none" }}>
             <Text class="rounded-lg bg-media-stage/70 px-3 py-1 text-sm text-media-controls-foreground">3 倍速播放中</Text>
@@ -548,12 +549,13 @@ function ShortsGestures(props: {
   let deltaY = 0;
   let switched = false;
   let held = false;
+  let longPressConsumed = false;
 
   return <View class="absolute inset-0" testID="shorts-gestures" accessible={false} focusable={false}
-    onPressDown={() => { held = false; }}
-    onLongPress={() => { if (props.locked()) return; held = true; props.onHold(true); }}
-    onPressUp={() => props.onHold(false)}
-    onPress={({ clickCount }) => { if (!held && !props.locked()) props.onPress(clickCount); }}
+    onPressDown={() => { held = false; longPressConsumed = false; }}
+    onLongPress={() => { if (props.locked()) return; held = true; longPressConsumed = true; props.onHold(true); }}
+    onPressUp={() => { held = false; props.onHold(false); }}
+    onPress={({ clickCount }) => { if (!held && !longPressConsumed && !props.locked()) props.onPress(clickCount); }}
     onWheel={({ delta, deltaMode, modifiers }) => {
       if (props.locked()) return;
       if (modifiers.control || modifiers.shift || Math.abs(delta.y) <= Math.abs(delta.x)) return;
@@ -569,9 +571,10 @@ function ShortsGestures(props: {
       props.onStep(deltaY > 0 ? 1 : -1);
     }}
     pan={{ y: drag }}
-    onPanStart={() => props.onHold(false)}
+    onPanStart={() => { held = false; props.onHold(false); }}
     onPanEnd={({ cancelled, translation, velocity }) => {
       drag.set(0);
+      held = false;
       props.onHold(false);
       if (props.locked()) return;
       const distance = Math.abs(translation.y);

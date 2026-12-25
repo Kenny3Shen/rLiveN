@@ -10,7 +10,7 @@ import {
   View,
 } from "nsh";
 import type { Signal, ViewStyle } from "nsh";
-import { Button, MenuItem } from "nsh/base";
+import { Button } from "nsh/base";
 import type { DanmakuAppearance } from "rlive-native";
 import {
   MAX_SUPER_CHAT_DEDUPE_KEYS,
@@ -21,9 +21,7 @@ import {
 } from "../shared/superChat";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { reserveFixedTrack } from "./danmakuTracks";
-import { Icon } from "../ui";
-import { MediaMenu } from "../ui/MediaPopup";
-import { isMobile } from "../shell/device";
+import { ContextMenu, ContextMenuItem } from "../ui";
 import {
   danmakuCanvasFont,
   danmakuTextStyle,
@@ -300,17 +298,14 @@ export function LiveSuperChatOverlay(props: {
                 pointerEvents: appearance().opacity > 0 ? "box-none" : "none",
               }}
             >
-              <MediaMenu
+              <ContextMenu
                 open={openKey() === current.key}
                 onOpenChange={({ open }) => {
                   if (open) setMenu(current.key);
                   else if (openKey() === current.key) setMenu(null);
                 }}
-                placement="bottom"
-                align="center"
                 offset={6}
-                radiusClass="rounded-xl"
-                popupClass="w-40 p-1"
+                grabberAccessibilityLabel="醒目留言操作"
                 trigger={
                   <Button
                     testID={`live-super-chat-item:${current.message.id}`}
@@ -318,7 +313,6 @@ export function LiveSuperChatOverlay(props: {
                     accessibilityHint={current.displayText}
                     hasPopup
                     expanded={openKey() === current.key}
-                    onContextMenu={() => setMenu(current.key)}
                     class="relative flex-row items-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     style={{
                       height: trackHeight(),
@@ -376,17 +370,13 @@ export function LiveSuperChatOverlay(props: {
                   </Button>
                 }
               >
-                <MenuItem
-                  class={`${isMobile ? "min-h-12" : "h-7"} flex-row items-center gap-1 rounded-[9.6px] border border-transparent pl-1.5 pr-2.5 hover:bg-media-control-hover focus:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring`}
+                <ContextMenuItem
+                  label="复制"
+                  icon="copy"
                   accessibilityLabel="复制醒目留言"
                   onSelect={() => void copy(current.message.text)}
-                >
-                  <Icon name="copy" size={14} tone="media" />
-                  <Text class="text-[12.8px] font-medium leading-[18.3px] text-media-controls-foreground">
-                    复制
-                  </Text>
-                </MenuItem>
-              </MediaMenu>
+                />
+              </ContextMenu>
             </View>
           );
         }}

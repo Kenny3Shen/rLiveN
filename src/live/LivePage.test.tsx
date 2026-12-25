@@ -371,7 +371,9 @@ test("直播卡片悬停或聚焦时预取，离开、右键和进房时取消",
   const menuCancels = count(cancelEvent);
   await app.rightClick(card);
   await app.waitUntil(() => count(cancelEvent) > menuCancels);
-  await app.closeMenu();
+  await app.waitFor("text:复制房间号");
+  await app.keyboard.press("escape");
+  await app.waitFor("text:复制房间号", { state: "gone" });
   await app.hover("id:live-search-open");
 
   const pressedSchedules = count(scheduleEvent);

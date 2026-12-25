@@ -9,8 +9,6 @@ import {
   untracked,
   View,
 } from "nsh";
-import type { ContextMenuEvent } from "nsh";
-import { Menu as DesktopMenu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import {
   sortFollowGroups,
   tagIdsForFollowGroup,
@@ -39,10 +37,7 @@ import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
 import { Button, EmptyState, Icon, RefreshEmpty, RefreshList } from "../ui";
 import { colorMotion } from "../ui/motion";
 import { iconToneColor } from "../ui/tokens";
-import banIcon from "../ui/icons/ban.svg";
-import folderOpenIcon from "../ui/icons/folder-open.svg";
 import followIcon from "../ui/icons/follow.svg";
-import listFilterIcon from "../ui/icons/list-filter.svg";
 import { targetKey } from "./liveModel";
 import type { LiveRoomFeedbackMessage } from "./LiveRoomFeedback";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
@@ -581,42 +576,6 @@ function LiveRoomFollowRow(props: {
     if (isNativeAnchorSite(siteId)) props.onCancelWarmRoom?.({ siteId, roomId });
   }
 
-  function showMenu(event: ContextMenuEvent) {
-    cancelWarmup();
-    const currentGroupID = anchorFollowGroupId(item(), props.groups());
-    const busy = props.busy();
-    const groupItems: DesktopMenuItem[] = props.groups().map((group) => ({
-      label: group.name,
-      icon: folderOpenIcon,
-      checked: currentGroupID === group.id,
-      disabled: busy || currentGroupID === group.id,
-      onSelect: () => props.onMove(item(), group.id),
-    }));
-    groupItems.push({
-      label: "未分组",
-      icon: listFilterIcon,
-      checked: currentGroupID === UNGROUPED_FOLLOW_GROUP_ID,
-      disabled: busy || currentGroupID === UNGROUPED_FOLLOW_GROUP_ID,
-      onSelect: () => props.onMove(item(), UNGROUPED_FOLLOW_GROUP_ID),
-    });
-
-    const recording = anchorRecordingMenu(props.recording, item(), busy, props.onRecordingChange);
-    const menuItems: DesktopMenuItem[] = [
-      ...recording,
-      ...(recording.length ? [{ type: "separator" as const }] : []),
-      { label: "移至分组", icon: folderOpenIcon, submenu: groupItems },
-      { type: "separator" },
-      {
-        label: "取消关注",
-        icon: banIcon,
-        destructive: true,
-        disabled: busy,
-        onSelect: () => props.onRemove(item()),
-      },
-    ];
-    void DesktopMenu.popup(menuItems, event.pagePosition).catch(() => undefined);
-  }
-
   const openLabel = () =>
     supported()
       ? `进入 ${site()} 直播间 ${name()}`
@@ -642,7 +601,6 @@ function LiveRoomFollowRow(props: {
       onMouseLeave={cancelWarmup}
       onFocus={startWarmup}
       onBlur={cancelWarmup}
-      onContextMenu={isMobile ? undefined : showMenu}
       class={`flex-row items-center gap-2 rounded-lg border p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${
         current()
           ? "border-border bg-sidebar-active hover:border-foreground/20 active:bg-foreground/10"
@@ -680,10 +638,10 @@ function LiveRoomFollowRow(props: {
       />
     </View>
   );
-  if (!isMobile) return row;
   return (
     <AnchorActions
       trigger={row}
+      grabberAccessibilityLabel="直播关注操作"
       recording={() => anchorRecordingMenu(props.recording, item(), props.busy(), props.onRecordingChange)}
       groups={props.groups}
       groupID={() => anchorFollowGroupId(item(), props.groups())}

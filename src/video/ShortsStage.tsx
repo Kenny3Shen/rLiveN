@@ -108,11 +108,11 @@ export function ShortsStage(props: {
   const ownPopupOpen = () => audioOpen() || rateOpen() || danmakuOpen();
   const popupOpen = () => ownPopupOpen() || props.dialogOpen === true;
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
-  const accelerated = linkedSignal(() => {
+  const holdingSpeed = linkedSignal(() => {
     props.currentItem?.id;
-    running();
     return false;
   });
+  const accelerated = computed(() => holdingSpeed() && running() && !popupOpen());
   const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
     position: position(),
@@ -479,7 +479,7 @@ export function ShortsStage(props: {
         onPress={pressStage}
         onStep={(dir, velocityY) => animateStep(dir, velocityY)}
         onCancelDrag={springBack}
-        onHold={(held) => accelerated.set(held && running() && !popupOpen())}
+        onHold={holdingSpeed.set}
       />
 
       {/* 暂停居中半透明播放图标 */}
@@ -872,6 +872,7 @@ function ShortsGestures(props: {
   let deltaY = 0;
   let switched = false;
   let held = false;
+  let longPressConsumed = false;
 
   return (
     <View
@@ -879,15 +880,16 @@ function ShortsGestures(props: {
       testID="shorts-gestures"
       accessible={false}
       focusable={false}
-      onPressDown={() => { held = false; }}
+      onPressDown={() => { held = false; longPressConsumed = false; }}
       onLongPress={() => {
         if (props.disabled()) return;
         held = true;
+        longPressConsumed = true;
         props.onHold(true);
       }}
-      onPressUp={() => props.onHold(false)}
+      onPressUp={() => { held = false; props.onHold(false); }}
       onPress={({ clickCount }) => {
-        if (!held && !props.disabled()) props.onPress(clickCount);
+        if (!held && !longPressConsumed && !props.disabled()) props.onPress(clickCount);
       }}
       onWheel={({ delta, deltaMode, modifiers }) => {
         if (props.disabled()) return;
@@ -905,8 +907,9 @@ function ShortsGestures(props: {
       }}
       pan={{ y: props.drag }}
       panActivation={VERTICAL_PAN}
-      onPanStart={() => props.onHold(false)}
+      onPanStart={() => { held = false; props.onHold(false); }}
       onPanEnd={({ cancelled, translation, velocity }) => {
+        held = false;
         props.onHold(false);
         if (props.disabled()) {
           props.onCancelDrag();
