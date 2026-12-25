@@ -1,5 +1,4 @@
 import { computed, Text, View, type ViewStyle } from "nsh";
-import { Switch } from "nsh/base";
 import type { LiveApi } from "../live/types";
 import {
   Badge,
@@ -9,9 +8,10 @@ import {
   IconButton,
   PageTab,
   PageTabs,
+  Switch,
   TooltipHint,
 } from "../ui";
-import { colorMotion, thumbMotion } from "../ui/motion";
+import { colorMotion } from "../ui/motion";
 import type { AnchorFollowsApi } from "./multiRoomApi";
 import {
   MULTI_ROOM_FOUR_LAYOUT_OPTIONS,
@@ -34,16 +34,6 @@ export type MultiRoomPageProps = {
   follows: AnchorFollowsApi;
   onWindowFillChange?: (full: boolean) => void;
 };
-
-const switchStyle = {
-  class:
-    "shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
-  hitSlop: { left: 12, right: 12, top: 8, bottom: 8 },
-  trackClass:
-    `h-[18.4px] w-8 rounded-full bg-input checked:bg-primary disabled:opacity-50 ${colorMotion}`,
-  thumbClass:
-    `size-4 translate-x-[1.2px] rounded-full bg-primary-foreground checked:translate-x-[15px] ${thumbMotion}`,
-} as const;
 
 function EmptySlot(props: {
   index: number;
@@ -159,8 +149,8 @@ export function MultiRoomPage(props: MultiRoomPageProps) {
           >
             <View class="flex-row items-center gap-2">
               <Switch
-                {...switchStyle}
                 testID="multi-room-energy-saving"
+                hitSlop={{ left: 12, right: 12, top: 8, bottom: 8 }}
                 checked={state.energySaving()}
                 accessibilityLabel="节能模式"
                 accessibilityDescription="开启后副画面优先使用平台提供的最低清晰度"
