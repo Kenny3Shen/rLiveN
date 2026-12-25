@@ -2942,6 +2942,7 @@ fn parse_subtitles(list: Option<&Value>) -> Vec<VideoSubtitle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rlive_live::sites::bilibili::api::now_unix;
 
     #[tokio::test]
     async fn skips_missing_and_non_media_progressive_sources() {
@@ -3357,14 +3358,18 @@ mod tests {
     #[tokio::test]
     async fn web_session_defaults_to_1080p_without_overriding_manual_quality() {
         let client = Client::builder().no_proxy().build().unwrap();
+        let expired = format!("SESSDATA=hash%2C{}%2Ctail", now_unix() - 60);
+        let valid = format!("SESSDATA=hash%2C{}%2Ctail", now_unix() + 3600);
         for (cookie, quality, expected) in [
-            ("", None, None),
-            ("buvid3=device; SESSDATA=", None, None),
-            ("other=SESSDATA=test", None, None),
-            ("Cookie: buvid3=device; SESSDATA=test", None, Some(80)),
-            ("SESSDATA=test", Some("64"), Some(64)),
+            (String::new(), None, None),
+            ("buvid3=device; SESSDATA=".to_string(), None, None),
+            ("other=SESSDATA=test".to_string(), None, None),
+            (expired, None, None),
+            (valid.clone(), None, Some(80)),
+            (format!("Cookie: {valid}"), None, Some(80)),
+            (valid, Some("64"), Some(64)),
         ] {
-            let bili = BilibiliClient::new(client.clone(), cookie, &ProxyRoute::Direct);
+            let bili = BilibiliClient::new(client.clone(), &cookie, &ProxyRoute::Direct);
             let request = bili
                 .play_request("ugc", "BV1test", Some("42"), quality)
                 .await

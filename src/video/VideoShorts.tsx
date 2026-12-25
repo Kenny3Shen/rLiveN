@@ -8,7 +8,7 @@ import { createPlayerFullscreen } from "../player/fullscreen";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { isMobile } from "../shell/device";
 import { Button, Icon, IconButton, LoadingIndicator, Sheet, SwapIcon, Tab, Tabs, type IconName } from "../ui";
-import { createEntrance, iconMotion } from "../ui/motion";
+import { createEntrance, iconMotion, spinMotion } from "../ui/motion";
 import { createShortsFeed } from "./shortsFeed";
 import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { createShortsPlayback } from "./shortsPlayback";
@@ -288,6 +288,8 @@ export function VideoShorts(props: {
         error={!card() ? feed().error() : playback()?.error}
         clean={clean()}
         onToggleClean={() => clean.update((value) => !value)}
+        showDanmaku={showDanmaku()}
+        onToggleDanmaku={() => showDanmaku.update((shown) => !shown)}
         fullscreen={fullscreen}
         dialogOpen={popupOpen()}
         onDialogOpenChange={popup.set}
@@ -357,28 +359,33 @@ export function VideoShorts(props: {
             {(item) => (
               <ShortsActionRail>
                 {/* 1. 作者头像 + 快捷关注角标 */}
-                <View class={isMobile ? "items-center gap-1" : "relative pb-2.5 items-center"}>
+                <View class="relative items-center pb-2.5">
                   <BaseButton
                     testID="shorts-author-avatar"
                     accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
                     disabled={!item().authorId}
                     onPress={() => openAuthor(item())}
-                    class={`rounded-full border-2 border-media-controls-foreground/85 ${iconMotion} focus-visible:ring-2 focus-visible:ring-ring`}
+                    class={`size-[52px] rounded-full border-2 border-media-controls-foreground/95 bg-media-stage/45 p-0.5 shadow-lg shadow-media-stage/35 ${iconMotion} focus-visible:ring-2 focus-visible:ring-ring`}
                   >
-                    <AnchorAvatar class="size-11" name={() => item().author} face={() => item().authorAvatar} />
+                    <AnchorAvatar class="size-full" name={() => item().author} face={() => item().authorAvatar} />
                   </BaseButton>
                   <If when={item().authorId}>
                     <Button
-                      variant="follow"
-                      size={isMobile ? "touchIcon" : "iconXs"}
+                      variant={currentFollowed() ? "media" : "follow"}
+                      size="iconXs"
                       testID="shorts-follow-button"
                       accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
                       selected={currentFollowed()}
                       loading={followBusy()}
                       onPress={() => void toggleFollow(item())}
-                      class={isMobile ? "rounded-full" : "absolute bottom-0 rounded-full border border-media-stage shadow-sm"}
+                      class={`absolute bottom-0 rounded-full border-2 border-media-stage shadow-md shadow-media-stage/35 ${currentFollowed() ? "bg-media-stage/70" : ""}`}
                     >
-                      <SwapIcon name={currentFollowed() ? "check" : "plus"} size={14} tone="follow-foreground" />
+                      <SwapIcon
+                        name={followBusy() ? "loader-circle" : currentFollowed() ? "check" : "plus"}
+                        size={14}
+                        tone={currentFollowed() ? "media" : "follow-foreground"}
+                        class={followBusy() ? spinMotion : undefined}
+                      />
                     </Button>
                   </If>
                 </View>
@@ -394,16 +401,18 @@ export function VideoShorts(props: {
                   onPress={() => comments() ? closeComments() : comments.set(true)}
                 />
 
-                {/* 3. 飘屏弹幕 */}
-                <ShortsRailButton
-                  testID="shorts-danmaku-button"
-                  icon={showDanmaku() ? "message-square-text" : "message-square-off"}
-                  swap
-                  label={showDanmaku() ? "弹幕开" : "弹幕"}
-                  accessibilityLabel={showDanmaku() ? "关闭飘屏" : "开启飘屏"}
-                  selected={showDanmaku()}
-                  onPress={() => showDanmaku.update((shown) => !shown)}
-                />
+                {/* 3. 桌面飘屏弹幕 */}
+                <If when={!isMobile}>
+                  <ShortsRailButton
+                    testID="shorts-danmaku-button"
+                    icon={showDanmaku() ? "message-square-text" : "message-square-off"}
+                    swap
+                    label={showDanmaku() ? "弹幕开" : "弹幕"}
+                    accessibilityLabel={showDanmaku() ? "关闭飘屏" : "开启飘屏"}
+                    selected={showDanmaku()}
+                    onPress={() => showDanmaku.update((shown) => !shown)}
+                  />
+                </If>
 
                 {/* 4. 复制链接（分享位） */}
                 <ShortsRailButton
@@ -524,14 +533,15 @@ function ShortsRailButton(props: {
       <Button
         testID={props.testID}
         variant="media"
-        size="touch"
-        class="w-16 flex-col gap-1 rounded-xl bg-media-stage/45 px-0 py-1 selected:bg-media-control-hover"
+        size="touchIcon"
+        class="rounded-full p-0"
         accessibilityLabel={props.accessibilityLabel}
         selected={props.selected}
         onPress={props.onPress}
       >
-        <SwapIcon name={props.icon} size={20} tone="media" />
-        <Text maxFontSizeMultiplier={1.25} class="truncate text-xs font-medium text-media-controls-foreground">{props.label}</Text>
+        <If when={props.swap} else={<Icon name={props.icon} size={24} tone="media" />}>
+          <SwapIcon name={props.icon} size={24} tone="media" />
+        </If>
       </Button>
     );
   }

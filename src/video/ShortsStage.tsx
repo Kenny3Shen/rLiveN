@@ -21,7 +21,7 @@ import {
 import { Slider } from "nsh/base";
 import type { VideoCard } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
-import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
+import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { fadeMotion, motionDuration } from "../ui/motion";
 import { isMobile } from "../shell/device";
@@ -55,6 +55,8 @@ export function ShortsStage(props: {
   loadingLabel?: string;
   clean: boolean;
   onToggleClean: () => void;
+  showDanmaku: boolean;
+  onToggleDanmaku: () => void;
   fullscreen: ReturnType<typeof createPlayerFullscreen>;
   dialogOpen?: boolean;
   onDialogOpenChange?: (open: boolean) => void;
@@ -84,7 +86,6 @@ export function ShortsStage(props: {
   const rate = signal(1);
   const autoNext = signal(false);
   const audioOpen = signal(false);
-  const danmakuOpen = signal(false);
   const seekPending = linkedSignal(() => { props.src; return false; });
   const focused = signal(false);
   const stageHeight = signal(640);
@@ -105,7 +106,7 @@ export function ShortsStage(props: {
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
   const rateOpen = linkedSignal(() => { available(); return false; });
-  const ownPopupOpen = () => audioOpen() || rateOpen() || danmakuOpen();
+  const ownPopupOpen = () => audioOpen() || rateOpen();
   const popupOpen = () => ownPopupOpen() || props.dialogOpen === true;
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
   const holdingSpeed = linkedSignal(() => {
@@ -624,7 +625,7 @@ export function ShortsStage(props: {
         />
 
         <View class="min-w-0 flex-row items-center justify-between gap-2 pt-0.5" testID="seekable-player-controls">
-          <View class="shrink-0 flex-row items-center gap-1">
+          <View class={`${mobile ? "min-w-0 flex-1" : "shrink-0"} flex-row items-center gap-1`}>
             <IconButton
               icon={paused() ? "play" : "pause"}
               label={paused() ? "播放" : "暂停"}
@@ -633,10 +634,10 @@ export function ShortsStage(props: {
               disabled={!available()}
               onPress={togglePause}
             />
-            <Text class="min-w-0 shrink px-1 text-xs tabular-nums text-media-controls-foreground/85">
-              {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
-            </Text>
             <If when={!mobile}>
+              <Text class="min-w-0 shrink px-1 text-xs tabular-nums text-media-controls-foreground/85">
+                {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
+              </Text>
               <IconButton
                 icon="refresh-cw"
                 label="刷新播放"
@@ -647,38 +648,15 @@ export function ShortsStage(props: {
               />
               <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
             </If>
+            <If when={mobile && Boolean(props.centerAction)}>
+              <View class="min-w-0 flex-1">{props.centerAction}</View>
+            </If>
           </View>
 
           <If when={!mobile && Boolean(props.centerAction)}>
             <View class="min-w-0 flex-1 items-center px-2">
               <View class="w-full max-w-72 min-w-0">{props.centerAction}</View>
             </View>
-          </If>
-
-          <If when={mobile}>
-            <View class="min-w-0 flex-1" />
-          </If>
-
-          <If when={mobile && Boolean(props.centerAction)}>
-            <MediaPanel
-              open={danmakuOpen()}
-              onOpenChange={danmakuOpen.set}
-              title="发送弹幕"
-              placement="bottom"
-              popupClass="px-0 pb-0"
-              trigger={(onPress) => (
-                <IconButton
-                  icon="message-square-text"
-                  label="发送弹幕"
-                  size="media"
-                  tone="media"
-                  disabled={!props.src}
-                  onPress={onPress}
-                />
-              )}
-            >
-              <View class="pb-2">{props.centerAction}</View>
-            </MediaPanel>
           </If>
 
           <If when={!mobile}>
@@ -754,105 +732,117 @@ export function ShortsStage(props: {
           </If>
 
           <If when={mobile}>
-            <MediaHoverMenu
-              open={rateOpen()}
-              disabled={() => !available()}
-              onCancel={() => rateTrigger?.focus()}
-              onOpenChange={({ open }) => rateOpen.set(open)}
-              placement="top"
-              accessibilityLabel="播放设置"
-              radiusClass="rounded-xl"
-              popupClass="w-64 gap-1 p-2"
-              trigger={(events) => (
-                <IconButton
-                  {...events}
-                  icon="media-settings"
-                  label="播放设置"
-                  size="media"
-                  tone="media"
-                  testID="shorts-playback-settings"
-                  disabled={!available()}
-                  viewRef={(node) => { rateTrigger = node; }}
-                />
-              )}
-            >
-              <MediaMenuHeading label="播放倍速" />
-              <View role="group" accessibilityLabel="播放倍速" class="grid grid-cols-3 gap-1">
-                <Each of={RATES} key={(value) => value}>
-                  {(value) => (
-                    <MediaMenuOption
-                      label={`${value()} 倍`}
-                      layout="tile"
-                      checked={rate() === value()}
-                      onSelect={() => {
-                        rate.set(value());
-                        rateOpen.set(false);
-                      }}
-                    />
-                  )}
-                </Each>
-              </View>
+            <View class="shrink-0 flex-row items-center gap-1">
+              <IconButton
+                icon={props.showDanmaku ? "message-square-text" : "message-square-off"}
+                label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
+                size="media"
+                tone="media"
+                swap
+                selected={props.showDanmaku}
+                testID="shorts-danmaku-toggle"
+                onPress={props.onToggleDanmaku}
+              />
+              <MediaHoverMenu
+                open={rateOpen()}
+                disabled={() => !available()}
+                onCancel={() => rateTrigger?.focus()}
+                onOpenChange={({ open }) => rateOpen.set(open)}
+                placement="top"
+                accessibilityLabel="播放设置"
+                radiusClass="rounded-xl"
+                popupClass="w-64 gap-1 p-2"
+                trigger={(events) => (
+                  <IconButton
+                    {...events}
+                    icon="media-settings"
+                    label="播放设置"
+                    size="media"
+                    tone="media"
+                    testID="shorts-playback-settings"
+                    disabled={!available()}
+                    viewRef={(node) => { rateTrigger = node; }}
+                  />
+                )}
+              >
+                <MediaMenuHeading label="播放倍速" />
+                <View role="group" accessibilityLabel="播放倍速" class="grid grid-cols-3 gap-1">
+                  <Each of={RATES} key={(value) => value}>
+                    {(value) => (
+                      <MediaMenuOption
+                        label={`${value()} 倍`}
+                        layout="tile"
+                        checked={rate() === value()}
+                        onSelect={() => {
+                          rate.set(value());
+                          rateOpen.set(false);
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
 
-              <MediaMenuSeparator />
-              <MediaMenuHeading label="播放方式" />
-              <View role="group" accessibilityLabel="播放方式" class="grid grid-cols-2 gap-1">
+                <MediaMenuSeparator />
+                <MediaMenuHeading label="播放方式" />
+                <View role="group" accessibilityLabel="播放方式" class="grid grid-cols-2 gap-1">
+                  <MediaMenuOption
+                    label="自动连播"
+                    toggle
+                    checked={autoNext()}
+                    onSelect={() => {
+                      autoNext.update((value) => !value);
+                      rateOpen.set(false);
+                    }}
+                  />
+                  <MediaMenuOption
+                    label="清屏"
+                    toggle
+                    checked={props.clean}
+                    onSelect={() => {
+                      rateOpen.set(false);
+                      props.onToggleClean();
+                    }}
+                  />
+                </View>
+
+                <MediaMenuSeparator />
+                <MediaMenuHeading label="切换与播放" />
+                <View role="group" accessibilityLabel="切换与播放" class="grid grid-cols-2 gap-1">
+                  <MediaMenuOption
+                    label="上一条短视频"
+                    disabled={!props.hasPrevious}
+                    onSelect={() => stepFromMenu(-1)}
+                  />
+                  <MediaMenuOption
+                    label="下一条短视频"
+                    onSelect={() => stepFromMenu(1)}
+                  />
+                </View>
                 <MediaMenuOption
-                  label="自动连播"
-                  toggle
-                  checked={autoNext()}
+                  label={playerAudioMuted() ? "取消静音" : "静音"}
                   onSelect={() => {
-                    autoNext.update((value) => !value);
+                    togglePlayerAudioMute();
                     rateOpen.set(false);
                   }}
                 />
                 <MediaMenuOption
-                  label="清屏"
-                  toggle
-                  checked={props.clean}
+                  label="刷新播放"
+                  disabled={!props.src && !failure()}
                   onSelect={() => {
                     rateOpen.set(false);
-                    props.onToggleClean();
+                    props.onRetry(position());
                   }}
                 />
-              </View>
-
-              <MediaMenuSeparator />
-              <MediaMenuHeading label="切换与播放" />
-              <View role="group" accessibilityLabel="切换与播放" class="grid grid-cols-2 gap-1">
                 <MediaMenuOption
-                  label="上一条短视频"
-                  disabled={!props.hasPrevious}
-                  onSelect={() => stepFromMenu(-1)}
+                  label={fullScreen() ? "退出全屏" : "全屏"}
+                  disabled={!available() && !fullScreen()}
+                  onSelect={() => {
+                    rateOpen.set(false);
+                    toggleNativeFullScreen();
+                  }}
                 />
-                <MediaMenuOption
-                  label="下一条短视频"
-                  onSelect={() => stepFromMenu(1)}
-                />
-              </View>
-              <MediaMenuOption
-                label={playerAudioMuted() ? "取消静音" : "静音"}
-                onSelect={() => {
-                  togglePlayerAudioMute();
-                  rateOpen.set(false);
-                }}
-              />
-              <MediaMenuOption
-                label="刷新播放"
-                disabled={!props.src && !failure()}
-                onSelect={() => {
-                  rateOpen.set(false);
-                  props.onRetry(position());
-                }}
-              />
-              <MediaMenuOption
-                label={fullScreen() ? "退出全屏" : "全屏"}
-                disabled={!available() && !fullScreen()}
-                onSelect={() => {
-                  rateOpen.set(false);
-                  toggleNativeFullScreen();
-                }}
-              />
-            </MediaHoverMenu>
+              </MediaHoverMenu>
+            </View>
           </If>
         </View>
       </View>

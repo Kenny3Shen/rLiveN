@@ -7,6 +7,7 @@ const cards = [1, 2, 3].map((index) => ({
   title: `短片${index}`,
   cover: "",
   author: "测试作者",
+  authorId: `author${index}`,
   duration: 60,
   publishedAt: 0,
   playCount: 0,
@@ -27,6 +28,8 @@ const modules = {
     "Video.close": () => undefined,
     "VideoLibrary.videoFollowList": async () => [],
     "VideoLibrary.videoFollowGroupList": async () => [],
+    "VideoLibrary.videoFollowUpsert": async () => undefined,
+    "VideoLibrary.videoFollowRemove": async () => undefined,
     "Video.danmaku": async () => ({ items: [] }),
     "LiveDanmakuSend.status": async () => ({ available: false }),
   },
@@ -78,12 +81,45 @@ test("手机短视频底栏不溢出，播放设置菜单可切换条目、清�
   expect(app.shows("id:shorts-step-capsule")).toBe(false);
   expect(app.shows("id:shorts-rate-toggle")).toBe(false);
   expect(app.shows("id:shorts-playback-settings")).toBe(true);
+  expect(app.shows("id:video-danmaku-composer")).toBe(true);
+  expect(app.shows("id:shorts-danmaku-button")).toBe(false);
+  expect(app.shows("id:shorts-comment-button >> text:评论")).toBe(false);
+  expect(app.shows("text:复制链接")).toBe(false);
+  expect(app.shows("text:详情")).toBe(false);
+
+  const avatar = app.layout("id:shorts-author-avatar")!;
+  const follow = app.layout("id:shorts-follow-button")!;
+  const comment = app.layout("id:shorts-comment-button")!;
+  const detail = app.layout("id:shorts-detail-button")!;
+  expect(avatar.width).toBe(52);
+  expect(avatar.height).toBe(52);
+  expect(follow.width).toBe(24);
+  expect(follow.height).toBe(24);
+  expect(follow.y).toBeLessThan(avatar.y + avatar.height);
+  expect(follow.y + follow.height).toBeGreaterThan(avatar.y + avatar.height);
+  await app.press("id:shorts-follow-button");
+  await app.waitFor("label:取消关注 测试作者");
+  expect(app.layout("id:shorts-follow-button")!.width).toBe(24);
+  expect(comment.width).toBe(48);
+  expect(comment.height).toBe(48);
+  expect(detail.width).toBe(48);
+  expect(detail.height).toBe(48);
 
   const bar = app.layout("id:shorts-bottom-bar")!;
   const controls = app.layout("id:seekable-player-controls")!;
+  const composer = app.layout("id:video-danmaku-composer")!;
+  const toggle = app.layout("id:shorts-danmaku-toggle")!;
+  const settingsLayout = app.layout("id:shorts-playback-settings")!;
   expect(controls.x).toBeGreaterThanOrEqual(bar.x);
   expect(controls.x + controls.width).toBeLessThanOrEqual(bar.x + bar.width);
   expect(bar.y + bar.height).toBeLessThanOrEqual(780);
+  expect(composer.x + composer.width).toBeLessThanOrEqual(toggle.x);
+  expect(toggle.x + toggle.width).toBeLessThanOrEqual(settingsLayout.x);
+
+  await app.press("id:shorts-danmaku-toggle");
+  await app.waitFor("label:开启飘屏");
+  await app.press("id:shorts-danmaku-toggle");
+  await app.waitFor("label:关闭飘屏");
 
   const settings = "id:shorts-playback-settings";
   await app.press(settings);
@@ -115,10 +151,6 @@ test("手机短视频底栏不溢出，播放设置菜单可切换条目、清�
   expect(app.layout("label:退出全屏")!.y).toBeGreaterThanOrEqual(40);
   const fullscreenControls = app.layout("id:seekable-player-controls")!;
   expect(fullscreenControls.y + fullscreenControls.height).toBeLessThanOrEqual(780 - 32);
-
-  await app.press("label:发送弹幕");
   await app.waitFor("id:video-danmaku-composer");
-  await app.keyboard.press("escape");
-  await app.waitFor("id:video-danmaku-composer", { state: "gone" });
   expect(app.shows("label:退出全屏")).toBe(true);
 }, 15_000);

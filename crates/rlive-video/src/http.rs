@@ -26,7 +26,7 @@ impl BiliHttp {
     pub fn new(client: Client, cookie: &str) -> Self {
         Self {
             client,
-            cookie: normalize_cookie(cookie),
+            cookie: active_cookie(cookie, now_unix()),
             wbi: Mutex::new(None),
             buvid: Mutex::new(None),
         }
@@ -40,19 +40,28 @@ impl BiliHttp {
         &self.cookie
     }
 
-    fn base_request(&self, url: &str) -> reqwest::RequestBuilder {
+    fn base_request(&self, url: &str, include_cookie: bool) -> reqwest::RequestBuilder {
         let request = self
             .client
             .get(url)
             .header("user-agent", VIDEO_USER_AGENT)
             .header("referer", VIDEO_REFERER)
             .timeout(Duration::from_secs(25));
+        if !include_cookie {
+            return request;
+        }
         let cookie = self.cookie_with_device_ids();
         if cookie.is_empty() {
             request
         } else {
             request.header("cookie", cookie)
         }
+    }
+
+    fn has_session_cookie(&self) -> bool {
+        rlive_live::sites::cookie::cookie_pairs(&self.cookie)
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("SESSDATA") && !value.is_empty())
     }
 
     fn cookie_with_device_ids(&self) -> String {
@@ -79,22 +88,22 @@ impl BiliHttp {
         raw: bool,
         extra_headers: &[(&str, String)],
     ) -> crate::VideoResult<String> {
-        let mut request = self.base_request(url).query(query);
-        if public {
-            request = request.header("cookie", "");
+        let (mut status, mut text) = self
+            .send_once(url, query, public, extra_headers, true)
+            .await?;
+        if !public
+            && !raw
+            && status.is_success()
+            && self.has_session_cookie()
+            && serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|root| root.get("code").and_then(Value::as_i64))
+                == Some(-101)
+        {
+            (status, text) = self
+                .send_once(url, query, true, extra_headers, false)
+                .await?;
         }
-        for (name, value) in extra_headers {
-            request = request.header(*name, value);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| http_error("Bilibili 请求失败", &error))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| http_error("Bilibili 响应读取失败", &error))?;
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(media_error("bilibili_rate_limit", "Bilibili 请求过于频繁").retryable());
         }
@@ -127,6 +136,32 @@ impl BiliHttp {
             }
         }
         Ok(text)
+    }
+
+    async fn send_once(
+        &self,
+        url: &str,
+        query: &[(String, String)],
+        public: bool,
+        extra_headers: &[(&str, String)],
+        include_cookie: bool,
+    ) -> crate::VideoResult<(StatusCode, String)> {
+        let mut request = self
+            .base_request(url, include_cookie && !public)
+            .query(query);
+        for (name, value) in extra_headers {
+            request = request.header(*name, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| http_error("Bilibili 请求失败", &error))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| http_error("Bilibili 响应读取失败", &error))?;
+        Ok((status, text))
     }
 
     pub async fn json(&self, url: &str, query: &[(String, String)]) -> crate::VideoResult<Value> {
@@ -304,6 +339,45 @@ pub(crate) fn normalize_cookie(value: &str) -> String {
     }
 }
 
+fn active_cookie(value: &str, now: i64) -> String {
+    let cookie = normalize_cookie(value);
+    if !sessdata_expired(&cookie, now) {
+        return cookie;
+    }
+    rlive_live::sites::cookie::cookie_pairs(&cookie)
+        .into_iter()
+        .filter(|(name, _)| !is_session_cookie(name))
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn sessdata_expired(cookie: &str, now: i64) -> bool {
+    rlive_live::sites::cookie::cookie_pairs(cookie)
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("SESSDATA"))
+        .and_then(|(_, value)| {
+            let decoded =
+                rlive_account::percent_decode_cookie_value(value.trim().trim_matches('"'));
+            let mut fields = decoded.split(',');
+            let _session = fields.next()?;
+            fields.next()?.trim().parse::<i64>().ok()
+        })
+        .is_some_and(|expires_at| expires_at > 0 && expires_at <= now)
+}
+
+fn is_session_cookie(name: &str) -> bool {
+    [
+        "SESSDATA",
+        "bili_jct",
+        "DedeUserID",
+        "DedeUserID__ckMd5",
+        "sid",
+    ]
+    .iter()
+    .any(|session| name.eq_ignore_ascii_case(session))
+}
+
 pub(crate) fn parse_json(text: &str, name: &str) -> crate::VideoResult<Value> {
     serde_json::from_str(text)
         .map_err(|error| media_error("video_json", format!("{name} JSON：{error}")))
@@ -384,7 +458,9 @@ pub(crate) fn json_i64_opt(value: Option<&Value>) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::merge_cookie_value;
+    use std::time::Duration;
+
+    use super::{BiliHttp, active_cookie, merge_cookie_value, now_unix};
 
     #[test]
     fn device_ids_only_fill_missing_cookie_fields() {
@@ -401,5 +477,78 @@ mod tests {
             "buvid3=user"
         );
         assert_eq!(merge_cookie_value("", "buvid3", ""), "");
+    }
+
+    #[test]
+    fn expired_session_is_removed_but_device_ids_are_kept() {
+        let now = 1_800_000_000;
+        assert_eq!(
+            active_cookie(
+                "buvid3=device; SESSDATA=session%2C1799999999%2Ctail; DedeUserID=42; bili_jct=csrf; buvid4=next",
+                now,
+            ),
+            "buvid3=device; buvid4=next"
+        );
+        assert_eq!(
+            active_cookie(
+                "buvid3=device; SESSDATA=session%2C1800000001%2Ctail; DedeUserID=42",
+                now,
+            ),
+            "buvid3=device; SESSDATA=session%2C1800000001%2Ctail; DedeUserID=42"
+        );
+        assert_eq!(
+            active_cookie("SESSDATA=opaque; DedeUserID=42", now),
+            "SESSDATA=opaque; DedeUserID=42"
+        );
+    }
+
+    #[tokio::test]
+    async fn not_logged_in_response_retries_once_without_cookie() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for body in [
+                r#"{"code":-101,"message":"账号未登录"}"#,
+                r#"{"code":0,"data":{"playable":true}}"#,
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                requests.push(String::from_utf8(request).unwrap().to_ascii_lowercase());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+
+        let expires = now_unix() + 3600;
+        let cookie = format!("SESSDATA=session%2C{expires}%2Ctail; buvid3=device");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let value = tokio::time::timeout(
+            Duration::from_secs(2),
+            BiliHttp::new(client, &cookie).json(&format!("http://{address}/playurl"), &[]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(value["data"]["playable"], true);
+
+        let requests = tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(requests[0].contains("\r\ncookie: sessdata=session%2c"));
+        assert!(!requests[1].contains("\r\ncookie:"));
     }
 }
