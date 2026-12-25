@@ -4,7 +4,7 @@ import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator, SwapIcon } from "../ui";
 import { InlineAction, InlineLink } from "../ui/InlineLink";
-import { colorMotion, controlMotion, createEntrance, motionDuration } from "../ui/motion";
+import { controlMotion, createEntrance, motionDuration } from "../ui/motion";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { CommentEmote } from "./CommentEmote";
 import { createVideoFeed } from "./videoFeed";
@@ -331,10 +331,16 @@ function CommentRow(props: {
           </View>
         </If>
         <If when={props.mode === "root" && replyTotal() > 0}>
-          <View class="mt-0.5 gap-1.5 rounded-xl border border-border-subtle/80 bg-muted/45 px-2.5 py-2">
+          <View class="mt-0.5 rounded-xl border border-border-subtle/80 bg-muted/45">
             <Each of={props.comment.replies.slice(0, 2)} key={(reply) => reply.id}>
               {(reply) => (
-                <View class="gap-1">
+                <Button
+                  variant="row"
+                  size="sm"
+                  class="w-full flex-col items-stretch gap-1 py-1"
+                  accessibilityHint="查看这条评论的全部回复"
+                  onPress={props.onReplies}
+                >
                   <CommentLinkedText
                     content={reply().content}
                     emotes={reply().emotes}
@@ -344,17 +350,19 @@ function CommentRow(props: {
                     testID={`video-comment-reply-preview-${reply().id}`}
                   />
                   <If when={reply().likedByUp}><UpLikeBadge /></If>
-                </View>
+                </Button>
               )}
             </Each>
-            <BaseButton
+            <Button
+              variant="row"
+              size="sm"
+              class="w-full justify-start gap-0.5"
               accessibilityLabel={`查看全部 ${replyTotal()} 条回复`}
-              class={`flex-row items-center gap-0.5 self-start rounded-md px-1 py-0.5 outline-none hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}
               onPress={props.onReplies}
             >
               <Text class="text-xs font-medium text-primary">查看全部 {formatOnline(replyTotal())} 条回复</Text>
               <Icon name="chevron-right" size={12} tone="primary" />
-            </BaseButton>
+            </Button>
           </View>
         </If>
       </View>

@@ -290,6 +290,42 @@ test("回复预览、楼主原文与完整回复的时间点可跳转，网址�
   expect(app.openedUrls()).toEqual(["https://example.com/?t=02:53"]);
 });
 
+test("点击第二条回复预览，进入所属评论的楼层", async () => {
+  const root = PAGE.items[0];
+  const reply = { ...root.replies[0], id: "reply-2", content: "第二条回复" };
+  const comment = { ...root, content: "楼主原文", replies: [...root.replies, reply], replyCount: 2 };
+  const app = await openComments({ ...PAGE, items: [comment] });
+  await app.press("id:video-comment-reply-preview-reply-2");
+  await app.waitFor("id:video-comment-content-reply-2");
+  expect(app.shows("text:楼主原文")).toBe(true);
+  expect(app.shows("id:video-comment-content-reply-1")).toBe(true);
+  await app.press("label:返回评论");
+  await app.waitFor("id:video-comment-reply-preview-reply-2");
+});
+
+test("回复预览可用键盘聚焦并打开楼层", async () => {
+  const root = PAGE.items[0];
+  const reply = { ...root.replies[0], content: "回复正文" };
+  const app = await openComments({ ...PAGE, items: [{ ...root, content: "楼主原文", replies: [reply] }] });
+  await app.waitFor("role:button[回复用户：回复正文]");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:video-comment-content-reply-1");
+});
+
+test("没有预览时点击查看全部回复行右侧的空白也能进入楼层", async () => {
+  const comment = { ...PAGE.items[0], replies: [] };
+  const app = await openComments({ ...PAGE, items: [comment] });
+  const action = "role:button[查看全部 1 条回复]";
+  await app.waitFor(action);
+  const row = app.layout(action)!;
+  const content = app.layout("id:video-comment-content-comment-1")!;
+  expect(row.width).toBeGreaterThanOrEqual(content.width - 2);
+  await app.press(action, { position: { x: row.width - 6, y: row.height / 2 } });
+  await app.waitFor("id:video-reply-list");
+});
+
 test("进入楼层后显示完整楼主原文，并可返回评论", async () => {
   const comment = PAGE.items[0];
   const replies = Array.from({ length: 12 }, (_, index) => ({
