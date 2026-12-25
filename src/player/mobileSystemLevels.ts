@@ -1,5 +1,5 @@
-import { platform } from "nsh";
-import { DeviceLevels } from "rlive-native";
+import { nativeModule, platform } from "nsh";
+import type { DeviceLevelsModule } from "rlive-native";
 
 export type MobileSystemSide = "brightness" | "volume";
 export type MobileSystemIssue = "permission" | "read" | "brightness" | "volume" | "unsupported" | null;
@@ -26,13 +26,6 @@ export interface MobileSystemLevelsOptions {
   supported?: boolean;
 }
 
-const androidAdapter: MobileSystemLevelsAdapter = {
-  read: () => DeviceLevels.read(),
-  setBrightness: (percent) => DeviceLevels.setBrightness(percent),
-  setVolume: (percent) => DeviceLevels.setVolume(percent),
-  requestBrightnessAccess: () => DeviceLevels.requestBrightnessAccess(),
-};
-
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
@@ -45,8 +38,10 @@ function clampPercent(value: number): number {
  * 传入 false。累计量保留小数，避免音量硬件档位较粗时小步滑动原地不动。
  */
 export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}) {
-  const adapter = options.adapter ?? androidAdapter;
-  const supported = options.supported ?? platform.os === "android";
+  const enabled = options.supported ?? platform.os === "android";
+  const adapter = enabled
+    ? options.adapter ?? nativeModule<{ DeviceLevels?: DeviceLevelsModule }>("rlive-native").DeviceLevels
+    : undefined;
   const accumulated: Record<MobileSystemSide, number> = { brightness: 0, volume: 0 };
   const values: Record<MobileSystemSide, number> = { brightness: 0, volume: 0 };
   const lastTarget: Partial<Record<MobileSystemSide, number>> = {};
@@ -61,9 +56,9 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
     return { ok: false, side, value: null, issue: reason, message };
   }
 
-  function sync(side: MobileSystemSide): MobileSystemAdjustment | null {
+  function sync(side: MobileSystemSide, source: MobileSystemLevelsAdapter): MobileSystemAdjustment | null {
     try {
-      const snapshot = adapter.read();
+      const snapshot = source.read();
       values.brightness = clampPercent(snapshot.brightness);
       values.volume = clampPercent(snapshot.volume);
       brightnessWritable = snapshot.brightnessWritable;
@@ -76,9 +71,9 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
   }
 
   function adjust(side: MobileSystemSide, deltaPercent: number, first: boolean): MobileSystemAdjustment {
-    if (!supported) return fail(side, "unsupported", "当前设备不支持修改系统亮度和音量。");
+    if (!adapter) return fail(side, "unsupported", "当前设备不支持修改系统亮度和音量。");
     if (first || !loaded) {
-      const failure = sync(side);
+      const failure = sync(side, adapter);
       if (failure) return failure;
       accumulated[side] = values[side];
       lastTarget[side] = undefined;
@@ -109,8 +104,8 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
   }
 
   return {
-    supported,
+    supported: !!adapter,
     adjust,
-    requestBrightnessAccess: () => supported ? adapter.requestBrightnessAccess() : false,
+    requestBrightnessAccess: () => adapter?.requestBrightnessAccess() ?? false,
   };
 }

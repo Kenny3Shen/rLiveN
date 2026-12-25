@@ -65,6 +65,23 @@ test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取�
   expect(app.shows("媒体音量 33%")).toBe(false);
 });
 
+test("旧宿主没有 DeviceLevels 时仍可打开播放器，竖滑不会请求系统权限或报错", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": { ...modules["rlive-native"], DeviceLevels: null } },
+  });
+  await app.waitFor("id:seekable-video");
+  await app.touch([{ id: 1, actions: [
+    { type: "down", target: "id:video-touch-surface", position: { x: 70, y: 120 } },
+    { type: "move", position: { x: 70, y: 80 } },
+    { type: "up" },
+  ] }]);
+  expect(app.dialogs()).toHaveLength(0);
+  expect(app.shows("无法读取系统亮度或媒体音量，请重试。")).toBe(false);
+  await app.press("id:video-sidebar-toggle");
+  await app.waitFor("id:seekable-player-lock");
+});
+
 test("未授权时左滑区每次手势只确认一次，取消不打开授权页", async () => {
   let requests = 0;
   const app = await open("./VideoPlayback.test-entry.tsx", {

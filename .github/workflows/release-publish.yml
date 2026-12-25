@@ -130,6 +130,23 @@ jobs:
               -o dist
           fi
 
+      - name: 核对 OTA 原生扩展版本
+        run: |
+          set -euo pipefail
+          native_version=$(cargo metadata --manifest-path ext/rlive-native/Cargo.toml --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "rlive-native").version')
+          jq -e --arg version "$native_version" '.package.requires["rlive-native"] | .version == $version and (.optional | not)' dist/latest.json || {
+            echo "OTA 必须依赖整包内的 rlive-native $native_version，请检查 nsh.lock 和 OTA 产物。"
+            exit 1
+          }
+          previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 "$TAG^")
+          if ! git diff --quiet "$previous" "$TAG" -- ext/rlive-native/src ext/rlive-native/Cargo.toml; then
+            previous_version=$(git show "$previous:nsh.lock" | jq -er '.packages[] | select(.name == "rlive-native").version')
+            if ! dpkg --compare-versions "$native_version" gt "$previous_version"; then
+              echo "原生扩展已变更，请递增 rlive-native 版本并运行 nsh update rlive-native。"
+              exit 1
+            fi
+          fi
+
       - name: 创建或更新 Release
         run: |
           set -euo pipefail
