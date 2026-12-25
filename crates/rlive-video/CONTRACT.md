@@ -521,7 +521,9 @@ impl MediaRelay {
 
 ## 首版可播放链路与限制
 
-- Bilibili UGC 和 PGC 播放优先使用 html5 渐进式单段 MP4。先检查主地址或备用地址的文件头；直链失效或返回多段时，使用同一分 P 或分集的 DASH 转本机 HLS，不静默只播首段。
+- Bilibili UGC 和 PGC 共用选轨逻辑。未指定画质且 Web Cookie 含非空 `SESSDATA` 时默认请求 1080P（`qn=80`），手动指定的画质优先。仅有 App 授权时不改变 Web 播放请求。
+- 播放优先使用 html5 渐进式单段 MP4，检查主地址或备用地址的文件头。若实际画质低于请求值，再查同一分 P 或分集的 DASH；只有画质更高且音视频轨具备中继所需信息时才替换可用 MP4。直链失效或返回多段时仍使用 DASH 转本机 HLS，不静默只播首段。
+- DASH 画质列表按实际返回的有地址视频轨判定可用性，`accept_quality` 和 `accept_description` 提供展示顺序与名称，请求的 `qn` 不代表账号权限。
 - AcFun：`ksPlayJson` 的 HLS 地址，经现有 HLS 中继交给 NSH `<Video>`。
 - NSH Windows `<Video>` 只接受单一 `src`，没有 WinRT `AdaptiveMediaSource`
   或 MPD 接口；`rlive-stream-proxy::MediaFormat` 也不支持 DASH。

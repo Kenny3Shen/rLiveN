@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local};
 use reqwest::{Client, Url, header};
 use rlive_account::bilibili_app::AppAuth;
+use rlive_live::sites::cookie::cookie_pairs;
 use rlive_settings::proxy::ProxyRoute;
 use serde_json::Value;
 
@@ -31,6 +32,7 @@ const TIMELINE_MAX_SPRITE_IMAGES: usize = 256;
 const TIMELINE_MAX_GRID_SIDE: i64 = 100;
 const TIMELINE_MAX_GRID_CELLS: i64 = 10_000;
 const TIMELINE_MAX_FRAME_EDGE: i64 = 16_384;
+const QN_1080P: i64 = 80;
 const APP_FEED_URL: &str = "https://app.bilibili.com/x/v2/feed/index";
 /// App 推荐每页目标 20 条。
 ///
@@ -784,7 +786,13 @@ impl BilibiliClient {
     ) -> VideoResult<BiliPlayRequest> {
         let qn = quality
             .and_then(|value| value.parse::<i64>().ok())
-            .filter(|value| *value > 0);
+            .filter(|value| *value > 0)
+            .or_else(|| {
+                cookie_pairs(self.http.cookie())
+                    .iter()
+                    .any(|(name, value)| name == "SESSDATA" && !value.is_empty())
+                    .then_some(QN_1080P)
+            });
         match kind {
             "ugc" => {
                 let mut cid = part_id
@@ -818,7 +826,7 @@ impl BilibiliClient {
     async fn play_selection(
         &self,
         request: &BiliPlayRequest,
-        verify_progressive: bool,
+        for_playback: bool,
     ) -> VideoResult<BiliPlaySelection> {
         if request.cid <= 0 {
             return Err(media_error("bilibili_cid_missing", "播放请求缺少 cid"));
@@ -830,32 +838,26 @@ impl BilibiliClient {
             .map(Vec::as_slice)
         {
             let urls = durl_urls(part);
-            let url = if verify_progressive {
+            let url = if for_playback {
                 available_progressive(self.http.client(), &urls).await
             } else {
                 urls.first()
             };
             if let Some(url) = url.cloned() {
+                let actual = json_i64_opt(html5.get("quality"));
+                if request.qn.is_some_and(|target| target > actual)
+                    && let Ok(dash) = self.dash_selection(request).await
+                    && is_dash_upgrade(&dash, actual, for_playback)
+                {
+                    return Ok(dash);
+                }
                 let duration = part
                     .get("length")
                     .and_then(Value::as_f64)
                     .map(|millis| millis / 1000.0)
                     .unwrap_or(0.0);
-                let actual = json_i64_opt(html5.get("quality"));
-                let actual = if actual > 0 {
-                    actual
-                } else {
-                    request.qn.unwrap_or(64)
-                };
-                let actual_id = actual.to_string();
                 let mut qualities = accepted_qualities(&html5, |quality| quality <= actual);
-                if !qualities.iter().any(|quality| quality.id == actual_id) {
-                    qualities.push(VideoQuality {
-                        id: actual_id.clone(),
-                        label: quality_label(actual),
-                        available: true,
-                    });
-                }
+                include_quality(&mut qualities, actual);
                 return Ok(BiliPlaySelection {
                     video: MediaTrack {
                         role: "video".into(),
@@ -867,7 +869,7 @@ impl BilibiliClient {
                         ..MediaTrack::default()
                     },
                     audio: None,
-                    quality: actual_id,
+                    quality: actual.to_string(),
                     quality_label: quality_label(actual),
                     qualities,
                     duration,
@@ -875,6 +877,10 @@ impl BilibiliClient {
                 });
             }
         }
+        self.dash_selection(request).await
+    }
+
+    async fn dash_selection(&self, request: &BiliPlayRequest) -> VideoResult<BiliPlaySelection> {
         let dash = self.play_url(request, false).await?;
         parse_dash_selection(&dash, request)
     }
@@ -1325,7 +1331,7 @@ fn quality_label(qn: i64) -> String {
         32 => "480P",
         64 => "720P",
         74 => "720P60",
-        80 => "1080P",
+        QN_1080P => "1080P",
         112 => "1080P+",
         116 => "1080P60",
         120 => "4K",
@@ -1445,6 +1451,16 @@ fn track_view(track: &MediaTrack) -> VideoPlaybackTrack {
     }
 }
 
+fn is_dash_upgrade(selection: &BiliPlaySelection, actual: i64, playback: bool) -> bool {
+    let usable = |track: &MediaTrack| {
+        !track.url.is_empty()
+            && (!playback || (!track.initialization.is_empty() && !track.index_range.is_empty()))
+    };
+    selection.quality.parse::<i64>().is_ok_and(|qn| qn > actual)
+        && usable(&selection.video)
+        && selection.audio.as_ref().is_some_and(usable)
+}
+
 fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<BiliPlaySelection> {
     let dash = data
         .get("dash")
@@ -1454,25 +1470,24 @@ fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<
         .and_then(Value::as_array)
         .filter(|items| !items.is_empty())
         .ok_or_else(|| media_error("bilibili_dash_empty", "DASH 缺少视频轨"))?;
-    let requested = request.qn.unwrap_or(112);
-    let video = videos
-        .iter()
-        .filter(|item| json_i64_opt(item.get("id")) <= requested)
-        .max_by_key(|item| {
-            (
-                json_i64_opt(item.get("id")),
-                json_i64_opt(item.get("height")),
-                json_i64_opt(item.get("bandwidth")),
-            )
-        })
-        .or_else(|| {
-            videos.iter().min_by_key(|item| {
-                (
-                    json_i64_opt(item.get("id")),
-                    json_i64_opt(item.get("height")),
-                )
+    let mut tracks = BTreeMap::<i64, MediaTrack>::new();
+    for item in videos {
+        let qn = json_i64_opt(item.get("id"));
+        let track = dash_track(item, "video");
+        if qn > 0
+            && !track.url.is_empty()
+            && tracks.get(&qn).is_none_or(|previous| {
+                (track.height, track.bandwidth) > (previous.height, previous.bandwidth)
             })
-        })
+        {
+            tracks.insert(qn, track);
+        }
+    }
+    let requested = request.qn.unwrap_or(112);
+    let (&selected_qn, video) = tracks
+        .range(..=requested)
+        .next_back()
+        .or_else(|| tracks.first_key_value())
         .ok_or_else(|| media_error("bilibili_dash_empty", "DASH 缺少可用视频轨"))?;
     let audio = dash
         .get("audio")
@@ -1482,15 +1497,13 @@ fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<
                 .iter()
                 .max_by_key(|item| json_i64_opt(item.get("bandwidth")))
         });
-    let qualities = accepted_qualities(data, |quality| quality <= requested);
-    let selected_qn = json_i64_opt(video.get("id"));
-    let dimension = visual_dimension(
-        json_i64_opt(video.get("width")),
-        json_i64_opt(video.get("height")),
-        0,
-    );
+    let mut qualities = accepted_qualities(data, |quality| tracks.contains_key(&quality));
+    for &qn in tracks.keys().rev() {
+        include_quality(&mut qualities, qn);
+    }
+    let dimension = visual_dimension(video.width.unwrap_or(0), video.height.unwrap_or(0), 0);
     Ok(BiliPlaySelection {
-        video: dash_track(video, "video"),
+        video: video.clone(),
         audio: audio.map(|audio| dash_track(audio, "audio")),
         quality: selected_qn.to_string(),
         quality_label: quality_label(selected_qn),
@@ -1503,6 +1516,17 @@ fn parse_dash_selection(data: &Value, request: &BiliPlayRequest) -> VideoResult<
             .unwrap_or(0.0),
         dimension,
     })
+}
+
+fn include_quality(qualities: &mut Vec<VideoQuality>, qn: i64) {
+    let id = qn.to_string();
+    if qn > 0 && !qualities.iter().any(|entry| entry.id == id) {
+        qualities.push(VideoQuality {
+            id,
+            label: quality_label(qn),
+            available: true,
+        });
+    }
 }
 
 fn accepted_qualities(data: &Value, available: impl Fn(i64) -> bool) -> Vec<VideoQuality> {
@@ -1531,11 +1555,14 @@ fn dash_track(rep: &Value, role: &str) -> MediaTrack {
     let candidates = stream_candidates(rep);
     let segment_base = rep.get("segment_base").or_else(|| rep.get("SegmentBase"));
     let initialization = segment_base
-        .and_then(|base| base.get("initialization"))
+        .and_then(|base| {
+            base.get("initialization")
+                .or_else(|| base.get("Initialization"))
+        })
         .map(json_string)
         .unwrap_or_default();
     let index_range = segment_base
-        .and_then(|base| base.get("index_range"))
+        .and_then(|base| base.get("index_range").or_else(|| base.get("indexRange")))
         .map(json_string)
         .unwrap_or_default();
     MediaTrack {
@@ -3296,6 +3323,96 @@ mod tests {
         assert!(comment.liked_by_up);
         assert!(comment.replies[0].liked_by_up);
         assert!(!comment.replies[1].liked_by_up);
+    }
+
+    #[test]
+    fn dash_quality_menu_uses_returned_tracks_not_requested_ceiling() {
+        let data = serde_json::json!({
+            "accept_quality": [112, 80, 64, 32],
+            "dash": {
+                "video": [
+                    {"id": 80, "baseUrl": "https://upos.example/hd.m4s"},
+                    {"id": 64, "baseUrl": "https://upos.example/sd.m4s"}
+                ],
+                "audio": [{"baseUrl": "https://upos.example/a.m4s"}]
+            }
+        });
+        let request = BiliPlayRequest {
+            qn: Some(64),
+            ..Default::default()
+        };
+        let selection = parse_dash_selection(&data, &request).unwrap();
+        assert_eq!(selection.quality, "64");
+        assert_eq!(
+            selection
+                .qualities
+                .iter()
+                .filter(|entry| entry.available)
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["80", "64"]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_session_defaults_to_1080p_without_overriding_manual_quality() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (cookie, quality, expected) in [
+            ("", None, None),
+            ("buvid3=device; SESSDATA=", None, None),
+            ("other=SESSDATA=test", None, None),
+            ("Cookie: buvid3=device; SESSDATA=test", None, Some(80)),
+            ("SESSDATA=test", Some("64"), Some(64)),
+        ] {
+            let bili = BilibiliClient::new(client.clone(), cookie, &ProxyRoute::Direct);
+            let request = bili
+                .play_request("ugc", "BV1test", Some("42"), quality)
+                .await
+                .unwrap();
+            assert_eq!(request.qn, expected);
+        }
+    }
+
+    #[test]
+    fn only_usable_higher_dash_tracks_replace_a_working_mp4() {
+        let mut data = serde_json::json!({
+            "accept_quality": [112, 64],
+            "dash": {
+                "video": [{
+                    "id": 80, "baseUrl": "https://upos.example/hd.m4s",
+                    "SegmentBase": { "Initialization": "0-999", "indexRange": "1000-1200" }
+                }],
+                "audio": [{
+                    "baseUrl": "https://upos.example/a.m4s",
+                    "SegmentBase": { "Initialization": "0-799", "indexRange": "800-900" }
+                }]
+            }
+        });
+        let request = BiliPlayRequest {
+            qn: Some(80),
+            ..Default::default()
+        };
+        let hd = parse_dash_selection(&data, &request).unwrap();
+        assert!(is_dash_upgrade(&hd, 64, true));
+        assert!(!is_dash_upgrade(&hd, 80, true));
+        let available = |id: &str| {
+            hd.qualities
+                .iter()
+                .any(|entry| entry.id == id && entry.available)
+        };
+        assert!(available("80"));
+        assert!(!available("112"));
+
+        data["dash"]["video"][0]["id"] = 64.into();
+        let sd = parse_dash_selection(&data, &request).unwrap();
+        assert!(!is_dash_upgrade(&sd, 64, true));
+        data["dash"]["video"][0]["id"] = 80.into();
+        data["dash"]["audio"][0]["SegmentBase"] = Value::Null;
+        let missing_index = parse_dash_selection(&data, &request).unwrap();
+        assert!(!is_dash_upgrade(&missing_index, 64, true));
+        data["dash"]["audio"] = Value::Null;
+        let silent = parse_dash_selection(&data, &request).unwrap();
+        assert!(!is_dash_upgrade(&silent, 64, true));
     }
 
     #[test]
