@@ -144,6 +144,7 @@ export function SeekablePlayer(props: {
   let playbackSettingsTrigger: ViewRef | null = null;
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  let stageLongPressConsumed = false;
   let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let seekUntil = 0;
@@ -387,7 +388,22 @@ export function SeekablePlayer(props: {
         />
       </If>
       <If when={!mobileVideo && !shorts}>
-        <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
+        <View
+          testID="seekable-stage-gestures"
+          class="absolute inset-0"
+          accessible={false}
+          focusable={false}
+          onPressDown={() => { stageLongPressConsumed = false; }}
+          onLongPress={() => {
+            if (!running() || popupOpen()) return;
+            stageLongPressConsumed = true;
+            holdingSpeed.set(true);
+          }}
+          onPressUp={() => holdingSpeed.set(false)}
+          onPress={({ clickCount }) => {
+            if (!stageLongPressConsumed) pressStage(clickCount);
+          }}
+        />
       </If>
       <If when={shorts}>
         <ShortsGestures locked={locked} onPress={pressStage} onStep={step} onHold={holdingSpeed.set} />

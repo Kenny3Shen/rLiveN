@@ -250,6 +250,17 @@ test("桌面播放操作锚定在顶部，Escape 只关闭浮层", async () => {
   expect(app.shows("id:video-playback-actions")).toBe(true);
 }, 15_000);
 
+test("桌面播放器长按不触发轻点暂停", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, modules, reducedMotion: true,
+  });
+  await app.waitFor("id:seekable-player");
+  await app.waitFor("label:暂停");
+  await app.longPress("id:seekable-stage-gestures");
+  expect(app.shows("label:暂停")).toBe(true);
+  expect(app.shows("label:播放")).toBe(false);
+}, 15_000);
+
 test("媒体流加载期间顶部 HUD 不显示视频标题", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "windows", width: 1280, height: 720, clock: {}, modules,
