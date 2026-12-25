@@ -105,6 +105,10 @@ impl ResolvedSource {
 #[async_trait]
 pub trait SourceResolver: Send + Sync {
     async fn resolve(&self, request: &DownloadRequest) -> DownloadResult<ResolvedSource>;
+
+    async fn danmaku(&self, _request: &DownloadRequest, _segment: i64) -> DownloadResult<Vec<u8>> {
+        Ok(Vec::new())
+    }
 }
 
 /// 由原生桥接提供与当前代理设置一致的 HTTP 客户端。

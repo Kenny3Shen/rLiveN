@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import type { DownloadStartInput } from "../downloads";
 
 const modules = {
   "rlive-native": {
@@ -10,7 +11,7 @@ const modules = {
       descriptionSpans: [],
     }),
     "Video.open": async () => ({ sessionId: "test", url: "https://example.test/test.mp4", qualities: [], quality: "0" }),
-    "VideoDownloads.start": async (request: { kind: string; contentId: string; partId: string; quality: number; title: string }) => ({
+    "VideoDownloads.start": async (request: DownloadStartInput) => ({
       id: "download-test", kind: request.kind, contentId: request.contentId, partId: request.partId,
       title: request.title, cover: "", author: "测试作者", duration: 120, quality: request.quality, qualityLabel: "平台默认",
       status: "queued", downloadedBytes: 0, totalBytes: 0, createdAt: 1, watchProgress: 0, watchDuration: 120,
@@ -183,6 +184,36 @@ test("手机短视频独立切换画幅，评论从底部展开，详情返回�
   await app.back();
   await app.waitFor(entry);
 }, 15_000);
+
+test("下载当前集每次默认同时缓存弹幕，可关闭并只提交本次选择", async () => {
+  const choices: boolean[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "VideoDownloads.start": async (request: DownloadStartInput) => {
+        choices.push(request.cacheDanmaku);
+        return modules["rlive-native"]["VideoDownloads.start"](request);
+      },
+    } },
+  });
+  const trigger = "id:video-download-current";
+  const toggle = "label:同时缓存弹幕";
+  await app.waitUntil(() => app.enabled(trigger));
+  await app.press(trigger);
+  await app.waitFor(toggle);
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.checked).toBe("false");
+  await app.press("id:download-dialog-confirm");
+  await app.waitFor(toggle, { state: "gone" });
+  await app.press(trigger);
+  await app.waitFor(toggle);
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  await app.press("id:download-dialog-confirm");
+  await app.waitFor(toggle, { state: "gone" });
+  expect(choices).toEqual([false, true]);
+});
 
 test("手机播放操作从底部打开，返回不离开播放器，横屏选择设置后只留详情抽屉", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {

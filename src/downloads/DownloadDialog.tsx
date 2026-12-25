@@ -1,5 +1,5 @@
 import { linkedSignal, signal, Text, View } from "nsh";
-import { Button, Dialog, Icon, Select } from "../ui";
+import { Button, Dialog, Icon, Select, Switch } from "../ui";
 import { downloadsApi, downloadMessage } from "./api";
 import { Downloads } from "./session";
 import { DownloadCover } from "./DownloadCover";
@@ -15,6 +15,7 @@ export function DownloadDialog(props: {
   const downloads = Downloads();
   const busy = signal(false);
   const activeTarget = () => props.open ? props.target : null;
+  const cacheDanmaku = linkedSignal(() => activeTarget() !== null);
   const error = linkedSignal<string | null>(() => { activeTarget(); return null; });
   const qualities = () => props.target?.qualities ?? [];
   const availableQualities = () =>
@@ -61,6 +62,7 @@ export function DownloadDialog(props: {
         contentId: target.contentId,
         partId: target.partId,
         quality,
+        cacheDanmaku: cacheDanmaku(),
         title: target.title,
         cover: target.cover ?? "",
         author: target.author ?? "",
@@ -141,6 +143,16 @@ export function DownloadDialog(props: {
                 }}
               />
             </View>
+          </View>
+
+          <View class="flex-row items-center justify-between gap-3">
+            <Text class="text-sm font-medium text-foreground">同时缓存弹幕</Text>
+            <Switch
+              accessibilityLabel="同时缓存弹幕"
+              checked={cacheDanmaku()}
+              disabled={busy() || !hasAvailableQuality()}
+              onChange={({ checked }) => cacheDanmaku.set(checked)}
+            />
           </View>
 
           <If when={error()}>

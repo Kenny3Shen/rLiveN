@@ -450,9 +450,11 @@ export function DownloadsPage(props: {
         open={deleting() !== null}
         icon="trash"
         title={`删除下载「${deleting()?.title || "未命名任务"}」？`}
-        description={deleting()?.status === "completed"
-          ? "本地视频将被永久删除。"
-          : "下载任务和已下载的分片将被永久删除。"}
+        description={deleting()?.cacheDanmaku
+          ? "下载任务及其本地文件将被永久删除，包括已缓存的弹幕。"
+          : deleting()?.status === "completed"
+            ? "本地视频将被永久删除。"
+            : "下载任务和已下载的分片将被永久删除。"}
         confirmLabel="删除下载"
         busy={busy() !== null}
         onCancel={() => deleting.set(null)}

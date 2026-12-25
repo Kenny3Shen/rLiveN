@@ -177,6 +177,7 @@ mod tests {
             duration: 0.0,
             quality: 80,
             quality_label: String::new(),
+            cache_danmaku: false,
             status: DownloadStatus::Downloading,
             downloaded_bytes: 0,
             total_bytes: 0,

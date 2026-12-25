@@ -230,7 +230,7 @@ pub struct VideoCommentPage {
     pub next_page: Option<i64>,
 }
 
-#[derive(JsObject)]
+#[derive(JsObject, serde::Serialize, serde::Deserialize)]
 pub struct VideoDanmakuItem {
     pub id: String,
     pub progress_ms: i64,
@@ -242,7 +242,7 @@ pub struct VideoDanmakuItem {
     pub pool: i32,
 }
 
-#[derive(JsObject)]
+#[derive(JsObject, serde::Serialize, serde::Deserialize)]
 pub struct VideoDanmakuPage {
     pub items: Vec<VideoDanmakuItem>,
     pub has_more: bool,
@@ -904,7 +904,7 @@ fn comment(value: source::VideoComment) -> VideoComment {
     }
 }
 
-fn danmaku_page(value: source::VideoDanmakuPage) -> VideoDanmakuPage {
+pub(crate) fn danmaku_page(value: source::VideoDanmakuPage) -> VideoDanmakuPage {
     VideoDanmakuPage {
         items: value
             .items

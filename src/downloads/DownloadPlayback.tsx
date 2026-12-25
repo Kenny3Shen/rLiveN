@@ -1,12 +1,25 @@
 import { cleanup, resource, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
-import { SeekablePlayer } from "../player/SeekablePlayer";
+import { SeekablePlayer, type PlaybackClock } from "../player/SeekablePlayer";
+import { VideoDanmakuToggle, createVideoDanmaku } from "../video/VideoDanmaku";
+import { VideoOverlays } from "../video/VideoOverlays";
 import { downloadsApi, downloadMessage } from "./api";
 import type { DownloadItem } from "./types";
 
 const REPORT_INTERVAL_MS = 8_000;
 const MIN_PROGRESS_SECONDS = 3;
+
+function DownloadDanmaku(props: { item: DownloadItem; clock: () => PlaybackClock; visible: boolean }) {
+  const danmaku = createVideoDanmaku({
+    kind: props.item.kind,
+    clock: props.clock,
+    initialPosition: props.item.watchProgress,
+    active: () => props.visible,
+    loadSegment: (segment) => downloadsApi.danmaku(props.item.id, segment),
+  });
+  return <VideoOverlays clock={props.clock} danmaku={props.visible ? danmaku.items() : []} appearance={danmaku.appearance()} captions={[]} />;
+}
 
 export function DownloadPlayback(props: {
   item: DownloadItem;
@@ -14,6 +27,7 @@ export function DownloadPlayback(props: {
   onMessage?: (message: string, error?: boolean) => void;
 }) {
   const busy = signal(false);
+  const showDanmaku = signal(true);
   const attempt = signal(0);
   const retryAt = signal<number | null>(null);
   const window = currentWindow();
@@ -77,6 +91,16 @@ export function DownloadPlayback(props: {
         src={currentUrl()}
         resume={resume()}
         duration={duration()}
+        renderOverlay={(clock) => (
+          <If when={props.item.cacheDanmaku}>
+            <DownloadDanmaku item={props.item} clock={clock} visible={showDanmaku()} />
+          </If>
+        )}
+        overlayAction={
+          <If when={props.item.cacheDanmaku}>
+            <VideoDanmakuToggle visible={showDanmaku()} onToggle={() => showDanmaku.update((value) => !value)} />
+          </If>
+        }
         error={error()}
         onBack={props.onBack}
         onRetry={(position) => {

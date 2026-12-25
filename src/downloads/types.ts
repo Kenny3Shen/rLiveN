@@ -18,6 +18,7 @@ export type DownloadItem = {
   duration: number;
   quality: number;
   qualityLabel: string;
+  cacheDanmaku: boolean;
   status: DownloadStatus;
   downloadedBytes: number;
   totalBytes: number;
@@ -33,6 +34,7 @@ export type DownloadStartInput = {
   contentId: string;
   partId: string;
   quality: number;
+  cacheDanmaku: boolean;
   title: string;
   cover: string;
   author: string;

@@ -23,6 +23,7 @@ use rlive_video::{
 use url::Url;
 
 use crate::native_data_directory;
+use crate::video::{VideoDanmakuPage, danmaku_page};
 
 const MAX_INIT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TITLE_BYTES: usize = 512;
@@ -38,6 +39,7 @@ pub struct NativeVideoDownloadStart {
     pub content_id: String,
     pub part_id: String,
     pub quality: i64,
+    pub cache_danmaku: Option<bool>,
     pub title: String,
     pub cover: String,
     pub author: String,
@@ -57,6 +59,7 @@ pub struct NativeVideoDownloadItem {
     pub duration: f64,
     pub quality: i64,
     pub quality_label: String,
+    pub cache_danmaku: bool,
     pub status: String,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
@@ -80,6 +83,7 @@ impl From<DownloadItem> for NativeVideoDownloadItem {
             duration: item.duration,
             quality: item.quality,
             quality_label: item.quality_label,
+            cache_danmaku: item.cache_danmaku,
             status: status_name(item.status),
             downloaded_bytes: item.downloaded_bytes,
             total_bytes: item.total_bytes,
@@ -121,6 +125,7 @@ impl VideoDownloads {
             content_id: request.content_id,
             part_id: request.part_id,
             quality: request.quality,
+            cache_danmaku: request.cache_danmaku.unwrap_or(true),
             title: limited_text(&request.title, MAX_TITLE_BYTES),
             cover: public_cover(&request.cover),
             author: limited_text(&request.author, MAX_AUTHOR_BYTES),
@@ -160,6 +165,18 @@ impl VideoDownloads {
             progress: info.progress,
             duration: info.duration,
         })
+    }
+
+    /// 仅从已完成的任务目录读取指定弹幕分段，不请求平台。
+    pub async fn danmaku(id: String, segment: i64) -> Result<VideoDanmakuPage, String> {
+        let bytes = manager()?
+            .danmaku(id.trim(), segment)
+            .await
+            .map_err(message)?;
+        if bytes.is_empty() {
+            return Ok(danmaku_page(Default::default()));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "缓存的弹幕数据已损坏".to_owned())
     }
 
     /// 保存离线播放进度；只接受已完成且文件仍在原目录的任务。
@@ -235,6 +252,24 @@ impl SourceResolver for VideoSourceResolver {
         .await
         .map_err(video_error)?;
         adapt_source(source, request.quality, &route).await
+    }
+
+    async fn danmaku(&self, request: &DownloadRequest, segment: i64) -> DownloadResult<Vec<u8>> {
+        let (settings, cookie) = crate::account::configured_site_session(Some(SiteId::Bilibili))
+            .await
+            .map_err(|message| DownloadError::new("video_download_session_error", message))?;
+        let page = rlive_video::danmaku(
+            &request.kind,
+            &request.content_id,
+            (!request.part_id.is_empty()).then_some(request.part_id.as_str()),
+            Some(segment),
+            &settings.proxy_route(),
+            cookie.as_deref(),
+        )
+        .await
+        .map_err(video_error)?;
+        serde_json::to_vec(&danmaku_page(page))
+            .map_err(|_| DownloadError::new("video_download_danmaku_error", "弹幕编码失败"))
     }
 }
 

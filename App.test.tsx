@@ -2361,6 +2361,41 @@ test("关注页取消关注 UP 主和删除分组均需确认，取消不写入"
   expect(groupRemoves).toBe(1);
 }, 20_000);
 
+test("离线播放从续播位置读取本地弹幕，开关飘屏不访问平台", async () => {
+  const segments: number[] = [];
+  let online = 0;
+  const item = {
+    id: "offline", kind: "ugc", contentId: "BV1offline", partId: "1", title: "离线视频", cover: "",
+    author: "示例作者", duration: 900, quality: 80, qualityLabel: "1080P", status: "completed",
+    downloadedBytes: 1024, totalBytes: 1024, createdAt: 1, watchProgress: 420, watchDuration: 900,
+    cacheDanmaku: true,
+  };
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "VideoDownloads.list": async () => [item],
+      "VideoDownloads.playbackInfo": async () => ({ item, url: "http://127.0.0.1/offline", progress: 420, duration: 900 }),
+      "VideoDownloads.reportWatchProgress": async () => undefined,
+      "VideoDownloads.danmaku": async (id: string, segment: number) => {
+        if (id === item.id) segments.push(segment);
+        return { items: [], hasMore: false };
+      },
+      "Video.danmaku": async () => { online++; return { items: [] }; },
+    } },
+  });
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-downloads");
+  await app.waitFor("id:download-play:offline");
+  await app.press("id:download-play:offline");
+  await app.waitFor("label:关闭飘屏");
+  await app.press("label:关闭飘屏");
+  await app.press("label:开启飘屏");
+  await app.waitFor("label:关闭飘屏");
+  expect(segments).toEqual([2]);
+  expect(online).toBe(0);
+});
+
 test("删除录制和下载均需确认，取消不写入", async () => {
   let recordingDeletes = 0;
   let downloadRemoves = 0;

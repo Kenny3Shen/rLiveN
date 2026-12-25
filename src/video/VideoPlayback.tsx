@@ -16,7 +16,7 @@ import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, 
 import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
 import { VideoComments } from "./VideoComments";
 import { videoErrorText } from "./videoFeed";
-import { VideoDanmakuList, createVideoDanmaku } from "./VideoDanmaku";
+import { VideoDanmakuList, VideoDanmakuToggle, createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
 import { SIDEBAR_TABS, VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
 import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
@@ -229,8 +229,7 @@ function VideoOverlayActions(props: {
     <If when={props.bilibili}>
       {props.children ?? <IconButton icon="captions-off" label="平台字幕" size="media" disabled testID="video-captions-toggle" />}
     </If>
-    <IconButton icon={props.showDanmaku ? "message-square-text" : "message-square-off"} label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
-      size="media" selected={props.showDanmaku} disabled={!props.onDanmaku} onPress={props.onDanmaku} />
+    <VideoDanmakuToggle visible={props.showDanmaku} onToggle={props.onDanmaku} />
   </>;
 }
 

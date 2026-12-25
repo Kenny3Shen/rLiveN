@@ -23,6 +23,11 @@ use crate::transfer::{TrackTransfer, TransferError, download_track};
 use crate::{DownloadError, DownloadResult};
 
 const PLAYBACK_FILE: &str = "video.mp4";
+const DANMAKU_DIRECTORY: &str = "danmaku";
+const DANMAKU_SEGMENT_SECONDS: f64 = 360.0;
+const MAX_DANMAKU_SEGMENTS: i64 = 10_000;
+const MAX_DANMAKU_BYTES: usize = 8 * 1024 * 1024;
+const DANMAKU_CONCURRENCY: usize = 4;
 
 pub struct DownloadManager {
     root: PathBuf,
@@ -144,6 +149,48 @@ impl DownloadManager {
             .ok_or_else(not_found)
     }
 
+    pub async fn danmaku(&self, id: &str, segment: i64) -> DownloadResult<Vec<u8>> {
+        if !(1..=MAX_DANMAKU_SEGMENTS).contains(&segment) {
+            return Err(DownloadError::new(
+                "download_danmaku_segment",
+                "弹幕时段无效",
+            ));
+        }
+        let item = self.get(id)?;
+        if !item.cache_danmaku || item.status != DownloadStatus::Completed {
+            return Ok(Vec::new());
+        }
+        let path = item_directory(&self.root, id)?
+            .join(DANMAKU_DIRECTORY)
+            .join(format!("{segment}.json"));
+        let path = validated_file(&self.root, id, &path, |path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        });
+        let path = match path {
+            Ok(path) => path,
+            Err(error) if error.code == "download_missing" => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let bytes = match tokio::fs::read(path).await {
+            Ok(bytes) if bytes.len() <= MAX_DANMAKU_BYTES => bytes,
+            Ok(_) => {
+                return Err(DownloadError::new(
+                    "download_danmaku_size",
+                    "缓存弹幕数据过大",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => {
+                return Err(DownloadError::new(
+                    "download_danmaku_read",
+                    "读取缓存弹幕失败",
+                ));
+            }
+        };
+        Ok(bytes)
+    }
+
     pub async fn start(self: &Arc<Self>, start: DownloadStart) -> DownloadResult<DownloadItem> {
         let kind = start.kind.trim().to_ascii_lowercase();
         let content_id = start.content_id.trim().to_owned();
@@ -176,7 +223,15 @@ impl DownloadManager {
                     existing.status,
                     DownloadStatus::Failed | DownloadStatus::Paused
                 ) {
-                    return Ok(existing.clone());
+                    if start.cache_danmaku && !existing.cache_danmaku {
+                        existing.cache_danmaku = true;
+                    }
+                    let item = existing.clone();
+                    self.persist_item(&item)?;
+                    if item.cache_danmaku && item.status == DownloadStatus::Completed {
+                        self.spawn_danmaku(&item);
+                    }
+                    return Ok(item);
                 }
                 if existing.quality != quality {
                     if active {
@@ -194,6 +249,7 @@ impl DownloadManager {
                 existing.content_id = content_id;
                 existing.part_id = part_id;
                 existing.quality = quality;
+                existing.cache_danmaku = start.cache_danmaku;
                 existing.title = title.to_string();
                 existing.cover = start.cover;
                 existing.author = start.author;
@@ -220,6 +276,7 @@ impl DownloadManager {
                     duration: finite_non_negative(start.duration),
                     quality,
                     quality_label: String::new(),
+                    cache_danmaku: start.cache_danmaku,
                     status: DownloadStatus::Queued,
                     downloaded_bytes: 0,
                     total_bytes: 0,
@@ -239,6 +296,20 @@ impl DownloadManager {
         };
         self.spawn_worker();
         Ok(item)
+    }
+
+    fn spawn_danmaku(&self, item: &DownloadItem) {
+        if item.duration <= 0.0 {
+            return;
+        }
+        let count = ((item.duration / DANMAKU_SEGMENT_SECONDS).ceil() as i64)
+            .clamp(0, MAX_DANMAKU_SEGMENTS);
+        tokio::spawn(fetch_danmaku(
+            self.resolver.clone(),
+            item.request(),
+            self.root.join(&item.id),
+            count,
+        ));
     }
 
     pub fn pause(&self, id: &str) -> DownloadResult<DownloadItem> {
@@ -805,6 +876,16 @@ async fn download_item(
             }
         }
     };
+    if item.cache_danmaku && duration > 0.0 && outcome.status == DownloadStatus::Completed {
+        let count =
+            ((duration / DANMAKU_SEGMENT_SECONDS).ceil() as i64).clamp(0, MAX_DANMAKU_SEGMENTS);
+        tokio::spawn(fetch_danmaku(
+            manager.resolver.clone(),
+            request.clone(),
+            dir.clone(),
+            count,
+        ));
+    }
     if outcome.status == DownloadStatus::Completed {
         updated.status = DownloadStatus::Completed;
     }
@@ -908,6 +989,47 @@ fn source_total(source: &ResolvedSource) -> Option<u64> {
             (total > 0).then_some(total)
         }
     }
+}
+
+async fn fetch_danmaku(
+    resolver: SharedResolver,
+    request: crate::source::DownloadRequest,
+    directory: PathBuf,
+    count: i64,
+) {
+    let directory = directory.join(DANMAKU_DIRECTORY);
+    if tokio::fs::create_dir_all(&directory).await.is_err() {
+        return;
+    }
+    let permits = Arc::new(tokio::sync::Semaphore::new(DANMAKU_CONCURRENCY));
+    let mut tasks = tokio::task::JoinSet::new();
+    for segment in 1..=count {
+        let destination = directory.join(format!("{segment}.json"));
+        if tokio::fs::try_exists(&destination).await.unwrap_or(false) {
+            continue;
+        }
+        let resolver = resolver.clone();
+        let request = request.clone();
+        let permits = permits.clone();
+        tasks.spawn(async move {
+            let Ok(_permit) = permits.acquire_owned().await else {
+                return;
+            };
+            let Ok(bytes) = resolver.danmaku(&request, segment).await else {
+                return;
+            };
+            if bytes.is_empty() || bytes.len() > MAX_DANMAKU_BYTES {
+                return;
+            }
+            let temporary = destination.with_extension("json.tmp");
+            if tokio::fs::write(&temporary, bytes).await.is_ok() {
+                if tokio::fs::rename(&temporary, &destination).await.is_err() {
+                    let _ = tokio::fs::remove_file(temporary).await;
+                }
+            }
+        });
+    }
+    while tasks.join_next().await.is_some() {}
 }
 
 fn validate_source(source: &ResolvedSource) -> DownloadResult<()> {

@@ -1,8 +1,8 @@
 import { cleanup, computed, effect, List, resource, signal, Text, View, type ListRef } from "nsh";
-import { Settings, Video as NativeVideo, type DanmakuAppearance, type DanmakuFilter, type VideoDanmakuItem } from "rlive-native";
+import { Settings, Video as NativeVideo, type DanmakuAppearance, type DanmakuFilter, type VideoDanmakuItem, type VideoDanmakuPage } from "rlive-native";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
-import { Button, EmptyState, LoadingIndicator } from "../ui";
+import { Button, EmptyState, IconButton, LoadingIndicator } from "../ui";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { danmakuIndexAt, danmakuKey } from "./videoDanmakuTimeline";
 import { videoErrorText } from "./videoFeed";
@@ -11,10 +11,15 @@ export { danmakuIndexAt, danmakuKey } from "./videoDanmakuTimeline";
 
 const SEGMENT_SECONDS = 360;
 
-export function createVideoDanmaku(props: {
+export function VideoDanmakuToggle(props: { visible: boolean; onToggle?: () => void }) {
+  return <IconButton icon={props.visible ? "message-square-text" : "message-square-off"} label={props.visible ? "关闭飘屏" : "开启飘屏"}
+    size="media" selected={props.visible} disabled={!props.onToggle} onPress={props.onToggle} />;
+}
+
+type DanmakuSource = { id: string; partId: string } | { loadSegment: (segment: number) => Promise<VideoDanmakuPage> };
+
+export function createVideoDanmaku(props: DanmakuSource & {
   kind: string;
-  id: string;
-  partId: string;
   clock: () => PlaybackClock;
   initialPosition: number;
   active: () => boolean;
@@ -47,7 +52,10 @@ export function createVideoDanmaku(props: {
       next.delete(segment);
       return next;
     });
-    void NativeVideo.danmaku(props.kind, props.id, props.partId, segment).then(({ items }) => {
+    const page = "loadSegment" in props
+      ? props.loadSegment(segment)
+      : NativeVideo.danmaku(props.kind, props.id, props.partId, segment);
+    void page.then(({ items }) => {
       if (disposed) return;
       segments.set(segment, items);
       revision.update((value) => value + 1);

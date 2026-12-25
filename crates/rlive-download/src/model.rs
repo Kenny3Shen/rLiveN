@@ -37,6 +37,8 @@ pub struct DownloadItem {
     pub duration: f64,
     pub quality: i64,
     pub quality_label: String,
+    #[serde(default)]
+    pub cache_danmaku: bool,
     pub status: DownloadStatus,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
@@ -73,6 +75,7 @@ pub struct DownloadStart {
     pub content_id: String,
     pub part_id: String,
     pub quality: i64,
+    pub cache_danmaku: bool,
     pub title: String,
     pub cover: String,
     pub author: String,

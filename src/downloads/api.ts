@@ -1,6 +1,7 @@
 import type {
   NativeVideoDownloadItem,
   NativeVideoDownloadPlayback,
+  VideoDanmakuPage,
 } from "rlive-native";
 import { VideoDownloads } from "./native";
 import type {
@@ -81,6 +82,10 @@ export const downloadsApi = {
 
   async playbackInfo(id: string): Promise<DownloadPlaybackInfo> {
     return normalizePlayback(await VideoDownloads.playbackInfo(id));
+  },
+
+  danmaku(id: string, segment: number): Promise<VideoDanmakuPage> {
+    return VideoDownloads.danmaku(id, segment);
   },
 
   reportWatchProgress(
