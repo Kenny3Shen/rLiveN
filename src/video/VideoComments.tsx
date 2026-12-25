@@ -1,10 +1,12 @@
 import { batch, computed, effect, Image, keymap, linkedSignal, List, openUrl, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type WheelEvent } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoComment } from "rlive-native";
 import { formatOnline } from "../live/liveModel";
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, LoadingIndicator, SwapIcon } from "../ui";
 import { InlineAction, InlineLink } from "../ui/InlineLink";
 import { controlMotion, createEntrance, motionDuration } from "../ui/motion";
+import { isMobile } from "../shell/device";
 import { videoCover, VideoFeedFooter } from "./VideoCatalog";
 import { CommentEmote } from "./CommentEmote";
 import { createVideoFeed } from "./videoFeed";
@@ -107,6 +109,7 @@ export function VideoComments(props: {
   id: string;
   onSeek?: (seconds: number) => void;
   onDialogOpenChange?: (open: boolean) => void;
+  onRepliesOpenChange?: (open: boolean, back: (() => void) | null) => void;
 }) {
   const order = signal<Sort>("hot");
   const sortLabel = () => order() === "hot" ? "最热" : "最新";
@@ -135,6 +138,21 @@ export function VideoComments(props: {
   effect(() => {
     const open = viewerOpen();
     untracked(() => props.onDialogOpenChange?.(open));
+  });
+  effect(() => {
+    const open = threads() !== null;
+    untracked(() => props.onRepliesOpenChange?.(open, open ? () => threads.set(null) : null));
+  });
+  effect(() => {
+    if (!isMobile || !threads()) return;
+    const back = () => threads.set(null);
+    const stopEscape = keymap.bind("escape", back, { scope: "app" });
+    const stopBack = BackHandler.on("press", () => {
+      if (!threads()) return false;
+      back();
+      return true;
+    });
+    return () => { stopEscape(); stopBack(); };
   });
 
   function toggleSort() {

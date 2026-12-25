@@ -27,6 +27,8 @@ export function VideoShorts(props: {
   onOpen: (route: VideoRoute) => void;
 }) {
   const comments = signal(false);
+  const commentReplies = signal(false);
+  const commentRepliesBack = signal<(() => void) | null>(null);
   const dialog = signal(false);
   const popup = signal(false);
   const clean = signal(false);
@@ -82,6 +84,8 @@ export function VideoShorts(props: {
 
   function closeComments() {
     comments.set(false);
+    commentReplies.set(false);
+    commentRepliesBack.set(null);
     if (!isMobile) commentTrigger?.focus();
   }
 
@@ -488,12 +492,18 @@ export function VideoShorts(props: {
       <If when={isMobile || (comments() && card() && !fullscreen.fullScreen())}>
         <ShortsComments
           open={comments() && props.active && Boolean(card())}
+          repliesOpen={commentReplies()}
+          repliesBack={commentRepliesBack()}
           entries={entries()}
           onSeek={(seconds) => {
             seek?.(seconds);
             if (isMobile) closeComments();
           }}
           onDialogOpenChange={dialog.set}
+          onRepliesOpenChange={(open, back) => {
+            commentReplies.set(open);
+            commentRepliesBack.set(back);
+          }}
           onClose={closeComments}
         />
       </If>
@@ -638,9 +648,12 @@ function ShortsDanmaku(props: { item: VideoCard; clock: () => PlaybackClock; onR
 
 function ShortsComments(props: {
   open: boolean;
+  repliesOpen: boolean;
+  repliesBack: (() => void) | null;
   entries: VideoCard[];
   onSeek: (seconds: number) => void;
   onDialogOpenChange: (open: boolean) => void;
+  onRepliesOpenChange: (open: boolean, back: (() => void) | null) => void;
   onClose: () => void;
 }) {
   const reveal = isMobile ? undefined : createEntrance("forward");
@@ -663,6 +676,7 @@ function ShortsComments(props: {
             id={item().aid || item().id}
             onSeek={props.onSeek}
             onDialogOpenChange={props.onDialogOpenChange}
+            onRepliesOpenChange={props.onRepliesOpenChange}
           />
         )}
       </Each>
@@ -677,7 +691,9 @@ function ShortsComments(props: {
       grabber
       grabberAccessibilityLabel="调整评论面板高度"
       closeOnSwipe
+      closeOnEscape={!props.repliesOpen}
       popupClass="rounded-t-2xl bg-sidebar pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      onCancel={() => { if (props.repliesOpen) props.repliesBack?.(); }}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
     >
       {content()}

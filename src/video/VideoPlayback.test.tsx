@@ -27,6 +27,35 @@ const modules = {
   },
 };
 
+const COMMENTS = {
+  items: [{
+    id: "comment-1",
+    author: "评论用户",
+    content: "一级评论",
+    createdAt: 0,
+    likeCount: 0,
+    isUploader: false,
+    likedByUp: false,
+    pictures: [] as string[],
+    replies: [{
+      id: "reply-1",
+      author: "回复用户",
+      content: "二级回复",
+      createdAt: 0,
+      likeCount: 0,
+      isUploader: false,
+      likedByUp: false,
+      pictures: [] as string[],
+      replies: [],
+      replyCount: 0,
+    }],
+    replyCount: 1,
+  }],
+  hasMore: false,
+  total: 1,
+  nextPage: null,
+};
+
 test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取消和锁定不串手势", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
@@ -235,6 +264,45 @@ test("手机短视频独立切换画幅，评论从底部展开，详情返回�
   await app.waitFor(entry);
 }, 15_000);
 
+test("短视频评论楼层通过系统返回先回一级再关闭面板", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async () => ({ items: [], hasMore: false }),
+      "Video.shorts": async () => ({
+        items: [{
+          id: "BV1", kind: "ugc", siteId: "bilibili", title: "推荐片1", cid: 1, aid: "1",
+          author: "作者", authorId: "100", duration: 60, cover: "", playCount: 80,
+        }],
+        hasMore: false,
+      }),
+      "Video.open": async () => ({ sessionId: "short", url: "https://example.test/short.mp4" }),
+      "Video.comments": async () => COMMENTS,
+      "Video.commentReplies": async () => ({ items: COMMENTS.items[0].replies, hasMore: false, total: 1, nextPage: null }),
+      "VideoLibrary.videoFollowList": async () => [],
+      "VideoLibrary.videoFollowGroupList": async () => [],
+      "LiveDanmakuSend.status": async () => ({ available: false }),
+    } },
+  });
+  await app.waitFor("id:video-shorts-open");
+  await app.press("id:video-shorts-open");
+  await app.waitFor("推荐片1");
+  await app.press("id:shorts-comment-button");
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-content-reply-1");
+
+  await app.back();
+
+  await app.waitFor("id:video-comment-reply-preview-reply-1");
+  expect(app.shows("id:shorts-comments")).toBe(true);
+  await app.back();
+  await app.waitFor("id:shorts-comments", { state: "gone" });
+}, 15_000);
+
 test("下载当前集每次默认同时缓存弹幕，可关闭并只提交本次选择", async () => {
   const choices: boolean[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
@@ -381,6 +449,28 @@ test("手机竖屏把视频详情放在画面下方，旋转后收起并在返�
   await app.waitFor("id:video-playback-sidebar");
   expect(app.layout("id:seekable-player")?.height).toBe(player.height);
   expect(app.shows("id:seekable-player")).toBe(true);
+}, 15_000);
+
+test("手机评论楼层通过系统返回回到一级评论", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 412, height: 850, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.comments": async () => COMMENTS,
+      "Video.commentReplies": async () => ({ items: COMMENTS.items[0].replies, hasMore: false, total: 1, nextPage: null }),
+    } },
+  });
+  await app.waitFor("id:video-sidebar-comments");
+  await app.press("id:video-sidebar-comments");
+  await app.waitFor("id:video-comment-content-comment-1");
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-content-reply-1");
+
+  await app.back();
+
+  await app.waitFor("id:video-comment-reply-preview-reply-1");
+  expect(app.shows("id:video-comments")).toBe(true);
+  expect(app.shows("id:video-comment-content-reply-1")).toBe(false);
 }, 15_000);
 
 test("手机默认收起选区和合集，点按后可以展开", async () => {
