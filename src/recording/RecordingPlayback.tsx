@@ -14,7 +14,6 @@ import { bindPlayerMediaSession } from "../player/mediaSession";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
-import { PlayerTouchFeedback } from "../player/PlayerTouchFeedback";
 import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
 import { createPlayerTouchFeedback } from "../player/touchFeedback";
@@ -397,17 +396,15 @@ export function RecordingPlayback(props: {
           </If>
           <PlayerTouchSurface
             testID="recording-playback-surface"
+            feedbackTestID="recording-playback-touch-feedback"
+            feedback={touchFeedback.message}
             onPress={pressStage}
-            canSeek={canSwipeSeek}
+            seek={{ enabled: canSwipeSeek, position, duration, onPreview: previewSeek, onSeek: commitSeek }}
             canHold={canHoldSpeed}
-            position={position}
-            duration={duration}
-            onPreview={previewSeek}
-            onSeek={commitSeek}
             onHold={holdSpeed}
             onActivity={chrome.reveal}
+            locked={() => popupOpen() || sidebarOpen() || !canControl()}
           />
-          <PlayerTouchFeedback testID="recording-playback-touch-feedback" message={touchFeedback.message} />
           <If when={!error() && (media.loading() || (!advanced() && !paused()) || buffering())}>
             <View class="absolute inset-0 items-center justify-center gap-[7.2px]" style={{ pointerEvents: "none" }}>
               <Icon name="loader-circle" size={18} tone="media" class={spinMotion} />

@@ -8,6 +8,7 @@ import {
   keymap,
   linkedSignal,
   reduceMotion,
+  safeArea,
   signal,
   Text,
   untracked,
@@ -20,12 +21,13 @@ import {
 import { Slider } from "nsh/base";
 import type { VideoCard } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator } from "../ui";
-import { MediaHoverPopover } from "../ui/MediaPopup";
+import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { fadeMotion, motionDuration } from "../ui/motion";
+import { isMobile } from "../shell/device";
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
-import { createPlayerFullscreen } from "../player/fullscreen";
+import { createPlayerFullscreen, mobileFullscreenActive } from "../player/fullscreen";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
@@ -35,6 +37,9 @@ const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
 const SNAP_SPRING = { stiffness: 360, damping: 34, mass: 1 } as const;
 const RETURN_SPRING = { stiffness: 460, damping: 38, mass: 1 } as const;
+const VERTICAL_PAN = { activeOffsetY: 12, failOffsetX: 12 } as const;
+const MOBILE_RAIL_CLEARANCE = 84;
+const MOBILE_INFO_CLEARANCE = 76;
 
 export function ShortsStage(props: {
   active: boolean;
@@ -67,6 +72,7 @@ export function ShortsStage(props: {
   centerAction?: JSX.Element;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
 }) {
+  const mobile = isMobile;
   const position = linkedSignal(() => { props.src; return 0; });
   const length = linkedSignal(() => { props.src; return 0; });
   const preview = linkedSignal<number | null>(() => { props.src; return null; });
@@ -78,6 +84,7 @@ export function ShortsStage(props: {
   const rate = signal(1);
   const autoNext = signal(false);
   const audioOpen = signal(false);
+  const danmakuOpen = signal(false);
   const seekPending = linkedSignal(() => { props.src; return false; });
   const focused = signal(false);
   const stageHeight = signal(640);
@@ -98,7 +105,8 @@ export function ShortsStage(props: {
   const failure = () => props.error || nativeFailure();
   const available = () => Boolean(props.src && !failure());
   const rateOpen = linkedSignal(() => { available(); return false; });
-  const popupOpen = () => audioOpen() || rateOpen() || props.dialogOpen === true;
+  const ownPopupOpen = () => audioOpen() || rateOpen() || danmakuOpen();
+  const popupOpen = () => ownPopupOpen() || props.dialogOpen === true;
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
   const accelerated = linkedSignal(() => {
     props.currentItem?.id;
@@ -124,6 +132,8 @@ export function ShortsStage(props: {
   let lastClock: number | null = null;
   let seeking: number | null = null;
   let pendingSeek: number | null = null;
+  let pendingStep: -1 | 1 | null = null;
+  let pendingStepFrame: number | undefined;
   let seekUntil = 0;
   let disposed = false;
 
@@ -238,6 +248,30 @@ export function ShortsStage(props: {
     });
   }
 
+  effect(() => {
+    if (!isActive()) {
+      pendingStep = null;
+      return;
+    }
+    const direction = pendingStep;
+    if (popupOpen() || direction === null) return;
+    pendingStep = null;
+    untracked(() => animateStep(direction));
+  });
+
+  function stepFromMenu(direction: -1 | 1) {
+    rateOpen.set(false);
+    pendingStep = direction;
+    if (pendingStepFrame !== undefined) cancelAnimationFrame(pendingStepFrame);
+    pendingStepFrame = requestAnimationFrame(() => {
+      pendingStepFrame = undefined;
+      const pending = pendingStep;
+      if (disposed || !isActive() || pending === null || popupOpen()) return;
+      pendingStep = null;
+      animateStep(pending);
+    });
+  }
+
   function pressStage(clickCount: number) {
     if (!clickCount || popupOpen()) return;
     stage?.focus();
@@ -275,7 +309,7 @@ export function ShortsStage(props: {
   effect(() => { props.onSeekReady?.(seek); });
   effect(() => { props.onStepReady?.((dir) => animateStep(dir)); });
   effect(() => {
-    const open = popupOpen();
+    const open = ownPopupOpen();
     untracked(() => props.onDialogOpenChange?.(open));
   });
 
@@ -301,6 +335,7 @@ export function ShortsStage(props: {
 
   cleanup(() => {
     disposed = true;
+    if (pendingStepFrame !== undefined) cancelAnimationFrame(pendingStepFrame);
     video = undefined;
     stage = undefined;
     rateTrigger = null;
@@ -314,7 +349,9 @@ export function ShortsStage(props: {
       ref={(node) => { stage = node; }}
       focusable
       accessibilityLabel="短视频播放画面"
-      accessibilityHint="上下方向键或滚轮换片，空格或 K 暂停，长按画面临时三倍速，M 静音，F 全屏"
+      accessibilityHint={mobile
+        ? "上下滑动换片，轻点暂停或继续，长按画面临时三倍速"
+        : "上下方向键或滚轮换片，空格或 K 暂停，长按画面临时三倍速，M 静音，F 全屏"}
       class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}
@@ -405,12 +442,12 @@ export function ShortsStage(props: {
                   }}
                   onEnd={() => {
                     if (removed || !current() || !advanced()) return;
-                    if (autoNext()) animateStep(1);
+                    if (autoNext() && !popupOpen() && !incoming()) animateStep(1);
                     else seek(0);
                   }}
                   onError={() => {
                     if (removed) return;
-                    if (current()) nativeFailure.set("Windows 播放器无法打开此媒体。");
+                    if (current()) nativeFailure.set("播放器无法打开此媒体。");
                     else failed = true;
                   }}
                 />
@@ -438,7 +475,7 @@ export function ShortsStage(props: {
       {/* 舞台手势层：单击暂停、长按 3x、滚轮切条、跟手上下拖拽 */}
       <ShortsGestures
         drag={drag}
-        disabled={() => !isActive() || popupOpen()}
+        disabled={() => !isActive() || popupOpen() || Boolean(incoming())}
         onPress={pressStage}
         onStep={(dir, velocityY) => animateStep(dir, velocityY)}
         onCancelDrag={springBack}
@@ -488,7 +525,14 @@ export function ShortsStage(props: {
       <View
         testID="seekable-player-hud"
         class="absolute inset-x-0 top-0 z-20 flex-row items-center justify-between gap-2 px-3 pb-2 pt-2"
-        style={{ pointerEvents: "box-none" }}
+        style={{
+          pointerEvents: "box-none",
+          ...(mobileFullscreenActive() ? {
+            paddingTop: Math.max(8, safeArea().top),
+            paddingLeft: Math.max(12, safeArea().left),
+            paddingRight: Math.max(12, safeArea().right),
+          } : {}),
+        }}
       >
         <IconButton
           icon="chevron-left"
@@ -506,26 +550,41 @@ export function ShortsStage(props: {
 
       {/* 右侧竖排互动栏（清屏时淡出） */}
       <View
-        class={`absolute bottom-20 right-16 z-20 items-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+        class={`absolute z-20 items-center ${mobile ? "bottom-[84px] right-3" : "bottom-20 right-16"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        style={{
+          pointerEvents: props.clean ? "none" : "box-none",
+          ...(mobile && mobileFullscreenActive() ? {
+            bottom: MOBILE_RAIL_CLEARANCE + safeArea().bottom,
+            right: 12 + safeArea().right,
+          } : {}),
+        }}
         accessibilityElementsHidden={props.clean}
       >
         {props.actionRail}
       </View>
 
       {/* 最右侧垂直居中的上下切换胶囊（清屏时淡出） */}
-      <View
-        class={`absolute inset-y-0 right-4 z-20 justify-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
-        accessibilityElementsHidden={props.clean}
-      >
-        {props.stepControls}
-      </View>
+      <If when={!mobile}>
+        <View
+          class={`absolute inset-y-0 right-4 z-20 justify-center ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+          style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+          accessibilityElementsHidden={props.clean}
+        >
+          {props.stepControls}
+        </View>
+      </If>
 
       {/* 左下悬浮信息区（清屏时淡出） */}
       <View
-        class={`absolute bottom-16 left-5 right-36 z-20 ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-        style={{ pointerEvents: props.clean ? "none" : "box-none" }}
+        class={`absolute z-20 ${mobile ? "bottom-[76px] left-3 right-20" : "bottom-16 left-5 right-36"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
+        style={{
+          pointerEvents: props.clean ? "none" : "box-none",
+          ...(mobile && mobileFullscreenActive() ? {
+            bottom: MOBILE_INFO_CLEARANCE + safeArea().bottom,
+            left: 12 + safeArea().left,
+            right: 80 + safeArea().right,
+          } : {}),
+        }}
         accessibilityElementsHidden={props.clean}
       >
         {props.mediaInfo}
@@ -535,7 +594,14 @@ export function ShortsStage(props: {
       <View
         testID="shorts-bottom-bar"
         class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
-        style={{ pointerEvents: "box-none" }}
+        style={{
+          pointerEvents: "box-none",
+          ...(mobileFullscreenActive() ? {
+            paddingBottom: Math.max(8, safeArea().bottom),
+            paddingLeft: Math.max(12, safeArea().left),
+            paddingRight: Math.max(12, safeArea().right),
+          } : {}),
+        }}
       >
         <Slider
           testID="media-timeline"
@@ -567,57 +633,158 @@ export function ShortsStage(props: {
               disabled={!available()}
               onPress={togglePause}
             />
-            <Text class="px-1 text-xs tabular-nums text-media-controls-foreground/85">
+            <Text class="min-w-0 shrink px-1 text-xs tabular-nums text-media-controls-foreground/85">
               {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
             </Text>
-            <IconButton
-              icon="refresh-cw"
-              label="刷新播放"
-              size="media"
-              tone="media"
-              disabled={!props.src && !failure()}
-              onPress={() => props.onRetry(position())}
-            />
-            <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+            <If when={!mobile}>
+              <IconButton
+                icon="refresh-cw"
+                label="刷新播放"
+                size="media"
+                tone="media"
+                disabled={!props.src && !failure()}
+                onPress={() => props.onRetry(position())}
+              />
+              <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+            </If>
           </View>
 
-          <If when={props.centerAction}>
+          <If when={!mobile && Boolean(props.centerAction)}>
             <View class="min-w-0 flex-1 items-center px-2">
               <View class="w-full max-w-72 min-w-0">{props.centerAction}</View>
             </View>
           </If>
 
-          <View class="shrink-0 flex-row items-center gap-1">
-            <MediaHoverPopover
+          <If when={mobile}>
+            <View class="min-w-0 flex-1" />
+          </If>
+
+          <If when={mobile && Boolean(props.centerAction)}>
+            <MediaPanel
+              open={danmakuOpen()}
+              onOpenChange={danmakuOpen.set}
+              title="发送弹幕"
+              placement="bottom"
+              popupClass="px-0 pb-0"
+              trigger={(onPress) => (
+                <IconButton
+                  icon="message-square-text"
+                  label="发送弹幕"
+                  size="media"
+                  tone="media"
+                  disabled={!props.src}
+                  onPress={onPress}
+                />
+              )}
+            >
+              <View class="pb-2">{props.centerAction}</View>
+            </MediaPanel>
+          </If>
+
+          <If when={!mobile}>
+            <View class="shrink-0 flex-row items-center gap-1">
+              <MediaHoverPopover
+                open={rateOpen()}
+                disabled={() => !available()}
+                onCancel={() => rateTrigger?.focus()}
+                onOpenChange={({ open }) => rateOpen.set(open)}
+                placement="top"
+                radiusClass="rounded-xl"
+                popupClass="w-28 gap-0.5 p-1.5"
+                trigger={(events) => (
+                  <Button
+                    {...events}
+                    variant="media"
+                    size="compact"
+                    testID="shorts-rate-toggle"
+                    label={rate() === 1 ? "倍速" : `${rate()}x`}
+                    accessibilityLabel={`播放倍速 ${rate()} 倍`}
+                    disabled={!available()}
+                    viewRef={(node) => { rateTrigger = node; }}
+                  />
+                )}
+              >
+                <View class="gap-0.5">
+                  <Each of={RATES} key={(value) => value}>
+                    {(value) => (
+                      <Button
+                        variant="media"
+                        size="compact"
+                        label={`${value()}x`}
+                        selected={rate() === value()}
+                        onPress={() => {
+                          rate.set(value());
+                          rateOpen.set(false);
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </MediaHoverPopover>
+
+              <Button
+                variant="media"
+                size="compact"
+                testID="shorts-autonext-toggle"
+                label={autoNext() ? "连播" : "循环"}
+                accessibilityLabel={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
+                selected={autoNext()}
+                onPress={() => autoNext.update((value) => !value)}
+              />
+
+              <Button
+                variant="media"
+                size="compact"
+                testID="shorts-clean-toggle"
+                label={props.clean ? "显示界面" : "清屏"}
+                accessibilityLabel={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
+                selected={props.clean}
+                onPress={props.onToggleClean}
+              />
+
+              <IconButton
+                icon={fullScreen() ? "minimize-2" : "expand"}
+                label={fullScreen() ? "退出全屏" : "全屏"}
+                size="media"
+                tone="media"
+                disabled={!available() && !fullScreen()}
+                onPress={toggleNativeFullScreen}
+              />
+            </View>
+          </If>
+
+          <If when={mobile}>
+            <MediaHoverMenu
               open={rateOpen()}
               disabled={() => !available()}
               onCancel={() => rateTrigger?.focus()}
               onOpenChange={({ open }) => rateOpen.set(open)}
               placement="top"
+              accessibilityLabel="播放设置"
               radiusClass="rounded-xl"
-              popupClass="w-28 gap-0.5 p-1.5"
+              popupClass="w-64 gap-1 p-2"
               trigger={(events) => (
-                <Button
+                <IconButton
                   {...events}
-                  variant="media"
-                  size="compact"
-                  testID="shorts-rate-toggle"
-                  label={rate() === 1 ? "倍速" : `${rate()}x`}
-                  accessibilityLabel={`播放倍速 ${rate()} 倍`}
+                  icon="media-settings"
+                  label="播放设置"
+                  size="media"
+                  tone="media"
+                  testID="shorts-playback-settings"
                   disabled={!available()}
                   viewRef={(node) => { rateTrigger = node; }}
                 />
               )}
             >
-              <View class="gap-0.5">
+              <MediaMenuHeading label="播放倍速" />
+              <View role="group" accessibilityLabel="播放倍速" class="grid grid-cols-3 gap-1">
                 <Each of={RATES} key={(value) => value}>
                   {(value) => (
-                    <Button
-                      variant="media"
-                      size="compact"
-                      label={`${value()}x`}
-                      selected={rate() === value()}
-                      onPress={() => {
+                    <MediaMenuOption
+                      label={`${value()} 倍`}
+                      layout="tile"
+                      checked={rate() === value()}
+                      onSelect={() => {
                         rate.set(value());
                         rateOpen.set(false);
                       }}
@@ -625,37 +792,68 @@ export function ShortsStage(props: {
                   )}
                 </Each>
               </View>
-            </MediaHoverPopover>
 
-            <Button
-              variant="media"
-              size="compact"
-              testID="shorts-autonext-toggle"
-              label={autoNext() ? "连播" : "循环"}
-              accessibilityLabel={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
-              selected={autoNext()}
-              onPress={() => autoNext.update((value) => !value)}
-            />
+              <MediaMenuSeparator />
+              <MediaMenuHeading label="播放方式" />
+              <View role="group" accessibilityLabel="播放方式" class="grid grid-cols-2 gap-1">
+                <MediaMenuOption
+                  label="自动连播"
+                  toggle
+                  checked={autoNext()}
+                  onSelect={() => {
+                    autoNext.update((value) => !value);
+                    rateOpen.set(false);
+                  }}
+                />
+                <MediaMenuOption
+                  label="清屏"
+                  toggle
+                  checked={props.clean}
+                  onSelect={() => {
+                    rateOpen.set(false);
+                    props.onToggleClean();
+                  }}
+                />
+              </View>
 
-            <Button
-              variant="media"
-              size="compact"
-              testID="shorts-clean-toggle"
-              label={props.clean ? "显示界面" : "清屏"}
-              accessibilityLabel={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
-              selected={props.clean}
-              onPress={props.onToggleClean}
-            />
-
-            <IconButton
-              icon={fullScreen() ? "minimize-2" : "expand"}
-              label={fullScreen() ? "退出全屏" : "全屏"}
-              size="media"
-              tone="media"
-              disabled={!available() && !fullScreen()}
-              onPress={toggleNativeFullScreen}
-            />
-          </View>
+              <MediaMenuSeparator />
+              <MediaMenuHeading label="切换与播放" />
+              <View role="group" accessibilityLabel="切换与播放" class="grid grid-cols-2 gap-1">
+                <MediaMenuOption
+                  label="上一条短视频"
+                  disabled={!props.hasPrevious}
+                  onSelect={() => stepFromMenu(-1)}
+                />
+                <MediaMenuOption
+                  label="下一条短视频"
+                  onSelect={() => stepFromMenu(1)}
+                />
+              </View>
+              <MediaMenuOption
+                label={playerAudioMuted() ? "取消静音" : "静音"}
+                onSelect={() => {
+                  togglePlayerAudioMute();
+                  rateOpen.set(false);
+                }}
+              />
+              <MediaMenuOption
+                label="刷新播放"
+                disabled={!props.src && !failure()}
+                onSelect={() => {
+                  rateOpen.set(false);
+                  props.onRetry(position());
+                }}
+              />
+              <MediaMenuOption
+                label={fullScreen() ? "退出全屏" : "全屏"}
+                disabled={!available() && !fullScreen()}
+                onSelect={() => {
+                  rateOpen.set(false);
+                  toggleNativeFullScreen();
+                }}
+              />
+            </MediaHoverMenu>
+          </If>
         </View>
       </View>
     </View>
@@ -706,6 +904,7 @@ function ShortsGestures(props: {
         props.onStep(deltaY > 0 ? 1 : -1);
       }}
       pan={{ y: props.drag }}
+      panActivation={VERTICAL_PAN}
       onPanStart={() => props.onHold(false)}
       onPanEnd={({ cancelled, translation, velocity }) => {
         props.onHold(false);

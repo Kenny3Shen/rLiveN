@@ -212,7 +212,7 @@ function VideoHudActions(props: {
 }) {
   return <>
     <PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />
-    <If when={!isMobile && props.kind === "ugc"}>
+    <If when={props.kind === "ugc"}>
       <IconButton icon="smartphone" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
     </If>
     {props.children ?? <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" disabled testID="video-more-actions" />}
@@ -445,6 +445,7 @@ function VideoPartPlayback(props: {
   function openShorts() {
     if (watch) saveClock(watch);
     if (props.windowFill) props.onWindowFillChange(false);
+    if (isMobile) props.fullscreen.restoreWindowMode();
     const dimension = work.dimension;
     const portrait = dimension && (dimension.rotate % 2 === 0 ? dimension.height > dimension.width : dimension.width > dimension.height);
     props.onOpen({

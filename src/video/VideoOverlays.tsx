@@ -1,9 +1,11 @@
-import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceMotion, signal, Text, token, untracked, View, type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceMotion, safeArea, signal, Text, token, untracked, View, type AnimatedNode, type CanvasNumber, type CanvasRenderingContext2D } from "nsh";
 import type { DanmakuAppearance, VideoDanmakuItem } from "rlive-native";
 import { danmakuCanvasFont, fitCanvasText, paintCanvasText } from "../live/danmakuCanvasText";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { createVideoDanmakuClock, planVideoDanmakuRamp } from "./videoDanmakuClock";
 import { createVideoDanmakuTimeline, type VideoDanmakuPlacement } from "./videoDanmakuTimeline";
+import { isMobile } from "../shell/device";
+import { mobileFullscreenActive } from "../player/fullscreen";
 
 type CaptionCue = { start: number; end: number; text: string };
 
@@ -57,7 +59,7 @@ export function VideoOverlays(props: {
   let generation = 0;
   let startMs = 0;
   let targetMs = 0;
-  let layout: { width: number; height: number; font: string; area: number; speed: number; reduced: boolean; collect: ReturnType<typeof createVideoDanmakuTimeline> } | undefined;
+  let layout: { width: number; height: number; topInset?: number; font: string; area: number; speed: number; reduced: boolean; collect: ReturnType<typeof createVideoDanmakuTimeline> } | undefined;
 
   function reset(positionMs: number) {
     playhead.set(positionMs);
@@ -130,11 +132,14 @@ export function VideoOverlays(props: {
     const reduced = reduceMotion();
     const font = danmakuCanvasFont(appearance.fontSize);
     const { fontSize, area, speed, opacity } = appearance;
+    const topInset = isMobile
+      ? mobileFullscreenActive() ? Math.max(0, safeArea().top) : 0
+      : undefined;
     context.font = font;
     context.textBaseline = "middle";
     context.lineJoin = "round";
-    if (layout?.width !== width || layout.height !== height || layout.font !== font || layout.area !== area || layout.speed !== speed || layout.reduced !== reduced) {
-      layout = { width, height, font, area, speed, reduced, collect: createVideoDanmakuTimeline({ width, height, fontSize, area, speed }, reduced, startMs) };
+    if (layout?.width !== width || layout.height !== height || layout.topInset !== topInset || layout.font !== font || layout.area !== area || layout.speed !== speed || layout.reduced !== reduced) {
+      layout = { width, height, topInset, font, area, speed, reduced, collect: createVideoDanmakuTimeline({ width, height, fontSize, area, speed, topInset }, reduced, startMs) };
     }
     const placements = layout.collect(entries, range.positionMs, range.throughMs, (item) => {
       const maxWidth = width * 0.9;

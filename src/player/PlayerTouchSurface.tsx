@@ -1,21 +1,33 @@
-import { platform, View, type PressEvent } from "nsh";
+import { cleanup, platform, View, type PressEvent } from "nsh";
+import { AlertDialog } from "../ui";
+import { createMobileSystemLevels, type MobileSystemSide } from "./mobileSystemLevels";
+import { preparePlayerAudioForSystemVolume } from "./playerAudioPreference";
+import { PlayerTouchFeedback } from "./PlayerTouchFeedback";
 import { canCommitTouchSwipe, touchSwipeTarget } from "./touch";
+import { createPlayerTouchFeedback } from "./touchFeedback";
 
 export function PlayerTouchSurface(props: {
   testID: string;
+  feedbackTestID: string;
+  feedback?: () => string | null;
   onPress: (event: PressEvent) => void;
-  canSeek: () => boolean;
-  canHold: () => boolean;
-  position: () => number;
-  duration: () => number;
-  onPreview: (seconds: number | null) => void;
-  onSeek: (seconds: number) => void;
-  onHold: (held: boolean) => void;
+  seek?: {
+    enabled: () => boolean;
+    position: () => number;
+    duration: () => number;
+    onPreview: (seconds: number | null) => void;
+    onSeek: (seconds: number) => void;
+  };
+  canHold?: () => boolean;
+  onHold?: (held: boolean) => void;
   onActivity?: () => void;
-  onVerticalAdjust?: (side: "brightness" | "volume", delta: number) => void;
   locked?: () => boolean;
 }) {
   const mobile = !platform.desktop;
+  const levels = createMobileSystemLevels();
+  const feedback = createPlayerTouchFeedback();
+  let disposed = false;
+  cleanup(() => { disposed = true; });
   let stageWidth = 0;
   let originX = 0;
   let originPageX = 0;
@@ -31,14 +43,48 @@ export function PlayerTouchSurface(props: {
   let rejected = false;
   let held = false;
   let suppressPress = false;
-  let adjustmentSide: "brightness" | "volume" | null = null;
+  let adjustmentSide: MobileSystemSide | null = null;
   let lastAdjustmentY = 0;
+  let systemVolumePrepared = false;
+
+  async function requestBrightnessAccess() {
+    try {
+      const { action } = await AlertDialog.show({
+        title: "允许调整系统亮度？",
+        description: "请在系统设置中允许 rLiveN 修改系统设置，返回后重新滑动。亮度调整会影响其他应用。",
+        actions: [
+          { id: "cancel", label: "取消", role: "cancel" },
+          { id: "settings", label: "去设置" },
+        ],
+      });
+      if (disposed || action !== "settings" || await levels.requestBrightnessAccess()) return;
+    } catch {}
+    if (!disposed) feedback.flash("无法打开授权页，请在系统设置中允许修改系统设置。", 2500);
+  }
+
+  function adjust(pageY: number, first: boolean) {
+    if (!adjustmentSide || lastAdjustmentY === pageY) return;
+    const result = levels.adjust(adjustmentSide, (lastAdjustmentY - pageY) * 0.55, first);
+    lastAdjustmentY = pageY;
+    if (result.ok) {
+      if (result.side === "volume" && !systemVolumePrepared) {
+        preparePlayerAudioForSystemVolume();
+        systemVolumePrepared = true;
+      }
+      feedback.flash(`${result.side === "brightness" ? "亮度" : "媒体音量"} ${result.value}%`, 900);
+      return;
+    }
+    adjustmentSide = null;
+    rejected = true;
+    if (result.issue === "permission") void requestBrightnessAccess();
+    else feedback.flash(result.message, 2500);
+  }
 
   function targetFor(translationX: number, translationY: number): number | null {
-    if (!props.canSeek()) return null;
+    if (!props.seek?.enabled()) return null;
     return touchSwipeTarget({
       startPosition,
-      duration: props.duration(),
+      duration: props.seek.duration(),
       translationX,
       translationY,
       stageWidth,
@@ -46,11 +92,19 @@ export function PlayerTouchSurface(props: {
     });
   }
 
-  function preview(translationX: number, translationY: number) {
-    props.onPreview(targetFor(translationX, translationY));
+  function cancel() {
+    suppressPress = true;
+    touchId = undefined;
+    active = false;
+    adjustmentSide = null;
+    systemVolumePrepared = false;
+    props.seek?.onPreview(null);
+    if (held) props.onHold?.(false);
+    held = false;
   }
 
   return (
+    <>
     <View
       testID={props.testID}
       class="absolute inset-0"
@@ -59,25 +113,13 @@ export function PlayerTouchSurface(props: {
       onLayout={({ bounds }) => { stageWidth = bounds.size.width; }}
       onTouchStart={(event) => {
         if (!mobile) return;
-        if (held) props.onHold(false);
-        active = false;
+        cancel();
+        feedback.dismiss();
         rejected = false;
-        suppressPress = false;
-        adjustmentSide = null;
-        held = false;
         velocityX = 0;
-        props.onPreview(null);
         const touch = event.touches.length === 1 ? event.touches[0] : undefined;
-        if (props.locked?.()) {
-          suppressPress = true;
-          touchId = undefined;
-          return;
-        }
-        if (!touch) {
-          touchId = undefined;
-          suppressPress = true;
-          return;
-        }
+        if (!touch || props.locked?.()) return;
+        suppressPress = false;
         touchId = touch.identifier;
         originX = touch.locationX;
         lastAdjustmentY = touch.pageY;
@@ -88,16 +130,10 @@ export function PlayerTouchSurface(props: {
       }}
       onTouchMove={(event) => {
         if (!mobile || touchId === undefined) return;
-        if (event.touches.length !== 1) {
-          touchId = undefined;
-          suppressPress = true;
-          active = false;
-          props.onPreview(null);
-          props.onHold(false);
-          return;
-        }
+        if (event.touches.length !== 1 || props.locked?.()) return cancel();
         const touch = event.touches.find((point) => point.identifier === touchId);
-        if (!touch) return;
+        if (!touch || rejected) return;
+        if (adjustmentSide) return adjust(touch.pageY, false);
         const elapsed = touch.timestamp - lastTimestamp;
         if (elapsed > 0) {
           velocityX = velocityX * 0.3 + (touch.pageX - lastPageX) / elapsed * 1_000 * 0.7;
@@ -110,33 +146,31 @@ export function PlayerTouchSurface(props: {
         const horizontal = Math.abs(translationX);
         const vertical = Math.abs(translationY);
         if (horizontal >= 12 || vertical >= 12) suppressPress = true;
-        if (!active && !rejected) {
+        if (!active) {
           if (horizontal < 12 && vertical < 12) return;
-          if (held) props.onHold(false);
+          if (held) props.onHold?.(false);
           held = false;
-          if (vertical > horizontal * 1.25 && props.onVerticalAdjust && stageWidth > 0) {
+          if (vertical > horizontal * 1.25 && levels.supported && stageWidth > 0) {
             adjustmentSide = originX < stageWidth / 2 ? "brightness" : "volume";
             props.onActivity?.();
-          } else if (horizontal <= vertical * 1.25 || edgeStart || !props.canSeek()) {
+            return adjust(touch.pageY, true);
+          }
+          if (horizontal <= vertical * 1.25 || edgeStart || !props.seek?.enabled()) {
             rejected = true;
             return;
-          } else {
-            active = true;
-            startPosition = props.position();
-            props.onActivity?.();
           }
+          active = true;
+          startPosition = props.seek.position();
+          props.onActivity?.();
         }
-        if (active) preview(translationX, translationY);
-        if (adjustmentSide) {
-          const delta = lastAdjustmentY - touch.pageY;
-          lastAdjustmentY = touch.pageY;
-          if (Math.abs(delta) >= 1) props.onVerticalAdjust?.(adjustmentSide, delta);
-        }
+        props.seek?.onPreview(targetFor(translationX, translationY));
       }}
       onTouchEnd={(event) => {
         if (!mobile || touchId === undefined) return;
         const touch = event.changedTouches.find((point) => point.identifier === touchId);
+        if (props.locked?.()) return cancel();
         if (touch) {
+          if (adjustmentSide) adjust(touch.pageY, false);
           lastPageX = touch.pageX;
           lastPageY = touch.pageY;
           lastTimestamp = touch.timestamp;
@@ -144,39 +178,36 @@ export function PlayerTouchSurface(props: {
         const translationX = lastPageX - originPageX;
         const translationY = lastPageY - originPageY;
         let target: number | null = null;
-        if (active && props.canSeek() && canCommitTouchSwipe({
+        if (active && props.seek?.enabled() && canCommitTouchSwipe({
           translationX,
           translationY,
           velocityX,
         })) target = targetFor(translationX, translationY);
         const wasActive = active;
         active = false;
-        props.onPreview(null);
-        if (target !== null) props.onSeek(target);
-        if (held) props.onHold(false);
+        adjustmentSide = null;
+        systemVolumePrepared = false;
+        props.seek?.onPreview(null);
+        if (target !== null) props.seek?.onSeek(target);
+        if (held) props.onHold?.(false);
         if (wasActive || suppressPress) props.onActivity?.();
         touchId = undefined;
       }}
-      onTouchCancel={() => {
-        if (!mobile) return;
-        suppressPress = true;
-        touchId = undefined;
-        active = false;
-        props.onPreview(null);
-        props.onHold(false);
-      }}
+      onTouchCancel={() => { if (mobile) cancel(); }}
       onLongPress={() => {
-        if (!mobile || touchId === undefined || active || rejected || !props.canHold()) return;
+        if (!mobile || touchId === undefined || active || adjustmentSide || rejected || !props.canHold?.()) return;
         held = true;
         suppressPress = true;
-        props.onHold(true);
+        props.onHold?.(true);
       }}
       onPressUp={() => {
-        if (held) props.onHold(false);
+        if (held) props.onHold?.(false);
       }}
       onPress={(event) => {
         if (!held && !suppressPress) props.onPress(event);
       }}
     />
+    <PlayerTouchFeedback testID={props.feedbackTestID} message={() => feedback.message() ?? props.feedback?.() ?? null} />
+    </>
   );
 }

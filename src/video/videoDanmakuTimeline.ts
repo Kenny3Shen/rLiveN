@@ -6,7 +6,11 @@ const TOP_INSET = 36;
 const BOTTOM_INSET = 72;
 const LANE_GAP = 16;
 
-type Geometry = Pick<DanmakuAppearance, "fontSize" | "area" | "speed"> & { width: number; height: number };
+type Geometry = Pick<DanmakuAppearance, "fontSize" | "area" | "speed"> & {
+  width: number;
+  height: number;
+  topInset?: number;
+};
 type MeasuredText = { text: string; width: number };
 
 export type VideoDanmakuPlacement = MeasuredText & {
@@ -41,9 +45,10 @@ function hasEntry(entries: readonly VideoDanmakuItem[], item: VideoDanmakuItem):
   return false;
 }
 
-export function createVideoDanmakuTimeline({ width, height, fontSize, area, speed }: Geometry, reduced: boolean, startMs: number) {
+export function createVideoDanmakuTimeline({ width, height, fontSize, area, speed, topInset = TOP_INSET }: Geometry, reduced: boolean, startMs: number) {
+  const insetTop = Math.max(0, Number.isFinite(topInset) ? topInset : TOP_INSET);
   const lineHeight = Math.ceil(fontSize * 1.35);
-  const totalLanes = Math.max(0, Math.floor((height - TOP_INSET - BOTTOM_INSET) / lineHeight));
+  const totalLanes = Math.max(0, Math.floor((height - insetTop - BOTTOM_INSET) / lineHeight));
   const laneCount = Math.min(totalLanes, Math.floor(height * area / lineHeight));
   const pixelsPerMs = Math.max(50, speed, width * 1.9 / (MAX_LIFETIME_MS / 1000)) / 1000;
   let source: readonly VideoDanmakuItem[] | undefined;
@@ -80,7 +85,7 @@ export function createVideoDanmakuTimeline({ width, height, fontSize, area, spee
         const text = measure(item);
         if (!text) break;
         const lifetimeMs = direction === 0 ? (reduced ? STATIC_LIFETIME_MS : 4_000) : (width + text.width) / pixelsPerMs;
-        const placement: VideoDanmakuPlacement = { item, ...text, lane, direction, centerY: TOP_INSET + (lane + 0.5) * lineHeight, endMs: at + lifetimeMs };
+        const placement: VideoDanmakuPlacement = { item, ...text, lane, direction, centerY: insetTop + (lane + 0.5) * lineHeight, endMs: at + lifetimeMs };
         occupy(placement);
         if (placement.endMs > nowMs) placements.push(placement);
         break;

@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, token, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator, mediaIconSize } from "../ui";
@@ -13,7 +13,6 @@ import { mobilePortrait } from "./mobileLayout";
 import { PlayerAudioControls } from "./PlayerAudioControls";
 import { PlayerAudioOnlyIndicator } from "./PlayerAudioOnly";
 import { PlayerFailureCard } from "./PlayerFailureCard";
-import { PlayerTouchFeedback } from "./PlayerTouchFeedback";
 import { PlayerLockButton } from "./PlayerLockButton";
 import { PlayerTouchSurface } from "./PlayerTouchSurface";
 import { createStageTap } from "./touch";
@@ -65,7 +64,7 @@ export function SeekablePlayer(props: {
   active?: boolean;
 }) {
   const mobile = !platform.desktop;
-  const mobileVideo = mobile && props.controls === "video";
+  const mobileVideo = mobile && props.controls !== "shorts";
   const position = linkedSignal(() => { props.src; return 0; });
   const length = linkedSignal(() => { props.src; return 0; });
   const preview = linkedSignal<number | null>(() => { props.src; return null; });
@@ -77,8 +76,6 @@ export function SeekablePlayer(props: {
   const buffering = linkedSignal(() => { props.src; return false; });
   const nativeFailure = linkedSignal<string | null>(() => { props.src; return null; });
   const rate = signal(1);
-  const brightness = signal(100);
-  const verticalAdjustment = signal<string | null>(null);
   const shorts = props.controls === "shorts";
   const audioOpen = signal(false);
   const chaptersOpen = signal(false);
@@ -146,7 +143,6 @@ export function SeekablePlayer(props: {
   let playbackSettingsTrigger: ViewRef | null = null;
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
-  let adjustmentTimer: ReturnType<typeof setTimeout> | undefined;
   let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let seekUntil = 0;
@@ -291,7 +287,6 @@ export function SeekablePlayer(props: {
     return () => { buttons(); arrows(); };
   });
   cleanup(() => {
-    if (adjustmentTimer) clearTimeout(adjustmentTimer);
     clearTap();
     video = undefined;
     stage = undefined;
@@ -374,43 +369,21 @@ export function SeekablePlayer(props: {
       </Each>
       <If when={hasCover()}><EntryImage finished={advanced() || !!props.audioOnly} /></If>
       <If when={!props.audioOnly}>{props.renderOverlay?.(clock)}</If>
-      <If when={mobileVideo && brightness() !== 100}>
-        <View
-          testID="video-brightness-overlay"
-          class="absolute inset-0"
-          style={{
-            pointerEvents: "none",
-            backgroundColor: brightness() < 100 ? token("media-stage") : token("media-controls-foreground"),
-            opacity: Math.min(0.5, Math.abs(brightness() - 100) / 100),
-          }}
-        />
-      </If>
       <If when={props.audioOnly && advanced() && !buffering() && !failure()}>
         <PlayerAudioOnlyIndicator testID="seekable-audio-only-indicator" />
       </If>
       <If when={mobileVideo}>
         <PlayerTouchSurface
           testID="video-touch-surface"
+          feedbackTestID="video-touch-feedback"
+          feedback={() => accelerated() ? "3 倍速播放中"
+            : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null}
           onPress={(event) => { if (!popupOpen()) tap(event); }}
-          canSeek={() => isActive() && available() && loaded() && duration() > 0 && !popupOpen()}
+          seek={{ enabled: () => available() && loaded() && duration() > 0, position, duration, onPreview: preview.set, onSeek: seek }}
           canHold={() => running() && !popupOpen()}
-          position={position} duration={duration} onPreview={preview.set} onSeek={seek}
           onHold={accelerated.set} onActivity={chrome.reveal}
-          locked={locked}
-          onVerticalAdjust={(side, delta) => {
-            if (side === "brightness") {
-              brightness.update((value) => Math.max(25, Math.min(150, value + delta * 0.55)));
-              verticalAdjustment.set(`亮度 ${Math.round(brightness())}%`);
-            } else {
-              setPlayerAudioVolume(playerAudioVolumePercent() + delta * 0.55);
-              verticalAdjustment.set(`音量 ${playerAudioVolumePercent()}%`);
-            }
-            if (adjustmentTimer) clearTimeout(adjustmentTimer);
-            adjustmentTimer = setTimeout(() => verticalAdjustment.set(null), 900);
-          }}
+          locked={() => locked() || !isActive() || popupOpen()}
         />
-        <PlayerTouchFeedback testID="video-touch-feedback" message={() => verticalAdjustment() ?? (accelerated() ? "3 倍速播放中"
-          : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null)} />
       </If>
       <If when={!mobileVideo && !shorts}>
         <View class="absolute inset-0" accessible={false} focusable={false} onPress={({ clickCount }) => pressStage(clickCount)} />
@@ -537,7 +510,7 @@ export function SeekablePlayer(props: {
               <If when={!mobile && props.onWindowFillChange && !fullScreen()}>
                 <IconButton icon={props.windowFill ? "shrink" : "expand"} label={props.windowFill ? "退出窗口全屏" : "窗口全屏"} size="media" tone="media" testID="video-window-fill" disabled={!available() && !props.windowFill} onPress={() => props.onWindowFillChange?.(!props.windowFill)} />
               </If>
-              <If when={!mobile || (!shorts && (!mobileVideo || !mobilePortrait()))}>
+              <If when={!mobile || (!shorts && (props.controls === "offline" || !mobilePortrait()))}>
                 <IconButton icon={fullScreen() ? "minimize-2" : props.onWindowFillChange ? "maximize-2" : "expand"} label={fullScreen() ? "退出全屏" : "全屏"} size="media" tone="media" testID="seekable-player-fullscreen" disabled={!available() && !fullScreen()} onPress={toggleNativeFullScreen} />
               </If>
               {props.panelAction}

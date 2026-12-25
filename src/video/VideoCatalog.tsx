@@ -307,6 +307,7 @@ export function VideoCatalog(props: {
   return (
     <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1 bg-background">
       <PageHeader
+        trailingPair={view() === "browse" && catalog.site() === "bilibili"}
         leading={view() === "search" ? (
           <IconButton
             icon="arrow-left"
@@ -328,11 +329,11 @@ export function VideoCatalog(props: {
         ) : undefined}
         trailing={view() === "browse" ? (
           <View class="flex-row items-center gap-1">
-            <If when={!isMobile && catalog.site() === "bilibili"}>
+            <If when={catalog.site() === "bilibili"}>
               <IconButton
                 icon="smartphone"
                 label="短视频"
-                size="iconSm"
+                size={isMobile ? "touchIcon" : "iconSm"}
                 tone="foreground"
                 testID="video-shorts-open"
                 onPress={() => props.onOpen({ kind: "shorts", id: "" })}

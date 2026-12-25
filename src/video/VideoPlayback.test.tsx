@@ -25,6 +25,122 @@ const modules = {
   },
 };
 
+test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取消和锁定不串手势", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "DeviceLevels.read": { brightness: 40, volume: 60, brightnessWritable: true },
+      "DeviceLevels.setBrightness": 62,
+      "DeviceLevels.setVolume": 33,
+    } },
+  });
+  const target = "id:video-touch-surface";
+  await app.waitFor("id:seekable-video");
+  await app.touch([{ id: 1, actions: [
+    { type: "down", target, position: { x: 90, y: 120 } },
+    { type: "move", position: { x: 89, y: 90 } },
+    { type: "move", position: { x: 230, y: 80 } },
+    { type: "up" },
+  ] }]);
+  await app.waitFor("亮度 62%");
+  await app.touch([{ id: 2, actions: [
+    { type: "down", target, position: { x: 270, y: 60 } },
+    { type: "move", position: { x: 268, y: 110 } },
+    { type: "up" },
+  ] }]);
+  await app.waitFor("媒体音量 33%");
+  await app.touch([{ id: 3, actions: [
+    { type: "down", target, position: { x: 70, y: 120 } },
+    { type: "move", position: { x: 115, y: 120 } },
+    { type: "move", position: { x: 100, y: 45 } },
+    { type: "cancel" },
+  ] }]);
+  expect(app.shows("亮度 62%")).toBe(false);
+  await app.press("id:video-sidebar-toggle");
+  await app.press("id:seekable-player-lock");
+  await app.drag(target, { x: 0, y: 80 });
+  expect(app.shows("媒体音量 33%")).toBe(false);
+});
+
+test("未授权时左滑区每次手势只确认一次，取消不打开授权页", async () => {
+  let requests = 0;
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "DeviceLevels.read": { brightness: 40, volume: 60, brightnessWritable: false },
+      "DeviceLevels.requestBrightnessAccess": async () => { requests++; return true; },
+    } },
+  });
+  await app.waitFor("id:seekable-video");
+  const swipe = () => app.touch([{ id: 1, actions: [
+    { type: "down", target: "id:video-touch-surface", position: { x: 70, y: 120 } },
+    { type: "move", position: { x: 70, y: 100 } },
+    { type: "move", position: { x: 70, y: 80 } },
+    { type: "up" },
+  ] }]);
+  await swipe();
+  expect(app.dialogs().length).toBe(1);
+  expect(requests).toBe(0);
+  app.onDialog(() => "去设置");
+  await swipe();
+  await app.waitUntil(() => requests === 1);
+});
+
+test("手机短视频独立切换画幅，评论从底部展开，详情返回保留当前条目", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async () => ({ items: [], hasMore: false }),
+      "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => ({
+        items: (portrait ? [1, 2] : [3]).map((cid) => ({
+          id: `BV${cid}`, kind: "ugc", siteId: "bilibili", title: `推荐片${cid}`, cid: 1, aid: `${cid}`,
+          author: "作者", authorId: "100", duration: 60, cover: "", playCount: 80,
+        })), hasMore: false,
+      }),
+      "Video.open": async (_kind: string, id: string) => ({ sessionId: id, url: `https://example.test/${id}.mp4` }),
+      "VideoLibrary.videoFollowList": async () => [],
+      "VideoLibrary.videoFollowGroupList": async () => [],
+      "LiveDanmakuSend.status": async () => ({ available: false }),
+    } },
+  });
+  const entry = "id:video-shorts-open";
+  await app.waitFor(entry);
+  expect(app.layout(entry)!.width).toBeGreaterThanOrEqual(48);
+  expect(app.layout("id:video-site-acfun")!.x + app.layout("id:video-site-acfun")!.width).toBeLessThanOrEqual(app.layout(entry)!.x);
+  await app.press("id:video-site-acfun");
+  expect(app.shows(entry)).toBe(false);
+  await app.press("id:video-site-bilibili");
+  await app.press(entry);
+  await app.waitFor("推荐片1");
+  expect(app.layout("id:shorts-action-rail")!.y).toBeGreaterThanOrEqual(64);
+  expect(app.layout("id:shorts-info")!.y + app.layout("id:shorts-info")!.height).toBeLessThanOrEqual(app.layout("id:shorts-bottom-bar")!.y);
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
+  await app.waitFor("推荐片2");
+  await app.press("id:shorts-mixed");
+  await app.waitFor("推荐片3");
+  await app.press("id:shorts-portrait");
+  await app.waitFor("推荐片2");
+  await app.press("id:shorts-comment-button");
+  await app.waitFor("id:video-comments");
+  expect(app.layout("id:shorts-comments")!.width).toBeGreaterThan(340);
+  expect(app.layout("id:seekable-video")!.width).toBe(360);
+  await app.back();
+  await app.waitFor("id:shorts-comments", { state: "gone" });
+  await app.press("id:shorts-detail-button");
+  await app.waitUntil(() => app.enabled("label:看短视频"));
+  await app.press("label:看短视频");
+  await app.waitFor("推荐片2");
+  await app.setViewport(780, 360);
+  expect(app.layout("id:shorts-action-rail")!.y).toBeGreaterThanOrEqual(64);
+  await app.back();
+  await app.waitFor(entry);
+}, 15_000);
+
 test("手机播放操作从底部打开，返回不离开播放器，横屏选择设置后只留详情抽屉", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, modules, reducedMotion: true,

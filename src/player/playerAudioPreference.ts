@@ -118,6 +118,14 @@ export function setPlayerAudioVolume(value: number) {
   markChanged();
 }
 
+export function preparePlayerAudioForSystemVolume() {
+  if (!muted() && volume() === MAX_VOLUME) return;
+  volume.set(MAX_VOLUME);
+  lastAudibleVolume.set(MAX_VOLUME);
+  muted.set(false);
+  markChanged();
+}
+
 export function togglePlayerAudioMute() {
   if (muted() || volume() <= MIN_VOLUME) {
     const restored = playerAudioRestoreVolumePercent();

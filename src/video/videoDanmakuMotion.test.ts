@@ -121,3 +121,14 @@ test("减少动态效果时，采样之间的弹幕也会静态显示并按媒�
   expect(layout(entries, 250, 250, measure)[0]).toMatchObject({ direction: 0, endMs: 2_100 });
   expect(layout(entries, 2_100, 2_100, measure)).toEqual([]);
 });
+
+test("移动端不避开顶部控制栏，仅接受显式传入的安全区", () => {
+  const measure = (item: VideoDanmakuItem) => ({ text: item.content, width: 40 });
+  const first = entry("首条", 0, 6);
+  const desktop = createVideoDanmakuTimeline(geometry, false, 0);
+  const mobile = createVideoDanmakuTimeline({ ...geometry, topInset: 0 }, false, 0);
+  const fullscreen = createVideoDanmakuTimeline({ ...geometry, topInset: 24 }, false, 0);
+  expect(desktop([first], 0, 0, measure)[0]?.centerY).toBe(49.5);
+  expect(mobile([first], 0, 0, measure)[0]?.centerY).toBe(13.5);
+  expect(fullscreen([first], 0, 0, measure)[0]?.centerY).toBe(37.5);
+});

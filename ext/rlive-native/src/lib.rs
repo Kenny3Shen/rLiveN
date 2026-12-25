@@ -18,6 +18,7 @@ mod caption_translation;
 mod chat;
 mod chat_send;
 mod danmaku_favorite;
+mod device_levels;
 mod diagnostics;
 mod display_power;
 mod douyu_checkin;
@@ -51,6 +52,7 @@ use nsh_core::prelude::*;
 
 pub use chat::{LiveChat, LiveChatBatch, LiveChatMessage, LiveChatSpan, LiveSuperChatInfo};
 pub use danmaku_favorite::DanmakuFavoriteItem;
+pub use device_levels::{DeviceLevels, SystemLevelsSnapshot};
 pub use follow::{
     AnchorFollowItem, AnchorFollowLiveStarted, AnchorFollowRefreshStatus, AnchorFollows,
     AnchorTagItem,
@@ -590,6 +592,7 @@ fn native(registry: &mut Registry) {
     registry.module::<douyu_checkin::DouyuCheckin>();
     registry.module::<danmaku_favorite::DanmakuFavorites>();
     registry.module::<diagnostics::AppDiagnostics>();
+    registry.module::<device_levels::DeviceLevels>();
     registry.module::<display_power::DisplayPower>();
     registry.module::<AnchorFollows>();
     registry.module::<Database>();

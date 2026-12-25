@@ -11,10 +11,12 @@ export function PageHeader(props: {
   children?: JSX.Element;
   leading?: JSX.Element;
   trailing?: JSX.Element;
+  trailingPair?: boolean;
 }) {
   const actionPadding = () => {
     if (!isMobile) return fontScale() > 1.25 ? "px-36" : "px-28";
     const left = Boolean(props.leading);
+    if (props.trailingPair) return left ? "pl-14 pr-28" : "pl-3 pr-28";
     const right = Boolean(props.trailing);
     if (left && right) return "px-14";
     if (left) return "pl-14 pr-3";

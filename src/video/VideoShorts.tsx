@@ -1,11 +1,13 @@
-import { cleanup, Clipboard, computed, effect, linkedSignal, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, linkedSignal, safeArea, Scroll, signal, Text, token, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import type { VideoCard } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { formatOnline } from "../live/liveModel";
 import { createPlayerFullscreen } from "../player/fullscreen";
 import type { PlaybackClock } from "../player/SeekablePlayer";
-import { Button, Icon, IconButton, LoadingIndicator, SwapIcon, Tab, Tabs, type IconName } from "../ui";
+import { isMobile } from "../shell/device";
+import { Button, Icon, IconButton, LoadingIndicator, Sheet, SwapIcon, Tab, Tabs, type IconName } from "../ui";
 import { createEntrance, iconMotion } from "../ui/motion";
 import { createShortsFeed } from "./shortsFeed";
 import { createShortsPlayback } from "./shortsPlayback";
@@ -36,7 +38,8 @@ export function VideoShorts(props: {
   let triggerStageStep: ((direction: -1 | 1) => void) | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const canStep = () => props.active && !popup();
+  const popupOpen = () => popup() || dialog() || (isMobile && comments());
+  const canStep = () => props.active && !popupOpen();
   const initial = props.route.initial;
   const portrait = signal(!initial || initial.orientation === "portrait");
   const vertical = createShortsFeed(props.route.id, () => portrait() && canStep(), {
@@ -76,7 +79,7 @@ export function VideoShorts(props: {
 
   function closeComments() {
     comments.set(false);
-    commentTrigger?.focus();
+    if (!isMobile) commentTrigger?.focus();
   }
 
   function back() {
@@ -86,9 +89,27 @@ export function VideoShorts(props: {
 
   const fullscreen = createPlayerFullscreen({
     canEnter: () => props.active,
-    popupOpen: () => !props.active || popup() || dialog(),
+    popupOpen: () => !props.active || popupOpen(),
     onEscape: back,
+    mobileOrientation: () => "portrait",
   });
+
+  if (isMobile) {
+    effect(() => {
+      if (!props.active) {
+        untracked(() => fullscreen.restoreWindowMode());
+        return;
+      }
+      return BackHandler.on("press", () => {
+        if (popupOpen()) return false;
+        if (fullscreen.fullScreen()) fullscreen.restoreWindowMode(true);
+        else back();
+        return true;
+      });
+    });
+  }
+
+  const tabClass = `${isMobile ? "min-h-12" : "min-h-7"} rounded-full px-3 hover:bg-media-control-hover active:bg-media-control-hover`;
 
   // 加载本机已关注 UP 主集合
   effect(() => {
@@ -264,7 +285,7 @@ export function VideoShorts(props: {
         clean={clean()}
         onToggleClean={() => clean.update((value) => !value)}
         fullscreen={fullscreen}
-        dialogOpen={dialog()}
+        dialogOpen={popupOpen()}
         onDialogOpenChange={popup.set}
         onBack={back}
         onRetry={retry}
@@ -284,7 +305,7 @@ export function VideoShorts(props: {
               selected={portrait()}
               testID="shorts-portrait"
               onPress={() => portrait.set(true)}
-              class="min-h-7 rounded-full px-3 hover:bg-media-control-hover active:bg-media-control-hover"
+              class={tabClass}
             >
               <Text class="text-xs font-medium text-media-controls-foreground/75 group-selected:text-media-controls-foreground">竖屏</Text>
             </Tab>
@@ -293,15 +314,16 @@ export function VideoShorts(props: {
               selected={!portrait()}
               testID="shorts-mixed"
               onPress={() => portrait.set(false)}
-              class="min-h-7 rounded-full px-3 hover:bg-media-control-hover active:bg-media-control-hover"
+              class={tabClass}
             >
               <Text class="text-xs font-medium text-media-controls-foreground/75 group-selected:text-media-controls-foreground">混合</Text>
             </Tab>
           </Tabs>
         }
         statusBanner={
-          <If when={notice() || feed().waiting() || feed().error()}>
-            <View class="absolute inset-x-0 top-14 z-30 items-center" style={{ pointerEvents: "box-none" }}>
+          <If when={notice() || feed().waiting() || (card() && feed().error())}>
+            <View class={`absolute inset-x-0 z-30 items-center ${isMobile ? "top-20 px-3" : "top-14"}`}
+              style={{ pointerEvents: "box-none", marginTop: isMobile && fullscreen.fullScreen() ? safeArea().top : 0 }}>
               <View class="max-w-md flex-row items-center gap-2 rounded-full bg-media-popover px-3.5 py-1.5 shadow-lg">
                 <If when={notice()} else={
                   <If when={feed().waiting()} else={
@@ -329,9 +351,9 @@ export function VideoShorts(props: {
         actionRail={
           <If when={card()}>
             {(item) => (
-              <View testID="shorts-action-rail" class="items-center gap-3.5" style={{ pointerEvents: "box-none" }}>
+              <ShortsActionRail>
                 {/* 1. 作者头像 + 快捷关注角标 */}
-                <View class="relative pb-2.5 items-center">
+                <View class={isMobile ? "items-center gap-1" : "relative pb-2.5 items-center"}>
                   <BaseButton
                     testID="shorts-author-avatar"
                     accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
@@ -344,13 +366,13 @@ export function VideoShorts(props: {
                   <If when={item().authorId}>
                     <Button
                       variant="follow"
-                      size="iconXs"
+                      size={isMobile ? "touchIcon" : "iconXs"}
                       testID="shorts-follow-button"
                       accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
                       selected={currentFollowed()}
                       loading={followBusy()}
                       onPress={() => void toggleFollow(item())}
-                      class="absolute bottom-0 rounded-full border border-media-stage shadow-sm"
+                      class={isMobile ? "rounded-full" : "absolute bottom-0 rounded-full border border-media-stage shadow-sm"}
                     >
                       <SwapIcon name={currentFollowed() ? "check" : "plus"} size={14} tone="follow-foreground" />
                     </Button>
@@ -396,7 +418,7 @@ export function VideoShorts(props: {
                   accessibilityLabel="打开视频详情"
                   onPress={openDetail}
                 />
-              </View>
+              </ShortsActionRail>
             )}
           </If>
         }
@@ -450,16 +472,37 @@ export function VideoShorts(props: {
         }
       />
 
-      <If when={comments() && card() && !fullscreen.fullScreen()}>
+      <If when={isMobile || (comments() && card() && !fullscreen.fullScreen())}>
         <ShortsComments
+          open={comments() && props.active && Boolean(card())}
           entries={entries()}
-          onSeek={(seconds) => seek?.(seconds)}
+          onSeek={(seconds) => {
+            seek?.(seconds);
+            if (isMobile) closeComments();
+          }}
           onDialogOpenChange={dialog.set}
           onClose={closeComments}
         />
       </If>
     </View>
   );
+}
+
+function ShortsActionRail(props: { children: JSX.Element }) {
+  if (isMobile) {
+    return (
+      <Scroll
+        testID="shorts-action-rail"
+        scrollbar={false}
+        fadingEdgeLength={12}
+        contentClass="items-center gap-2"
+        style={{ maxHeight: Math.max(48, windowSize().height - safeArea().top - safeArea().bottom - 160) }}
+      >
+        {props.children}
+      </Scroll>
+    );
+  }
+  return <View testID="shorts-action-rail" class="items-center gap-3.5" style={{ pointerEvents: "box-none" }}>{props.children}</View>;
 }
 
 function ShortsRailButton(props: {
@@ -472,6 +515,22 @@ function ShortsRailButton(props: {
   viewRef?: (node: ViewRef | null) => void;
   onPress: () => void;
 }) {
+  if (isMobile) {
+    return (
+      <Button
+        testID={props.testID}
+        variant="media"
+        size="touch"
+        class="w-16 flex-col gap-1 rounded-xl bg-media-stage/45 px-0 py-1 selected:bg-media-control-hover"
+        accessibilityLabel={props.accessibilityLabel}
+        selected={props.selected}
+        onPress={props.onPress}
+      >
+        <SwapIcon name={props.icon} size={20} tone="media" />
+        <Text maxFontSizeMultiplier={1.25} class="truncate text-xs font-medium text-media-controls-foreground">{props.label}</Text>
+      </Button>
+    );
+  }
   return (
     <View class="items-center gap-1">
       <BaseButton
@@ -506,16 +565,16 @@ function ShortsInfo(props: { item: VideoCard; onOpenAuthor: () => void }) {
           accessibilityLabel={props.item.authorId ? `查看 ${props.item.author} 的投稿` : props.item.author}
           disabled={!props.item.authorId}
           onPress={props.onOpenAuthor}
-          class="rounded-md hover:opacity-85 active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
+          class={`${isMobile ? "min-h-12 max-w-full justify-center" : ""} rounded-md hover:opacity-85 active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring`}
         >
           <Text
-            class="text-base font-semibold text-media-controls-foreground"
+            class="truncate text-base font-semibold text-media-controls-foreground"
             style={{ textShadow: [{ x: 0, y: 1, blur: 4, color: token("media-title-shadow") }] }}
           >
             {`@${props.item.author}`}
           </Text>
         </BaseButton>
-        <If when={props.item.playCount > 0}>
+        <If when={!isMobile && props.item.playCount > 0}>
           <Text
             class="text-xs text-media-controls-foreground/80"
             style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
@@ -523,14 +582,14 @@ function ShortsInfo(props: { item: VideoCard; onOpenAuthor: () => void }) {
             {`${formatOnline(props.item.playCount)} 次播放`}
           </Text>
         </If>
-        <If when={props.item.badge}>
+        <If when={!isMobile && props.item.badge}>
           {(badge) => (
             <View class="rounded-full bg-media-stage/55 px-2 py-0.5">
               <Text class="text-xs font-medium text-media-controls-foreground/90">{badge()}</Text>
             </View>
           )}
         </If>
-        <If when={props.item.reason}>
+        <If when={!isMobile && props.item.reason}>
           {(reason) => (
             <View class="rounded-full bg-media-stage/55 px-2 py-0.5">
               <Text class="text-xs text-media-controls-foreground/85">{reason()}</Text>
@@ -564,23 +623,24 @@ function ShortsDanmaku(props: { item: VideoCard; clock: () => PlaybackClock; onR
 }
 
 function ShortsComments(props: {
+  open: boolean;
   entries: VideoCard[];
   onSeek: (seconds: number) => void;
   onDialogOpenChange: (open: boolean) => void;
   onClose: () => void;
 }) {
-  const reveal = createEntrance("forward");
-  return (
+  const reveal = isMobile ? undefined : createEntrance("forward");
+  const content = () => (
     <View
       testID="shorts-comments"
       role="region"
       accessibilityLabel="短视频评论"
       style={reveal}
-      class="min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]"
+      class={isMobile ? "min-h-0 flex-1" : "min-h-0 w-80 shrink-0 border-l border-border-subtle bg-sidebar xl:w-[340px]"}
     >
-      <View class="h-11 flex-row items-center justify-between border-b border-border-subtle px-3">
+      <View class={`${isMobile ? "min-h-12" : "h-11"} flex-row items-center justify-between border-b border-border-subtle px-3`}>
         <Text role="header" class="text-sm font-semibold text-foreground">评论</Text>
-        <IconButton icon="x" label="关闭评论" size="iconSm" onPress={props.onClose} />
+        <IconButton icon="x" label="关闭评论" size={isMobile ? "touchIcon" : "iconSm"} onPress={props.onClose} />
       </View>
       <Each of={props.entries} key={(item) => item.id}>
         {(item) => (
@@ -593,5 +653,20 @@ function ShortsComments(props: {
         )}
       </Each>
     </View>
+  );
+  if (!isMobile) return content();
+  return (
+    <Sheet
+      open={props.open}
+      accessibilityLabel="短视频评论"
+      detents={[{ fraction: 0.65 }, "large"]}
+      grabber
+      grabberAccessibilityLabel="调整评论面板高度"
+      closeOnSwipe
+      popupClass="rounded-t-2xl bg-sidebar pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+    >
+      {content()}
+    </Sheet>
   );
 }

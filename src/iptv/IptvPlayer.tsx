@@ -7,6 +7,7 @@ import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController } from "../recording/recordingController";
 import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
+import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
@@ -403,11 +404,11 @@ export function IptvPlayer(props: {
             }}
           </Each>
 
-          <View
+          <PlayerTouchSurface
             testID={playerTestID("surface")}
-            class="absolute inset-0"
-            accessible={false}
-            focusable={false}
+            feedbackTestID={playerTestID("touch-feedback")}
+            onActivity={chrome.reveal}
+            locked={popupOpen}
             onPress={(event) => {
               if (event.clickCount === 0 || popupOpen()) return;
               if (mobile) return pressStage(event);

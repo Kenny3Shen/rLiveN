@@ -27,7 +27,6 @@ import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { createPlayerSidebar, mobilePortrait, portraitStageHeight } from "../player/mobileLayout";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
-import { PlayerTouchFeedback } from "../player/PlayerTouchFeedback";
 import { PlayerLockButton } from "../player/PlayerLockButton";
 import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
@@ -176,13 +175,10 @@ export function LiveRoomView(props: {
   const windowFill = signal(false);
   const window = currentWindow();
   const fixedTracks = new Set<number>();
-  const brightness = signal(100);
-  const verticalAdjustment = signal<string | null>(null);
 
   let disposed = false;
   let followSwitchKey: string | null = null;
   let stageFocusRef: ViewRef | undefined;
-  let adjustmentTimer: ReturnType<typeof setTimeout> | undefined;
 
   const roomKey = () => targetKey(props.target());
   const chat = createLiveRoomChat({
@@ -341,7 +337,6 @@ export function LiveRoomView(props: {
 
   cleanup(() => {
     disposed = true;
-    if (adjustmentTimer) clearTimeout(adjustmentTimer);
     if (windowFill()) props.onWindowFillChange?.(false);
     sidebarOverlay.set(null);
     setSidebarOpen(false);
@@ -669,41 +664,11 @@ export function LiveRoomView(props: {
         <If when={mobile && playableUrl()}>
           <PlayerTouchSurface
             testID="live-player-touch-surface"
+            feedbackTestID="live-player-touch-feedback"
             onPress={(event) => { if (!popupOpen()) pressStage(event); }}
-            canSeek={() => false}
-            canHold={() => false}
-            position={() => 0}
-            duration={() => 0}
-            onPreview={() => undefined}
-            onSeek={() => undefined}
-            onHold={() => undefined}
             onActivity={chrome.reveal}
-            locked={locked}
-            onVerticalAdjust={(side, delta) => {
-              if (popupOpen()) return;
-              if (side === "brightness") {
-                brightness.update((value) => Math.max(25, Math.min(150, value + delta * 0.55)));
-                verticalAdjustment.set(`亮度 ${Math.round(brightness())}%`);
-              } else {
-                setPlayerAudioVolume(playerAudioVolumePercent() + delta * 0.55);
-                verticalAdjustment.set(`音量 ${playerAudioVolumePercent()}%`);
-              }
-              if (adjustmentTimer) clearTimeout(adjustmentTimer);
-              adjustmentTimer = setTimeout(() => verticalAdjustment.set(null), 900);
-            }}
+            locked={() => locked() || popupOpen()}
           />
-          <If when={brightness() !== 100}>
-            <View
-              testID="live-player-brightness-overlay"
-              class="absolute inset-0"
-              style={{
-                pointerEvents: "none",
-                backgroundColor: brightness() < 100 ? token("media-stage") : token("media-controls-foreground"),
-                opacity: Math.min(0.5, Math.abs(brightness() - 100) / 100),
-              }}
-            />
-          </If>
-          <PlayerTouchFeedback testID="live-player-touch-feedback" message={() => verticalAdjustment()} />
         </If>
 
         <If when={chat.danmakuVisible()}>
