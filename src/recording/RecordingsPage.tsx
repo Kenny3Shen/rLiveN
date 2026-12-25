@@ -1,12 +1,12 @@
-import { cleanup, computed, Image, linkedSignal, reduceMotion, resource, signal, Text, View } from "nsh";
-import { Dialog, Select, Tab, Tabs } from "nsh/base";
+import { cleanup, computed, Image, linkedSignal, resource, signal, Text, View } from "nsh";
+import { Select, Tab, Tabs } from "nsh/base";
 import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { isSiteId, LIVE_SITE_IDS, SITE_LABELS, type SiteId } from "../shared/siteId";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createLiveCoverSource } from "../live/liveCoverSource";
 import { PlayerActionButton } from "../player/PlayerActionBar";
-import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
+import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, ConfirmDialog, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
 import { AssExportDialog } from "./AssExportDialog";
@@ -280,23 +280,17 @@ export function RecordingsPage(props: {
           )}
       </RefreshList>
       </CollectionLayout>
-      <Dialog
+      <ConfirmDialog
+        testID="recording-delete-dialog"
         open={deleting() !== null}
-        role="alertdialog"
-        accessibilityLabel="删除录制"
-        animation={reduceMotion() ? "none" : "fade"}
-        backdropClass="bg-overlay"
-        class="absolute left-1/2 top-1/2 w-[92%] max-w-[416px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover"
-        closeOnBackdropPress={false}
-        closeOnEscape={!busy()}
-        onOpenChange={({ open }) => { if (!open && !busy()) deleting.set(null); }}
-      >
-        <Text class="p-4 text-sm text-foreground">删除「{deleting()?.title}」？{deleting()?.includeDanmaku ? "录制文件和弹幕将被永久删除。" : "录制文件将被永久删除。"}</Text>
-        <View class="flex-row justify-end gap-2 border-t border-border p-4">
-          <Button label="取消" size="sm" disabled={busy() !== null} onPress={() => deleting.set(null)} />
-          <Button label="删除录制" size="sm" variant="danger" loading={busy() !== null} onPress={() => void remove()} />
-        </View>
-      </Dialog>
+        icon="trash"
+        title={`删除录制「${deleting()?.title || "未命名录制"}」？`}
+        description={deleting()?.includeDanmaku ? "录制文件和弹幕将被永久删除。" : "录制文件将被永久删除。"}
+        confirmLabel="删除录制"
+        busy={busy() !== null}
+        onCancel={() => deleting.set(null)}
+        onConfirm={() => void remove()}
+      />
     </View>
     }>
       {(item) => (

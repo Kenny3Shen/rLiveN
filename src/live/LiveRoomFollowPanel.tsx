@@ -10,7 +10,6 @@ import {
   View,
 } from "nsh";
 import type { ContextMenuEvent } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { Menu as DesktopMenu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import {
   sortFollowGroups,
@@ -23,6 +22,7 @@ import { SITE_LABELS } from "../shared/siteId";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { AnchorStatusBadge } from "../follow/AnchorStatusBadge";
 import { AnchorActions } from "../follow/AnchorActions";
+import { UnfollowDialog } from "../follow/UnfollowDialog";
 import { isMobile } from "../shell/device";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
@@ -77,6 +77,7 @@ export function LiveRoomFollowPanel(props: {
   onFollowChange?: () => void;
   onStatusCheckResult?: (feedback: LiveRoomFeedbackMessage) => void;
   onBrowse?: () => void;
+  onDialogOpenChange?: (open: boolean) => void;
 }) {
   const items = signal<AnchorFollowItem[] | null>(null);
   const groups = signal<FollowGroup[]>([]);
@@ -85,6 +86,10 @@ export function LiveRoomFollowPanel(props: {
   const refreshing = signal(false);
   const checking = signal(false);
   const writingKey = signal<string | null>(null);
+  const removeTarget = linkedSignal<AnchorFollowItem | null>(() => {
+    props.target();
+    return null;
+  });
 
   let disposed = false;
   let loadSequence = 0;
@@ -96,6 +101,12 @@ export function LiveRoomFollowPanel(props: {
     disposed = true;
     loadSequence++;
     props.prefetch?.cancel();
+    props.onDialogOpenChange?.(false);
+  });
+
+  effect(() => {
+    const open = removeTarget() !== null;
+    untracked(() => props.onDialogOpenChange?.(open));
   });
 
   function warmRoom(target: LiveRoomTarget) {
@@ -212,26 +223,21 @@ export function LiveRoomFollowPanel(props: {
     }
   }
 
-  async function confirmRemove(item: AnchorFollowItem) {
+  function confirmRemove(item: AnchorFollowItem) {
     if (disposed || writingKey() !== null) return;
-    try {
-      const { action } = await AlertDialog.show({
-        title: "取消关注",
-        description: `确定不再关注 ${anchorFollowDisplayName(item)} 吗？取消后将不再显示在关注列表中。`,
-        actions: [
-          { id: "cancel", label: "取消", role: "cancel" },
-          { id: "remove", label: "取消关注", role: "destructive" },
-        ],
-      });
-      if (!disposed && action === "remove") await remove(item);
-    } catch (error) {
-      if (!disposed) {
-        notice.set({
-          text: `取消关注失败：${failureText(error, "请稍后重试。")}`,
-          failed: true,
-        });
-      }
-    }
+    removeTarget.set(item);
+  }
+
+  function cancelRemove() {
+    if (disposed || writingKey() !== null) return;
+    removeTarget.set(null);
+  }
+
+  async function submitRemove() {
+    const item = removeTarget();
+    if (!item || writingKey() !== null) return;
+    await remove(item);
+    if (!disposed) removeTarget.set(null);
   }
 
   async function move(item: AnchorFollowItem, groupID: string) {
@@ -303,6 +309,10 @@ export function LiveRoomFollowPanel(props: {
     ),
   );
   const currentKey = computed(() => targetKey(props.target()));
+  const removeName = computed(() => {
+    const item = removeTarget();
+    return item ? anchorFollowDisplayName(item) : "";
+  });
   const busy = () => writingKey() !== null;
   const loading = () => items() === null && loadError() === null;
   const hasLiveDuration = computed(() =>
@@ -464,12 +474,21 @@ export function LiveRoomFollowPanel(props: {
               onOpen={open}
               onWarmRoom={warmRoom}
               onCancelWarmRoom={cancelWarmTarget}
-              onRemove={(entry) => void confirmRemove(entry)}
+              onRemove={confirmRemove}
               onMove={(entry, groupID) => void move(entry, groupID)}
             />
           )}
         </RefreshList>
       </If>
+      <UnfollowDialog
+        open={removeTarget() !== null}
+        name={removeName()}
+        kind="anchor"
+        busy={busy()}
+        testID="live-room-follow-remove-dialog"
+        onCancel={cancelRemove}
+        onConfirm={() => void submitRemove()}
+      />
     </View>
   );
 }

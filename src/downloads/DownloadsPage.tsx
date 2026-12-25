@@ -13,7 +13,7 @@ import {
   CollectionLayout,
   collectionListClass,
   collectionScrollbar,
-  Dialog,
+  ConfirmDialog,
   EmptyState,
   Icon,
   IconButton,
@@ -445,36 +445,19 @@ export function DownloadsPage(props: {
         )}
       </If>
 
-      <Dialog
+      <ConfirmDialog
+        testID="download-delete-dialog"
         open={deleting() !== null}
-        role="alertdialog"
-        accessibilityLabel="删除下载"
-        class="m-auto w-[416px] overflow-hidden"
-        closeOnBackdropPress={false}
-        closeOnEscape={!busy()}
-        onOpenChange={({ open }) => {
-          if (!open && !busy()) deleting.set(null);
-        }}
-      >
-        <Text class="p-4 text-sm text-foreground">
-          删除「{deleting()?.title}」？{deleting()?.status === "completed" ? "本地视频将被永久删除。" : "下载任务和已下载的分片将被永久删除。"}
-        </Text>
-        <View class="flex-row justify-end gap-2 border-t border-border p-4">
-          <Button
-            label="取消"
-            size="sm"
-            disabled={busy() !== null}
-            onPress={() => deleting.set(null)}
-          />
-          <Button
-            label="删除下载"
-            size="sm"
-            variant="danger"
-            loading={busy() !== null}
-            onPress={() => void remove()}
-          />
-        </View>
-      </Dialog>
+        icon="trash"
+        title={`删除下载「${deleting()?.title || "未命名任务"}」？`}
+        description={deleting()?.status === "completed"
+          ? "本地视频将被永久删除。"
+          : "下载任务和已下载的分片将被永久删除。"}
+        confirmLabel="删除下载"
+        busy={busy() !== null}
+        onCancel={() => deleting.set(null)}
+        onConfirm={() => void remove()}
+      />
     </>
   );
 }

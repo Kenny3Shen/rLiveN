@@ -2250,3 +2250,136 @@ test("视频发现按 F5 刷新失败保留位置，成功回到首屏", async (
   await app.waitFor("label:打开 刷新后的首屏");
   expect(requests).toBe(3);
 });
+
+test("关注页取消关注 UP 主和删除分组均需确认，取消不写入", async () => {
+  let followRemoves = 0;
+  let groupRemoves = 0;
+  let follows = [{ siteId: "bilibili", mid: "42", name: "测试 UP 主", groupId: "g1", updatedAt: 1 }];
+  let groups = [{ id: "g1", name: "常看" }];
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "VideoLibrary.videoFollowList": async () => follows,
+        "VideoLibrary.videoFollowGroupList": async () => groups,
+        "VideoLibrary.videoFollowRemove": async (mid: string) => {
+          followRemoves++;
+          follows = follows.filter((item) => item.mid !== mid);
+        },
+        "VideoLibrary.videoFollowGroupRemove": async (id: string) => {
+          groupRemoves++;
+          groups = groups.filter((group) => group.id !== id);
+        },
+      },
+    },
+  });
+  const card = "id:video-follow-card:42";
+  const unfollowDialog = "id:video-follow-remove-dialog";
+
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-video");
+  await app.waitFor(card);
+
+  await app.press("id:video-follow-remove:42");
+  await app.waitFor(unfollowDialog);
+  expect(app.texts().join("\n")).toContain("测试 UP 主");
+  await app.keyboard.press("return");
+  await app.waitUntil(() => !app.shows(unfollowDialog));
+  expect(followRemoves).toBe(0);
+  expect(app.shows(card)).toBe(true);
+
+  await app.press("id:video-follow-remove:42");
+  await app.waitFor(unfollowDialog);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(unfollowDialog));
+  expect(followRemoves).toBe(0);
+
+  await app.press("id:video-follow-remove:42");
+  await app.waitFor(unfollowDialog);
+  await app.press(`${unfollowDialog}-confirm`);
+  await app.waitUntil(() => !app.shows(unfollowDialog) && !app.shows(card));
+  expect(followRemoves).toBe(1);
+
+  await app.press("id:video-follow-manage-groups");
+  await app.waitFor("id:video-follow-group-dialog");
+  await app.press("id:video-follow-group-delete:g1");
+  await app.waitFor("id:video-follow-group-delete-confirm");
+  expect(app.texts().join("\n")).toContain("常看");
+  await app.press("id:video-follow-group-delete-cancel");
+  await app.waitUntil(() => !app.shows("id:video-follow-group-delete-confirm"));
+  expect(groupRemoves).toBe(0);
+  expect(app.shows("id:video-follow-group-row:g1")).toBe(true);
+
+  await app.press("id:video-follow-group-delete:g1");
+  await app.waitFor("id:video-follow-group-delete-confirm");
+  await app.press("id:video-follow-group-delete-confirm-action");
+  await app.waitUntil(() => !app.shows("id:video-follow-group-row:g1"));
+  expect(groupRemoves).toBe(1);
+}, 20_000);
+
+test("删除录制和下载均需确认，取消不写入", async () => {
+  let recordingDeletes = 0;
+  let downloadRemoves = 0;
+  const now = Date.now();
+  let recordings = [{
+    id: "rec-1", sourceKey: "iptv:rec-1", title: "示例录制", userName: "", cover: "", userAvatar: "",
+    protocol: "hls", status: "completed", startedAt: now, durationMs: 60_000, sizeBytes: 1024,
+    includeDanmaku: false, continueOnLeave: true, danmakuCount: 0,
+  }];
+  let downloads = [{
+    id: "download-1", kind: "ugc", contentId: "BV1confirm", partId: "1", title: "示例下载", cover: "",
+    author: "示例作者", duration: 60, quality: 80, qualityLabel: "1080P", status: "completed",
+    downloadedBytes: 1024, totalBytes: 1024, createdAt: now, watchProgress: 0, watchDuration: 0,
+  }];
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Recording.list": async () => recordings,
+        "Recording.delete": async (id: string) => {
+          recordingDeletes++;
+          recordings = recordings.filter((item) => item.id !== id);
+        },
+        "VideoDownloads.list": async () => downloads,
+        "VideoDownloads.remove": async (id: string) => {
+          downloadRemoves++;
+          downloads = downloads.filter((item) => item.id !== id);
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-recording");
+  await app.waitFor("id:recordings-page");
+  await app.press("label:删除录制");
+  await app.waitFor("id:recording-delete-dialog");
+  expect(app.texts().join("\n")).toContain("示例录制");
+  await app.keyboard.press("return");
+  await app.waitUntil(() => !app.shows("id:recording-delete-dialog"));
+  expect(recordingDeletes).toBe(0);
+  expect(app.shows("id:recording-row")).toBe(true);
+
+  await app.press("label:删除录制");
+  await app.waitFor("id:recording-delete-dialog");
+  await app.press("id:recording-delete-dialog-confirm");
+  await app.waitUntil(() => !app.shows("id:recording-delete-dialog") && !app.shows("id:recording-row"));
+  expect(recordingDeletes).toBe(1);
+
+  await app.press("id:follow-tab-downloads");
+  await app.waitFor("id:downloads-list");
+  await app.press("id:download-delete:download-1");
+  await app.waitFor("id:download-delete-dialog");
+  expect(app.texts().join("\n")).toContain("示例下载");
+  await app.keyboard.press("return");
+  await app.waitUntil(() => !app.shows("id:download-delete-dialog"));
+  expect(downloadRemoves).toBe(0);
+
+  await app.press("id:download-delete:download-1");
+  await app.waitFor("id:download-delete-dialog");
+  await app.press("id:download-delete-dialog-confirm");
+  await app.waitUntil(() => !app.shows("id:download-delete-dialog") && !app.shows("id:download-row"));
+  expect(downloadRemoves).toBe(1);
+}, 25_000);

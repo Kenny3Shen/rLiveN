@@ -1,14 +1,12 @@
 import {
   cleanup,
   computed,
-  reduceMotion,
   resource,
-  Scroll,
   signal,
   Text,
   View,
 } from "nsh";
-import { AlertDialog, Dialog, Input, Select } from "nsh/base";
+import { Select } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import {
   followCardFooter,
@@ -20,6 +18,8 @@ import {
   followCardListContentStyle,
 } from "../follow/FollowCard";
 import { FollowSkeleton } from "../follow/FollowSkeleton";
+import { FollowGroupManagerDialog } from "../follow/IptvFollowGroupDialog";
+import { UnfollowDialog } from "../follow/UnfollowDialog";
 import {
   IptvFollowFeedback,
   type IptvFollowFeedbackState,
@@ -36,7 +36,6 @@ import {
   IconButton,
   RefreshEmpty,
   RefreshList,
-  Separator,
 } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion, spinMotion } from "../ui/motion";
@@ -59,7 +58,6 @@ import {
 const EMPTY_FOLLOWS: VideoFollowItem[] = [];
 const EMPTY_GROUPS: VideoFollowGroupItem[] = [];
 const CARD_RADIUS = "rounded-[16.8px]";
-const GROUP_NAME_MAX = 32;
 const LOAD_FAILURE =
   "无法读取本机保存的视频关注，请确认 rLive 数据库可用后重试。";
 const SELECT_POPUP_CLASS =
@@ -93,6 +91,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   const writing = signal<string | null>(null);
   const feedback = signal<Notice | null>(null);
   const managerOpen = signal(false);
+  const unfollowTarget = signal<VideoFollowItem | null>(null);
   const managerFeedback = signal<Notice | null>(null);
   const reveal = createCollectionMotion(collectionColumns);
 
@@ -126,7 +125,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   );
 
   const busy = () => writing() !== null;
-  const interactionBlocked = () => busy() || managerOpen();
+  const interactionBlocked = () => busy() || managerOpen() || unfollowTarget() !== null;
 
   function updateSnapshot(next: Partial<VideoFollowSnapshot>) {
     const current = loaded();
@@ -193,8 +192,9 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
     }
   }
 
-  async function removeFollow(follow: VideoFollowItem) {
-    if (disposed || interactionBlocked()) return;
+  async function removeFollow() {
+    const follow = unfollowTarget();
+    if (!follow || disposed || busy()) return;
     const key = `remove:${follow.mid}`;
     writing.set(key);
     feedback.set(null);
@@ -217,28 +217,9 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
         });
       }
     } finally {
-      if (!disposed) writing.set(null);
-    }
-  }
-
-  async function requestRemove(follow: VideoFollowItem) {
-    if (disposed || interactionBlocked()) return;
-    try {
-      const { action } = await AlertDialog.show({
-        title: "取消关注 UP 主",
-        description: `确定不再关注 ${follow.name || "该 UP 主"} 吗？取消后将不再显示在视频关注列表中。`,
-        actions: [
-          { id: "cancel", label: "取消", role: "cancel" },
-          { id: "remove", label: "取消关注", role: "destructive" },
-        ],
-      });
-      if (!disposed && action === "remove") await removeFollow(follow);
-    } catch (error) {
       if (!disposed) {
-        feedback.set({
-          kind: "error",
-          text: `取消关注失败：${failureText(error, "请稍后重试。")}`,
-        });
+        writing.set(null);
+        unfollowTarget.set(null);
       }
     }
   }
@@ -250,7 +231,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   }
 
   async function saveGroup(name: string, id: string | null): Promise<boolean> {
-    if (disposed || interactionBlocked()) return false;
+    if (disposed || busy()) return false;
     const key = id === null ? "group:create" : `group:rename:${id}`;
     writing.set(key);
     managerFeedback.set(null);
@@ -286,7 +267,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   }
 
   async function removeGroup(group: VideoFollowGroupItem): Promise<boolean> {
-    if (disposed || interactionBlocked()) return false;
+    if (disposed || busy()) return false;
     writing.set(`group:remove:${group.id}`);
     managerFeedback.set(null);
     try {
@@ -298,7 +279,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
           follow.groupId === group.id ? { ...follow, groupId: null } : follow,
         ),
       });
-      if (effectiveGroup() === group.id) {
+      if (selectedGroup() === group.id) {
         selectedGroup.set(null);
         props.onGroupChange?.(null);
       }
@@ -524,7 +505,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
                     props.onOpenAuthor(item.mid, item.name)
                   }
                   onMove={(item, groupId) => void moveFollow(item, groupId)}
-                  onRemove={(item) => void requestRemove(item)}
+                  onRemove={unfollowTarget.set}
                 />
               </CollectionRevealItem>
             )}
@@ -532,11 +513,21 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
         </If>
       </CollectionLayout>
 
+      <UnfollowDialog
+        testID="video-follow-remove-dialog"
+        open={unfollowTarget() !== null}
+        kind="author"
+        name={unfollowTarget()?.name.trim() || "未知 UP 主"}
+        busy={busy()}
+        onCancel={() => unfollowTarget.set(null)}
+        onConfirm={() => void removeFollow()}
+      />
       <If when={managerOpen()}>
-        <VideoFollowGroupManagerDialog
+        <FollowGroupManagerDialog
+          scope="video"
           groups={groups}
           counts={groupCounts}
-          busy={interactionBlocked}
+          busy={busy}
           writing={writing}
           feedback={managerFeedback}
           onClose={() => {
@@ -664,296 +655,5 @@ function VideoFollowCard(props: {
         />
       </View>
     </View>
-  );
-}
-
-function VideoFollowGroupManagerDialog(props: {
-  groups: () => readonly VideoFollowGroupItem[];
-  counts: () => ReadonlyMap<string, number>;
-  busy: () => boolean;
-  writing: () => string | null;
-  feedback: () => Notice | null;
-  onClose: () => void;
-  onSave: (name: string, id: string | null) => Promise<boolean>;
-  onRemove: (group: VideoFollowGroupItem) => Promise<boolean>;
-}) {
-  const name = signal("");
-  const nameError = signal("");
-  const editing = signal<VideoFollowGroupItem | null>(null);
-  const pendingDelete = signal<VideoFollowGroupItem | null>(null);
-
-  let disposed = false;
-  cleanup(() => {
-    disposed = true;
-  });
-
-  function startRename(group: VideoFollowGroupItem) {
-    if (props.busy()) return;
-    editing.set(group);
-    name.set(group.name);
-    nameError.set("");
-    pendingDelete.set(null);
-  }
-
-  function cancelEdit() {
-    if (props.busy()) return;
-    editing.set(null);
-    name.set("");
-    nameError.set("");
-  }
-
-  async function saveName() {
-    if (props.busy()) return;
-    const value = name().trim();
-    if (value.length === 0) {
-      nameError.set("请输入分组名称。");
-      return;
-    }
-
-    nameError.set("");
-    const current = editing();
-    const saved = await props.onSave(value, current?.id ?? null);
-    if (!saved || disposed) return;
-    editing.set(null);
-    name.set("");
-  }
-
-  function requestDelete(group: VideoFollowGroupItem) {
-    if (props.busy()) return;
-    cancelEdit();
-    pendingDelete.set(group);
-  }
-
-  async function confirmDelete(group: VideoFollowGroupItem) {
-    if (props.busy()) return;
-    const removed = await props.onRemove(group);
-    if (!removed || disposed) return;
-    pendingDelete.set(null);
-  }
-
-  return (
-    <Dialog
-      testID="video-follow-group-dialog"
-      accessibilityLabel="管理视频关注分组"
-      accessibilityDescription="创建、重命名或删除视频关注分组；删除分组后 UP 主仍会保留在未分组。"
-      animation={reduceMotion() ? "none" : "fade"}
-      backdropClass="bg-background/65"
-      class="w-128 max-w-full rounded-xl border border-border bg-popover p-5 shadow-lg"
-      closeOnBackdropPress={!props.busy()}
-      closeOnEscape={!props.busy()}
-      onOpenChange={({ open }) => {
-        if (!open && !props.busy()) props.onClose();
-      }}
-    >
-      <View class="gap-4">
-        <View class="gap-1">
-          <Text
-            role="header"
-            accessibilityLevel={1}
-            class="text-lg font-semibold text-foreground"
-          >
-            管理视频关注分组
-          </Text>
-          <Text class="text-sm text-muted-foreground">
-            分组只用于整理视频关注，不会改变关注状态。
-          </Text>
-        </View>
-
-        <View class="gap-2 rounded-(--radius) border border-border bg-background/50 p-3">
-          <Text class="text-sm font-medium text-foreground">
-            {editing() === null
-              ? "新建分组"
-              : `重命名“${editing()?.name}”`}
-          </Text>
-          <View class="flex-row items-center gap-2">
-            <Input
-              testID="video-follow-group-name-input"
-              value={name()}
-              onChange={({ value }) => {
-                name.set(value);
-                nameError.set("");
-              }}
-              onSubmit={() => void saveName()}
-              placeholder="分组名称"
-              accessibilityLabel="视频关注分组名称"
-              maxLength={GROUP_NAME_MAX}
-              readonly={props.busy()}
-              autoCorrect={false}
-              class="h-9 min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            <Button
-              label={editing() === null ? "创建" : "保存名称"}
-              variant="primary"
-              size="sm"
-              loading={
-                props.busy() &&
-                props.writing() ===
-                  (editing() === null
-                    ? "group:create"
-                    : `group:rename:${editing()!.id}`)
-              }
-              disabled={props.busy() || !name().trim()}
-              accessibilityLabel={
-                editing() === null
-                  ? "创建视频关注分组"
-                  : "保存视频关注分组名称"
-              }
-              testID="video-follow-group-save"
-              onPress={() => void saveName()}
-            />
-            <If when={editing() !== null}>
-              <Button
-                label="取消"
-                variant="ghost"
-                size="sm"
-                disabled={props.busy()}
-                accessibilityLabel="取消编辑分组名称"
-                testID="video-follow-group-cancel-edit"
-                onPress={cancelEdit}
-              />
-            </If>
-          </View>
-          <If when={nameError()}>
-            <Text role="alert" class="text-sm text-destructive">
-              {nameError()}
-            </Text>
-          </If>
-        </View>
-
-        <If when={props.feedback()}>
-          {(notice) => (
-            <IptvFollowFeedback
-              kind={notice().kind}
-              text={notice().text}
-              testID="video-follow-group-feedback"
-            />
-          )}
-        </If>
-
-        <Separator />
-
-        <View class="gap-2">
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-medium text-foreground">已有分组</Text>
-            <Text class="text-sm text-muted-foreground">
-              {props.groups().length} 个分组
-            </Text>
-          </View>
-
-          <If when={props.groups().length === 0}>
-            <View class="items-center gap-2 rounded-(--radius) border border-border bg-background/60 p-6">
-              <Text class="text-sm font-medium text-foreground">
-                还没有自定义分组
-              </Text>
-              <Text class="text-center text-sm text-muted-foreground">
-                输入名称创建后，可在这里重命名或删除。
-              </Text>
-            </View>
-          </If>
-
-          <If when={props.groups().length > 0}>
-            <Scroll
-              style={{ maxHeight: 288 }}
-              class="min-h-0"
-              contentClass="gap-1 py-1"
-              accessibilityLabel="视频关注分组列表"
-              testID="video-follow-group-list"
-            >
-              <Each of={props.groups()} key={(group) => group.id}>
-                {(group) => (
-                  <View
-                    testID={`video-follow-group-row:${group().id}`}
-                    class="border-b border-border py-2"
-                  >
-                    <View class="flex-row items-center gap-2">
-                      <View class="min-w-0 flex-1 gap-0.5">
-                        <Text class="min-w-0 truncate text-sm font-medium text-foreground">
-                          {group().name}
-                        </Text>
-                        <Text class="text-sm text-muted-foreground">
-                          {props.counts().get(group().id) ?? 0} 位 UP 主
-                        </Text>
-                      </View>
-                      <Button
-                        label="重命名"
-                        variant="ghost"
-                        size="sm"
-                        disabled={props.busy()}
-                        accessibilityLabel={`重命名分组 ${group().name}`}
-                        testID={`video-follow-group-rename:${group().id}`}
-                        onPress={() => startRename(group())}
-                      />
-                      <Button
-                        label="删除"
-                        variant="danger"
-                        size="sm"
-                        disabled={props.busy()}
-                        accessibilityLabel={`删除分组 ${group().name}`}
-                        testID={`video-follow-group-delete:${group().id}`}
-                        onPress={() => requestDelete(group())}
-                      />
-                    </View>
-                  </View>
-                )}
-              </Each>
-            </Scroll>
-          </If>
-        </View>
-
-        <If when={pendingDelete()}>
-          {(group) => (
-            <View
-              testID="video-follow-group-delete-confirm"
-              class="gap-2 rounded-(--radius) border border-destructive/35 bg-destructive/10 p-3"
-            >
-              <Text role="alert" class="text-sm text-destructive">
-                删除“{group().name}”？其中的 UP 主会移至未分组，不会被取消关注。
-              </Text>
-              <View class="flex-row items-center justify-end gap-2">
-                <Button
-                  label="取消"
-                  size="sm"
-                  variant="ghost"
-                  disabled={props.busy()}
-                  accessibilityLabel="取消删除分组"
-                  testID="video-follow-group-delete-cancel"
-                  onPress={() => pendingDelete.set(null)}
-                />
-                <Button
-                  label="删除分组"
-                  size="sm"
-                  variant="danger"
-                  loading={
-                    props.writing() === `group:remove:${group().id}`
-                  }
-                  disabled={
-                    props.busy() &&
-                    props.writing() !== `group:remove:${group().id}`
-                  }
-                  accessibilityLabel={`确认删除分组 ${group().name}`}
-                  testID="video-follow-group-delete-confirm-action"
-                  onPress={() => void confirmDelete(group())}
-                />
-              </View>
-            </View>
-          )}
-        </If>
-
-        <View class="flex-row items-center gap-3">
-          <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-            共 {props.groups().length} 个分组，未分组 UP 主仍会保留。
-          </Text>
-          <Button
-            label="完成"
-            variant="primary"
-            size="sm"
-            disabled={props.busy()}
-            accessibilityLabel="完成管理视频关注分组"
-            testID="video-follow-group-dialog-done"
-            onPress={props.onClose}
-          />
-        </View>
-      </View>
-    </Dialog>
   );
 }

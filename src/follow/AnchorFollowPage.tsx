@@ -50,6 +50,7 @@ import { AnchorActions } from "./AnchorActions";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass, followCardListContentStyle } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { FollowGroupManagerDialog } from "./IptvFollowGroupDialog";
+import { UnfollowDialog } from "./UnfollowDialog";
 import type {
   AnchorFollowApi,
   AnchorFollowItem,
@@ -121,6 +122,7 @@ export function AnchorFollowPage(props: {
   const statusFilter = signal<AnchorFollowStatusFilter>(initialStatus);
   const filter = signal<string>(initialState?.group ?? ALL_FOLLOW_GROUP_ID);
   const managerOpen = signal(false);
+  const unfollowTarget = signal<AnchorFollowItem | null>(null);
   const managerFeedback = signal<Notice | null>(null);
   const disabledSiteIds = resource(async () => await Settings.getDisabledSiteIds());
   const preferencesLoading = computed(
@@ -254,8 +256,19 @@ export function AnchorFollowPage(props: {
     );
   }
 
-  async function remove(item: AnchorFollowItem) {
+  function requestRemove(item: AnchorFollowItem) {
     if (disposed || interactionBlocked()) return;
+    unfollowTarget.set(item);
+  }
+
+  const unfollowName = () => {
+    const item = unfollowTarget();
+    return item ? anchorFollowDisplayName(item) : "";
+  };
+
+  async function confirmRemove() {
+    const item = unfollowTarget();
+    if (!item || disposed || interactionBlocked()) return;
     const key = anchorFollowKey(item);
     const name = anchorFollowDisplayName(item);
 
@@ -283,7 +296,10 @@ export function AnchorFollowPage(props: {
         });
       }
     } finally {
-      if (!disposed) writingKey.set(null);
+      if (!disposed) {
+        writingKey.set(null);
+        unfollowTarget.set(null);
+      }
     }
   }
 
@@ -804,7 +820,7 @@ export function AnchorFollowPage(props: {
                   writingKey={writingKey}
                   transitionClip={() => listRef}
                   onOpen={open}
-                  onRemove={(entry) => void remove(entry)}
+                  onRemove={requestRemove}
                   onMove={(entry, groupID) => void move(entry, groupID)}
                 />
               </CollectionRevealItem>
@@ -826,6 +842,15 @@ export function AnchorFollowPage(props: {
           onRemove={removeGroup}
         />
       </If>
+      <UnfollowDialog
+        open={unfollowTarget() !== null}
+        name={unfollowName()}
+        kind="anchor"
+        busy={writingKey() !== null}
+        testID="anchor-follow-remove-dialog"
+        onCancel={() => unfollowTarget.set(null)}
+        onConfirm={() => void confirmRemove()}
+      />
     </View>
   );
 }

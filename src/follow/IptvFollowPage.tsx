@@ -22,6 +22,7 @@ import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListCla
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
 import { IptvFollowGroupDialog } from "./IptvFollowGroupDialog";
+import { UnfollowDialog } from "./UnfollowDialog";
 import { isMobile } from "../shell/device";
 import type { IptvFavorite, IptvFavoriteGroup, IptvFollowLibraryApi } from "./types";
 
@@ -88,6 +89,7 @@ export function IptvFollowPage(props: {
   const busy = () => writing() !== null || loaded.loading();
   const feedback = signal<IptvFollowFeedbackState | null>(null);
   const groupDialogOpen = signal(false);
+  const unfollowTarget = signal<IptvFavorite | null>(null);
   const reveal = createCollectionMotion(collectionColumns);
 
   const groupRows = computed(() => iptvFollowGroups(favorites(), groups()));
@@ -292,15 +294,26 @@ export function IptvFollowPage(props: {
     );
   }
 
-  async function removeFavorite(favorite: IptvFavorite) {
+  function requestRemoveFavorite(favorite: IptvFavorite) {
+    if (busy() || disposed) return;
+    unfollowTarget.set(favorite);
+  }
+
+  async function confirmRemoveFavorite() {
+    const favorite = unfollowTarget();
+    if (!favorite || busy() || disposed) return;
     const key = favoriteKey(favorite);
-    const removed = await runWrite(
-      `channel:remove:${favoriteControlSuffix(favorite)}`,
-      "取消关注",
-      () => props.library.remove(favorite.source_id, favorite.url),
-      () => "已取消关注",
-    );
-    if (removed && playingKey() === key) closePlayer();
+    try {
+      const removed = await runWrite(
+        `channel:remove:${favoriteControlSuffix(favorite)}`,
+        "取消关注",
+        () => props.library.remove(favorite.source_id, favorite.url),
+        () => "已取消关注",
+      );
+      if (removed && playingKey() === key) closePlayer();
+    } finally {
+      if (!disposed) unfollowTarget.set(null);
+    }
   }
 
   async function saveGroup(name: string, id: string | null): Promise<boolean> {
@@ -340,7 +353,7 @@ export function IptvFollowPage(props: {
               selected: true,
               disabled: busy(),
               pending: writing() === `channel:remove:${favoriteControlSuffix(favorite())}`,
-              onPress: () => void removeFavorite(favorite()),
+              onPress: () => requestRemoveFavorite(favorite()),
             }}
           />
         )}
@@ -504,7 +517,7 @@ export function IptvFollowPage(props: {
                         writing={writing}
                         onOpen={openFavorite}
                         onMove={(item, groupID) => void moveFavorite(item, groupID)}
-                        onRemove={(item) => void removeFavorite(item)}
+                        onRemove={requestRemoveFavorite}
                       />
                     </CollectionRevealItem>
                   )}
@@ -526,6 +539,15 @@ export function IptvFollowPage(props: {
           </If>
         </View>
       </If>
+      <UnfollowDialog
+        open={unfollowTarget() !== null}
+        name={unfollowTarget()?.name || "未命名频道"}
+        kind="channel"
+        busy={writing() !== null}
+        testID="iptv-follow-remove-dialog"
+        onCancel={() => unfollowTarget.set(null)}
+        onConfirm={() => void confirmRemoveFavorite()}
+      />
     </View>
   );
 }

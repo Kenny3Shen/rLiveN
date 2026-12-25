@@ -47,7 +47,7 @@ async function openFollowTab(app: TestApp) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`直播间侧栏关注按钮无底色，在播徽章与关注页一致（${colorScheme}）`, async () => {
+  test(`直播间侧栏关注按钮、徽章和取消关注弹窗与关注页一致（${colorScheme}）`, async () => {
     const options = { platform: "windows", width: 1200, height: 800, reducedMotion: true } as const;
     const page = await open("../follow/FollowPage.test-entry.tsx", {
       ...options,
@@ -77,6 +77,43 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(room.accessibility(toggle)?.selected).toBe(true);
     await room.hover(toggle);
     expect(room.viewStyle(toggle)?.backgroundColor).toBe(undefined);
+
+    const pageDialog = "id:anchor-follow-remove-dialog";
+    const pageCancel = `${pageDialog}-cancel`;
+    const pageConfirm = `${pageDialog}-confirm`;
+    await page.press("id:anchor-follow-remove:bilibili:legacy");
+    await page.waitFor(pageDialog);
+
+    const roomDialog = "id:live-room-follow-remove-dialog";
+    const roomCancel = `${roomDialog}-cancel`;
+    const roomConfirm = `${roomDialog}-confirm`;
+    await room.rightClick("id:live-room-follow-open:twitch:200");
+    await room.chooseMenuItem("取消关注");
+    await room.waitFor(roomDialog);
+
+    const description = "text:这位主播将从关注列表中移除。";
+    const pageTitle = page.layout("text:取消关注「旧版主播」？")!;
+    const roomBody = room.layout(description)!;
+    const action = room.layout(roomConfirm)!;
+    expect(pageTitle.height).toBe(24);
+    expect(roomBody.height).toBe(20);
+    expect(roomBody.y).toBe(page.layout(description)!.y);
+    expect(roomBody.y > pageTitle.y + pageTitle.height).toBe(true);
+    expect(action.y > roomBody.y + roomBody.height).toBe(true);
+    expect(action.height).toBe(32);
+    expect(action.x + action.width).toBe(options.width / 2 + 416 / 2 - 17);
+    expect(room.layout(roomCancel)?.width).toBe(page.layout(pageCancel)?.width);
+    expect(room.layout(roomCancel)?.height).toBe(page.layout(pageCancel)?.height);
+    expect(room.layout(roomConfirm)?.width).toBe(page.layout(pageConfirm)?.width);
+    expect(room.layout(roomConfirm)?.height).toBe(page.layout(pageConfirm)?.height);
+    expect(room.viewStyle(roomCancel)?.backgroundColor).toBe(page.viewStyle(pageCancel)?.backgroundColor);
+    expect(room.viewStyle(roomConfirm)?.backgroundColor).toBe(page.viewStyle(pageConfirm)?.backgroundColor);
+    expect(room.spanStyle(`${roomCancel} >> text:取消`)?.color).toBe(page.spanStyle(`${pageCancel} >> text:取消`)?.color);
+    expect(room.spanStyle(`${roomConfirm} >> text:取消关注`)?.color).toBe(page.spanStyle(`${pageConfirm} >> text:取消关注`)?.color);
+    const pageGap = page.layout(pageConfirm)!.x - page.layout(pageCancel)!.x - page.layout(pageCancel)!.width;
+    const roomGap = room.layout(roomConfirm)!.x - room.layout(roomCancel)!.x - room.layout(roomCancel)!.width;
+    expect(roomGap).toBe(pageGap);
+    expect(roomGap).toBe(8);
   }, 15_000);
 }
 
@@ -95,6 +132,75 @@ test("手机长按直播间关注项打开操作菜单，返回不切房", async
   await app.waitFor("text:移至分组", { state: "gone" });
   expect(app.shows(row)).toBe(true);
   expect(callLog(app)).not.toContain("play:hover-token-200");
+}, 15_000);
+
+test("直播间关注侧栏右键取消关注先确认，取消和 Escape 不写入", async () => {
+  const app = await openPage();
+  await app.waitFor("label:取消关注 主播甲");
+  await app.press("id:live-room-tab-follow");
+  const row = "id:live-room-follow-open:twitch:100";
+  await app.waitFor(row);
+  const dialog = "id:live-room-follow-remove-dialog";
+  const cancel = `${dialog}-cancel`;
+  const confirm = `${dialog}-confirm`;
+
+  await app.rightClick(row);
+  await app.chooseMenuItem("取消关注");
+  await app.waitFor(dialog);
+  expect(app.texts().join("\n")).toContain("取消关注「主播甲」？");
+  expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
+
+  await app.press(cancel);
+  await app.waitFor(dialog, { state: "gone" });
+  await app.waitFor(row);
+  expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
+
+  await app.rightClick(row);
+  await app.chooseMenuItem("取消关注");
+  await app.waitFor(dialog);
+  await app.keyboard.press("escape");
+  await app.waitFor(dialog, { state: "gone" });
+  await app.waitFor(row);
+  expect(countCall(callLog(app), "remove:twitch:100")).toBe(0);
+
+  await app.rightClick(row);
+  await app.chooseMenuItem("取消关注");
+  await app.waitFor(confirm);
+  await app.press(confirm);
+  await app.waitFor(dialog, { state: "gone" });
+  await app.waitFor(row, { state: "gone" });
+  expect(countCall(callLog(app), "remove:twitch:100")).toBe(1);
+  expect(app.shows("id:live-room-follow-notice >> text:已取消关注 主播甲")).toBe(true);
+}, 15_000);
+
+test("侧栏取消关注提交时保持弹窗并禁用重复操作，失败后关闭并原位提示", async () => {
+  const app = await open("./LiveRoomFollow.test-entry.tsx", {
+    platform: "windows",
+    width: 1200,
+    height: 800,
+    clock: {},
+    host: { params: { removeDelayMs: 100, failRemove: true } },
+  });
+  await app.waitFor("label:取消关注 主播甲");
+  await app.press("id:live-room-tab-follow");
+  const row = "id:live-room-follow-open:twitch:100";
+  await app.waitFor(row);
+  const dialog = "id:live-room-follow-remove-dialog";
+  const confirm = `${dialog}-confirm`;
+
+  await app.rightClick(row);
+  await app.chooseMenuItem("取消关注");
+  await app.waitFor(confirm);
+  await app.press(confirm);
+  expect(app.shows(dialog)).toBe(true);
+  expect(app.enabled(confirm)).toBe(false);
+  await expect(app.press(confirm)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  expect(countCall(callLog(app), "remove:twitch:100")).toBe(1);
+
+  await runFor(app, 100);
+  await app.waitFor(dialog, { state: "gone" });
+  await app.waitFor("id:live-room-follow-notice >> text:取消关注失败：模拟取消失败");
+  expect(app.shows(row)).toBe(true);
 }, 15_000);
 
 test("直播间关注列表使用 F5 刷新，不再占用浮动刷新按钮", async () => {

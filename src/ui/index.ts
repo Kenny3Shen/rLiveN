@@ -48,6 +48,7 @@ export {
   type SliderValue,
 } from "./Slider";
 export { Dialog, type DialogChangeReason, type DialogProps } from "./Dialog";
+export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { Sheet, type SheetDetent, type SheetProps } from "./Sheet";
 export { Tab, Tabs, type TabProps, type TabsProps } from "./Tabs";
 export { Radio, RadioGroup, type AppRadioProps, type RadioGroupProps, type RadioProps } from "./Radio";

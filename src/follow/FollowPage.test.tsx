@@ -88,6 +88,67 @@ test("主播关注空态保留 F5 刷新入口", async () => {
   expect(app.shows("id:anchor-follow-filter-empty")).toBe(true);
 }, 15_000);
 
+test("主播取消关注需确认，取消和 Escape 不写入", async () => {
+  const app = await openPage();
+
+  await app.press("id:follow-tab-anchors");
+  await app.waitFor("id:anchor-follow-remove:bilibili:legacy");
+  const texts = () => app.texts().join("\n");
+
+  await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("id:anchor-follow-remove-dialog");
+  expect(texts()).toContain("旧版主播");
+  expect(texts()).not.toContain("remove:bilibili:legacy");
+
+  await app.press("id:anchor-follow-remove-dialog-cancel");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-remove-dialog"));
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(texts()).not.toContain("remove:bilibili:legacy");
+
+  await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("id:anchor-follow-remove-dialog");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:anchor-follow-remove-dialog"));
+  expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(true);
+  expect(texts()).not.toContain("remove:bilibili:legacy");
+}, 15_000);
+
+test("IPTV 关注列表与播放器取消关注均需确认", async () => {
+  const app = await openPage();
+  const channelID = `chinese:${iptvUrlFingerprint("https://example.invalid/sample.m3u8")}`;
+  const card = `id:iptv-follow-card:${channelID}`;
+  const remove = `id:iptv-follow-remove:${channelID}`;
+
+  await app.waitFor(card);
+  await app.press(remove);
+  await app.waitFor("id:iptv-follow-remove-dialog");
+  expect(app.texts().join("\n")).toContain("测试频道");
+  expect(app.shows(card)).toBe(true);
+
+  await app.press("id:iptv-follow-remove-dialog-cancel");
+  await app.waitUntil(() => !app.shows("id:iptv-follow-remove-dialog"));
+  expect(app.shows(card)).toBe(true);
+
+  await app.press(remove);
+  await app.waitFor("id:iptv-follow-remove-dialog");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:iptv-follow-remove-dialog"));
+  expect(app.shows(card)).toBe(true);
+
+  await app.press(`id:iptv-follow-open:${channelID}`);
+  await app.waitFor("id:iptv-player-favorite");
+  await app.press("id:iptv-player-favorite");
+  await app.waitFor("id:iptv-follow-remove-dialog");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() =>
+    !app.shows("id:iptv-follow-remove-dialog") &&
+    !app.shows("id:iptv-player-favorite") &&
+    app.shows("id:iptv-follow-empty")
+  );
+  expect(app.shows(card)).toBe(false);
+}, 15_000);
+
 test("从 IPTV 切到主播页时列出旧版已知平台，并只允许支持平台进房", async () => {
   const app = await openPage();
 
@@ -131,6 +192,10 @@ test("从 IPTV 切到主播页时列出旧版已知平台，并只允许支持�
   );
 
   await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("id:anchor-follow-remove-dialog");
+  expect(app.texts().join("\n")).toContain("旧版主播");
+  expect(app.texts().join("\n")).not.toContain("remove:bilibili:legacy");
+  await app.press("id:anchor-follow-remove-dialog-confirm");
   await app.waitFor("text:已取消关注 旧版主播");
   await app.waitUntil(() => !app.shows("id:anchor-follow-open:bilibili:legacy"));
   expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
@@ -267,6 +332,8 @@ test("关注卡片共用悬停轮廓与稳定热区，辅助动作不打开卡�
     await app.press("role:option[常看频道]");
     await app.waitFor("text:已移至常看频道");
     await app.press(iptv.remove);
+    await app.waitFor("id:iptv-follow-remove-dialog");
+    await app.press("id:iptv-follow-remove-dialog-confirm");
     await app.waitFor(iptv.open, { state: "gone" });
     expect(app.shows("id:follow-tab-iptv")).toBe(true);
 
@@ -463,6 +530,11 @@ test("创建、重命名和删除分组不会取消关注，并清理旧标签�
   await app.waitFor("id:anchor-follow-group-delete-confirm");
   expect(app.texts().join("\n")).toContain("下一个仍存在的分组");
   expect(app.texts().join("\n")).toContain("不会被取消关注");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:anchor-follow-group-delete-confirm", { state: "gone" });
+  expect(app.shows("id:anchor-follow-group-dialog")).toBe(true);
+  await app.press("id:anchor-follow-group-delete:favorite");
+  await app.waitFor("id:anchor-follow-group-delete-confirm-action");
   await app.press("id:anchor-follow-group-delete-confirm-action");
   await app.waitFor("text:已删除分组“常看”，相关主播仍保持关注");
 
@@ -501,6 +573,8 @@ test("取消关注期间返回的旧列表不会覆盖新状态", async () => {
   await app.press("id:follow-test-hold-next-list");
   await app.keyboard.press("f5");
   await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("id:anchor-follow-remove-dialog");
+  await app.press("id:anchor-follow-remove-dialog-confirm");
   await app.waitFor("text:已取消关注 旧版主播");
   expect(app.shows("id:anchor-follow-open:bilibili:legacy")).toBe(false);
 
@@ -528,6 +602,8 @@ test("取消关注失败会解除已被打断的刷新状态", async () => {
 
   await app.press("id:follow-test-fail-remove");
   await app.press("id:anchor-follow-remove:bilibili:legacy");
+  await app.waitFor("id:anchor-follow-remove-dialog");
+  await app.press("id:anchor-follow-remove-dialog-confirm");
   await app.waitFor("text:取消关注失败：模拟取消失败");
 
   await app.keyboard.press("f5");

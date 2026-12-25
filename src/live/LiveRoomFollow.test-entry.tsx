@@ -74,6 +74,8 @@ function TestEntry() {
   const holdSwitch = host.params?.holdSwitch === true;
   const delayFirstRead = host.params?.delayFirstRead === true;
   const hoverPreparation = host.params?.hoverPreparation === true;
+  const removeDelayMs = Number(host.params?.removeDelayMs ?? 0);
+  const failRemove = host.params?.failRemove === true;
   const appearance = host.params?.appearance;
   if (appearance === "light" || appearance === "dark") setColorScheme(appearance);
   const target = signal<LiveRoomTarget>({
@@ -197,6 +199,10 @@ function TestEntry() {
     },
     remove: async (siteId, roomId) => {
       record(`remove:${siteId}:${roomId}`);
+      if (Number.isFinite(removeDelayMs) && removeDelayMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, removeDelayMs));
+      }
+      if (failRemove) throw new Error("模拟取消失败");
       followedRows.update((current) =>
         current.filter(
           (item) => item.siteId !== siteId || item.roomId !== roomId,

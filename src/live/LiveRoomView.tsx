@@ -1073,6 +1073,7 @@ export function LiveRoomView(props: {
                   onFollowChange={followSession.refresh}
                   onStatusCheckResult={feedback.show}
                   onBrowse={props.onBrowse ? () => leaveRoom(props.onBrowse) : undefined}
+                  onDialogOpenChange={sidebarDialogOpen.set}
                 />
               )}
             </If>
