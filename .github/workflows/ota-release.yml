@@ -1,21 +1,42 @@
 name: OTA 更新
 
 on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
+  workflow_call:
+    outputs:
+      uploaded:
+        value: ${{ jobs.publish.outputs.uploaded }}
+    secrets:
+      NSH_RELEASE_KEY:
+        required: false
+      NSH_RELEASE_CERT:
+        required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 90
+    outputs:
+      uploaded: ${{ steps.artifact.outcome == 'success' }}
     env:
       NSH_VERSION: '0.11.0'
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 检查 OTA 签名配置
+        env:
+          RELEASE_KEY: ${{ secrets.NSH_RELEASE_KEY }}
+          RELEASE_CERT: ${{ secrets.NSH_RELEASE_CERT }}
+        run: |
+          if [[ -z "$RELEASE_KEY" || -z "$RELEASE_CERT" ]]; then
+            echo '::warning::未配置 OTA 签名密钥或证书，改用整包更新。'
+            exit 1
+          fi
 
       - name: 准备 Rust 和 NSH
         run: |
@@ -27,27 +48,22 @@ jobs:
         with:
           version: ${{ env.NSH_VERSION }}
 
-      - name: 验证标签和密钥
+      - name: 生成签名 OTA 包
         env:
           RELEASE_KEY: ${{ secrets.NSH_RELEASE_KEY }}
           RELEASE_CERT: ${{ secrets.NSH_RELEASE_CERT }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$GITHUB_REF_NAME" = "v$(jq -r .version nsh.json)"
-          fi
-          test -n "$RELEASE_KEY" && test -n "$RELEASE_CERT"
-          mkdir -p "$RUNNER_TEMP/keys"
+          umask 077
+          mkdir "$RUNNER_TEMP/keys"
+          trap 'rm -rf "$RUNNER_TEMP/keys"' EXIT
           printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/keys/release.secret"
           printf '%s\n' "$RELEASE_CERT" > "$RUNNER_TEMP/keys/release.cert"
-
-      - name: 发布 OTA 包和 manifest
-        run: |
           mkdir -p dist
           package="dist/$(jq -r .id nsh.json)-$(jq -r .build nsh.json).nshpkg"
           nsh publish --key "$RUNNER_TEMP/keys/release.secret" --cert "$RUNNER_TEMP/keys/release.cert" -o "$package"
-          echo "PACKAGE=$package" >> "$GITHUB_ENV"
 
       - name: 上传签名 OTA 包
+        id: artifact
         uses: actions/upload-artifact@v6
         with:
           name: rLiveN-ota-package
