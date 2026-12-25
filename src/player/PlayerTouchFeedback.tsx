@@ -10,10 +10,10 @@ export function PlayerTouchFeedback(props: {
     <View
       testID={props.testID}
       accessibilityElementsHidden={!visible()}
-      class={`absolute inset-0 z-10 items-center justify-center ${fadeMotion} ${visible() ? "opacity-100" : "opacity-0"}`}
+      class={`absolute inset-x-0 top-3 z-10 items-center ${fadeMotion} ${visible() ? "opacity-100" : "opacity-0"}`}
       style={{ pointerEvents: "none" }}
     >
-      <View class="rounded-full bg-media-stage/80 px-4 py-2 shadow-sm">
+      <View class="rounded-full bg-media-stage/95 px-4 py-2 shadow-sm">
         <Text accessibilityLiveRegion="polite" class="text-sm font-medium text-media-controls-foreground">
           {props.message() ?? ""}
         </Text>
