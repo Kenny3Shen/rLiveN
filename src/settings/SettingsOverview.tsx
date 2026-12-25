@@ -87,7 +87,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-account",
     tileClass: "bg-settings-account/12",
     searchText:
-      "账号 平台账号 bilibili 哔哩哔哩 B站 Bilibili TV 直播推荐 短视频 App Web 个性化 推荐 douyu 斗鱼 自动签到 huya 虎牙 douyin 抖音 cookie 登录 扫码 授权",
+      "账号 平台账号 bilibili 哔哩哔哩 B站 Bilibili TV 直播推荐 短视频 App Web 个性化 推荐 douyu 斗鱼 自动签到 huya 虎牙 douyin 抖音 cookie 失效 登录 扫码 授权",
   },
   data: {
     key: "data",
@@ -138,6 +138,7 @@ function unavailableReason(section: SettingsSectionId): string {
 
 function SettingsOverviewRow(props: {
   entry: SettingsOverviewEntry;
+  expiredCookieDescription?: string;
   available: boolean;
   reason?: string;
   last: boolean;
@@ -146,6 +147,7 @@ function SettingsOverviewRow(props: {
   const pendingUpdate = () => props.available && props.entry.key === "about" ? updateCandidate() : null;
   const accessibilityDescription = () => {
     if (!props.available) return props.reason;
+    if (props.expiredCookieDescription) return props.expiredCookieDescription;
     const found = pendingUpdate();
     return found ? `发现新版本 ${found.update.version}` : undefined;
   };
@@ -176,6 +178,9 @@ function SettingsOverviewRow(props: {
         <If when={pendingUpdate()}>
           <IndicatorBadge label="新版本" ring="card" testID="settings-about-update-badge" />
         </If>
+        <If when={props.expiredCookieDescription}>
+          <IndicatorBadge label="Cookie 已失效" ring="card" testID="settings-account-expired-badge" />
+        </If>
         <If
           when={props.available}
           else={
@@ -196,6 +201,7 @@ function SettingsOverviewRow(props: {
 }
 
 export function SettingsOverview(props: {
+  expiredCookieDescription?: string;
   query: string;
   onQueryChange: (query: string) => void;
   canOpen: (section: SettingsSectionId) => boolean;
@@ -284,6 +290,7 @@ export function SettingsOverview(props: {
                         return (
                           <SettingsOverviewRow
                             entry={entry()}
+                            expiredCookieDescription={entry().key === "account" && available() ? props.expiredCookieDescription : undefined}
                             available={available()}
                             reason={available() ? undefined : unavailableReason(entry().key)}
                             last={last()}

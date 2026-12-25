@@ -7,12 +7,14 @@ function TestEntry() {
     recordingCount?: number;
     downloadCount?: number;
     updateAvailable?: boolean;
+    expiredCookieDescription?: string;
   } | undefined;
   const recordingCount = signal(params?.recordingCount ?? 0);
   const downloadCount = signal(params?.downloadCount ?? 0);
   return (
     <AppShell
       updateAvailable={params?.updateAvailable === true}
+      expiredCookieDescription={params?.expiredCookieDescription}
       activeRecordingCount={() => recordingCount()}
       activeDownloadCount={() => downloadCount()}
       history={() => (

@@ -93,6 +93,22 @@ test("仅录制任务活跃时从其他页面进入关注直达录制页签，�
   expect(app.texts()).toContain("anchors");
 });
 
+test("Cookie 失效与更新并存时设置入口一并描述两项提醒", async () => {
+  const app = await open("./AppShell.test-entry.tsx", {
+    platform: "windows",
+    width: 960,
+    height: 720,
+    host: {
+      params: { updateAvailable: true, expiredCookieDescription: "Cookie 已失效：哔哩哔哩" },
+    },
+  });
+  await app.waitFor("id:live-route");
+  expect(app.shows("id:nav-settings-badge-dot")).toBe(true);
+  expect(app.accessibility("id:nav-update")?.description).toBe("发现新版本");
+  expect(app.accessibility("id:nav-settings")?.description)
+    .toBe("发现新版本；Cookie 已失效：哔哩哔哩");
+});
+
 test("仅下载任务活跃时从其他页面进入关注直达下载页签", async () => {
   const app = await open("./AppShell.test-entry.tsx", {
     platform: "windows",

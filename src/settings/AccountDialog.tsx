@@ -4,7 +4,7 @@ import { SITE_LABELS } from "../shared/siteId";
 import { Button, Dialog, Input } from "../ui";
 import { isMobile } from "../shell/device";
 import { QrLoginDialog } from "./QrLoginDialog";
-import type { AccountSite } from "./AccountSettingsSection";
+import type { AccountSite } from "./webAccountSession";
 
 export type AccountEditor = {
   site: AccountSite;

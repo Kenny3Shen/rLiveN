@@ -32,6 +32,7 @@ import { initializeLiveRoomPrefetchPreference, initializeThemePreference, liveRo
 import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNotice";
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { readStartupPreferences } from "./src/settings/startupPreferences";
+import { createWebAccountSession } from "./src/settings/webAccountSession";
 import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
@@ -57,6 +58,7 @@ function App(props: { recording: RecordingController }) {
   const iptvBrowse = createIptvBrowseSession(loadPlaylist);
   const videoFollowGroup = signal<string | null>(null);
   const updateDialogOpen = linkedSignal(() => !isMobile && updateNotice() !== null);
+  const webAccounts = createWebAccountSession();
   const bilibiliTvExpiryNotice = createBilibiliTvExpiryNotice({
     show: toasts.showBilibiliTvExpired,
     dismiss: toasts.dismissBilibiliTvExpired,
@@ -64,6 +66,7 @@ function App(props: { recording: RecordingController }) {
   const backgroundFrame = requestAnimationFrame(() => {
     initializePlayerAudioPreference();
     initializeLiveRoomPrefetchPreference(startup);
+    webAccounts.check();
     void DouyuCheckin.start().catch(() => {});
     initializeUpdateCheck();
   });
@@ -74,6 +77,7 @@ function App(props: { recording: RecordingController }) {
       <AppShell
       startup={startup}
       updateAvailable={!isMobile && updateCandidate() !== null}
+      expiredCookieDescription={webAccounts.expiredCookieDescription()}
       activeRecordingCount={() => props.recording.active().length}
       activeDownloadCount={() => downloads.activeCount()}
       onOpenUpdate={() => updateDialogOpen.set(true)}
@@ -193,6 +197,7 @@ function App(props: { recording: RecordingController }) {
           settings={(onPlayDirect, isActive) => (
             <SettingsPage
               recordingEnabled
+              webAccounts={webAccounts}
               homeEntry={homeEntry}
               loadProxySettings={proxySettingsApi.load}
               saveProxySettings={proxySettingsApi.save}

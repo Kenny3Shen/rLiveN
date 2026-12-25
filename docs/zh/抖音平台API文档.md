@@ -194,7 +194,7 @@ B 站竖屏流的播放能力仍以既有记录为准，本轮**没有**通过�
 `GET https://live.douyin.com/webcast/user/me/?aid=6383&device_platform=web`：
 
 - `status_code=0` 且 `data.id_str` / `data.id` 为非零用户 ID：报告 `valid`，显示安全的 `data.nickname`；缺少昵称不影响登录结论。
-- `status_code=20003`（未登录）：报告 `expired`，设置页沿用已有的自动退出与重新登录提示。
+- `status_code=20003`（未登录）：报告 `expired`，在「设置」和「账号与权限」显示失效徽标，不自动清除 Cookie。
 - 网络失败、HTTP 错误、重定向、风控/验证页、未知业务码或异常结构：报告 `unknown`，显示「已保存，未验证」，不删除 Cookie；可重新进入账号设置重试。
 - 未保存 Cookie 时报告 `none`，不发起网络请求。
 

@@ -28,10 +28,12 @@ import {
 } from "./SettingsOverview";
 import type { HomeEntryControls } from "./homeEntryPreference";
 import type { ProxySettingsApi } from "./proxySettings";
+import type { WebAccountSession } from "./webAccountSession";
 
 export type { LiveStartNotificationControls };
 
 export function SettingsPage(props: {
+  webAccounts: WebAccountSession;
   loadProxySettings: ProxySettingsApi["load"];
   saveProxySettings: ProxySettingsApi["save"];
   homeEntry?: HomeEntryControls;
@@ -75,6 +77,7 @@ export function SettingsPage(props: {
       return;
     }
     returning.set(false);
+    if (section === "account") props.webAccounts.check();
     activeSection.set(section);
     if (section !== "platform") return;
     const notifications = props.liveStartNotifications;
@@ -106,6 +109,7 @@ export function SettingsPage(props: {
     <View testID="settings-page" class="min-h-0 flex-1 flex-col bg-background">
       <If when={activeSection() === null}>
         <SettingsOverview
+          expiredCookieDescription={props.webAccounts.expiredCookieDescription()}
           query={query()}
           onQueryChange={(value) => query.set(value)}
           canOpen={canOpen}
@@ -158,8 +162,9 @@ export function SettingsPage(props: {
 
             <If when={section() === "account"}>
               <AccountSettingsSection
+                webAccounts={props.webAccounts}
                 onDialogOpenChange={dialogOpen.set}
-              onBilibiliChange={props.onBilibiliChange}
+                onBilibiliChange={props.onBilibiliChange}
               />
             </If>
 
@@ -170,6 +175,7 @@ export function SettingsPage(props: {
             <If when={section() === "data"}>
               <DataManagementSettingsSection
                 onDialogOpenChange={dialogOpen.set}
+                onCookiesChanged={props.webAccounts.credentialsChanged}
                 onBilibiliChange={props.onBilibiliChange}
                 homeEntry={props.homeEntry}
                 liveStartNotifications={props.liveStartNotifications}

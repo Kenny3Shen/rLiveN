@@ -6,6 +6,8 @@ const minimumWindow = { ...desktop, width: 960, height: 600 };
 const transitionCover = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='54'%3E%3Crect width='96' height='54' fill='skyblue'/%3E%3C/svg%3E";
 const baseNativeModules = {
   "AppStorage.initialize": () => undefined,
+  "Accounts.getProfile": async () => ({ status: "none", hasCookie: false }),
+  "BilibiliTv.getProfile": async () => ({ status: "none", hasToken: false }),
   "AnchorFollows.list": async () => [],
   "AnchorFollows.listTags": async () => [],
   "AnchorFollows.refreshStatuses": async () => ({ attempted: 0, refreshed: 0, started: [] }),
@@ -122,6 +124,89 @@ for (const platform of ["android", "windows"] as const) {
   test(platform + " 首屏复用一次启动偏好，用对应平台的实时推荐替换缓存", () => checkStartupPreferences(platform));
   test(platform + " 启动偏好读取失败时使用单项平台设置", () => checkStartupFallback(platform));
 }
+
+test("Cookie 失效从设置圆点定位到账号，更新和退出逐个平台解除提醒", async () => {
+  let renewed = false;
+  let removed = false;
+  let holdCheck = false;
+  let releaseCheck: (() => void) | undefined;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    reducedMotion: true,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Accounts.getProfile": async (site: string) => {
+          if (site === "bilibili") {
+            if (renewed) return { status: "valid", hasCookie: true };
+            if (holdCheck) await new Promise<void>((resolve) => { releaseCheck = resolve; });
+            return { status: "expired", hasCookie: true };
+          }
+          if (site === "huya") return { status: removed ? "none" : "expired", hasCookie: !removed };
+          if (site === "douyin") return { status: "unknown", hasCookie: true };
+          throw new Error("暂时无法读取");
+        },
+        "Accounts.saveCookie": async (site: string) => { renewed = site === "bilibili"; },
+        "Accounts.clearCookie": async (site: string) => { removed = site === "huya"; },
+      },
+    },
+  });
+  const description = "Cookie 已失效：哔哩哔哩、虎牙直播";
+  await app.waitUntil(() => app.accessibility("id:nav-settings")?.description === description);
+  expect(app.shows("id:nav-settings-badge-dot")).toBe(true);
+  expect(app.shows("id:nav-update")).toBe(false);
+  await app.press("id:nav-settings");
+  await app.type("id:settings-search", "失效");
+  await app.waitFor("id:settings-account-expired-badge >> text:Cookie 已失效");
+  expect(app.accessibility("id:settings-open-account")?.description).toBe(description);
+  expect(app.layout("id:settings-account-expired-badge")?.clipped).toBe(false);
+  holdCheck = true;
+  await app.press("id:settings-open-account");
+  await app.waitUntil(() => releaseCheck !== undefined);
+  await app.waitFor("id:account-huya-status >> text:登录已失效");
+  await app.press("id:account-bilibili-manual");
+  await app.type("id:account-bilibili-cookie-input", "模拟输入");
+  await app.press("id:account-dialog-submit");
+  await app.waitFor("text:Web 已登录");
+  releaseCheck?.();
+  await app.wait(50);
+  expect(app.accessibility("id:nav-settings")?.description).toBe("Cookie 已失效：虎牙直播");
+  await app.press("id:account-huya-clear");
+  await app.press("id:account-dialog-submit");
+  await app.waitFor("id:account-huya-status >> text:未登录");
+  await app.waitFor("id:nav-settings-badge-dot", { state: "gone" });
+  await app.press("id:settings-account-back");
+  await app.waitFor("id:settings-open-account");
+  expect(app.shows("id:settings-account-expired-badge")).toBe(false);
+});
+
+test("Cookie 复查只检查已保存的登录，暂时无法验证时不显示失效徽标", async () => {
+  const checks: string[] = [];
+  let expired = false;
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Accounts.getProfile": async (site: string) => {
+          checks.push(site);
+          return site === "douyin"
+            ? { hasCookie: true, status: expired ? "expired" : "unknown" }
+            : { hasCookie: false, status: "none" };
+        },
+      },
+    },
+  });
+  await app.waitUntil(() => checks.length === 4);
+  await app.press("id:nav-settings");
+  expect(app.shows("id:nav-settings-badge-dot")).toBe(false);
+  expect(app.shows("id:settings-account-expired-badge")).toBe(false);
+  expired = true;
+  await app.clock!.fastForward(3_600_000);
+  await app.waitFor("id:nav-settings-badge-dot");
+  await app.waitFor("id:settings-account-expired-badge");
+  expect(checks.slice(4)).toEqual(["douyin"]);
+});
 
 const updateDialog = "id:update-dialog";
 const updateButton = "id:nav-update";

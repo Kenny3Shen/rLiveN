@@ -11,7 +11,7 @@
 | 房间详情 | 已支持 | 解析主播、封面、热度、直播状态、公告和播放元数据。 |
 | 播放与清晰度 | 已支持 | 处理虎牙线路、码率和防盗链参数，优先交给本机代理和网页播放器。 |
 | 实时弹幕接收 | 已支持 | 使用 TARS/WebSocket 房间流量解析普通消息和常见事件。 |
-| 账号 | 已支持 | 支持扫码登录与手动保存本机 Cookie。设置页读取账号摘要时探测登录态，失效会提示并自动退出。 |
+| 账号 | 已支持 | 支持扫码登录与手动保存本机 Cookie。确认失效时在「设置」和「账号与权限」显示徽标，不自动清除 Cookie。 |
 | 普通弹幕发送与会话级自动发送 | 已支持 | 均需要账号 Cookie 和房间元数据，无需额外发送开关；自动发送只属于当前会话且须主动启动。 |
 
 ## rLive 接入接口
@@ -94,9 +94,9 @@
 | tag 0 为非零 | 网关明确拒绝该会话（未登录／token 已失效）。 |
 | 缺少会话字段、连接失败、超时或负载解不开 | 一律留在「未知」，不改动已保存的 Cookie。 |
 
-tag 0 必须按可选字段读取：TARS 会省略零值字段，把它当成必填会让每次成功校验都失败。对 `false` 保持保守，只有网关给出的可识别拒绝才算失效，否则设置页会把有效账号判成已失效并自动退出登录。
+tag 0 必须按可选字段读取：TARS 会省略零值字段，把它当成必填会让每次成功校验都失败。对 `false` 保持保守，只有网关给出的可识别拒绝才算失效，以免对有效账号显示失效徽标。
 
-不要改回 HTTP 探针：`mp.huya.com/cache.php?m=Subscribe&do=ajaxSubscribeList` 对完整有效的桌面 Cookie 也恒回 `isLogin = 0`（`code = 501`，`message` 为「Token验证不通过！」），因为它要求移动站自有的 token 而非浏览器 Cookie，据此判定会让任何 Cookie 都被判成已失效并被自动清除。`www.huya.com/cache.php` 与 `i.huya.com` 的同名接口返回 HTML 页面；`fw.huya.com/dispatch?do=subscribeList` 返回 JSON（未登录为 `status = 1401`）但没有区分登录态的正向字段；`udblgn.huya.com/web/cookie/verify` 虽能区分有效与失效凭据，但拒绝时只回 7 字节纯文本 `error!`，与网关错误、风控无法区分。
+不要改回 HTTP 探针：`mp.huya.com/cache.php?m=Subscribe&do=ajaxSubscribeList` 对完整有效的桌面 Cookie 也恒回 `isLogin = 0`（`code = 501`，`message` 为「Token验证不通过！」），因为它要求移动站自有的 token 而非浏览器 Cookie，据此判定会让任何 Cookie 都被误判为已失效。`www.huya.com/cache.php` 与 `i.huya.com` 的同名接口返回 HTML 页面；`fw.huya.com/dispatch?do=subscribeList` 返回 JSON（未登录为 `status = 1401`）但没有区分登录态的正向字段；`udblgn.huya.com/web/cookie/verify` 虽能区分有效与失效凭据，但拒绝时只回 7 字节纯文本 `error!`，与网关错误、风控无法区分。
 
 与虎牙其余信令一致，这条探针直连网关，不经过应用代理设置；代理独占的网络下连接失败只会留在「未知」。显示名来自 Cookie 自身的 `udb_n`，因此探针不可用时仍然可用。
 

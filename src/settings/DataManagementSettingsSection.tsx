@@ -65,6 +65,7 @@ async function afterImport(
 
 export function DataManagementSettingsSection(props: {
   onDialogOpenChange: (open: boolean) => void;
+  onCookiesChanged: (sites?: readonly string[]) => void;
   onBilibiliChange?: (appChanged: boolean) => void;
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
@@ -138,6 +139,7 @@ export function DataManagementSettingsSection(props: {
     try {
       const rows = await Database.importRliveDatabase();
       if (rows === null) return;
+      props.onCookiesChanged();
       notifyProfile(await afterImport(`已从 rLive 导入 ${rows} 条记录。请重启 rLiveN 以应用全部设置。`, props));
     } catch (cause) {
       notifyProfile({ kind: "error", text: `数据库导入失败：${errorMessage(cause)}` });
@@ -263,6 +265,7 @@ export function DataManagementSettingsSection(props: {
             onClose={() => showTransfer(null)}
             formatError={errorMessage}
             onImported={async (result, sites) => {
+              props.onCookiesChanged(sites);
               if (sites.includes("bilibili")) props.onBilibiliChange?.(false);
               const accounts = sites.length ? `已更新 ${sites.length} 个平台的 Web Cookie。` : "未更改本机登录。";
               const message = await afterImport(importSummary(result, "合并") + accounts, props);

@@ -75,6 +75,7 @@ export function Sidebar(props: {
   homeEntry: HomeEntryControls;
   multiRoomAvailable?: boolean;
   updateAvailable?: boolean;
+  settingsDescription?: string;
   recordingActiveCount?: () => number;
   downloadActiveCount?: () => number;
   onOpenUpdate?: () => void;
@@ -88,7 +89,6 @@ export function Sidebar(props: {
     const count = activeTaskCount();
     return count > 0 ? `${count} 个进行中任务` : undefined;
   };
-  const updateDescription = () => props.updateAvailable ? "发现新版本" : undefined;
   const primaryItems = computed(() =>
     primaryNavigation
       .filter((item) => (
@@ -204,7 +204,7 @@ export function Sidebar(props: {
               label="升级"
               selected={false}
               dot={props.updateAvailable}
-              accessibilityDescription={updateDescription()}
+              accessibilityDescription="发现新版本"
               testID="nav-update"
               onPress={props.onOpenUpdate}
             />
@@ -220,8 +220,8 @@ export function Sidebar(props: {
               <SidebarItem
                 item={item()}
                 selected={item().destination === props.destination}
-                dot={item().id === "settings" && props.updateAvailable}
-                accessibilityDescription={item().id === "settings" ? updateDescription() : undefined}
+                dot={item().id === "settings" && Boolean(props.settingsDescription)}
+                accessibilityDescription={item().id === "settings" ? props.settingsDescription : undefined}
                 onPress={() => {
                   const destination = item().destination;
                   if (destination) props.onSelect(destination);

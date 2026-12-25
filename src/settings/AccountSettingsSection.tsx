@@ -1,15 +1,13 @@
 import { cleanup, effect, resource, signal, Text } from "nsh";
-import { Accounts, BilibiliTv, DouyuCheckin, type BilibiliTvProfile, type WebAccountProfile } from "rlive-native";
+import { BilibiliTv, DouyuCheckin, type BilibiliTvProfile, type WebAccountProfile } from "rlive-native";
 import { useFeedback } from "../ui";
 import { SITE_LABELS } from "../shared/siteId";
 import { AccountDialog, type AccountEditor } from "./AccountDialog";
 import { AccountSettingsAction, AccountSettingsRow, type AccountRowStatus } from "./AccountSettingsRow";
 import { SettingsSectionFrame } from "./SettingsSectionFrame";
+import { accountSites, type AccountSite, type WebAccountSession } from "./webAccountSession";
 
-const accountSites = ["bilibili", "douyu", "huya", "douyin"] as const;
 const DOUYU_CHECKIN_POLL_INTERVAL_MS = 5_000;
-
-export type AccountSite = (typeof accountSites)[number];
 
 function profileStatus(profile?: WebAccountProfile): AccountRowStatus {
   switch (profile?.status) {
@@ -142,16 +140,14 @@ function createDouyuCheckinControls(source: () => number | false) {
 
 function AccountSiteRow(props: {
   site: AccountSite;
+  webAccounts: WebAccountSession;
   last: boolean;
   onOpen: (editor: AccountEditor) => void;
   onBilibiliChange?: (appChanged: boolean) => void;
 }) {
   const bilibili = props.site === "bilibili";
   const appProfile = resource(() => bilibili ? "bilibili" : false, () => BilibiliTv.getProfile());
-  const profile = resource(
-    () => props.site,
-    (site) => Accounts.getProfile(site),
-  );
+  const profile = props.webAccounts.profile(props.site);
   const notify = useFeedback("account-" + props.site);
   const accountRevision = signal(0);
   const douyuCheckin = createDouyuCheckinControls(() =>
@@ -178,7 +174,7 @@ function AccountSiteRow(props: {
           if (mode !== "manual") appProfile.refetch();
           props.onBilibiliChange?.(mode !== "manual");
         }
-        profile.refetch();
+        props.webAccounts.credentialsChanged([props.site]);
         accountRevision.update((revision) => revision + 1);
       },
     });
@@ -259,6 +255,7 @@ function AccountSiteRow(props: {
 }
 
 export function AccountSettingsSection(props: {
+  webAccounts: WebAccountSession;
   onDialogOpenChange: (open: boolean) => void;
   onBilibiliChange?: (appChanged: boolean) => void;
 }) {
@@ -282,6 +279,7 @@ export function AccountSettingsSection(props: {
           {(site, index) => (
             <AccountSiteRow
               site={site()}
+              webAccounts={props.webAccounts}
               last={index() === accountSites.length - 1}
               onOpen={setEditor}
               onBilibiliChange={props.onBilibiliChange}

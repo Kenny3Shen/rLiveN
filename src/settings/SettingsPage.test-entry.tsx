@@ -3,6 +3,7 @@ import type { NotificationPermission } from "nsh";
 import { SettingsPage, type LiveStartNotificationControls } from "./SettingsPage";
 import type { ProxySettingsInput } from "./proxySettings";
 import { initializeUpdateCheck } from "../updates/updateSession";
+import { createWebAccountSession } from "./webAccountSession";
 
 let proxy: ProxySettingsInput = {
   mode: "auto",
@@ -33,8 +34,10 @@ const liveStartNotifications: LiveStartNotificationControls = {
 function TestEntry() {
   const params = host.params as { recordingEnabled?: boolean; autoUpdateCheck?: boolean };
   if (params.autoUpdateCheck) initializeUpdateCheck();
+  const webAccounts = createWebAccountSession();
   return (
     <SettingsPage
+      webAccounts={webAccounts}
       recordingEnabled={params.recordingEnabled === true}
       liveStartNotifications={liveStartNotifications}
       loadProxySettings={async () => ({ ...proxy })}

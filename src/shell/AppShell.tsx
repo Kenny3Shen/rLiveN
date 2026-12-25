@@ -34,6 +34,7 @@ function RouteEnter(props: { children?: JSX.Element }) {
 export function AppShell(props: ShellNavigationOptions & {
   startup?: StartupRead;
   updateAvailable?: boolean;
+  expiredCookieDescription?: string;
   onOpenUpdate?: () => void;
   overlay?: (openRoom: (target: LiveRoomTarget) => void) => JSX.Element;
   history: (actions: {
@@ -97,6 +98,9 @@ export function AppShell(props: ShellNavigationOptions & {
     const count = activeTaskCount();
     return count > 0 ? indicatorCountLabel(count) : undefined;
   };
+  const settingsDescription = computed(() =>
+    [props.updateAvailable ? "发现新版本" : undefined, props.expiredCookieDescription].filter(Boolean).join("；") || undefined,
+  );
   const homeEntry = createHomeEntryControls(Boolean(props.video), props.startup);
   const tabs = computed(() => visibleMobileTabs(homeEntry.video?.visible() ?? false, homeEntry.iptv.visible()));
   const mobileSelectedIndex = computed(() => {
@@ -154,6 +158,7 @@ export function AppShell(props: ShellNavigationOptions & {
             homeEntry={homeEntry}
             multiRoomAvailable={Boolean(props.multiRoom)}
             updateAvailable={props.updateAvailable}
+            settingsDescription={settingsDescription()}
             recordingActiveCount={props.activeRecordingCount}
             downloadActiveCount={props.activeDownloadCount}
             onOpenUpdate={props.onOpenUpdate}
@@ -245,7 +250,7 @@ export function AppShell(props: ShellNavigationOptions & {
               icon: <TabBarIcon svg={mobileTabIcons[tab.icon]} />,
               badge: tab.destination === "follow"
                 ? followBadge()
-                : tab.destination === "settings" && props.updateAvailable
+                : tab.destination === "settings" && settingsDescription()
                   ? ""
                   : undefined,
             }))}
