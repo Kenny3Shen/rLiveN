@@ -195,6 +195,7 @@ function AccountSiteRow(props: {
           <If when={props.site !== "douyin"}>
             <AccountSettingsAction
               label="扫码登录"
+              variant="scan"
               accessibilityLabel={`${name()}扫码登录`}
               testID={`account-${props.site}-scan`}
               onPress={() => open("qr")}

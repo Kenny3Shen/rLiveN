@@ -2,7 +2,7 @@ import { platform, split, Text, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
 import { colorMotion, controlMotion, iconMotion } from "./motion";
 
-export type ButtonVariant = "primary" | "commit" | "follow" | "followPlain" | "secondary" | "ghost" | "row" | "media" | "danger" | "card";
+export type ButtonVariant = "primary" | "commit" | "follow" | "followPlain" | "secondary" | "tinted" | "ghost" | "row" | "media" | "danger" | "card";
 export type ButtonSize = "touch" | "touchIcon" | "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
 
 function variantClass(variant: ButtonVariant) {
@@ -17,6 +17,8 @@ function variantClass(variant: ButtonVariant) {
       return "bg-transparent text-follow-foreground hover:opacity-85 active:opacity-70";
     case "secondary":
       return "border border-border bg-card text-foreground hover:bg-interactive-hover active:bg-interactive-pressed";
+    case "tinted":
+      return "bg-selection text-selection-foreground hover:bg-primary/20 active:bg-primary/30";
     case "danger":
       return "border border-destructive/35 bg-destructive/10 text-destructive hover:bg-destructive/15 active:bg-destructive/20";
     case "ghost":
@@ -92,6 +94,8 @@ function labelColor(variant: ButtonVariant) {
     case "follow":
     case "followPlain":
       return "text-follow-foreground";
+    case "tinted":
+      return "text-selection-foreground";
     case "danger":
       return "text-destructive";
     case "media":

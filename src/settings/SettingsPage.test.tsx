@@ -994,8 +994,12 @@ test("手机账号操作与状态分行，横屏键盘避让且滚动时返回�
   });
   await app.press("id:settings-open-account");
   await app.waitFor("text:Web 未登录");
+  const scan = app.layout("id:account-bilibili-scan")!;
   const manual = app.layout("id:account-bilibili-manual")!;
-  expect(manual.height).toBeGreaterThanOrEqual(32);
+  expect(manual.height).toBeGreaterThanOrEqual(48);
+  expect(scan.height).toBeGreaterThanOrEqual(48);
+  expect(scan.width).toBe(manual.width);
+  expect(scan.y).toBe(manual.y);
   for (const id of ["account-bilibili-app-status", "account-bilibili-status"]) {
     const badge = app.layout(`id:${id}`)!;
     expect(manual.y).toBeGreaterThanOrEqual(badge.y + badge.height);
@@ -1016,6 +1020,23 @@ test("手机账号操作与状态分行，横屏键盘避让且滚动时返回�
   expect(app.layout("id:settings-account-back")?.y).toBe(back.y);
   await app.press("id:settings-account-back");
   await app.waitFor("id:settings-search");
+}, 15_000);
+
+test("手机账号操作随大字号切为单列并保持触控尺寸", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "android", width: 360, height: 800, fontScale: 1.4, colorScheme: "light",
+    modules: nativeModules({
+      "BilibiliTv.getProfile": async () => ({ status: "none", hasToken: false }),
+      "Accounts.getProfile": async () => ({ status: "none", hasCookie: false }),
+    }),
+  });
+  await app.press("id:settings-open-account");
+  await app.waitFor("text:Web 未登录");
+  const scan = app.layout("id:account-bilibili-scan")!;
+  const manual = app.layout("id:account-bilibili-manual")!;
+  expect(scan.height).toBeGreaterThanOrEqual(48);
+  expect(manual.height).toBeGreaterThanOrEqual(48);
+  expect(manual.y).toBeGreaterThanOrEqual(scan.y + scan.height);
 }, 15_000);
 
 test("斗鱼签到使用 Toast，关闭后相同轮询结果不再弹出，成功后自动收起", async () => {
