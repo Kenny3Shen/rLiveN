@@ -101,7 +101,7 @@ test("OTA 检查失败时继续检查并展示整包更新", async () => {
   await app.press("id:settings-open-about");
   await app.press("id:about-update");
   await app.waitFor("role:button[下载并安装]");
-  await app.waitFor("text:发现新版本 1.3.0");
+  expect(app.shows("id:about-version-row >> text:发现新版本 1.3.0")).toBe(false);
   expect(packageChecks).toBe(1);
   expect(appChecks).toBe(1);
 }, 15_000);
@@ -152,7 +152,9 @@ test("应用启动时自动检测更新并在关于页显示结果", async () =>
   });
   await app.waitUntil(() => checks === 1);
   await app.press("id:settings-open-about");
-  await app.waitFor("text:发现 OTA 更新 1.3.0");
+  await app.waitFor("id:about-version-row");
+  expect(app.layout("id:about-version-row")).toMatchObject({ height: 56 });
+  expect(app.shows("id:about-version-row >> text:发现 OTA 更新 1.3.0")).toBe(false);
   await app.waitFor("role:button[下载更新]");
 }, 15_000);
 
@@ -351,7 +353,7 @@ test("Android 关于页支持 APK 应用内下载并调起系统安装器", asyn
   await app.waitFor("role:button[下载并安装]");
   await app.press("id:about-update");
   await app.waitFor("role:button[安装更新]");
-  await app.waitFor("text:安装包已下载，点击调起系统安装器");
+  expect(app.shows("id:about-version-row >> text:安装包已下载，点击调起系统安装器")).toBe(false);
   expect(downloads).toBe(1);
   await app.press("id:about-update");
   expect(installs).toBe(1);

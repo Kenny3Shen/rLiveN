@@ -52,20 +52,6 @@ export function AboutSettingsSection(props: {
     }
     return "检查更新";
   };
-  const statusText = () => {
-    const current = updateStatus();
-    const found = updateCandidate();
-    if (!found) return current === "error" ? "检查更新失败" : current === "checking" ? "正在检查更新" : undefined;
-    if (current === "checking") return "正在检查更新";
-    if (current === "downloading") return "正在下载更新";
-    if (current === "ready") {
-      if (found.kind === "package") return "界面更新已准备好，重启后生效";
-      return isAndroidInstall() ? "安装包已下载，点击调起系统安装器" : "新版本已下载，重启后安装";
-    }
-    if (current === "available") return found.kind === "package" ? `发现 OTA 更新 ${found.update.version}` : `发现新版本 ${found.update.version}`;
-    return undefined;
-  };
-
   async function handleUpdatePress() {
     if (busy()) return;
     const current = updateStatus();
@@ -102,7 +88,6 @@ export function AboutSettingsSection(props: {
         <SettingsRow
           testID="about-version-row"
           title="当前版本"
-          status={statusText()}
           wrap
           control={
             <View class="flex-row items-center gap-2">
