@@ -17,6 +17,7 @@ import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { reloadThemePreference } from "./themePreference";
 import { reloadVideoRecommendApi } from "./VideoRecommendApi";
+import { reloadBlockedVideoAuthors } from "../video/blockedVideoAuthors";
 import { isMobile } from "../shell/device";
 
 type Feedback = ProfileImportFeedback;
@@ -53,6 +54,7 @@ async function afterImport(
   props.liveStartNotifications?.reload();
   reloadLiveRoomPrefetchPreference();
   reloadVideoRecommendApi();
+  await reloadBlockedVideoAuthors();
   return themeReloaded
     ? { kind: "success", text: summary }
     : {

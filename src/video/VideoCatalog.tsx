@@ -1,6 +1,7 @@
 import {
   batch,
   cleanup,
+  computed,
   effect,
   Image,
   keymap,
@@ -18,7 +19,8 @@ import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, FeedbackToasts, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, createPageTransition, createTabTransition, skeletonMotion } from "../ui/motion";
@@ -540,7 +542,7 @@ export function VideoCatalog(props: {
             <Each of={[resultIdentity()]} key={(identity) => identity}>
               {(identity) => (
                 <VideoCardGrid
-                  items={items()}
+                  state={state}
                   showPortraitTag={view() === "browse"}
                   onOpen={props.onOpen}
                   reveal={reveal}
@@ -609,7 +611,7 @@ export function VideoFeedFooter(props: {
 }
 
 type VideoCardGridProps = {
-  items: readonly VideoCard[];
+  state: () => VideoFeedState<VideoCard>;
   authorPage?: boolean;
   showPortraitTag?: boolean;
   onOpen: (route: VideoRoute, image?: VideoImage) => void;
@@ -625,11 +627,38 @@ type VideoCardGridProps = {
 };
 
 export function VideoCardGrid(props: VideoCardGridProps) {
-  return <FeedbackToasts><VideoCardList {...props} /></FeedbackToasts>;
+  const actions = createVideoCardActions();
+  const visible = computed(() => visibleVideoCards(props.state().items));
+  const manualLoad = () => !props.authorPage && props.state().status === "ready" && props.state().hasMore
+    && visible().length < props.state().items.length;
+  const loadMore = () => (
+    <If when={manualLoad()}>
+      <Button label="加载更多" variant="ghost" size="sm" onPress={props.onLoadMore} />
+    </If>
+  );
+  return (
+    <If when={visible().length > 0} else={
+      <If when={videoAuthorBlocksLoading()} else={
+        <RefreshEmpty refreshing={props.refreshing} onRefresh={props.onRefresh} refreshDisabled={props.refreshDisabled}>
+          <EmptyState
+            title={props.authorPage ? "已屏蔽这位 UP 主" : "当前结果已全部屏蔽"}
+            description="可在设置的「播放与弹幕」中解除屏蔽。"
+            icon="ban"
+            action={loadMore()}
+          />
+          <If when={props.state().status === "more-loading" || props.state().status === "more-error"}>{props.footer}</If>
+        </RefreshEmpty>
+      }><VideoCardSkeletonGrid /></If>
+    }>
+      <VideoCardList {...props} items={visible()} actions={actions} footer={<>{props.footer}{loadMore()}</>} />
+    </If>
+  );
 }
 
-function VideoCardList(props: VideoCardGridProps) {
-  const actions = createVideoCardActions();
+function VideoCardList(props: VideoCardGridProps & {
+  items: readonly VideoCard[];
+  actions: ReturnType<typeof createVideoCardActions>;
+}) {
   const reveal = props.reveal ?? createCollectionMotion(videoGridColumns);
   const transition = ImageTransition();
   let viewportRef: ViewRef | null = null;
@@ -666,7 +695,7 @@ function VideoCardList(props: VideoCardGridProps) {
         <CollectionRevealItem reveal={reveal} index={index}>
           <VideoCardMenu
             item={item}
-            actions={actions}
+            actions={props.actions}
             onAuthor={props.onOpen}
             allowAuthor={() => !props.authorPage}
             trigger={<CatalogCard item={item} clip={() => viewportRef} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />}
@@ -836,7 +865,7 @@ function VideoAuthorPage(props: {
         </If>
         <If when={items().length > 0}>
           <VideoCardGrid
-            items={items()}
+            state={state}
             authorPage
             onOpen={props.onOpen}
             reveal={reveal}

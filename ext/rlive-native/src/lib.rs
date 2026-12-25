@@ -71,8 +71,8 @@ pub use network::{close_media, open_media};
 pub(crate) use rlive_live::http_client::client_for_route;
 pub(crate) use settings::configured_proxy_route;
 pub use settings::{
-    DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences, LiveSitePreferences, ProxySettings,
-    StartupPreferences,
+    BlockedVideoAuthor, DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences,
+    LiveSitePreferences, ProxySettings, StartupPreferences,
 };
 pub(crate) use store::{read_database, write_database};
 pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem};
@@ -181,6 +181,34 @@ impl Settings {
         run(|| match store::read(None, settings::get_video_recommend_api) {
             Err(error) if error.code() == "history_database_missing" => Ok("app".to_owned()),
             result => result,
+        })
+        .await
+    }
+
+    #[doc = "读取本机已屏蔽的 UP 主，未建库时返回空名单。"]
+    pub async fn get_blocked_video_authors() -> Result<Vec<BlockedVideoAuthor>, String> {
+        run(
+            || match store::read(None, settings::get_blocked_video_authors) {
+                Err(error) if error.code() == "history_database_missing" => Ok(Vec::new()),
+                result => result,
+            },
+        )
+        .await
+    }
+
+    #[doc = "按平台和作者 ID 屏蔽或解除屏蔽，返回保存后的名单。"]
+    pub async fn set_video_author_blocked(
+        platform: String,
+        author_id: String,
+        name: String,
+        blocked: bool,
+    ) -> Result<Vec<BlockedVideoAuthor>, String> {
+        run(move || {
+            store::write_or_create(|connection| {
+                settings::set_video_author_blocked(
+                    connection, &platform, &author_id, &name, blocked,
+                )
+            })
         })
         .await
     }

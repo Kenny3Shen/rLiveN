@@ -318,6 +318,106 @@ pub(crate) fn get_video_recommend_api(connection: &Connection) -> Result<String>
     Ok(video_recommend_api_name(read_settings(connection)?.video_recommend_api).to_owned())
 }
 
+#[doc = "视频屏蔽名单条目，名称仅供显示。"]
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct BlockedVideoAuthor {
+    pub platform: String,
+    pub author_id: String,
+    pub name: String,
+}
+
+fn blocked_authors(settings: &AppSettings) -> Vec<BlockedVideoAuthor> {
+    settings
+        .video_blocked_uploaders
+        .iter()
+        .map(|key| {
+            let (platform, id) = match key.strip_prefix("acfun:") {
+                Some(id) => ("acfun", id),
+                None => ("bilibili", key.as_str()),
+            };
+            BlockedVideoAuthor {
+                platform: platform.into(),
+                author_id: id.into(),
+                name: settings
+                    .video_blocked_uploader_names
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn get_blocked_video_authors(
+    connection: &Connection,
+) -> Result<Vec<BlockedVideoAuthor>> {
+    let mut settings = read_preserved_settings(connection)?;
+    settings.normalize_video_blocked_uploaders();
+    Ok(blocked_authors(&settings))
+}
+
+pub(crate) fn set_video_author_blocked(
+    connection: &Connection,
+    platform: &str,
+    author_id: &str,
+    name: &str,
+    blocked: bool,
+) -> Result<Vec<BlockedVideoAuthor>> {
+    let id = author_id.trim();
+    if id.is_empty() || id == "0" || id.chars().any(char::is_control) {
+        return Err(HistoryError::new(
+            "settings_invalid_video_author",
+            "作者 ID 无效",
+        ));
+    }
+    let key = match platform {
+        "bilibili" if !id.starts_with("acfun:") => id.to_owned(),
+        "acfun" => format!("acfun:{id}"),
+        _ => {
+            return Err(HistoryError::new(
+                "settings_invalid_video_author",
+                "作者平台无效",
+            ));
+        }
+    };
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let raw = saved(&transaction)?;
+    let mut settings = raw
+        .as_deref()
+        .map(decode_for_preserved_update)
+        .transpose()?
+        .unwrap_or_default();
+    if blocked {
+        settings.video_blocked_uploaders.push(key.clone());
+        if !name.trim().is_empty() {
+            settings
+                .video_blocked_uploader_names
+                .insert(key, name.into());
+        }
+    } else {
+        settings
+            .video_blocked_uploaders
+            .retain(|entry| entry.trim() != key);
+    }
+    settings.normalize_video_blocked_uploaders();
+    if raw.is_some() {
+        let encode_error = |_| HistoryError::new("settings_encode_error", "无法保存屏蔽名单");
+        let ids = serde_json::to_string(&settings.video_blocked_uploaders).map_err(encode_error)?;
+        let names =
+            serde_json::to_string(&settings.video_blocked_uploader_names).map_err(encode_error)?;
+        transaction.execute(
+            "UPDATE settings_kv SET value = json_set(value,
+             '$.video_blocked_uploaders', json(?1), '$.video_blocked_uploader_names', json(?2))
+             WHERE key = ?3",
+            params![ids, names, SETTINGS_KEY],
+        )?;
+    } else {
+        insert_settings(&transaction, &settings, "无法保存屏蔽名单")?;
+    }
+    transaction.commit()?;
+    Ok(blocked_authors(&settings))
+}
+
 pub(crate) fn get_danmaku_appearance(connection: &Connection) -> Result<DanmakuAppearance> {
     let settings = read_preserved_settings(connection)?;
     Ok(normalize_danmaku_appearance(&settings))
@@ -2202,6 +2302,38 @@ mod tests {
             .unwrap();
         assert!(set_quality_level(&connection, "ultra").is_err());
         assert_eq!(saved(&connection).unwrap().as_deref(), Some(raw.as_str()));
+    }
+
+    #[test]
+    fn video_author_blocks_preserve_legacy_ids_and_unrelated_settings() {
+        let connection = database();
+        assert!(get_blocked_video_authors(&connection).unwrap().is_empty());
+        let mut original = serde_json::to_value(AppSettings::default()).unwrap();
+        original["video_blocked_uploaders"] = serde_json::json!(["42"]);
+        original["future_field"] = true.into();
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1, ?2)",
+                params![SETTINGS_KEY, original.to_string()],
+            )
+            .unwrap();
+        let block = |site, id, name, blocked| {
+            set_video_author_blocked(&connection, site, id, name, blocked)
+        };
+        assert_eq!(block("bilibili", " 42 ", "改名", true).unwrap().len(), 1);
+        let both = block("acfun", "42", "同号作者", true).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].name, "改名");
+        assert_eq!(get_blocked_video_authors(&connection).unwrap(), both);
+        assert_eq!(block("bilibili", "42", "", false).unwrap(), both[1..]);
+        assert!(block("acfun", "42", "", false).unwrap().is_empty());
+        let raw = saved(&connection).unwrap().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["future_field"], true);
+        assert_eq!(value["video_blocked_uploader_names"], serde_json::json!({}));
+        assert!(block("bilibili", "0", "", true).is_err());
+        assert!(block("other", "42", "", true).is_err());
+        assert_eq!(saved(&connection).unwrap().unwrap(), raw);
     }
 
     #[test]

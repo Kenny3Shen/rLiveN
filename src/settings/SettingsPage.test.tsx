@@ -8,6 +8,7 @@ function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = 
       "Settings.setSiteEnabled": async () => [],
       "Settings.getQualityLevel": async () => "high",
       "Settings.getVideoRecommendApi": async () => "app",
+      "Settings.getBlockedVideoAuthors": async () => [],
       "Settings.setQualityLevel": async (level: string) => level,
       "Settings.getLiveRoomPrefetchEnabled": async () => true,
       "Settings.setLiveRoomPrefetchEnabled": async (enabled: boolean) => enabled,
@@ -619,6 +620,41 @@ test("960x600 下设置页可滚动，主题和代理仍可操作", async () => 
   expect(app.accessibility("id:proxy-save-success")?.name).toBe("代理设置已保存");
 }, 15_000);
 
+test("UP 主屏蔽名单读取失败可重试，解除失败保留条目和同号作者", async () => {
+  let reads = 0;
+  let writes = 0;
+  const authors = [
+    { platform: "bilibili", authorId: "42", name: "" },
+    { platform: "acfun", authorId: "42", name: "作者甲" },
+  ];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {},
+    modules: nativeModules({
+      "Settings.getBlockedVideoAuthors": async () => {
+        if (++reads === 1) throw new Error("读取失败");
+        return authors;
+      },
+      "Settings.setVideoAuthorBlocked": async (platform: string, id: string, _name: string, blocked: boolean) => {
+        if (++writes === 1) throw new Error("写入失败");
+        return authors.filter((author) => blocked || author.authorId !== id || author.platform !== platform);
+      },
+    }),
+  });
+  await app.press("id:settings-open-playback");
+  await app.press("label:重试读取 UP 主屏蔽名单");
+  await app.press("id:settings-blocked-authors-manage");
+  await app.waitFor("text:Bilibili UID 42");
+  const unblock = "label:解除屏蔽 作者甲";
+  await app.press(unblock);
+  await app.waitFor("text:解除屏蔽失败，请重试。");
+  await app.press(unblock);
+  await app.waitFor(unblock, { state: "gone" });
+  expect(app.shows("text:Bilibili UID 42")).toBe(true);
+  await app.press("label:关闭 UP 主屏蔽名单");
+  await app.waitFor("text:Bilibili UID 42", { state: "gone" });
+  expect(app.shows("id:settings-blocked-authors-manage")).toBe(true);
+});
+
 test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",
@@ -653,6 +689,9 @@ test("补充说明不占用设置行，鼠标悬停和键盘聚焦时显示", as
   }
   expect(app.shows(apiHint)).toBe(true);
   await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  expect(app.shows("text:右键视频卡片可屏蔽作者。仅在本机隐藏其作品，不会取消关注。")).toBe(true);
   await app.keyboard.press("tab");
   await app.keyboard.press("tab");
   expect(app.shows(hint)).toBe(true);

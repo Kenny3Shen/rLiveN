@@ -1,5 +1,6 @@
 import { Clipboard, openUrl, type JSX } from "nsh";
-import type { VideoCard } from "rlive-native";
+import type { BlockedVideoAuthor, VideoCard } from "rlive-native";
+import { setVideoAuthorBlocked, videoAuthorBlockPending, videoCardAuthor } from "./blockedVideoAuthors";
 import { ContextMenu, ContextMenuItem, MenuSeparator, useFeedback } from "../ui";
 import { videoPageId, videoPageUrl, workRoute, type VideoRoute } from "./routes";
 
@@ -18,7 +19,17 @@ export function createVideoCardActions() {
     if (!result?.opened) notify({ kind: "error", text: "无法在浏览器中打开，请稍后重试。" });
   }
 
-  return { copy, openBrowser };
+  async function blockAuthor(author: BlockedVideoAuthor) {
+    if (videoAuthorBlockPending()) return;
+    try {
+      await setVideoAuthorBlocked(author, true);
+      notify({ kind: "success", text: "已屏蔽 " + (author.name || author.authorId) });
+    } catch {
+      notify({ kind: "error", text: "屏蔽 UP 主失败，请重试。", retry: () => void blockAuthor(author) });
+    }
+  }
+
+  return { copy, openBrowser, blockAuthor };
 }
 
 type CardMenuProps = {
@@ -55,10 +66,19 @@ function CardMenuItems(props: CardMenuProps) {
         <ContextMenuItem icon="copy" label="复制标题" onSelect={() => void props.actions.copy("标题", props.item().title.trim())} />
       </If>
       <MenuSeparator />
-      <If when={() => Boolean(props.onAuthor && authorId())}>
+      <If when={Boolean(props.onAuthor && authorId())}>
         <ContextMenuItem icon="user-round" label="查看作者投稿" onSelect={openAuthor} />
       </If>
       <ContextMenuItem icon="external-link" label="在浏览器中打开" onSelect={() => void props.actions.openBrowser(currentUrl())} />
+      <If when={videoCardAuthor(props.item())}>
+        {(author) => (
+          <>
+            <MenuSeparator />
+            <ContextMenuItem icon="ban" label="屏蔽此 UP 主" destructive disabled={videoAuthorBlockPending()}
+              onSelect={() => void props.actions.blockAuthor(author())} />
+          </>
+        )}
+      </If>
     </>
   );
 }

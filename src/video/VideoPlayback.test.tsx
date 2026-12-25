@@ -3,6 +3,7 @@ import type { DownloadStartInput } from "../downloads";
 
 const modules = {
   "rlive-native": {
+    "Settings.getBlockedVideoAuthors": async () => [],
     "Video.detail": async (_kind: string, id: string) => ({
       id, kind: "ugc", siteId: "bilibili", title: "竖屏测试视频", cover: "", author: "测试作者", duration: 120,
       description: "",
@@ -87,6 +88,38 @@ test("未授权时左滑区每次手势只确认一次，取消不打开授权�
   app.onDialog(() => "去设置");
   await swipe();
   await app.waitUntil(() => requests === 1);
+});
+
+test("相关视频右键屏蔽 UP 主只更新推荐，不切换当前播放", async () => {
+  const opened: string[] = [];
+  const card = { kind: "ugc", id: "BV1", siteId: "bilibili", title: "当前播放", author: "作者", authorId: "42", duration: 60, cover: "" };
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Settings.setVideoAuthorBlocked": async (platform: string, authorId: string, name: string) => [{ platform, authorId, name }],
+      "Video.browse": async () => ({ items: [card], hasMore: false }),
+      "Video.detail": async () => ({
+        ...card, description: "", parts: [{ id: "1", cid: 1, title: "正片", duration: 60 }],
+        related: [{ ...card, id: "BV2", title: "同作者推荐" }, { ...card, id: "BV3", title: "其他推荐", authorId: "23" }],
+      }),
+      "Video.open": async (_kind: string, id: string) => {
+        opened.push(id);
+        return { sessionId: id, url: "https://example.test/test.mp4", qualities: [], quality: "0" };
+      },
+    } },
+  });
+  await app.waitFor("label:打开 当前播放");
+  await app.press("label:打开 当前播放");
+  await app.waitFor("label:打开 同作者推荐");
+  await app.rightClick("label:打开 同作者推荐");
+  await app.press("text:屏蔽此 UP 主");
+  await app.waitFor("label:打开 同作者推荐", { state: "gone" });
+  expect(app.shows("label:打开 其他推荐")).toBe(true);
+  expect(app.shows("id:seekable-video")).toBe(true);
+  expect(opened).toEqual(["BV1"]);
 });
 
 test("视频卡片长按只开菜单，文章链接与编号保留平台前缀", async () => {

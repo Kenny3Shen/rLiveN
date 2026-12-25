@@ -25,6 +25,7 @@ const baseNativeModules = {
   "Settings.setProxySettings": async () => undefined,
   "Settings.getQualityLevel": async () => "high",
   "Settings.getVideoRecommendApi": async () => "app",
+  "Settings.getBlockedVideoAuthors": async () => [],
   "Settings.setQualityLevel": async (level: string) => level,
   "Settings.getLiveSitePreferences": async () => ({ defaultSite: "bilibili", disabledSiteIds: [] }),
   "Settings.getVideoEntryVisible": async () => true,
@@ -1264,18 +1265,23 @@ test("B 站推荐切换接口只刷新推荐，保存失败保留原列表并可
 
 test("短视频默认只看竖屏，混合画幅单独取流，切回保留位置", async () => {
   const filters: boolean[] = [];
+  const opened: string[] = [];
   const app = await open("./App.tsx", {
     ...minimumWindow,
     modules: { "rlive-native": {
       ...baseNativeModules,
+      "Settings.getBlockedVideoAuthors": async () => [{ platform: "bilibili", authorId: "42", name: "已屏蔽" }],
       "Video.shorts": async (_site: string, _seed: string | null, _more: boolean, portrait: boolean) => {
         filters.push(portrait);
         const items = (portrait ? [1, 2] : [3]).map((cid) => ({
           id: `BV${cid}`, kind: "ugc", siteId: "bilibili", cid, title: `画幅测试${cid}`, author: "作者", cover: "", duration: 60,
         }));
-        return { items, hasMore: false };
+        return { items: [{ ...items[0], id: "hidden", title: "已屏蔽的短片", authorId: "42" }, ...items], hasMore: false };
       },
-      "Video.open": async (_kind: string, id: string) => ({ sessionId: id, url: `https://example.com/${id}.mp4` }),
+      "Video.open": async (_kind: string, id: string) => {
+        opened.push(id);
+        return { sessionId: id, url: `https://example.com/${id}.mp4` };
+      },
       "Video.close": () => {},
     } },
   });
@@ -1290,6 +1296,7 @@ test("短视频默认只看竖屏，混合画幅单独取流，切回保留位�
   await app.press("id:shorts-portrait");
   await app.waitFor("画幅测试2");
   expect(filters).toEqual([true, false]);
+  expect(opened.includes("hidden")).toBe(false);
 });
 
 test("短视频预载相邻画面，清屏保持舞台尺寸，评论停靠时滚轮和拖动复用会话", async () => {
@@ -2220,6 +2227,91 @@ test("视频卡片右键复制、浏览器打开和查看投稿均不启动播�
   await app.waitFor(card);
   expect(app.shows("id:seekable-video")).toBe(false);
 }, 15_000);
+
+test("视频卡片右键屏蔽 UP 主后按平台与 ID 隐藏，设置解除后恢复缓存", async () => {
+  const card = { kind: "ugc", id: "BV1", siteId: "bilibili", title: "首条投稿", author: "示例作者", authorId: "42", duration: 60, cover: "" };
+  const writes: unknown[][] = [];
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    ...minimumWindow, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Settings.setVideoAuthorBlocked": async (platform: string, authorId: string, name: string, blocked: boolean) => {
+        writes.push([platform, authorId, name, blocked]);
+        if (writes.length === 1) throw new Error("模拟写入失败");
+        return blocked ? [{ platform, authorId, name }] : [];
+      },
+      "Video.browse": async () => {
+        reads++;
+        return { items: [card,
+          { ...card, id: "BV2", title: "另一条投稿", author: "作者旧名" },
+          { ...card, id: "BV3", title: "同名投稿", authorId: "43" },
+          { ...card, id: "BV4", title: "无编号投稿", authorId: null },
+          { ...card, id: "ss1", kind: "pgc", title: "番剧" },
+        ], hasMore: false };
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  const target = "label:打开 首条投稿";
+  await app.waitFor(target);
+  await app.rightClick("label:打开 无编号投稿");
+  await app.waitFor("text:复制视频链接");
+  expect(app.shows("text:屏蔽此 UP 主")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.rightClick(target);
+  await app.press("text:屏蔽此 UP 主");
+  await app.waitFor("id:video-card-action-error");
+  expect(app.shows(target)).toBe(true);
+  await app.press("id:video-card-action-retry");
+  await app.waitFor(target, { state: "gone" });
+  expect(app.shows("label:打开 另一条投稿")).toBe(false);
+  expect(app.shows("label:打开 同名投稿")).toBe(true);
+  expect(app.shows("label:打开 番剧")).toBe(true);
+  expect(app.shows("id:seekable-video")).toBe(false);
+  await app.press("id:nav-settings");
+  await app.press("id:settings-open-playback");
+  await app.press("id:settings-blocked-authors-manage");
+  await app.waitFor("text:Bilibili UID 42");
+  await app.press("label:解除屏蔽 示例作者");
+  await app.waitFor("text:还没有屏蔽 UP 主");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:settings-blocked-authors-manage");
+  await app.press("id:nav-video");
+  await app.waitFor(target);
+  expect(reads).toBe(1);
+  expect(writes).toEqual([true, true, false].map((blocked) => ["bilibili", "42", "示例作者", blocked]));
+}, 15_000);
+
+test("屏蔽 UP 主过滤整页后仍能续载，搜索和 AcFun 同号作者按平台区分", async () => {
+  const card = { kind: "ugc", id: "BV1", siteId: "bilibili", title: "已屏蔽投稿", author: "同号作者", authorId: "42", duration: 60, cover: "" };
+  const app = await open("./App.tsx", {
+    ...minimumWindow, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Settings.getBlockedVideoAuthors": async () => [{ platform: "bilibili", authorId: "42", name: "历史作者" }],
+      "Video.browse": async (site: string, section: string, _keyword: string, page: number) => {
+        if (site === "acfun") return { items: [{ ...card, kind: "acfun", siteId: site, id: "123", title: "同号投稿" }], hasMore: false };
+        if (page === 1) return { items: [card], hasMore: section !== "search" };
+        return { items: [{ ...card, id: "BV2" }, { ...card, id: "BV3", authorId: "7", title: "可见投稿" }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.waitFor("text:当前结果已全部屏蔽");
+  await app.press("role:button[加载更多]");
+  await app.waitFor("label:打开 可见投稿");
+  expect(app.shows("label:打开 已屏蔽投稿")).toBe(false);
+  await app.press("id:video-search-open");
+  await app.type("id:video-search-input", "投稿");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:当前结果已全部屏蔽");
+  await app.press("id:video-site-acfun");
+  await app.waitFor("label:打开 同号投稿");
+  await app.rightClick("label:打开 同号投稿");
+  await app.waitFor("text:屏蔽此 UP 主");
+  expect(app.shows("text:查看作者投稿")).toBe(false);
+});
 
 test("视频首页仅标记竖屏卡片并保留时长", async () => {
   const items = ["portrait", "landscape", "square", "unknown"].map((orientation, index) => ({

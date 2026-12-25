@@ -10,6 +10,7 @@ import { isMobile } from "../shell/device";
 import { Button, Icon, IconButton, LoadingIndicator, Sheet, SwapIcon, Tab, Tabs, type IconName } from "../ui";
 import { createEntrance, iconMotion } from "../ui/motion";
 import { createShortsFeed } from "./shortsFeed";
+import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { createShortsPlayback } from "./shortsPlayback";
 import { ShortsStage } from "./ShortsStage";
 import { videoPageUrl, type VideoRoute } from "./routes";
@@ -43,10 +44,12 @@ export function VideoShorts(props: {
   const initial = props.route.initial;
   const portrait = signal(!initial || initial.orientation === "portrait");
   const vertical = createShortsFeed(props.route.id, () => portrait() && canStep(), {
+    visibleCards: visibleVideoCards,
     initial: portrait() ? initial : undefined,
     portraitOnly: true,
   });
   const mixed = createShortsFeed(props.route.id, () => !portrait() && canStep(), {
+    visibleCards: visibleVideoCards,
     initial: portrait() ? undefined : initial,
     portraitOnly: false,
   });
@@ -121,6 +124,7 @@ export function VideoShorts(props: {
   });
 
   effect(() => {
+    if (videoAuthorBlocksLoading()) return;
     canStep();
     portrait();
     untracked(() => {

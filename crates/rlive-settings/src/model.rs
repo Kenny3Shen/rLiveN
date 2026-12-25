@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
     "video_recommend_api",
     "video_next_episode_preload",
     "video_blocked_uploaders",
+    "video_blocked_uploader_names",
     "proxy_mode",
     "asr_model",
     "live_start_notifications_enabled",
@@ -28,6 +29,7 @@ pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
 /// 首页、关注、设置是应用骨架，不在其中。
 pub const HOME_ENTRY_IDS: &[&str] = &["video", "shorts", "iptv"];
 pub const DANMAKU_MERGE_WINDOW_SECONDS_MAX: u32 = 30;
+pub const VIDEO_BLOCKED_UPLOADERS_MAX: usize = 500;
 pub const DANMAKU_FONT_STROKE_MIN: f32 = 0.0;
 pub const DANMAKU_FONT_STROKE_MAX: f32 = 1.5;
 const fn default_danmaku_font_size(is_mobile: bool) -> u32 {
@@ -286,6 +288,8 @@ pub struct AppSettings {
     /// 见 `BACKFILLED_SETTINGS_FIELDS`。
     #[serde(default)]
     pub video_blocked_uploaders: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub video_blocked_uploader_names: BTreeMap<String, String>,
     /// 在浏览页悬停直播间卡片时播放静音直播预览。
     ///
     /// 该字段在 2.12.0 引入，因此比它更早保存的设置记录和配置包里没有它。
@@ -445,6 +449,7 @@ impl Default for AppSettings {
             video_recommend_api: VideoRecommendApi::default(),
             video_next_episode_preload: false,
             video_blocked_uploaders: Vec::new(),
+            video_blocked_uploader_names: BTreeMap::new(),
             room_card_preview_enabled: default_room_card_preview_enabled(),
             live_room_prefetch_enabled: default_live_room_prefetch_enabled(),
             live_start_notifications_enabled: false,
@@ -472,6 +477,32 @@ impl Default for AppSettings {
             ffmpeg_hls_segment_retry_count: 5,
             recording_ass: RecordingAssSettings::default(),
         }
+    }
+}
+
+impl AppSettings {
+    pub fn normalize_video_blocked_uploaders(&mut self) {
+        let mut seen = HashSet::new();
+        self.video_blocked_uploaders.retain_mut(|key| {
+            *key = key.trim().to_owned();
+            !key.is_empty() && seen.insert(key.clone())
+        });
+        let excess = self
+            .video_blocked_uploaders
+            .len()
+            .saturating_sub(VIDEO_BLOCKED_UPLOADERS_MAX);
+        for key in self.video_blocked_uploaders.drain(..excess) {
+            seen.remove(&key);
+        }
+        self.video_blocked_uploader_names.retain(|key, name| {
+            *name = name
+                .trim()
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(80)
+                .collect();
+            seen.contains(key) && !name.is_empty()
+        });
     }
 }
 

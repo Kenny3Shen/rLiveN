@@ -20,6 +20,8 @@ import {
 } from "../ui/MediaSidebar";
 import { workRoute, type VideoRoute, type VideoWorkKind } from "./routes";
 import { videoCover } from "./VideoCatalog";
+import { visibleVideoCards } from "./blockedVideoAuthors";
+import { createVideoCardActions, VideoCardMenu } from "./VideoCardMenu";
 import { VideoDescriptionBody } from "./VideoDescription";
 
 export const SIDEBAR_TABS = [
@@ -328,6 +330,8 @@ function RelatedVideoCard(props: { item: VideoCard; onOpen: (route: VideoRoute) 
 }
 
 export function VideoRelatedPanel(props: VideoRelatedPanelProps) {
+  const actions = createVideoCardActions();
+  const related = computed(() => visibleVideoCards(props.work.related));
   const partIndex = computed(() => props.work.parts.findIndex((entry) => entry.id === props.part.id));
   const collectionIndex = computed(() => {
     const parts = props.work.collection?.parts;
@@ -360,16 +364,19 @@ export function VideoRelatedPanel(props: VideoRelatedPanelProps) {
           open={props.collectionOpen} onOpenChange={props.onCollectionOpenChange} onSelect={props.onSelectCollectionPart}
         />}
       </If>
-      <If when={props.work.related.length > 0}>
+      <If when={related().length > 0}>
         <List
-          each={props.work.related}
+          each={related()}
           keyExtractor={(item) => `${item.kind}:${item.id}`}
           viewport="parent"
           estimatedItemSize={mediaSidebarCoverCardHeight}
           class="-mx-3 -my-2"
           contentClass="gap-2 px-3 py-2"
         >
-          {(item) => <RelatedVideoCard item={item()} onOpen={props.onOpen} />}
+          {(item) => (
+            <VideoCardMenu item={item} actions={actions} onAuthor={props.onOpen}
+              trigger={<RelatedVideoCard item={item()} onOpen={props.onOpen} />} />
+          )}
         </List>
       </If>
     </Scroll>

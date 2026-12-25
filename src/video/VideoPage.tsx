@@ -8,17 +8,30 @@ import { VideoShorts } from "./VideoShorts";
 import type { VideoRoute } from "./routes";
 import { VideoPlayback } from "./VideoPlayback";
 import { isMobile } from "../shell/device";
+import { loadBlockedVideoAuthors, videoAuthorBlockLoadFailed } from "./blockedVideoAuthors";
+import { FeedbackToasts, useFeedback } from "../ui";
 
-export function VideoPage(props: {
+type VideoPageProps = {
   entry: VideoRoute | null;
   catalog?: ReturnType<typeof createVideoCatalog>;
   onExit?: () => void;
   onMobilePlayerChange?: (active: boolean) => void;
   onWindowFillChange: (filled: boolean) => void;
-}) {
+};
+
+export function VideoPage(props: VideoPageProps) {
+  return <FeedbackToasts><VideoRoutes {...props} /></FeedbackToasts>;
+}
+
+function VideoRoutes(props: VideoPageProps) {
   const stack = signal<VideoRoute[]>(props.entry ? [props.entry] : []);
   const active = computed(() => stack().at(-1));
   const catalog = props.catalog ?? createVideoCatalog();
+  const notify = useFeedback("video-blocks-load");
+  effect(() => untracked(() => { void loadBlockedVideoAuthors(); }));
+  effect(() => notify(videoAuthorBlockLoadFailed() ? {
+    kind: "error", text: "无法读取 UP 主屏蔽名单，暂时显示全部作品。", retry: () => void loadBlockedVideoAuthors(),
+  } : null));
 
   const transition = ImageTransition();
   const navigation = isMobile ? createPageTransition() : undefined;

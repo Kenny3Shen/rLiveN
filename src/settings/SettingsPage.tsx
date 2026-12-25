@@ -17,6 +17,7 @@ import { NetworkSettingsSection } from "./NetworkSettingsSection";
 import { PlatformSettingsSection } from "./PlatformSettingsSection";
 import { QualitySettingsSection } from "./QualitySettingsSection";
 import { VideoRecommendApi } from "./VideoRecommendApi";
+import { BlockedVideoAuthorsRow } from "./BlockedVideoAuthorsRow";
 import { SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
 import { RecordingSettingsSection } from "./RecordingSettingsSection";
 import { RoomCardPreviewSettingsSection } from "./RoomCardPreviewSettingsSection";
@@ -126,8 +127,9 @@ export function SettingsPage(props: {
 
             <If when={section() === "playback"}>
               <QualitySettingsSection />
-              <SettingsSectionFrame title="B 站视频">
-                <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" last control={<VideoRecommendApi settings />} />
+              <SettingsSectionFrame title="视频">
+                <SettingsRow title="推荐接口" hint="切换视频首页的推荐来源。短视频始终使用 App API。" control={<VideoRecommendApi settings />} />
+                <BlockedVideoAuthorsRow onDialogOpenChange={dialogOpen.set} />
               </SettingsSectionFrame>
               <If when={!isMobile}>
                 <RoomCardPreviewSettingsSection />

@@ -13,6 +13,7 @@ export interface ShortsFeedOptions {
   limit?: number;
   prefetchDistance?: number;
   fetcher?: ShortsPageFetcher;
+  visibleCards?: (cards: readonly VideoCard[], current?: VideoCard) => readonly VideoCard[];
 }
 
 export interface ShortsFeed {
@@ -83,7 +84,7 @@ export function createShortsFeed(
     const merged = [...old.items];
     const buffered = new Set(old.items.map((item) => item.id));
     const start = Math.max(0, old.index - Math.floor((limit - 1) / 2));
-    for (const card of incoming) {
+    for (const card of options.visibleCards?.(incoming) ?? incoming) {
       if (merged.length >= start + limit) break;
       if (!playable(card) || buffered.has(card.id) || known.has(card.id)) continue;
       buffered.add(card.id);
@@ -169,8 +170,16 @@ export function createShortsFeed(
   }
 
   function start() {
-    if (disposed || cancelWhenInactive() || inFlight) return;
+    if (disposed || cancelWhenInactive()) return;
     const current = state();
+    const playing = current.items[current.index];
+    if (playing && options.visibleCards) {
+      const visible = options.visibleCards(current.items, playing);
+      if (visible.length !== current.items.length) {
+        state.set({ ...current, items: [...visible], index: visible.indexOf(playing) });
+      }
+    }
+    if (inFlight) return;
     if (!firstRequested) {
       firstRequested = true;
       void request(false);

@@ -76,8 +76,6 @@ const RECORDING_ASS_MERGE_WINDOW_SECONDS_MAX: u32 = 30;
 const RECORDING_ASS_FONT_NAME_MAX_CHARS: usize = 80;
 const RECORDING_ASS_SHIELD_RULE_MAX_CHARS: usize = 200;
 const RECORDING_ASS_SHIELD_RULE_MAX_COUNT: usize = 100;
-/// UP 主屏蔽名单的容量上限，与前端 `VIDEO_BLOCKED_UPLOADERS_MAX` 同值。
-const VIDEO_BLOCKED_UPLOADERS_MAX: usize = 500;
 
 /// 修复手工编辑或来自未来版本的设置记录中的平台可见性偏好。UI 已经阻止了
 /// 这种情况，但设置的导入和写入路径不止一条，
@@ -288,27 +286,6 @@ fn normalize_recording_preferences(settings: &mut AppSettings) {
         .truncate(RECORDING_ASS_SHIELD_RULE_MAX_COUNT);
 }
 
-/// UP 主屏蔽名单的持久化边界归一化。
-///
-/// mid 是上游数字标识，只保留非空、去重并截到容量上限。**不校验是否为数字**：
-/// 名单只做相等比较，不会拿去拼 URL；写死校验只会在上游换成另一种标识时
-/// 让条目静默失效。
-///
-/// 超限时淘汰**最早**的条目（保留末尾），与前端 `normalizeVideoBlockedUploaders`
-/// 一致：用户刚屏蔽的那一条永远在末尾，丢掉它等于让这次屏蔽静默失效。
-fn normalize_video_blocked_uploaders(settings: &mut AppSettings) {
-    let mut seen = HashSet::new();
-    settings.video_blocked_uploaders.retain_mut(|mid| {
-        *mid = mid.trim().to_owned();
-        !mid.is_empty() && seen.insert(mid.clone())
-    });
-    let excess = settings
-        .video_blocked_uploaders
-        .len()
-        .saturating_sub(VIDEO_BLOCKED_UPLOADERS_MAX);
-    settings.video_blocked_uploaders.drain(..excess);
-}
-
 fn normalize_ass_style_width(value: f32) -> f32 {
     if !value.is_finite() {
         return 0.0;
@@ -352,7 +329,7 @@ pub fn get_with_status(
     normalize_hidden_home_entry_ids(&mut settings);
     normalize_proxy_preferences(&mut settings);
     normalize_danmaku_preferences(&mut settings);
-    normalize_video_blocked_uploaders(&mut settings);
+    settings.normalize_video_blocked_uploaders();
     normalize_asr_preferences(&mut settings);
     normalize_recording_preferences(&mut settings);
     Ok((settings, true))
@@ -371,7 +348,7 @@ pub fn set(
     normalize_hidden_home_entry_ids(&mut normalized);
     normalize_proxy_preferences(&mut normalized);
     normalize_danmaku_preferences(&mut normalized);
-    normalize_video_blocked_uploaders(&mut normalized);
+    normalized.normalize_video_blocked_uploaders();
     normalize_asr_preferences(&mut normalized);
     normalize_recording_preferences(&mut normalized);
     let json = serde_json::to_string(&normalized).map_err(|e| {
@@ -716,20 +693,28 @@ mod tests {
     }
 
     /// 超限时淘汰最早的条目：用户刚屏蔽的那一条在末尾，不能被截掉。
-    /// 这条与前端 `normalizeVideoBlockedUploaders` 的语义必须一致，否则用户在
-    /// 满名单时新屏蔽的人会在下次读设置时静默消失。
     #[test]
     fn video_blocked_uploaders_drops_oldest_at_capacity() {
+        use crate::model::VIDEO_BLOCKED_UPLOADERS_MAX;
+
         let conn = open_in_memory().unwrap();
         let settings = AppSettings {
             video_blocked_uploaders: (0..VIDEO_BLOCKED_UPLOADERS_MAX + 2)
                 .map(|index| format!("u{index}"))
                 .collect(),
+            video_blocked_uploader_names: [
+                ("u0".into(), "淘汰".into()),
+                ("u2".into(), "保留".into()),
+            ]
+            .into(),
             ..AppSettings::default()
         };
 
         set(&conn, &settings).unwrap();
-        let saved = get(&conn).unwrap().video_blocked_uploaders;
+        let settings = get(&conn).unwrap();
+        assert_eq!(settings.video_blocked_uploader_names.len(), 1);
+        assert_eq!(settings.video_blocked_uploader_names["u2"], "保留");
+        let saved = settings.video_blocked_uploaders;
         assert_eq!(saved.len(), VIDEO_BLOCKED_UPLOADERS_MAX);
         assert_eq!(saved.first().map(String::as_str), Some("u2"));
         assert_eq!(

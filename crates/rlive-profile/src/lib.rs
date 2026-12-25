@@ -483,14 +483,16 @@ pub fn merge_into_transaction(
     settings.video_next_episode_preload = package.settings.video_next_episode_preload;
     // UP 主屏蔽与弹幕屏蔽用户、屏蔽词同一取向：两边的名单取并集，
     // 而不是让配置包覆盖本机已有条目。
-    let mut uploaders: HashSet<String> = settings.video_blocked_uploaders.into_iter().collect();
-    for mid in &package.settings.video_blocked_uploaders {
-        let mid = mid.trim();
-        if !mid.is_empty() {
-            uploaders.insert(mid.to_owned());
+    for key in &package.settings.video_blocked_uploaders {
+        let key = key.trim();
+        settings.video_blocked_uploaders.push(key.to_owned());
+        if let Some(name) = package.settings.video_blocked_uploader_names.get(key) {
+            settings
+                .video_blocked_uploader_names
+                .entry(key.to_owned())
+                .or_insert_with(|| name.clone());
         }
     }
-    settings.video_blocked_uploaders = uploaders.into_iter().collect();
     settings.room_card_preview_enabled = package.settings.room_card_preview_enabled;
     settings.live_room_prefetch_enabled = package.settings.live_room_prefetch_enabled;
     settings.live_start_notifications_enabled = package.settings.live_start_notifications_enabled;
@@ -768,14 +770,17 @@ CREATE TABLE settings_kv (
         let mut package = ProfilePackage::sample();
         package.settings.video_blocked_uploaders =
             vec!["包内用户".into(), " ".into(), "本地用户".into()];
+        package
+            .settings
+            .video_blocked_uploader_names
+            .insert("包内用户".into(), "作者名".into());
+        let package = decode_package(&encode_package(&package).unwrap()).unwrap();
         let mut conn = conn;
         merge_into_db(&mut conn, &package, TEST_SITE_IDS).unwrap();
 
-        let mut merged = store::get(&conn, TEST_SITE_IDS)
-            .unwrap()
-            .video_blocked_uploaders;
-        merged.sort();
-        assert_eq!(merged, vec!["包内用户".to_owned(), "本地用户".to_owned()]);
+        let merged = store::get(&conn, TEST_SITE_IDS).unwrap();
+        assert_eq!(merged.video_blocked_uploaders, ["本地用户", "包内用户"]);
+        assert_eq!(merged.video_blocked_uploader_names["包内用户"], "作者名");
     }
 
     /// 5.3.x 之前的配置包没有 `hidden_home_entry_ids`，导入时按空列表补齐。
