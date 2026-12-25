@@ -18,7 +18,7 @@ import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, FeedbackToasts, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, createPageTransition, createTabTransition, skeletonMotion } from "../ui/motion";
@@ -29,6 +29,7 @@ import { createVideoSource, ImageTransition, type VideoImage } from "../ui/image
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
+import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { isMobile } from "../shell/device";
 
@@ -607,8 +608,9 @@ export function VideoFeedFooter(props: {
   );
 }
 
-export function VideoCardGrid(props: {
+type VideoCardGridProps = {
   items: readonly VideoCard[];
+  authorPage?: boolean;
   showPortraitTag?: boolean;
   onOpen: (route: VideoRoute, image?: VideoImage) => void;
   reveal?: CollectionMotion;
@@ -620,7 +622,14 @@ export function VideoCardGrid(props: {
   onRefresh?: () => void;
   refreshDisabled?: boolean;
   footer?: JSX.Element;
-}) {
+};
+
+export function VideoCardGrid(props: VideoCardGridProps) {
+  return <FeedbackToasts><VideoCardList {...props} /></FeedbackToasts>;
+}
+
+function VideoCardList(props: VideoCardGridProps) {
+  const actions = createVideoCardActions();
   const reveal = props.reveal ?? createCollectionMotion(videoGridColumns);
   const transition = ImageTransition();
   let viewportRef: ViewRef | null = null;
@@ -655,7 +664,13 @@ export function VideoCardGrid(props: {
     >
       {(item, index) => (
         <CollectionRevealItem reveal={reveal} index={index}>
-          <CatalogCard item={item} clip={() => viewportRef} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />
+          <VideoCardMenu
+            item={item}
+            actions={actions}
+            onAuthor={props.onOpen}
+            allowAuthor={() => !props.authorPage}
+            trigger={<CatalogCard item={item} clip={() => viewportRef} showPortraitTag={props.showPortraitTag} onOpen={props.onOpen} />}
+          />
         </CollectionRevealItem>
       )}
     </RefreshList>
@@ -712,6 +727,7 @@ function CatalogCard(props: {
       variant="card"
       size="md"
       class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
+      accessibilityHint={isMobile ? "长按查看卡片操作" : "右键或按 Shift+F10 查看卡片操作"}
       accessibilityLabel={`打开 ${title()}${portrait() ? "，竖屏" : ""}`}
       onPress={() => {
         const route = itemRoute();
@@ -821,6 +837,7 @@ function VideoAuthorPage(props: {
         <If when={items().length > 0}>
           <VideoCardGrid
             items={items()}
+            authorPage
             onOpen={props.onOpen}
             reveal={reveal}
             label="作者投稿"

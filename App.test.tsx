@@ -2178,6 +2178,49 @@ test("视频搜索按平台和文章入口请求，原生失败可重试", async
   ]);
 });
 
+test("视频卡片右键复制、浏览器打开和查看投稿均不启动播放", async () => {
+  const cardData = { kind: "ugc", id: "BV1GJ411x7h7", siteId: "bilibili", title: "示例视频", author: "示例作者", authorId: "123", duration: 60, cover: "" };
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.browse": async (_site: string, section: string, keyword: string) => {
+        if (section === "author") return { items: [{ ...cardData, title: "投稿" + keyword }], hasMore: false };
+        return { items: [cardData, { ...cardData, kind: "pgc", id: "456", title: "示例番剧" }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  const card = "label:打开 示例视频";
+  async function choose(target: string, action: string) {
+    await app.rightClick(target);
+    await app.press("text:" + action);
+    await app.waitFor("text:" + action, { state: "gone" });
+  }
+  await app.waitFor(card);
+  await choose(card, "复制视频链接");
+  expect(app.clipboard()).toBe("https://www.bilibili.com/video/BV1GJ411x7h7");
+  await app.waitFor("id:video-card-action-info");
+  await choose("label:打开 示例番剧", "复制视频编号");
+  expect(app.clipboard()).toBe("ss456");
+  await choose(card, "复制标题");
+  expect(app.clipboard()).toBe("示例视频");
+  await choose("label:打开 示例番剧", "在浏览器中打开");
+  expect(app.openedUrls()).toEqual(["https://www.bilibili.com/bangumi/play/ss456"]);
+  await choose(card, "查看作者投稿");
+  const submission = "label:打开 投稿123";
+  await app.waitFor(submission);
+  await app.rightClick(submission);
+  await app.waitFor("text:复制视频链接");
+  expect(app.shows("text:查看作者投稿")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("text:复制视频链接", { state: "gone" });
+  expect(app.shows(submission)).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor(card);
+  expect(app.shows("id:seekable-video")).toBe(false);
+}, 15_000);
+
 test("视频首页仅标记竖屏卡片并保留时长", async () => {
   const items = ["portrait", "landscape", "square", "unknown"].map((orientation, index) => ({
     id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `视频 ${index}`,

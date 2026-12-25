@@ -1,4 +1,4 @@
-import { fontScale, Keyboard, signal, Text, View, type JSX } from "nsh";
+import { fontScale, Keyboard, signal, Text, View, type JSX, type MouseEvent } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
 import { Button as UiButton } from "../ui/Button";
 import { DateRangePicker } from "../ui/DateRangePicker";
@@ -103,21 +103,55 @@ export function HistoryInlineButton(props: {
   );
 }
 
-export function HistoryCardButton(props: {
-  onPress: () => void;
-  accessibilityLabel: string;
+export function HistoryCard(props: {
+  openable: boolean;
+  openLabel?: string;
+  openTestID?: string;
+  onOpen?: () => void;
   testID?: string;
+  removeLabel: string;
+  removeTestID?: string;
+  removing?: boolean;
+  removeDisabled?: boolean;
+  onRemove: () => void;
+  onMouseEnter?: (event: MouseEvent) => void;
+  onMouseLeave?: () => void;
+  onFocusIn?: () => void;
+  onFocusOut?: () => void;
   children: JSX.Element;
 }) {
   return (
-    <Button
-      onPress={props.onPress}
-      accessibilityLabel={props.accessibilityLabel}
+    <View
       testID={props.testID}
-      class={`min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3 ${colorMotion} hover:bg-card active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring`}
+      class={`relative min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3 ${colorMotion} hover:bg-card`}
     >
-      {props.children}
-    </Button>
+      <If when={props.openable}>
+        <UiButton
+          variant="card"
+          class="absolute inset-0 rounded-[1.35rem] p-0 active:bg-muted/70"
+          testID={props.openTestID}
+          accessibilityLabel={props.openLabel ?? "打开"}
+          onPress={() => props.onOpen?.()}
+          hitSlop={0}
+          onMouseEnter={props.onMouseEnter}
+          onMouseLeave={props.onMouseLeave}
+          onFocusIn={props.onFocusIn}
+          onFocusOut={props.onFocusOut}
+        />
+      </If>
+      <View class="min-w-0 flex-1 flex-row items-center gap-1" style={{ pointerEvents: "box-none" }}>
+        <View class="pointer-events-none min-w-0 flex-1 flex-row items-center">{props.children}</View>
+        <HistoryIconButton
+          icon="trash"
+          label={props.removeLabel}
+          destructive
+          busy={props.removing}
+          disabled={props.removeDisabled}
+          testID={props.removeTestID}
+          onPress={props.onRemove}
+        />
+      </View>
+    </View>
   );
 }
 

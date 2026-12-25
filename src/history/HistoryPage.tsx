@@ -57,10 +57,9 @@ import {
 import {
   confirmHistoryClear,
   HistoryButton,
-  HistoryCardButton,
+  HistoryCard,
   HistoryDateControl,
   HistoryFilterSelect,
-  HistoryIconButton,
   HistoryInlineButton,
   HistorySearchField,
 } from "./ui";
@@ -1172,48 +1171,31 @@ function WatchCard(props: {
   );
 
   return (
-    <View class="flex-row items-center gap-1">
-      <If
-        when={openable()}
-        else={
-          <View class="min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3">
-            {content()}
-          </View>
-        }
-      >
-        <View
-          class="min-w-0 flex-1 flex-row items-center"
-          onMouseEnter={(event) => {
-            if (event.pointerType === "mouse") schedulePrefetch();
-          }}
-          onMouseLeave={cancelPrefetch}
-          onFocusIn={schedulePrefetch}
-          onFocusOut={cancelPrefetch}
-        >
-          <HistoryCardButton
-            testID={`open-watch:${testKey()}`}
-            accessibilityLabel={`打开 ${title()}`}
-            onPress={() =>
-              props.onOpen?.(props.item().siteId, props.item().roomId, transition.image(), {
-                title: props.item().title,
-                userName: props.item().userName,
-              })
-            }
-          >
-            {content()}
-          </HistoryCardButton>
-        </View>
-      </If>
-      <HistoryIconButton
-        icon="trash"
-        label={`删除 ${title()} 的观看记录`}
-        destructive
-        busy={removing()}
-        disabled={busy()}
-        testID={`delete-watch:${testKey()}`}
-        onPress={() => props.onRemove(props.item())}
-      />
-    </View>
+    <HistoryCard
+      testID={`watch-card:${testKey()}`}
+      openable={openable()}
+      openTestID={`open-watch:${testKey()}`}
+      openLabel={`打开 ${title()}`}
+      onOpen={() =>
+        props.onOpen?.(props.item().siteId, props.item().roomId, transition.image(), {
+          title: props.item().title,
+          userName: props.item().userName,
+        })
+      }
+      removeLabel={`删除 ${title()} 的观看记录`}
+      removeTestID={`delete-watch:${testKey()}`}
+      removing={removing()}
+      removeDisabled={busy()}
+      onRemove={() => props.onRemove(props.item())}
+      onMouseEnter={(event) => {
+        if (event.pointerType === "mouse") schedulePrefetch();
+      }}
+      onMouseLeave={cancelPrefetch}
+      onFocusIn={schedulePrefetch}
+      onFocusOut={cancelPrefetch}
+    >
+      {content()}
+    </HistoryCard>
   );
 }
 
@@ -1310,33 +1292,20 @@ function VideoCard(props: {
   );
 
   return (
-    <View class="flex-row items-center gap-1">
-      <If
-        when={openable()}
-        else={
-          <View class="min-w-0 flex-1 flex-row items-center rounded-[1.35rem] border border-border bg-card/80 p-3">
-            {content()}
-          </View>
-        }
-      >
-        <HistoryCardButton
-          testID={`open-video:${key()}`}
-          accessibilityLabel={`继续观看 ${title()}`}
-          onPress={() => props.onOpen?.(props.item(), transition.image())}
-        >
-          {content()}
-        </HistoryCardButton>
-      </If>
-      <HistoryIconButton
-        icon="trash"
-        label={`删除 ${title()} 的观看记录`}
-        destructive
-        busy={removing()}
-        disabled={busy()}
-        testID={`delete-video:${key()}`}
-        onPress={() => props.onRemove(props.item())}
-      />
-    </View>
+    <HistoryCard
+      testID={`video-card:${key()}`}
+      openable={openable()}
+      openTestID={`open-video:${key()}`}
+      openLabel={`继续观看 ${title()}`}
+      onOpen={() => props.onOpen?.(props.item(), transition.image())}
+      removeLabel={`删除 ${title()} 的观看记录`}
+      removeTestID={`delete-video:${key()}`}
+      removing={removing()}
+      removeDisabled={busy()}
+      onRemove={() => props.onRemove(props.item())}
+    >
+      {content()}
+    </HistoryCard>
   );
 }
 

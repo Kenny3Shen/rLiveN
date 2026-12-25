@@ -88,6 +88,49 @@ test("未授权时左滑区每次手势只确认一次，取消不打开授权�
   await app.waitUntil(() => requests === 1);
 });
 
+test("视频卡片长按只开菜单，文章链接与编号保留平台前缀", async () => {
+  const cardData = { kind: "ugc", id: "BV1GJ411x7h7", siteId: "bilibili", title: "示例视频", author: "示例作者", duration: 60, cover: "" };
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 720, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async (site: string, section: string) => {
+        if (site === "bilibili") return { items: [cardData], hasMore: false };
+        const article = section === "article";
+        return { items: [{ ...cardData, siteId: site, kind: article ? "acfun-article" : "acfun", id: "789", title: article ? "示例文章" : "A 站视频" }], hasMore: false };
+      },
+    } },
+  });
+  const card = "label:打开 示例视频";
+  await app.waitFor(card);
+  await app.longPress(card);
+  await app.waitFor("text:复制视频链接");
+  await app.press("text:复制视频链接");
+  expect(app.clipboard()).toBe("https://www.bilibili.com/video/BV1GJ411x7h7");
+  expect(app.shows(card)).toBe(true);
+  await app.press("id:video-site-acfun");
+  await app.waitFor("label:打开 A 站视频");
+  await app.longPress("label:打开 A 站视频");
+  await app.press("text:复制视频链接");
+  expect(app.clipboard()).toBe("https://www.acfun.cn/v/ac789");
+  await app.press("id:video-section-acfun-article");
+  const article = "label:打开 示例文章";
+  await app.waitFor(article);
+  await app.longPress(article);
+  await app.press("text:复制文章编号");
+  expect(app.clipboard()).toBe("aa789");
+  await app.longPress(article);
+  await app.press("text:复制文章链接");
+  expect(app.clipboard()).toBe("https://www.acfun.cn/a/aa789");
+  await app.failOpenUrls("https://www.acfun.cn/*");
+  await app.longPress(article);
+  await app.press("text:在浏览器中打开");
+  await app.waitFor("text:无法在浏览器中打开，请稍后重试。");
+  expect(app.shows(article)).toBe(true);
+}, 15_000);
+
 test("手机短视频独立切换画幅，评论从底部展开，详情返回保留当前条目", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,

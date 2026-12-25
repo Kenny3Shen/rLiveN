@@ -1088,3 +1088,87 @@ test("Android 横屏键盘出现时临时收起筛选并保留搜索，收起后
   expect(app.shows("text:猫猫直播间")).toBe(true);
   expect(app.shows("text:虎牙直播间")).toBe(false);
 });
+
+test("直播与视频记录的删除按钮位于卡片内右侧并垂直居中", async () => {
+  const { modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间")],
+    video: [videoItem("ugc", "BV1", "视频一号")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+    reducedMotion: true,
+  });
+  const centered = (cardID: string, removeID: string) => {
+    const card = app.layout(cardID);
+    const remove = app.layout(removeID);
+    expect(card).toBeDefined();
+    expect(remove).toBeDefined();
+    expect(card!.hidden).toBe(false);
+    expect(remove!.hidden).toBe(false);
+    expect(remove!.x).toBeGreaterThan(card!.x);
+    expect(remove!.y).toBeGreaterThanOrEqual(card!.y);
+    expect(remove!.x + remove!.width).toBeLessThanOrEqual(card!.x + card!.width);
+    expect(remove!.y + remove!.height).toBeLessThanOrEqual(card!.y + card!.height);
+    expect(remove!.x + remove!.width / 2).toBeGreaterThan(card!.x + card!.width / 2);
+    expect(Math.abs(remove!.y + remove!.height / 2 - card!.y - card!.height / 2)).toBeLessThanOrEqual(1.5);
+  };
+
+  await app.waitFor("text:猫猫直播间");
+  centered("id:watch-card:bilibili:room-cat", "id:delete-watch:bilibili:room-cat");
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:视频一号");
+  centered("id:video-card:video:ugc:BV1", "id:delete-video:video:ugc:BV1");
+});
+
+test("Android 直播记录的删除按钮收在卡片内并垂直居中", async () => {
+  const { modules } = standIns({ live: [liveItem("room-cat", "猫猫直播间")] });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "android",
+    width: 360,
+    height: 780,
+    fontScale: 1.3,
+    reducedMotion: true,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  const card = app.layout("id:watch-card:bilibili:room-cat")!;
+  const remove = app.layout("id:delete-watch:bilibili:room-cat")!;
+  expect(remove.width).toBeGreaterThanOrEqual(48);
+  expect(remove.x).toBeGreaterThanOrEqual(card.x);
+  expect(remove.x + remove.width).toBeLessThanOrEqual(card.x + card.width);
+  expect(remove.y).toBeGreaterThanOrEqual(card.y);
+  expect(remove.y + remove.height).toBeLessThanOrEqual(card.y + card.height);
+  expect(Math.abs(remove.y + remove.height / 2 - card.y - card.height / 2)).toBeLessThanOrEqual(1.5);
+});
+
+test("删除记录不触发打开，打开与删除是彼此独立的点击区域", async () => {
+  const { calls, modules } = standIns({
+    live: [liveItem("room-cat", "猫猫直播间")],
+    video: [videoItem("ugc", "BV1", "视频一号")],
+  });
+  const app = await open("./HistoryPage.callback-test-entry.tsx", {
+    modules,
+    platform: "windows",
+    width: 960,
+    height: 720,
+    reducedMotion: true,
+  });
+
+  await app.waitFor("text:猫猫直播间");
+  await app.press("id:delete-watch:bilibili:room-cat");
+  await waitForGone(app, "text:猫猫直播间");
+  expect(calls.historyRemove).toEqual([["bilibili", "room-cat"]]);
+  expect(app.texts().join("\n")).not.toContain("room:bilibili:room-cat");
+
+  await app.press("id:history-tab-video");
+  await app.waitFor("text:视频一号");
+  await app.press("id:delete-video:video:ugc:BV1");
+  await waitForGone(app, "text:视频一号");
+  expect(calls.videoHistoryRemove).toEqual([["ugc", "BV1"]]);
+  expect(app.texts().join("\n")).not.toContain("video:ugc:BV1");
+});

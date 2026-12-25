@@ -1,11 +1,12 @@
 import type { VideoCard } from "rlive-native";
 
 export type VideoWorkKind = "ugc" | "pgc" | "acfun";
+type VideoWorkRoute = { kind: VideoWorkKind | "acfun-article"; id: string; partId?: string };
 export type VideoSearchRoute = { kind: "search"; site: "bilibili" | "acfun"; keyword: string };
 
 export type VideoRoute =
   | VideoSearchRoute
-  | { kind: VideoWorkKind | "acfun-article"; id: string; partId?: string }
+  | VideoWorkRoute
   | { kind: "author"; id: string; title: string }
   | { kind: "shorts"; id: string; initial?: VideoCard; resume?: number };
 
@@ -13,7 +14,7 @@ export function videoWorkKind(kind: string): kind is VideoWorkKind {
   return kind === "ugc" || kind === "pgc" || kind === "acfun";
 }
 
-export function workRoute(kind: string, id: string): VideoRoute | null {
+export function workRoute(kind: string, id: string): VideoWorkRoute | null {
   if (!id || (!videoWorkKind(kind) && kind !== "acfun-article")) return null;
   return { kind, id };
 }
@@ -36,9 +37,17 @@ export function parseVideoRoute(input: string): VideoRoute | null {
   return null;
 }
 
-export function videoPageUrl(kind: VideoWorkKind | "acfun-article", id: string): string {
-  if (kind === "acfun-article") return `https://www.acfun.cn/a/aa${encodeURIComponent(id.replace(/^aa/i, ""))}`;
-  if (kind === "acfun") return `https://www.acfun.cn/v/ac${encodeURIComponent(id.replace(/^ac/i, ""))}`;
-  if (kind === "pgc") return `https://www.bilibili.com/bangumi/play/${encodeURIComponent(/^\d+$/.test(id) ? `ss${id}` : id)}`;
-  return `https://www.bilibili.com/video/${encodeURIComponent(id)}`;
+export function videoPageId(kind: VideoWorkRoute["kind"], id: string): string {
+  if (kind === "acfun-article") return "aa" + id.replace(/^aa/i, "");
+  if (kind === "acfun") return "ac" + id.replace(/^ac/i, "");
+  if (kind === "pgc" && /^\d+$/.test(id)) return "ss" + id;
+  return id;
+}
+
+export function videoPageUrl(kind: VideoWorkRoute["kind"], id: string): string {
+  const pageId = encodeURIComponent(videoPageId(kind, id));
+  if (kind === "acfun-article") return "https://www.acfun.cn/a/" + pageId;
+  if (kind === "acfun") return "https://www.acfun.cn/v/" + pageId;
+  if (kind === "pgc") return "https://www.bilibili.com/bangumi/play/" + pageId;
+  return "https://www.bilibili.com/video/" + pageId;
 }
