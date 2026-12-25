@@ -53,8 +53,8 @@ test("首次进入读取已保存状态，手动刷新失败时保留关注", as
   await app.waitUntil(() => app.accessibility(status)?.name === "直播中");
   const duration = "id:anchor-follow-live-duration:twitch:alpha";
   await app.waitFor(duration);
-  expect(app.spanStyle(`${anchorCard} >> text:开播 1 小时 30 分钟`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
-  expect(app.texts().join("\n")).toContain("开播 1 小时 30 分钟");
+  expect(app.spanStyle(`${anchorCard} >> text:1 小时 30 分钟`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
+  expect(app.texts().join("\n")).toContain("1 小时 30 分钟");
   const statusBounds = app.layout(status);
   const durationBounds = app.layout(duration);
   const cardBounds = app.layout("id:anchor-follow-card:twitch:alpha");

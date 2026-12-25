@@ -976,7 +976,7 @@ function AnchorFollowRow(props: {
             class="pointer-events-none h-5 shrink-0 flex-row items-center justify-center gap-1 overflow-hidden rounded-full border border-border px-2"
           >
             <Icon name="clock-3" size={12} tone="foreground" />
-            <Text class="truncate text-xs font-medium text-foreground">开播 {liveDuration()}</Text>
+            <Text class="truncate text-xs font-medium text-foreground">{liveDuration()}</Text>
           </View>
         </If>
         <Select
