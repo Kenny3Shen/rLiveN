@@ -202,7 +202,7 @@ const sources = {
 } as const;
 
 export type IconName = keyof typeof sources;
-export type IconSize = 12 | 14 | 14.4 | 15 | 16 | 18 | 20 | 24 | 32.4;
+export type IconSize = 12 | 14 | 14.4 | 15 | 16 | 18 | 20 | 24 | 32 | 32.4;
 
 const settingsIconToneTokens = {
   "settings-home": "settings-home",

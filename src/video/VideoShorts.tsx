@@ -336,7 +336,7 @@ export function VideoShorts(props: {
                     onPress={() => requestStep(1)}
                   />
                 </If>
-                <View class="relative items-center pb-2.5">
+                <View class={isMobile ? "relative items-center pb-8" : "relative mt-2 items-center pb-4"}>
                   <Button
                     variant="mediaPlain"
                     size="touchIcon"
@@ -344,25 +344,26 @@ export function VideoShorts(props: {
                     accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
                     disabled={!item().authorId}
                     onPress={() => openAuthor(item())}
-                    class="size-[52px] rounded-full"
+                    class="rounded-full"
                   >
-                    <AnchorAvatar mediaOverlay class="size-full" name={() => item().author} face={() => item().authorAvatar} />
+                    <AnchorAvatar mediaOverlay class="size-8" testID="shorts-author-portrait" name={() => item().author} face={() => item().authorAvatar} />
                   </Button>
                   <If when={item().authorId}>
                     <Button
-                      variant="mediaPlain"
+                      variant="follow"
                       size="iconXs"
                       testID="shorts-follow-button"
+                      hitSlop={isMobile ? { left: 12, right: 12, bottom: 24 } : undefined}
                       accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
                       selected={currentFollowed()}
                       loading={followBusy()}
                       onPress={() => void toggleFollow(item())}
-                      class="absolute bottom-0 rounded-full"
+                      class="absolute top-8 rounded-full"
                     >
                       <SwapIcon
                         name={followBusy() ? "loader-circle" : currentFollowed() ? "check" : "plus"}
-                        size={20}
-                        tone="media"
+                        size={18}
+                        tone="follow-foreground"
                         class={followBusy() ? spinMotion : undefined}
                       />
                     </Button>
@@ -481,9 +482,9 @@ function ShortsRailButton(props: {
       onPress={props.onPress}
     >
       <View class="items-center gap-0.5">
-        <SwapIcon name={props.icon} size={24} tone="media" />
+        <SwapIcon name={props.icon} size={32} tone="media" />
         <If when={count()}>
-          {(value) => <Text class="text-xs font-medium tabular-nums text-media-controls-foreground">{value()}</Text>}
+          {(value) => <Text class="text-xs leading-3.5 font-medium tabular-nums text-media-controls-foreground">{value()}</Text>}
         </If>
       </View>
     </Button>

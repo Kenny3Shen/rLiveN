@@ -70,7 +70,7 @@ export function AnchorAvatar(props: {
     >
       <If when={source()} else={
         <If when={props.mediaOverlay} else={<Text class="text-sm font-medium text-muted-foreground">{initial()}</Text>}>
-          <Icon name="user-round" size={32.4} tone="media" />
+          <Icon name="user-round" size={32} tone="media" />
         </If>
       }>
         {(value) => (

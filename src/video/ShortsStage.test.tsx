@@ -59,12 +59,31 @@ async function openShorts(platform: "android" | "windows" = "android") {
   for (const text of ["评论", "复制链接", "详情"]) {
     expect(app.shows(`id:shorts-action-rail >> text:${text}`)).toBe(false);
   }
-  const buttons = ["shorts-author-avatar", "shorts-follow-button", "shorts-comment-button", "shorts-share-button", "shorts-detail-button"];
+  const buttons = ["shorts-author-avatar", "shorts-comment-button", "shorts-share-button", "shorts-detail-button"];
+  const portrait = app.layout("id:shorts-author-portrait")!;
+  const center = portrait.x + portrait.width / 2;
+  expect(portrait.width).toBe(32);
+  expect(portrait.height).toBe(32);
   for (const id of buttons) {
+    const button = app.layout(`id:${id}`)!;
+    expect(button.width).toBe(48);
+    expect(button.height).toBe(48);
+    expect(button.x + button.width / 2).toBe(center);
     const style = app.viewStyle(`id:${id}`)!;
     expect(style.backgroundColor).toBe(undefined);
     expect(style.borderWidths).toBe(undefined);
   }
+  const follow = app.layout("id:shorts-follow-button")!;
+  expect(follow.width).toBe(24);
+  expect(follow.height).toBe(24);
+  expect(follow.x + follow.width / 2).toBe(center);
+  const comment = app.layout("id:shorts-comment-button")!;
+  expect(follow.y).toBeGreaterThan(portrait.y + portrait.height / 2);
+  expect(follow.y).toBeLessThan(portrait.y + portrait.height);
+  expect(follow.y + follow.height).toBeGreaterThan(portrait.y + portrait.height);
+  const followBottom = follow.y + (mobile ? 48 : follow.height);
+  expect(comment.y - followBottom).toBeGreaterThanOrEqual(mobile ? 8 : 16);
+  expect(app.viewStyle("id:shorts-follow-button")!.backgroundColor).not.toBe(undefined);
   return app;
 }
 
@@ -99,23 +118,11 @@ test("手机短视频底栏不溢出，播放设置菜单可切换条目、清�
   expect(app.shows("id:shorts-playback-settings")).toBe(true);
   expect(app.shows("id:video-danmaku-composer")).toBe(true);
 
-  const avatar = app.layout("id:shorts-author-avatar")!;
-  const follow = app.layout("id:shorts-follow-button")!;
-  const comment = app.layout("id:shorts-comment-button")!;
-  const detail = app.layout("id:shorts-detail-button")!;
-  expect(avatar.width).toBe(52);
-  expect(avatar.height).toBe(52);
-  expect(follow.width).toBe(24);
-  expect(follow.height).toBe(24);
-  expect(follow.y).toBeLessThan(avatar.y + avatar.height);
-  expect(follow.y + follow.height).toBeGreaterThan(avatar.y + avatar.height);
+  const followColor = app.viewStyle("id:shorts-follow-button")!.backgroundColor;
   await app.press("id:shorts-follow-button");
   await app.waitFor("label:取消关注 测试作者");
   expect(app.layout("id:shorts-follow-button")!.width).toBe(24);
-  expect(comment.width).toBe(48);
-  expect(comment.height).toBe(48);
-  expect(detail.width).toBe(48);
-  expect(detail.height).toBe(48);
+  expect(app.viewStyle("id:shorts-follow-button")!.backgroundColor).toBe(followColor);
 
   const bar = app.layout("id:shorts-bottom-bar")!;
   const controls = app.layout("id:seekable-player-controls")!;
@@ -167,6 +174,12 @@ test("手机短视频底栏不溢出，播放设置菜单可切换条目、清�
   expect(app.shows("label:退出全屏")).toBe(true);
 }, 15_000);
 
+test("手机短视频点头像中心进入作者投稿，不误触关注徽标", async () => {
+  const app = await openShorts();
+  await app.press("id:shorts-author-avatar");
+  await app.waitFor("id:video-author");
+});
+
 test("桌面短视频按列表顺序播放，换片与互动同列且底栏只保留图标", async () => {
   const app = await openShorts("windows");
   const previous = app.layout("id:shorts-action-rail >> label:上一条短视频")!;
@@ -176,7 +189,7 @@ test("桌面短视频按列表顺序播放，换片与互动同列且底栏只�
   expect(previous.x + previous.width / 2).toBe(center);
   expect(next.x + next.width / 2).toBe(center);
   expect(next.y).toBeGreaterThanOrEqual(previous.y + previous.height);
-  expect(next.y + next.height).toBeLessThanOrEqual(avatar.y);
+  expect(avatar.y - (next.y + next.height)).toBeGreaterThanOrEqual(16);
   expect(app.enabled("label:上一条短视频")).toBe(false);
   await app.hover("label:下一条短视频");
   const hovered = app.viewStyle("label:下一条短视频")!;
