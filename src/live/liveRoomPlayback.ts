@@ -15,7 +15,7 @@ type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
 type PlaybackApi = Pick<LiveApi,
   "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
-  "recordWatch" | "rememberSource"
+  "recordWatch" | "rememberSource" | "liveSegmentStartMs"
 >;
 type LiveStream = {
   id: number;
@@ -53,6 +53,12 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   let requestSequence = 0;
   let nextStreamId = 0;
   let watchRecorded = false;
+  let progressListener: ((unixMs: number, reset: boolean) => void) | undefined;
+
+  function onMediaProgress(listener: (unixMs: number, reset: boolean) => void) {
+    progressListener = listener;
+    cleanup(() => { if (progressListener === listener) progressListener = undefined; });
+  }
 
   function isCurrentTarget(key: string) {
     const target = currentTarget();
@@ -85,6 +91,9 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
 
   function createStream(target: LiveRoomTarget, next: LiveRoomSession, request: StreamRequest): LiveStream {
     const clock = createLiveMediaClock(request.kind === "reconnect" && request.automatic);
+    let loadStartedAt = Date.now();
+    let previousTime: number | null = null;
+    let originMs = 0;
     let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
     let stopped = false;
     const current = () => !disposed && !stopped && stream() === media;
@@ -106,6 +115,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       session: next,
       onLoadStart() {
         if (!current()) return;
+        loadStartedAt = Date.now();
+        previousTime = null;
         clock.reset();
         resetMedia(true);
       },
@@ -116,8 +127,16 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         buffering.set(false);
       },
       onProgress(event) {
-        if (!current()) return;
+        if (!current() || !Number.isFinite(event.currentTime) || event.currentTime < 0) return;
         mediaPosition.update((position) => nextLiveMediaPosition(position, event));
+        const currentMs = event.currentTime * 1_000;
+        const reset = previousTime === null || currentMs < previousTime;
+        if (reset) {
+          const segmentStart = next.playbackUrl && api.liveSegmentStartMs?.(next.playbackUrl, loadStartedAt);
+          originMs = (segmentStart || loadStartedAt) - currentMs;
+        }
+        previousTime = currentMs;
+        progressListener?.(originMs + currentMs, reset);
         if (!clock.advance(event.currentTime)) return;
         playbackConfirmed.set(true);
         buffering.set(false);
@@ -364,6 +383,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     mediaSize: () => mediaSize(),
     playbackConfirmed: () => playbackConfirmed(),
     mediaPosition: () => mediaPosition(),
+    onMediaProgress,
     isCurrentTarget,
     open,
     stop,

@@ -128,6 +128,7 @@ export const liveApi: LiveApi = {
   },
   closeRoom: Live.closeRoom,
   playbackLink: Live.playbackLink,
+  liveSegmentStartMs: Live.liveSegmentStartMs,
   closeRoomsForExit: Live.closeRoomsForExit,
   waitForRoomEnd: Live.waitForRoomEnd,
   roomPreview: {

@@ -1,4 +1,6 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
+import { createLiveDanmakuTimeline } from "./liveDanmakuTimeline";
 import { createLiveRoomPlayback } from "./liveRoomPlayback";
 import type { LiveApi, LivePreparedRoom, LiveRoomSession, LiveRoomTarget } from "./types";
 
@@ -36,6 +38,88 @@ function setup(overrides: Partial<LiveApi> = {}) {
 
 const loaded = { duration: 0, size: { width: 1920, height: 1080 } };
 const position = (currentTime: number) => ({ currentTime, duration: 0 });
+
+const chat = { id: 1, ts: 0, kind: "chat", userName: "观众", text: "进球", isSelf: false };
+const superChat = { ...chat, id: 2, kind: "super_chat" };
+
+async function setupTimeline() {
+  const anchor = Date.now() - 5_000;
+  const { playback } = setup({ liveSegmentStartMs: () => anchor });
+  const enabled = signal(true);
+  const timeline = createLiveDanmakuTimeline({ playback, enabled, superChatSupported: () => true });
+  await playback.open(target);
+  const stream = playback.stream()!;
+  stream.onLoadStart();
+  stream.onLoad(loaded);
+  return { playback, stream, timeline, enabled, anchor };
+}
+
+test("直播飘屏和醒目留言只在起播后接收，按实际媒体进度延迟显示", async () => {
+  const { playback, stream, timeline, anchor } = await setupTimeline();
+  const message = { ...chat, ts: anchor + 3_500 };
+  const paidMessage = { ...superChat, ts: message.ts };
+  stream.onProgress(position(0));
+  stream.onProgress(position(0));
+  expect(timeline.danmakuVisible()).toBe(false);
+  expect(timeline.superChatVisible()).toBe(false);
+  timeline.enqueue([message, paidMessage]);
+  stream.onProgress(position(1));
+  expect(timeline.danmakuVisible()).toBe(true);
+  timeline.enqueue([message, paidMessage]);
+  stream.onProgress(position(1));
+  stream.onProgress(position(1));
+  expect(timeline.messages()).toEqual([]);
+  expect(timeline.superChatMessages()).toEqual([]);
+  stream.onProgress(position(4));
+  expect(timeline.messages()).toEqual([message]);
+  expect(timeline.superChatMessages()).toEqual([paidMessage]);
+  playback.stop();
+});
+
+test("直播飘屏在暂停、缓冲、关闭、仅播声音和换流后不补发旧消息", async () => {
+  const { playback, stream, timeline, enabled } = await setupTimeline();
+  stream.onProgress(position(0));
+  stream.onProgress(position(1));
+  let time = 1;
+  for (const toggle of [
+    playback.togglePause,
+    () => stream.onBuffer({ isBuffering: !playback.buffering() }),
+    () => enabled.set(!enabled()),
+    playback.toggleAudioOnly,
+  ]) {
+    timeline.enqueue([chat, superChat]);
+    toggle();
+    timeline.enqueue([chat, superChat]);
+    toggle();
+    time += 4;
+    stream.onProgress(position(time));
+    expect(timeline.messages()).toEqual([]);
+    expect(timeline.superChatMessages()).toEqual([]);
+  }
+  timeline.enqueue([chat, superChat]);
+  await playback.chooseSource("second");
+  playback.stream()!.onProgress(position(100));
+  playback.stream()!.onProgress(position(101));
+  expect(timeline.messages()).toEqual([]);
+  expect(timeline.superChatMessages()).toEqual([]);
+  playback.stop();
+});
+
+test("直播飘屏丢弃回退前的待发消息和晚于媒体时钟的消息", async () => {
+  const { playback, stream, timeline } = await setupTimeline();
+  stream.onProgress(position(10));
+  stream.onProgress(position(11));
+  timeline.enqueue([chat]);
+  stream.onProgress(position(2));
+  stream.onProgress(position(15));
+  expect(timeline.messages()).toEqual([]);
+  timeline.enqueue([chat]);
+  timeline.enqueue([superChat]);
+  stream.onProgress(position(20));
+  expect(timeline.superChatMessages()).toEqual([]);
+  expect(timeline.messages()).toEqual([]);
+  playback.stop();
+});
 
 test("手动换线仅在新时钟推进后记忆一次，旧流回调全部失效", async () => {
   const { playback, remembered, closed } = setup();

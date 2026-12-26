@@ -195,6 +195,7 @@ impl MediaRelay {
         let metadata = RelayEntry {
             local_url: local_url.clone(),
             source: None,
+            live_timeline: None,
         };
         pending
             .install(metadata, move |listener, mut shutdown| async move {

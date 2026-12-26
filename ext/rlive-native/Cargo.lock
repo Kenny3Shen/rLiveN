@@ -2573,6 +2573,7 @@ dependencies = [
 name = "rlive-stream-proxy"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "ffmpeg-next",
  "reqwest",
  "tempfile",

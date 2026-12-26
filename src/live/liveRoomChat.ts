@@ -1,13 +1,12 @@
-import { computed, linkedSignal, resource } from "nsh";
+import { linkedSignal, resource } from "nsh";
 import { Settings } from "rlive-native";
 import { supportsLiveSuperChat } from "../shared/superChat";
 import { createLiveAutoDanmakuSend } from "./LiveAutoDanmakuSend";
 import { createLiveChatSession } from "./liveChatSession";
+import { createLiveDanmakuTimeline } from "./liveDanmakuTimeline";
 import { createLiveDanmakuSendSession } from "./liveDanmakuSendSession";
 import type { LiveRoomPlayback } from "./liveRoomPlayback";
-import type { LiveApi, LiveChatMessage, LiveSiteId } from "./types";
-
-const EMPTY_MESSAGES: readonly LiveChatMessage[] = [];
+import type { LiveApi, LiveSiteId } from "./types";
 
 export function createLiveRoomChat(options: {
   api: Pick<LiveApi, "chat" | "danmakuSend" | "danmakuFavorites" | "danmakuSendHistory">;
@@ -25,16 +24,11 @@ export function createLiveRoomChat(options: {
   const danmakuOpen = linkedSignal(() => playback.target() !== null);
   const appearance = resource(danmakuOpen, () => Settings.getDanmakuAppearance());
   const superChatSupported = () => supportsLiveSuperChat(siteId());
-  const overlayReady = computed(() =>
-    danmakuOpen() && !playback.audioOnly() && !!playableUrl() &&
-    playback.pendingKind() === null && playback.playerError() === null &&
-    (playback.mediaLoaded() || playback.playbackConfirmed()),
-  );
-  const playing = () => !playback.paused() && !playback.buffering();
-  const danmakuVisible = computed(() => overlayReady() && playing());
-  const superChatVisible = computed(() => overlayReady() && superChatSupported());
-  const messages = linkedSignal(() => { danmakuVisible(); return EMPTY_MESSAGES; });
-  const superChatMessages = linkedSignal(() => { superChatVisible(); return EMPTY_MESSAGES; });
+  const timeline = createLiveDanmakuTimeline({
+    playback,
+    enabled: danmakuOpen,
+    superChatSupported,
+  });
 
   const session = createLiveChatSession({
     api: api.chat,
@@ -43,8 +37,8 @@ export function createLiveRoomChat(options: {
     publicRoomId: () => currentRoom()?.roomId,
     enabled: () => available() && (options.sidebarOpen() || danmakuOpen()),
     loadFilter: () => Settings.getDanmakuFilter(),
-    onDanmaku: (batch) => { if (danmakuVisible()) messages.set(batch); },
-    onSuperChats: (batch) => { if (superChatVisible()) superChatMessages.set(batch); },
+    onOverlay: timeline.enqueue,
+    clearPending: timeline.clearPending,
   });
 
   function sendRoomId() {
@@ -88,12 +82,12 @@ export function createLiveRoomChat(options: {
     available,
     danmakuAvailable,
     danmakuOpen: () => danmakuOpen(),
-    danmakuVisible,
+    danmakuVisible: timeline.danmakuVisible,
     superChatSupported,
-    superChatVisible,
-    playing,
-    messages: () => messages(),
-    superChatMessages: () => superChatMessages(),
+    superChatVisible: timeline.superChatVisible,
+    playing: timeline.playing,
+    messages: timeline.messages,
+    superChatMessages: timeline.superChatMessages,
     appearance: () => appearance(),
     setAppearance: appearance.mutate,
     addFavorite: favorites ? (content: string) => favorites.add(siteId(), content) : undefined,

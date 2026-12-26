@@ -61,8 +61,8 @@ export function createLiveChatSession(props: {
   publicRoomId: () => string | undefined;
   enabled: () => boolean;
   loadFilter: () => Promise<DanmakuFilter>;
-  onDanmaku?: (messages: readonly LiveChatMessage[]) => void;
-  onSuperChats?: (messages: readonly LiveChatMessage[]) => void;
+  onOverlay: (messages: readonly LiveChatMessage[]) => void;
+  clearPending: () => void;
 }): LiveChatSession {
   const state = signal<LiveChatState>("connecting");
   const messages = signal<readonly LiveChatMessage[]>(NO_MESSAGES);
@@ -84,6 +84,7 @@ export function createLiveChatSession(props: {
   function updateFilter(filter: DanmakuFilter) {
     if (disposed) return;
     filterRevision++;
+    props.clearPending();
     accept = createMessageFilter(filter);
     superChatEnabled = filter.superChatEnabled ?? true;
     batch(() => {
@@ -101,6 +102,7 @@ export function createLiveChatSession(props: {
 
   function stopSession() {
     clearPollTimer();
+    props.clearPending();
     const current = sessionId;
     sessionId = null;
     if (current === null) return;
@@ -155,14 +157,6 @@ export function createLiveChatSession(props: {
 
     cursor = snapshot.messages.at(-1)?.id ?? cursor;
     const newMessages = snapshot.messages.length ? snapshot.messages.filter(accept) : NO_MESSAGES;
-    let danmaku = newMessages;
-    let superChats: readonly LiveChatMessage[] = NO_MESSAGES;
-    if (newMessages.some((message) => message.kind === "super_chat")) {
-      danmaku = newMessages.filter((message) => message.kind !== "super_chat");
-      if (superChatEnabled && supportsLiveSuperChat(props.siteId())) {
-        superChats = newMessages.filter((message) => message.kind === "super_chat");
-      }
-    }
     batch(() => {
       state.set(snapshot.state);
       if (snapshot.state === "connected") error.set(null);
@@ -172,10 +166,9 @@ export function createLiveChatSession(props: {
       }
     });
     if (current() && newMessages.length > 0) {
-      untracked(() => {
-        if (danmaku.length > 0) props.onDanmaku?.(danmaku);
-        if (superChats.length > 0) props.onSuperChats?.(superChats);
-      });
+      const overlay = superChatEnabled && supportsLiveSuperChat(props.siteId())
+        ? newMessages : newMessages.filter((message) => message.kind !== "super_chat");
+      untracked(() => props.onOverlay(overlay));
     }
     if (!current()) return;
 

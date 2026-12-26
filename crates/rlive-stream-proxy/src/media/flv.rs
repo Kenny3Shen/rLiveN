@@ -22,6 +22,7 @@ use super::{MediaRelay, RelayEntry, ShareableSource};
 use crate::RelaySessions;
 use crate::flv::FlvSplicer;
 use crate::local_http;
+use crate::timeline::{LiveTimeline, unix_ms_now};
 
 const PLAYLIST: &str = "index.m3u8";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -160,10 +161,14 @@ impl MediaRelay {
             .await
             .map_err(|_| "本机媒体端口无法打开")?;
         let local_url = format!("{}{prefix}/{PLAYLIST}", pending.origin());
+        let manifest_url =
+            Url::parse(&local_url).map_err(|_| "本机直播清单地址无效".to_string())?;
+        let timeline = Arc::new(LiveTimeline::default());
         let source = ShareableSource::new(&upstream, share_source);
         let metadata = RelayEntry {
             local_url: local_url.clone(),
             source: source.clone(),
+            live_timeline: Some(Arc::clone(&timeline)),
         };
         let session_prefix = prefix.clone();
         let diagnostic_url = local_url.clone();
@@ -201,6 +206,8 @@ impl MediaRelay {
                         directory,
                         child,
                         diagnostic,
+                        manifest_url,
+                        timeline,
                     }
                     .run(
                         listener,
@@ -235,6 +242,8 @@ impl MediaRelay {
                         task,
                         result,
                         diagnostic,
+                        manifest_url,
+                        timeline,
                     }
                     .run(
                         listener,
@@ -314,6 +323,8 @@ struct RemuxSession {
     directory: TempDir,
     child: Child,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    manifest_url: Url,
+    timeline: Arc<LiveTimeline>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -334,6 +345,8 @@ impl RemuxSession {
                 &self.prefix,
                 self.directory.path(),
                 self.diagnostic.clone(),
+                &self.timeline,
+                &self.manifest_url,
             );
             tokio::pin!(feed, serve);
             loop {
@@ -368,6 +381,8 @@ struct InProcessRemuxSession {
     task: JoinHandle<()>,
     result: oneshot::Receiver<Result<(), String>>,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    manifest_url: Url,
+    timeline: Arc<LiveTimeline>,
 }
 
 #[cfg(target_os = "android")]
@@ -388,6 +403,8 @@ impl InProcessRemuxSession {
                 &self.prefix,
                 self.directory.path(),
                 self.diagnostic.clone(),
+                &self.timeline,
+                &self.manifest_url,
             );
             tokio::pin!(feed, serve);
             loop {
@@ -424,6 +441,8 @@ async fn serve_hls(
     prefix: &str,
     directory: &Path,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    timeline: &Arc<LiveTimeline>,
+    manifest_url: &Url,
 ) {
     loop {
         tokio::select! {
@@ -432,10 +451,19 @@ async fn serve_hls(
                 let prefix = prefix.to_owned();
                 let directory = directory.to_owned();
                 let diagnostic = diagnostic.clone();
+                let timeline = Arc::clone(timeline);
+                let manifest_url = manifest_url.clone();
                 handlers.spawn(async move {
                     let _ = timeout(
                         Duration::from_secs(20),
-                        serve_file(socket, &prefix, &directory, diagnostic.as_deref()),
+                        serve_file(
+                            socket,
+                            &prefix,
+                            &directory,
+                            diagnostic.as_deref(),
+                            &timeline,
+                            &manifest_url,
+                        ),
                     )
                     .await;
                 });
@@ -675,6 +703,8 @@ async fn serve_file(
     prefix: &str,
     directory: &Path,
     diagnostic: Option<&FlvDiagnostic>,
+    timeline: &LiveTimeline,
+    manifest_url: &Url,
 ) -> Result<(), String> {
     let Some(bytes) =
         local_http::read_request_head(&mut socket, local_http::MAX_REQUEST_HEAD_BYTES)
@@ -709,6 +739,14 @@ async fn serve_file(
             }
             return result;
         };
+        if method == "GET" {
+            timeline.observe_manifest(
+                &String::from_utf8_lossy(&body),
+                manifest_url,
+                prefix,
+                unix_ms_now(),
+            );
+        }
         local_http::write_media_headers(
             &mut socket,
             200,
@@ -729,6 +767,10 @@ async fn serve_file(
             diagnostic.playlist_response(method, 200, true);
         }
         return Ok(());
+    }
+
+    if method == "GET" {
+        timeline.record_request(name, unix_ms_now());
     }
 
     let range = head

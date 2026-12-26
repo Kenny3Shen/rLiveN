@@ -286,6 +286,7 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
         "discardPreparedRoom(playbackToken: string): void;",
         "openRoom(siteId: string, roomId: string, quality?: string | null, sourceId?: string | null): Promise<LiveRoomSession>;",
         "closeRoom(playbackUrl: string): void;",
+        "liveSegmentStartMs(playbackUrl: string, sinceMs: number): number | null;",
         "export interface LivePreparedRoom {",
         "export interface LiveRoomSource {",
         "children: (LiveSubCategory)[];",

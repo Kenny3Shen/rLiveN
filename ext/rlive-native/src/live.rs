@@ -487,6 +487,11 @@ impl Live {
         RELAY.shareable_source(&playback_url)
     }
 
+    /// 读取本次加载实际请求的首个直播分片的预计起始时间，单位为 Unix 毫秒。
+    pub fn live_segment_start_ms(playback_url: String, since_ms: i64) -> Option<i64> {
+        RELAY.live_segment_start_ms(&playback_url, since_ms)
+    }
+
     /// 封口全部本机媒体会话，并等待监听任务、FFmpeg 和临时目录释放。
     ///
     /// 返回 `true` 表示等待预算内全部结束；`false` 表示关闭信号已发出，

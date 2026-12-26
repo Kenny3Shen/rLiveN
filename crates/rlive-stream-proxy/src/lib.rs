@@ -6,6 +6,7 @@ mod android_remux;
 mod media;
 mod sessions;
 mod storage;
+mod timeline;
 
 #[cfg(feature = "flv-remux")]
 pub use media::ffmpeg_path;
