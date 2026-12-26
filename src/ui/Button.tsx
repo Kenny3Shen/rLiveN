@@ -96,10 +96,10 @@ function labelColor(variant: ButtonVariant) {
     case "follow":
     case "followPlain":
       return "text-follow-foreground";
-    case "tinted":
-      return "text-selection-foreground";
     case "danger":
       return "text-destructive";
+    case "tinted":
+      return "text-selection-foreground";
     case "media":
     case "mediaPlain":
       return "text-media-controls-foreground";
