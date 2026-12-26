@@ -8,10 +8,14 @@ type StartupSnapshot = Omit<StartupPreferences, "recommendations"> & {
 
 export type StartupRead = Promise<StartupSnapshot | null>;
 
+export function readCachedRecommendations(siteId: string): StartupRecommendations {
+  return Settings.getStartupRecommendations(siteId).catch(() => null);
+}
+
 export async function readStartupPreferences(): StartupRead {
   const settings = await Settings.getStartupPreferences(true).catch(() => null);
   if (!settings) return null;
-  const recommendations = Settings.getStartupRecommendations(settings.liveSites.defaultSite).catch(() => null);
+  const recommendations = readCachedRecommendations(settings.liveSites.defaultSite);
   return { ...settings, recommendations };
 }
 

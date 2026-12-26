@@ -52,8 +52,8 @@ export const favoriteLibrary: IptvFollowLibraryApi = {
   remove: favorites.remove,
 };
 
-export const loadPlaylist: IptvPageProps["loadPlaylist"] = async (sourceUrl) =>
-  (await diagnose("iptv-playlist", Iptv.loadPlaylist(sourceUrl))).map(fromNative);
+export const loadPlaylist: IptvPageProps["loadPlaylist"] = async (sourceUrl, forceRefresh = false) =>
+  (await diagnose("iptv-playlist", Iptv.loadPlaylist(sourceUrl, forceRefresh))).map(fromNative);
 
 export const checkChannels: IptvPageProps["checkChannels"] = async (checks) => {
   const results = await Iptv.checkChannels(checks.map(({ url, headers }) => ({

@@ -17,6 +17,7 @@ const baseNativeModules = {
   "Recording.pollAutoTargets": async () => [],
   "VideoDownloads.list": async () => [],
   "Settings.getStartupPreferences": async () => { throw new Error("未提供启动快照"); },
+  "Settings.getStartupRecommendations": async () => null,
   "Settings.getTheme": async () => "system",
   "Settings.setTheme": async () => undefined,
   "Settings.getDisabledSiteIds": async () => [],
@@ -124,6 +125,45 @@ for (const platform of ["android", "windows"] as const) {
   test(platform + " 首屏复用一次启动偏好，用对应平台的实时推荐替换缓存", () => checkStartupPreferences(platform));
   test(platform + " 启动偏好读取失败时使用单项平台设置", () => checkStartupFallback(platform));
 }
+
+test("首次切站并行读取各平台推荐缓存，切回时复用在途请求和最新列表", async () => {
+  const reads: string[] = [];
+  const requests: string[] = [];
+  const release = new Map<string, () => void>();
+  const page = (roomId: string) => ({
+    items: [{ roomId, title: roomId, userName: "主播", online: 1, cover: "" }], hasMore: false,
+  });
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Settings.setDefaultLiveSite": async () => undefined,
+        "Settings.getStartupRecommendations": async (site: string) => {
+          reads.push(site);
+          return page(site + "-cached");
+        },
+        "Live.browse": async (site: string) => {
+          requests.push(site);
+          await new Promise<void>((resolve) => release.set(site, resolve));
+          return page(site + "-fresh");
+        },
+      },
+    },
+  });
+  await app.waitFor("id:live-room-card-bilibili-bilibili-cached");
+  await app.press("id:live-site-douyu");
+  await app.waitFor("id:live-room-card-douyu-douyu-cached");
+  await app.press("id:live-site-bilibili");
+  await app.keyboard.press("f5");
+  release.get("bilibili")!();
+  await app.waitFor("id:live-room-card-bilibili-bilibili-fresh");
+  release.get("douyu")!();
+  await app.press("id:live-site-douyu");
+  await app.waitFor("id:live-room-card-douyu-douyu-fresh");
+  expect(reads).toEqual(["bilibili", "douyu"]);
+  expect(requests).toEqual(reads);
+}, 15_000);
 
 test("Cookie 失效从设置圆点定位到账号，更新和退出逐个平台解除提醒", async () => {
   let renewed = false;

@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, resource, signal, untracked } from "nsh";
 import { Settings } from "rlive-native";
-import type { StartupRead, StartupRecommendations } from "../settings/startupPreferences";
+import { readCachedRecommendations, type StartupRead, type StartupRecommendations } from "../settings/startupPreferences";
 import {
   isDirectRoomInput,
   prepareSearchResults,
@@ -63,7 +63,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
   let latestSelection = 0;
   let initialRecommendations: StartupRecommendations | undefined;
   let startupBrowseSite: LiveSiteId | undefined;
-  let activeInitialBrowse: BrowseKey | undefined;
+  const activeInitialBrowses = new Set<BrowseKey>();
   let categoryTimer: { handle: ReturnType<typeof setTimeout>; waiting: boolean } | undefined;
   const sitePreferences = resource(async () => {
     const first = startup;
@@ -151,12 +151,11 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     };
     const previous = collection()[targetSite];
     const previousRooms = mode === "append" ? previous.rooms : [];
-    const cachedRecommendations = kind === "browse" && previous.status === "idle" && targetSite === sitePreferences()?.defaultSite
-      ? initialRecommendations : undefined;
+    const startupCache = targetSite === sitePreferences()?.defaultSite ? initialRecommendations : undefined;
     initialRecommendations = undefined;
-    if (cachedRecommendations) {
-      activeInitialBrowse = key;
-    }
+    const cachedRecommendations = kind === "browse" && request === 1 && page === 1
+      ? startupCache ?? readCachedRecommendations(targetSite) : undefined;
+    if (cachedRecommendations) activeInitialBrowses.add(key);
     let cachedShown = false;
     const expired = () => disposed || request !== requestIds.get(key);
     update((current) => ({
@@ -245,7 +244,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
         };
       });
     } finally {
-      if (activeInitialBrowse === key && !expired()) activeInitialBrowse = undefined;
+      if (!expired()) activeInitialBrowses.delete(key);
     }
   }
 
@@ -418,7 +417,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     if (
       currentResults().status === "loading" ||
       currentResults().status === "loading-more" ||
-      activeInitialBrowse === key
+      activeInitialBrowses.has(key)
     ) return;
     if (kind !== "search") {
       const current = directories()[siteId()];
@@ -442,7 +441,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
 
   function loadMore(site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) {
     if (site !== siteId() || kind !== resultKind()) return;
-    if (activeInitialBrowse === `${kind}:${site}`) return;
+    if (activeInitialBrowses.has(`${kind}:${site}`)) return;
     const current = currentResults();
     if (current.revision !== revision || !current.hasMore || current.status !== (retry ? "more-error" : "ready")) return;
     void loadBrowse(site, kind, current.page + 1, "append");
@@ -505,7 +504,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     invalidateBilibili() {
       if (sitePreferences()?.defaultSite === "bilibili") initialRecommendations = undefined;
       const key = "browse:bilibili";
-      if (activeInitialBrowse === key) activeInitialBrowse = undefined;
+      activeInitialBrowses.delete(key);
       requestIds.set(key, (requestIds.get(key) ?? 0) + 1);
       scrollOffsets.delete(key);
       results.browse.update((current) => ({ ...current, bilibili: initialBrowseBySite().bilibili }));

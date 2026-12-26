@@ -16,6 +16,7 @@ libraries = ["../../build/android/qr/qrscanner.jar", "../../build/android/qr/zxi
 [dependencies]
 async-trait = "0.1.91"
 base64 = "0.23"
+hashlink = "0.12"
 nsh-core = "=0.11.0"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false }

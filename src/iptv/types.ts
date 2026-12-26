@@ -23,7 +23,7 @@ export type IptvPageFavorites = {
 export type IptvPageProps = {
   recording?: RecordingController;
   /** 载入并解析 M3U 播放列表；失败时 reject。 */
-  loadPlaylist: (url: string) => Promise<IptvChannel[]>;
+  loadPlaylist: (url: string, forceRefresh?: boolean) => Promise<IptvChannel[]>;
   /** 检测一批频道的网络可达性；结果顺序与 `checks` 一致。 */
   checkChannels: (checks: IptvChannelCheck[]) => Promise<IptvChannelAvailability[]>;
   /** 当前频道源的全部频道与已关注快照；缺省时不显示关注入口。 */

@@ -7,6 +7,7 @@
 //!
 //! 列表与探测读取本次会话的数据库设置，按主应用的 `ProxyRoute` 路由。
 
+mod playlist_cache;
 mod preview;
 mod types;
 
@@ -165,13 +166,29 @@ impl Iptv {
     /// 下载并解析 M3U 播放列表，返回可播放的 HTTP(S) 频道。
     ///
     /// `sourceUrl` 只接受 HTTP(S)。来源最多 8 MB，结果最多 4000 个频道；
-    /// 列表条目内的 User-Agent / Referer 会原样保留。
-    pub async fn load_playlist(source_url: String) -> Result<Vec<IptvChannel>, String> {
+    /// 列表条目内的 User-Agent / Referer 会原样保留。传入 `forceRefresh`
+    /// 为 true 时跳过缓存，直接请求并忽略旧缓存兜底。
+    pub async fn load_playlist(
+        source_url: String,
+        force_refresh: Option<bool>,
+    ) -> Result<Vec<IptvChannel>, String> {
         run_network(async move {
-            let client = http_client()?;
-            let channels = rlive_iptv::load_playlist(&client, &source_url)
-                .await
-                .map_err(iptv_error)?;
+            let route = configured_proxy_route().map_err(|error| error.to_string())?;
+            let route_key = playlist_cache::route_key(&route);
+            let target = playlist_cache::target(
+                crate::native_cache_directory("cache", "nsh-cache").ok(),
+                &route_key,
+                &source_url,
+            );
+            let fetch = async move {
+                let client = client_for_route(&route).map_err(|error| error.to_string())?;
+                rlive_iptv::load_playlist(&client, &source_url)
+                    .await
+                    .map_err(iptv_error)
+            };
+            let channels =
+                playlist_cache::load_or_fetch(target, force_refresh.unwrap_or(false), fetch)
+                    .await?;
             Ok(channels.into_iter().map(IptvChannel::from).collect())
         })
         .await

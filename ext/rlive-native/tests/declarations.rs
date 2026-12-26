@@ -331,7 +331,7 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
 fn iptv_methods_expose_the_page_and_preview_contracts() {
     let typescript = declarations();
     for line in [
-        "loadPlaylist(sourceUrl: string): Promise<(IptvChannel)[]>;",
+        "loadPlaylist(sourceUrl: string, forceRefresh?: boolean | null): Promise<(IptvChannel)[]>;",
         "checkChannels(checks: (IptvChannelCheck)[]): Promise<(IptvChannelAvailability)[]>;",
         "openPreview(channel: IptvChannelCheck, protocol: PlaybackProtocol): Promise<string>;",
         "closePreview(localUrl: string): void;",

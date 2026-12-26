@@ -166,6 +166,19 @@ test("载入真实列表、搜索过滤，并把检测请求与结果交给页�
   expect(app.accessibility("role:button[全部频道 5]")?.selected).toBe(true);
 }, 15_000);
 
+test("手动刷新播放列表传入强制刷新标记", async () => {
+  const app = await openPage();
+  const calls = () => app.texts().join("\n");
+
+  await app.waitFor("text:新闻直播");
+  expect(calls()).not.toContain("|refresh");
+
+  await app.keyboard.press("f5");
+  await app.waitUntil(() =>
+    calls().includes("load:https://iptv-org.github.io/iptv/languages/zho.m3u|refresh"),
+  );
+}, 15_000);
+
 test("FLV 和 M4V 显示暂不支持，且不挂载原生 Video", async () => {
   const app = await openPage();
 

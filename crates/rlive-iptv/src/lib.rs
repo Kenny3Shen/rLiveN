@@ -30,7 +30,7 @@ const CHANNEL_CHECK_TIMEOUT: Duration = Duration::from_secs(7);
 const CHANNEL_CHECK_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CHANNEL_CHECK_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IptvChannel {
     pub id: String,
     pub name: String,

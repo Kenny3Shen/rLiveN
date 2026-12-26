@@ -152,7 +152,11 @@ fn saved_route_changes_apply_to_the_next_playlist_and_probe() {
         _ => Response::status(404),
     });
     save_proxy(&database, ProxyMode::Custom, Some(custom.base_url.clone()));
-    let channels = block_on(Iptv::load_playlist("http://localhost/custom.m3u".into())).unwrap();
+    let channels = block_on(Iptv::load_playlist(
+        "http://localhost/custom.m3u".into(),
+        None,
+    ))
+    .unwrap();
     assert_eq!(channels[0].name, "自定义出口");
     let check = IptvChannelCheck {
         url: channels[0].url.clone(),
@@ -165,6 +169,7 @@ fn saved_route_changes_apply_to_the_next_playlist_and_probe() {
     save_proxy(&database, ProxyMode::Auto, None);
     let channels = block_on(Iptv::load_playlist(
         "http://catalog.invalid/auto.m3u".into(),
+        None,
     ))
     .unwrap();
     assert_eq!(channels[0].name, "系统出口");
@@ -174,16 +179,50 @@ fn saved_route_changes_apply_to_the_next_playlist_and_probe() {
         Response::ok("audio/x-mpegurl", "#EXTM3U\n#EXTINF:-1,直连\n/live.m3u8\n")
     });
     let url = format!("{}/direct.m3u", direct.base_url);
-    let channels = block_on(Iptv::load_playlist(url.clone())).unwrap();
+    let channels = block_on(Iptv::load_playlist(url.clone(), None)).unwrap();
     assert_eq!(channels[0].name, "直连");
     database
         .execute("UPDATE settings_kv SET value = '{}'", [])
         .unwrap();
     assert!(
-        block_on(Iptv::load_playlist(url))
+        block_on(Iptv::load_playlist(url, None))
             .unwrap_err()
             .contains("settings_schema_unsupported")
     );
+}
+
+#[test]
+fn same_url_does_not_reuse_cache_after_proxy_change() {
+    if run_in_isolated_profile() {
+        return;
+    }
+    let database = Connection::open(std::env::var_os("RLIVE_DB_PATH").unwrap()).unwrap();
+    let proxy_a = LocalServer::start(1, |target, _| {
+        assert_eq!(target, "http://localhost/same.m3u");
+        Response::ok("audio/x-mpegurl", "#EXTM3U\n#EXTINF:-1,代理A\n/live.m3u8\n")
+    });
+    let proxy_b = LocalServer::start(1, |target, _| {
+        assert_eq!(target, "http://localhost/same.m3u");
+        Response::ok("audio/x-mpegurl", "#EXTM3U\n#EXTINF:-1,代理B\n/live.m3u8\n")
+    });
+
+    save_proxy(&database, ProxyMode::Custom, Some(proxy_a.base_url.clone()));
+    let first = block_on(Iptv::load_playlist(
+        "http://localhost/same.m3u".into(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(first[0].name, "代理A");
+
+    save_proxy(&database, ProxyMode::Custom, Some(proxy_b.base_url.clone()));
+    let second = block_on(Iptv::load_playlist(
+        "http://localhost/same.m3u".into(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(second[0].name, "代理B");
+    assert_eq!(proxy_a.requests().len(), 1);
+    assert_eq!(proxy_b.requests().len(), 1);
 }
 
 #[tokio::test]
@@ -271,7 +310,7 @@ async fn load_playlist_parses_local_m3u_and_flattens_playback_headers() {
         )
     });
 
-    let channels = Iptv::load_playlist(format!("{}/list.m3u", server.base_url))
+    let channels = Iptv::load_playlist(format!("{}/list.m3u", server.base_url), None)
         .await
         .expect("load local playlist");
 
@@ -313,10 +352,10 @@ fn load_playlist_runs_on_a_host_executor_without_a_current_tokio_runtime() {
         )
     });
 
-    let channels = block_on(Iptv::load_playlist(format!(
-        "{}/plain.m3u",
-        server.base_url
-    )))
+    let channels = block_on(Iptv::load_playlist(
+        format!("{}/plain.m3u", server.base_url),
+        None,
+    ))
     .expect("load playlist without a current Tokio runtime");
 
     assert_eq!(channels.len(), 1);

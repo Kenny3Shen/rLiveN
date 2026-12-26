@@ -40,7 +40,10 @@ export function createIptvBrowseSession(
   const source = signal<PlaylistSource>(DEFAULT_PLAYLIST_SOURCE);
   const playlist = resource(
     () => (started() ? source().url : undefined),
-    async (sourceUrl) => ({ sourceUrl, channels: await loadPlaylist(sourceUrl) }),
+    async (sourceUrl, { refetching }) => ({
+      sourceUrl,
+      channels: await loadPlaylist(sourceUrl, refetching),
+    }),
   );
   const query = signal("");
   const group = signal("all");

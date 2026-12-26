@@ -267,8 +267,10 @@ impl Live {
                 #[cfg(any(target_os = "android", windows))]
                 if page == 1
                     && let Ok(rooms) = &result
+                    && let Some(site) = SiteId::from_str_loose(&site_id)
+                    && let Ok(directory) = crate::live_startup_cache::directory()
                 {
-                    crate::live_startup_cache::save_background(rooms.clone());
+                    crate::live_startup_cache::save_background(directory, site, rooms.clone());
                 }
                 result
             } else {

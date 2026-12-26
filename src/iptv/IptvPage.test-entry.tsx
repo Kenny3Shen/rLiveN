@@ -95,8 +95,8 @@ function TestEntry() {
     calls.update((current) => [...current, call]);
   }
 
-  async function loadPlaylist(url: string): Promise<IptvChannel[]> {
-    record(`load:${url}`);
+  async function loadPlaylist(url: string, forceRefresh = false): Promise<IptvChannel[]> {
+    record(`load:${url}${forceRefresh ? "|refresh" : ""}`);
     return CHANNELS;
   }
 
