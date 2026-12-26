@@ -39,6 +39,7 @@ type BrowseKey = `${LiveResultKind}:${LiveSiteId}`;
 const EMPTY_SEARCH: LiveSearchForm = { draft: "", keyword: null, scope: "all", statusFilter: "all", directError: null };
 const STARTUP_CATEGORY_SETTLE_DELAY_MS = 50;
 const STARTUP_CATEGORY_FALLBACK_MS = 500;
+const CATEGORY_RECHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 let pendingDefaultWrite: Promise<void> | undefined;
 
@@ -103,6 +104,7 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     settingsLoaded() ? enabledLiveSiteOptions(disabledSiteIds()) : [],
   );
   const requestIds = new Map<BrowseKey, number>();
+  const categoryCheckedAt = new Map<LiveSiteId, number>();
   const scrollOffsets = new Map<BrowseKey, number>();
   let disposed = false;
   let initialSiteApplied = false;
@@ -251,20 +253,29 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     clearCategoryTimer();
     const current = directories()[targetSite];
     if (current?.status === "loading" || !liveSiteCapabilities(targetSite).categories) return;
+    const retained = current?.items ?? [];
     const update = (next: CategoryDirectory) => {
       if (!disposed) directories.update((previous) => ({ ...previous, [targetSite]: next }));
     };
-    update({ items: [], status: "loading", error: null });
+    update({ items: retained, status: "loading", error: null });
     try {
-      update({ items: await api.categories(targetSite), status: "ready", error: null });
+      const items = await api.categories(targetSite);
+      categoryCheckedAt.set(targetSite, Date.now());
+      update({ items, status: "ready", error: null });
     } catch (error) {
-      update({ items: [], status: "error", error: errorMessage(error, "分类加载失败。") });
+      update({ items: retained, status: "error", error: errorMessage(error, "分类加载失败。") });
     }
   }
 
   function ensureCategories(targetSite: LiveSiteId) {
-    if (targetSite in directories() || !liveSiteCapabilities(targetSite).categories) return;
-    if (targetSite !== startupBrowseSite || view() === "catalog") {
+    const current = directories()[targetSite];
+    if (!liveSiteCapabilities(targetSite).categories || (current && current.status !== "ready")) return;
+    const checkedAt = categoryCheckedAt.get(targetSite);
+    if (checkedAt !== undefined) {
+      const age = Date.now() - checkedAt;
+      if (age >= 0 && age < CATEGORY_RECHECK_INTERVAL_MS) return;
+    }
+    if (current || targetSite !== startupBrowseSite || view() === "catalog") {
       untracked(() => { void loadCategories(targetSite); });
       return;
     }
@@ -409,7 +420,11 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
       currentResults().status === "loading-more" ||
       activeInitialBrowse === key
     ) return;
-    if (kind !== "search" && directories()[siteId()]?.status === "error") void loadCategories(siteId());
+    if (kind !== "search") {
+      const current = directories()[siteId()];
+      if (current?.status === "error") void loadCategories(siteId());
+      else if (current) ensureCategories(siteId());
+    }
     void loadBrowse(siteId(), kind, kind === "search" ? currentResults().page : 1, "keep");
   }
 

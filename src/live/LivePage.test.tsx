@@ -124,6 +124,40 @@ test("推荐未完成时分类由有限延迟兜底加载", async () => {
   expect(app.shows("id:live-browse-loading")).toBe(true);
 }, 15_000);
 
+test("分类在长会话中按需复查，加载期间保留已有目录", async () => {
+  const app = await openPage(
+    settingsModule(async () => preferences("bilibili", [])),
+    { categoriesDelay: 5_000 },
+  );
+  const calls = () => app.texts().join("\n");
+  const categoryCalls = () => calls().match(/categories:bilibili/g)?.length ?? 0;
+
+  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  await app.clock!.fastForward(50);
+  await app.waitUntil(() => categoryCalls() === 1);
+  await app.clock!.fastForward(5_000);
+  await app.waitFor("id:live-category-open");
+  expect(categoryCalls()).toBe(1);
+
+  await app.clock!.fastForward(30 * 60_000);
+  await app.keyboard.press("f5");
+  await app.waitUntil(() => calls().match(/browse:bilibili::1/g)?.length === 2);
+  expect(categoryCalls()).toBe(1);
+
+  await app.clock!.fastForward(31 * 60_000);
+  await app.press("id:live-category-open");
+  await app.waitUntil(() => categoryCalls() === 2);
+  await app.waitFor("id:live-catalog-option-game-strategy");
+  await app.clock!.fastForward(5_000);
+  await app.press("id:live-catalog-option-game-strategy");
+  await app.waitFor("id:live-category-catalog", { state: "gone" });
+
+  await app.clock!.fastForward(60_000);
+  await app.press("id:live-category-open");
+  await app.waitFor("id:live-category-catalog-list");
+  expect(categoryCalls()).toBe(2);
+}, 15_000);
+
 test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操作", async () => {
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),

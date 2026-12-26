@@ -205,14 +205,19 @@ impl Live {
     /// 并把 `parentId` 设为父分区 id。桥接层不额外添加分类项。
     pub async fn categories(site_id: String) -> Result<Vec<LiveCategory>, String> {
         run_network(async move {
-            let route = current_route()?;
-            let provider = resolve_site(&site_id, &route)?;
-            provider
-                .site()
-                .get_categories()
-                .await
-                .map_err(|error| site_error(error, "加载直播分类"))
-                .map(|categories| categories.into_iter().map(LiveCategory::from).collect())
+            let site = SiteId::from_str_loose(&site_id).ok_or("该平台尚未接入原生直播")?;
+            let directory = crate::native_cache_directory("cache", "nsh-cache").ok();
+            let categories = crate::live_category_cache::load_or_fetch(directory, &site, async {
+                let route = current_route()?;
+                let provider = resolve_site(&site_id, &route)?;
+                provider
+                    .site()
+                    .get_categories()
+                    .await
+                    .map_err(|error| site_error(error, "加载直播分类"))
+            })
+            .await?;
+            Ok(categories.into_iter().map(LiveCategory::from).collect())
         })
         .await
     }

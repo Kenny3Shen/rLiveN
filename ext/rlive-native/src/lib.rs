@@ -29,6 +29,7 @@ mod live;
 mod live_captions;
 mod live_captions_audio;
 mod live_cast;
+mod live_category_cache;
 #[cfg(any(target_os = "android", windows, test))]
 mod live_startup_cache;
 mod network;
