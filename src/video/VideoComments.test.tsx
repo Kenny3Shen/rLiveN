@@ -105,6 +105,19 @@ test("评论配图可用箭头、方向键和缩略图切换，边界不越界�
   expect(app.shows("id:comment-image-viewer")).toBe(false);
 });
 
+test("评论大图的解码尺寸覆盖 400% 缩放，画布仍保持原尺寸", async () => {
+  const pictures = ["https://i0.hdslb.com/detail.jpg"];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("id:comment-image-0");
+  await app.waitFor("id:comment-image-preview");
+  const canvas = app.layout("id:comment-image-preview")!;
+  const image = app.layout("id:comment-image-target")!;
+  expect(canvas.width).toBeGreaterThan(0);
+  expect(canvas.width).toBeLessThanOrEqual(340);
+  expect(Math.abs(image.width / 4 - canvas.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(image.height / 4 - canvas.height)).toBeLessThanOrEqual(1);
+});
+
 test("评论图片横拖切图，短拖、垂直拖动和边界处不切换", async () => {
   const pictures = [
     "https://i0.hdslb.com/first.jpg?sign=one",

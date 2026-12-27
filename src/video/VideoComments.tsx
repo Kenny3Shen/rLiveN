@@ -15,6 +15,9 @@ import { videoCommentRuns } from "./videoCommentContent";
 type Sort = "hot" | "time";
 type ImageViewerState = { urls: string[]; index: number };
 
+const maxImageZoom = 4;
+const imageDecodeSize = `${maxImageZoom * 100}%` as const;
+
 const datePart = (value: number) => String(value).padStart(2, "0");
 const replyCount = (comment: VideoComment) => Math.max(comment.replyCount, comment.replies.length);
 
@@ -566,7 +569,7 @@ function CommentImageCanvas(props: {
   });
 
   function zoomBy(delta: number) {
-    const scale = Math.max(1, Math.min(4, zoom() + delta));
+    const scale = Math.max(1, Math.min(maxImageZoom, zoom() + delta));
     canvas?.zoomTo({ scale, animated: !reduceMotion() });
   }
 
@@ -581,7 +584,7 @@ function CommentImageCanvas(props: {
     if (!delta.y || !displayed()) return;
     const current = zoom();
     const steps = precise ? -delta.y / 48 : -Math.sign(delta.y);
-    const scale = Math.max(1, Math.min(4, current + steps * 0.25));
+    const scale = Math.max(1, Math.min(maxImageZoom, current + steps * 0.25));
     if (scale === current) return;
     const factor = scale - current;
     canvas?.zoomTo({
@@ -598,7 +601,7 @@ function CommentImageCanvas(props: {
         ref={canvas}
         class="size-full"
         minimumZoomScale={1}
-        maximumZoomScale={4}
+        maximumZoomScale={maxImageZoom}
         centerContent
         accessibilityLabel="评论图片画布，可缩放"
         onLayout={({ bounds }) => { viewport = bounds.size; }}
@@ -613,7 +616,7 @@ function CommentImageCanvas(props: {
           role="image"
           accessibilityLabel={props.label}
           accessibilityState={{ busy: loading() }}
-          class="size-full items-center justify-center"
+          class="relative size-full overflow-hidden"
           onWheel={wheel}
           onTouchStart={(event) => {
             drag = event.touches.length === 1
@@ -638,9 +641,16 @@ function CommentImageCanvas(props: {
           <Each of={layers()}>
             {(layer) => (
               <Image
+                testID={layer() === source() ? "comment-image-target" : undefined}
                 src={layer()}
-                class="absolute inset-0 size-full object-contain"
-                style={{ opacity: layer() === displayed() ? 1 : 0 }}
+                class="absolute left-0 top-0 object-contain"
+                style={{
+                  width: imageDecodeSize,
+                  height: imageDecodeSize,
+                  transformOrigin: "top left",
+                  scale: 1 / maxImageZoom,
+                  opacity: layer() === displayed() ? 1 : 0,
+                }}
                 fadeDuration={0}
                 accessible={false}
                 onLoad={() => {
@@ -687,7 +697,7 @@ function CommentImageCanvas(props: {
             icon="plus"
             label="放大图片"
             size="mediaCompact"
-            disabled={zoom() >= 4}
+            disabled={zoom() >= maxImageZoom}
             testID="comment-image-zoom-in"
             onPress={() => zoomBy(0.5)}
           />
