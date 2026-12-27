@@ -9,6 +9,7 @@ import { PlayerActionButton } from "../player/PlayerActionBar";
 import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, ConfirmDialog, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
+import { listCardTitleClass } from "../ui/styles";
 import { AssExportDialog } from "./AssExportDialog";
 import { type RecordingController, recordingMessage } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
@@ -238,7 +239,7 @@ export function RecordingsPage(props: {
               <View class="pointer-events-none min-w-0 grow basis-80 flex-row items-center gap-3">
                 <RecordingCover item={read} />
                 <View class="min-w-0 flex-1 gap-1">
-                  <Text class="line-clamp-2 text-sm font-medium leading-5 text-foreground">{read().title}</Text>
+                  <Text class={`line-clamp-2 ${listCardTitleClass} text-foreground`}>{read().title}</Text>
                   <View class="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
                     <If when={read().siteId && read().userName}>
                       <Text class="max-w-full truncate text-xs text-muted-foreground">{read().userName}</Text>

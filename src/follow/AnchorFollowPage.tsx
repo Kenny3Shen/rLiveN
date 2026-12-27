@@ -973,7 +973,7 @@ function AnchorFollowRow(props: {
         <If when={liveDuration() !== null}>
           <View
             testID={`anchor-follow-live-duration:${itemID()}`}
-            class="pointer-events-none h-5 shrink-0 flex-row items-center justify-center gap-1 overflow-hidden rounded-full border border-border px-2"
+            class={`pointer-events-none ${isMobile ? "min-h-5" : "h-5"} shrink-0 flex-row items-center justify-center gap-1 overflow-hidden rounded-full border border-border px-2`}
           >
             <Icon name="clock-3" size={12} tone="foreground" />
             <Text class="truncate text-xs font-medium text-foreground">{liveDuration()}</Text>
@@ -998,7 +998,7 @@ function AnchorFollowRow(props: {
             </View>
           )}
           trigger={
-            <View class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}>
+            <View class={followCardGroupTrigger}>
               <Text
                 testID={`anchor-follow-group-badge:${itemID()}`}
                 class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground"

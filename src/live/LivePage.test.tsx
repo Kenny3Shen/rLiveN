@@ -254,9 +254,10 @@ test("手机窄屏保留两列、两行标题和独立的触屏入口", async ()
   await app.waitFor(card);
   expect(app.layout(card)!.width).toBeGreaterThan(150);
   expect(app.layout(card)!.width).toBeLessThan(165);
-  expect(app.layout(card + " >> text:B站 直播 1")!.height).toBeGreaterThanOrEqual(40);
-  expect(app.spanStyle(card + " >> text:B站 直播 1").fontSize).toBe(14);
-  expect(app.spanStyle(card + " >> text:B站 主播").fontSize).toBe(13);
+  expect(app.spanStyle("id:live-category-recommend >> text:推荐").fontSize).toBe(14);
+  expect(app.layout(card + " >> text:B站 直播 1")!.height).toBe(36);
+  expect(app.spanStyle(card + " >> text:B站 直播 1")).toMatchObject({ fontSize: 13, fontWeight: 500, lineHeight: 17.875 });
+  expect(app.spanStyle(card + " >> text:B站 主播")).toMatchObject({ fontSize: 12, fontWeight: 400, lineHeight: 16 });
   expect(app.layout("id:live-category-bar")!.height).toBe(40);
   expect(app.layout("id:live-category-recommend")!.height).toBe(32);
   expect(app.layout("id:live-category-recommend")!.width).toBeLessThan(80);

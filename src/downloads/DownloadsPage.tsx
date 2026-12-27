@@ -26,6 +26,7 @@ import {
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Progress } from "../ui/Progress";
 import { skeletonMotion } from "../ui/motion";
+import { listCardTitleClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 import { downloadsApi, downloadMessage } from "./api";
 import { Downloads, createDownloadsSession } from "./session";
@@ -67,7 +68,7 @@ function DownloadDetails(props: { item: DownloadItem }) {
     <View class="pointer-events-none min-w-0 grow basis-80 flex-row items-center gap-3">
       <DownloadCover cover={props.item.cover} duration={props.item.duration} />
       <View class="min-w-0 flex-1 gap-1">
-        <Text class="line-clamp-2 text-sm font-medium leading-5 text-foreground">
+        <Text class={`line-clamp-2 ${listCardTitleClass} text-foreground`}>
           {props.item.title}
         </Text>
         <View class="flex-row items-center gap-2">

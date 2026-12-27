@@ -9,6 +9,8 @@ import type { IptvChannel } from "./types";
 import type { IptvFavoriteRowState } from "./iptvFavoritesSession";
 import { IptvChannelLogo } from "./IptvChannelLogo";
 import { iptvPlaybackSupport, protocolLabel } from "./playback";
+import { isMobile } from "../shell/device";
+import { listCardTitleClass } from "../ui/styles";
 
 function formatLatency(latencyMs: number | null): string {
   if (latencyMs === null || !Number.isFinite(latencyMs) || latencyMs <= 0) return "网络可达";
@@ -56,7 +58,7 @@ export function IptvChannelCard(props: {
   return (
     <View
       testID={`iptv-channel-card-${props.channel().id}`}
-      class={`relative h-[68px] min-w-0 flex-row items-center overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle ${colorMotion} hover:bg-card-elevated`}
+      class={`relative ${isMobile ? "min-h-[68px]" : "h-[68px]"} min-w-0 flex-row items-center overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle ${colorMotion} hover:bg-card-elevated`}
     >
       <Button
         variant="card"
@@ -66,7 +68,7 @@ export function IptvChannelCard(props: {
         onPress={() => props.onOpen(props.channel())}
       />
 
-      <View class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 px-3 pointer-events-none">
+      <View class={`${isMobile ? "py-2" : "h-full"} min-w-0 flex-1 flex-row items-center gap-2.5 px-3 pointer-events-none`}>
         <IptvChannelLogo
           url={() => props.channel().logo}
           class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-(--radius) bg-muted"
@@ -75,7 +77,7 @@ export function IptvChannelCard(props: {
         />
 
         <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+          <Text class={`min-w-0 truncate text-foreground ${listCardTitleClass}`}>
             {name()}
           </Text>
           <View class="min-w-0 flex-row items-center gap-2">

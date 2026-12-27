@@ -1,4 +1,7 @@
 import { Text, View } from "nsh";
+import { isMobile } from "../shell/device";
+
+const pillClass = `${isMobile ? "min-h-5" : "h-5"} self-center justify-center rounded-full px-2`;
 
 const badgeTones = {
   default: { surface: "border-border bg-card", text: "text-foreground" },
@@ -17,7 +20,7 @@ export function Badge(props: { label: string; tone?: BadgeTone; pill?: boolean; 
   return (
     <View
       testID={props.testID}
-      class={`border ${props.pill ? "h-5 self-center justify-center rounded-full px-2" : "self-start rounded-md px-1.5 py-0.5"} ${tone().surface} ${props.class ?? ""}`}
+      class={`border ${props.pill ? pillClass : "self-start rounded-md px-1.5 py-0.5"} ${tone().surface} ${props.class ?? ""}`}
     >
       <Text class={`text-xs font-medium ${tone().text}`}>{props.label}</Text>
     </View>

@@ -141,6 +141,7 @@ test("手机长按直播间关注项打开操作菜单，返回不切房", async
   await app.press("id:live-room-tab-follow");
   const row = "id:live-room-follow-open:twitch:200";
   await app.waitFor(row);
+  expect(app.spanStyle(row + " >> text:主播乙")).toMatchObject({ fontSize: 13, fontWeight: 500 });
   await app.longPress(row);
   await app.waitFor("text:移至分组");
   await app.back();

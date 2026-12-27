@@ -631,7 +631,7 @@ function IptvFollowRow(props: {
       onOpen={() => props.onOpen(favorite())}
       onRemove={() => props.onRemove(favorite())}
     >
-      <View class="pointer-events-none h-5 min-w-0 max-w-[45%] shrink justify-center rounded-full border border-border px-2">
+      <View class={`pointer-events-none ${isMobile ? "min-h-5" : "h-5"} min-w-0 max-w-[45%] shrink justify-center rounded-full border border-border px-2`}>
         <Text class="truncate text-xs font-medium text-muted-foreground">{iptvM3uGroupName(favorite())}</Text>
       </View>
       <Select
@@ -649,7 +649,7 @@ function IptvFollowRow(props: {
         backdropClass="bg-background/45"
         itemClass={SELECT_ITEM_CLASS}
         trigger={
-          <View class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}>
+          <View class={followCardGroupTrigger}>
             <Text class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground">
               {moving() ? "正在移动" : groupName()}
             </Text>

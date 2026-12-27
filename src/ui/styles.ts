@@ -1,4 +1,10 @@
-import { platform } from "nsh";
+import { fontScale, platform } from "nsh";
+import { isMobile } from "../shell/device";
+
+export const coverTitleClass = "text-(length:--text-cover-title) font-medium leading-snug";
+export const coverTitleHeight = () => isMobile ? 2 * Math.ceil(18 * fontScale()) : undefined;
+export const listCardTitleClass = isMobile ? coverTitleClass : "text-sm font-medium";
+export const cardMetaClass = isMobile ? "text-xs" : "text-[11px]";
 
 /** 共享键盘焦点；调用方以同名状态 class 覆盖默认值。 */
 export const focusClass = "outline-none focus-visible:ring-2 focus-visible:ring-ring";

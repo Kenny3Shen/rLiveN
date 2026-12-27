@@ -14,6 +14,8 @@ import {
   followCardGroupTrigger,
   followCardHeader,
   followCardHeight,
+  followCardHeightStyle,
+  followCardIdentity,
   followCardListClass,
   followCardListContentStyle,
 } from "../follow/FollowCard";
@@ -40,6 +42,7 @@ import {
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion, spinMotion } from "../ui/motion";
 import { isMobile } from "../shell/device";
+import { listCardTitleClass } from "../ui/styles";
 import {
   VIDEO_FOLLOW_UNGROUPED_ID,
   VIDEO_FOLLOW_UNGROUPED_NAME,
@@ -572,7 +575,7 @@ function VideoFollowCard(props: {
     <View
       testID={`video-follow-card:${identity()}`}
       class={`${followCardFrame} ${colorMotion} hover:bg-card-elevated hover:ring-foreground/20`}
-      style={{ height: followCardHeight }}
+      style={followCardHeightStyle}
     >
       <Button
         variant="card"
@@ -586,7 +589,7 @@ function VideoFollowCard(props: {
 
       <View class={followCardHeader} style={{ pointerEvents: "box-none" }}>
         <View
-          class={`pointer-events-none h-10 min-w-0 flex-1 flex-row items-center gap-2.5 ${
+          class={`${followCardIdentity} ${
             props.blocked() ? "opacity-40" : ""
           }`}
         >
@@ -597,7 +600,7 @@ function VideoFollowCard(props: {
             testID={`video-follow-avatar:${identity()}`}
           />
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="truncate text-sm font-medium leading-snug text-card-foreground">
+            <Text class={`truncate leading-snug text-card-foreground ${listCardTitleClass}`}>
               {name()}
             </Text>
             <Text class="truncate text-xs font-normal leading-4 text-muted-foreground">
@@ -643,9 +646,7 @@ function VideoFollowCard(props: {
           backdropClass="bg-background/45"
           itemClass={SELECT_ITEM_CLASS}
           trigger={
-            <View
-              class={`h-6 min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 ${followCardGroupTrigger}`}
-            >
+            <View class={followCardGroupTrigger}>
               <Text class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground">
                 {moving() ? "正在移动" : groupName()}
               </Text>

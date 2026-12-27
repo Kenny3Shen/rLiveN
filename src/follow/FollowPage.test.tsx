@@ -282,6 +282,34 @@ test("IPTV 关注卡片沿用主播卡片字号和字重", async () => {
   expect(app.spanStyle(`${card} >> text:未分组`)).toMatchObject({ fontSize: 12, fontWeight: 500 });
 }, 15_000);
 
+test("手机关注卡片使用紧凑主行并随系统字号增高", async () => {
+  const app = await open("./FollowPage.test-entry.tsx", {
+    platform: "android",
+    width: 360,
+    height: 800,
+    fontScale: 2,
+    reducedMotion: true,
+    modules: settingsModule(async () => []),
+  });
+  const channelID = `chinese:${iptvUrlFingerprint("https://example.invalid/sample.m3u8")}`;
+  const iptvCard = `id:iptv-follow-card:${channelID}`;
+
+  await app.waitFor(iptvCard);
+  expect(app.spanStyle(`${iptvCard} >> text:测试频道`)).toMatchObject({ fontSize: 26, fontWeight: 500, lineHeight: 35.75 });
+  expect(app.spanStyle(`${iptvCard} >> text:中文频道`)).toMatchObject({ fontSize: 24, fontWeight: 400, lineHeight: 32 });
+  const iptvBounds = app.layout(iptvCard)!;
+  const iptvTitle = app.layout(`${iptvCard} >> text:测试频道`)!;
+  expect(iptvBounds.height).toBeGreaterThan(96);
+  expect(iptvTitle.y).toBeGreaterThanOrEqual(iptvBounds.y);
+  expect(iptvTitle.y + iptvTitle.height).toBeLessThanOrEqual(iptvBounds.y + iptvBounds.height);
+
+  await app.press("id:follow-tab-anchors");
+  const anchorCard = "id:anchor-follow-card:twitch:alpha";
+  await app.waitFor(anchorCard);
+  expect(app.spanStyle(`${anchorCard} >> text:主播甲`)).toMatchObject({ fontSize: 26, fontWeight: 500 });
+  expect(app.layout(anchorCard)!.height).toBeGreaterThan(96);
+}, 15_000);
+
 async function verifyCardHover(app: App, kind: "anchor" | "iptv", itemID: string, moveID: string) {
   const card = `id:${kind}-follow-card:${itemID}`;
   const open = `id:${kind}-follow-open:${itemID}`;
@@ -447,6 +475,7 @@ test("手机关注页显示视频页签，并将筛选图标按钮放在顶部�
   await app.waitFor("id:follow-tab-video");
   await app.press("id:follow-tab-anchors");
   await app.waitFor("id:anchor-follow-open:twitch:alpha");
+  expect(app.spanStyle("id:anchor-follow-card:twitch:alpha >> text:主播甲")).toMatchObject({ fontSize: 13, fontWeight: 500 });
 
   const tab = app.layout("id:follow-tab-anchors")!;
   const filterBtn = app.layout("id:collection-filters-toggle")!;

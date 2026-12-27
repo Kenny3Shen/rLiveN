@@ -54,6 +54,8 @@ async function openMobilePage(): Promise<App> {
 test("手机常驻搜索与分组面板组合筛选，关闭后保留筛选并可清除", async () => {
   const app = await openMobilePage();
   await app.waitFor("text:体育直播");
+  expect(app.spanStyle("id:iptv-channel-card-news >> text:新闻直播")).toMatchObject({ fontSize: 13, fontWeight: 500 });
+  expect(app.spanStyle("id:iptv-channel-card-news >> text:HLS")).toMatchObject({ fontSize: 12 });
   await app.type("id:iptv-search", "直播");
   await app.press("id:iptv-filters-toggle");
   await app.waitFor("id:iptv-group-list");
@@ -68,6 +70,25 @@ test("手机常驻搜索与分组面板组合筛选，关闭后保留筛选并�
   await app.back();
   await app.waitFor("text:新闻直播");
   expect(app.value("id:iptv-search")).toBe("");
+}, 15_000);
+
+test("手机频道卡片使用紧凑主行并在大字号下扩展高度", async () => {
+  const app = await open("./IptvPage.test-entry.tsx", {
+    platform: "android",
+    width: 360,
+    height: 780,
+    fontScale: 2.5,
+    reducedMotion: true,
+  });
+  const card = "id:iptv-channel-card-news";
+  await app.waitFor(card);
+  expect(app.spanStyle(`${card} >> text:新闻直播`)).toMatchObject({ fontSize: 32.5, fontWeight: 500 });
+  expect(app.spanStyle(`${card} >> text:HLS`)).toMatchObject({ fontSize: 30 });
+  const bounds = app.layout(card)!;
+  const title = app.layout(`${card} >> text:新闻直播`)!;
+  expect(bounds.height).toBeGreaterThan(68);
+  expect(title.y).toBeGreaterThanOrEqual(bounds.y);
+  expect(title.y + title.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 }, 15_000);
 
 test("手机字幕菜单优先处理返回，Escape 再回到频道列表", async () => {
@@ -365,6 +386,7 @@ test(`IPTV 频道卡片整卡悬停，关注动作保留独立热区（${colorSc
   const bounds = app.layout(card);
   if (!bounds) throw new Error("IPTV 频道卡片未布局");
   expect(bounds.height).toBe(68);
+  expect(app.spanStyle(`${card} >> text:新闻直播`)).toMatchObject({ fontSize: 14, fontWeight: 500 });
   expect(app.layout(openChannel)).toEqual(bounds);
 
   const rest = app.viewStyle(card)?.backgroundColor;

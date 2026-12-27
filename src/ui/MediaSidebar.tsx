@@ -3,6 +3,7 @@ import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { colorMotion, controlMotion, revealSpring, skeletonMotion, thumbMotion } from "./motion";
 import { isMobile } from "../shell/device";
+import { cardMetaClass, coverTitleClass, coverTitleHeight } from "./styles";
 
 const CARD_SHAPE = "min-w-0 shrink-0 overflow-hidden rounded-[16.8px]";
 const DETAIL_CARD_CLASS = `${CARD_SHAPE} border border-border-subtle bg-card/75 shadow-sm`;
@@ -144,7 +145,7 @@ export function SidebarSelectionRow(props: {
       <Text class="min-w-7 shrink-0 text-center text-xs leading-4 tabular-nums text-muted-foreground group-selected:font-semibold group-selected:text-primary">{props.number}</Text>
       <Text class="min-w-0 flex-1 truncate text-(length:--text-cover-title) font-medium leading-5 text-foreground">{props.title}</Text>
       <If when={props.duration}>
-        <Text class="shrink-0 text-right text-[11px] leading-4 tabular-nums text-muted-foreground">{props.duration}</Text>
+        <Text class={`shrink-0 text-right ${cardMetaClass} leading-4 tabular-nums text-muted-foreground`}>{props.duration}</Text>
       </If>
     </BaseButton>
   );
@@ -154,7 +155,7 @@ export function SidebarMetric(props: { icon: IconName; label: string; value: str
   return (
     <View accessible role="text" accessibilityLabel={`${props.label} ${props.value}`} class="min-w-0 shrink flex-row items-center gap-0.5">
       <Icon name={props.icon} size={12} />
-      <Text class="min-w-0 shrink truncate text-[11px] leading-4 tabular-nums text-muted-foreground">{props.value}</Text>
+      <Text class={`min-w-0 shrink truncate ${cardMetaClass} leading-4 tabular-nums text-muted-foreground`}>{props.value}</Text>
     </View>
   );
 }
@@ -175,15 +176,15 @@ export function SidebarCoverCard(props: {
       <If when={props.duration}>
         <View accessibilityElementsHidden class="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-media-stage/55 to-transparent" />
         <Text
-          class="absolute bottom-2 right-2 text-[11px] font-medium leading-4 tabular-nums text-media-controls-foreground"
+          class={`absolute bottom-2 right-2 ${cardMetaClass} font-medium leading-4 tabular-nums text-media-controls-foreground`}
           style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
         >{props.duration}</Text>
       </If>
     </View>
     <View class="min-w-0 flex-1 gap-0.5 py-0.5 pr-0.5">
-      <View class="min-h-9">
+      <View style={{ minHeight: coverTitleHeight() ?? 36 }}>
         <If when={props.title !== undefined} else={<SidebarSkeletonBlock class="mt-0.5 h-3.5 w-4/5" />}>
-          <Text class="line-clamp-2 text-(length:--text-cover-title) font-medium leading-[18px] text-foreground">{props.title}</Text>
+          <Text class={`line-clamp-2 ${isMobile ? coverTitleClass : "text-(length:--text-cover-title) font-medium leading-[18px]"} text-foreground`}>{props.title}</Text>
         </If>
       </View>
       {props.children}

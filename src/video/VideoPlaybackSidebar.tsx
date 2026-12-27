@@ -2,6 +2,7 @@ import { computed, Image, List, Scroll, signal, Text, View } from "nsh";
 import type { VideoCard, VideoDetail, VideoDescriptionSpan, VideoPart, VideoSidebarStats } from "rlive-native";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { isMobile } from "../shell/device";
+import { cardMetaClass } from "../ui/styles";
 import { mobilePortrait } from "../player/mobileLayout";
 import { formatOnline } from "../live/liveModel";
 import { Button, FollowButton, Icon, IconButton, PageTab, PageTabs } from "../ui";
@@ -312,7 +313,7 @@ function RelatedVideoCard(props: { item: VideoCard; onOpen: (route: VideoRoute) 
         <If when={date() && props.item.author}>
           <View class="h-2.5 w-px shrink-0 bg-border-subtle" />
         </If>
-        <Text class="min-w-0 shrink truncate text-[11px] leading-4 text-muted-foreground">{props.item.author}</Text>
+        <Text class={`min-w-0 shrink truncate ${cardMetaClass} leading-4 text-muted-foreground`}>{props.item.author}</Text>
       </View>
       <View class="min-h-4 min-w-0 flex-row items-center gap-1.5">
         <If when={views()}>

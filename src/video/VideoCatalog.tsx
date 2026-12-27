@@ -26,7 +26,8 @@ import { formatMediaTime } from "../ui/MediaTimeline";
 import { coverMotion, createPageTransition, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
-import { liveContentTextStyle } from "../ui/tokens";
+import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
+import { cardMetaClass } from "../ui/styles";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
@@ -719,10 +720,12 @@ function VideoCardSkeletonGrid() {
         {() => (
           <View class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}>
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
-            <View class="gap-2 px-2 pb-2.5 pt-2">
-              <View class="h-3.5 w-4/5 rounded-full bg-muted" />
-              <View class="h-3 w-1/2 rounded-full bg-muted" />
-            </View>
+            {isMobile ? <CoverCardCaptionSkeleton /> : (
+              <View class="gap-2 px-2 pb-2.5 pt-2">
+                <View class="h-3.5 w-4/5 rounded-full bg-muted" />
+                <View class="h-3 w-1/2 rounded-full bg-muted" />
+              </View>
+            )}
           </View>
         )}
       </Each>
@@ -793,19 +796,12 @@ function CatalogCard(props: {
           <Text class="absolute left-2 top-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 text-xs font-medium leading-4 text-media-controls-foreground">竖屏</Text>
         </If>
         <If when={props.item().duration > 0}>
-          <Text class="absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-media-controls-foreground">
+          <Text class={`absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono ${cardMetaClass} font-medium leading-4 text-media-controls-foreground`}>
             {formatMediaTime(props.item().duration)}
           </Text>
         </If>
       </View>
-      <View class="min-w-0 w-full flex-col gap-1 px-2 pb-2.5 pt-2">
-        <View class={isMobile ? "min-h-9" : undefined}>
-          <Text class={`text-(length:--text-cover-title) font-medium leading-snug text-foreground ${isMobile ? "line-clamp-2" : "truncate"}`} style={liveContentTextStyle}>
-            {title()}
-          </Text>
-        </View>
-        <Text class="truncate text-xs text-muted-foreground">{owner()}</Text>
-      </View>
+      <CoverCardCaption title={title()} owner={owner()} />
     </Button>
   );
 }

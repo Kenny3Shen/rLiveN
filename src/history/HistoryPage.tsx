@@ -27,6 +27,7 @@ import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMo
 import { Icon } from "../ui/Icon";
 import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
+import { listCardTitleClass } from "../ui/styles";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import {
   buildHistoryTimeline,
@@ -1035,7 +1036,7 @@ function Cover(props: {
       <If when={props.duration !== undefined}>
         {() => (
           <View class="absolute bottom-1 right-1 rounded-sm bg-background/85 px-1.5 py-0.5 backdrop-blur-sm">
-            <Text class="text-[10px] font-medium text-foreground">
+            <Text class={`${isMobile ? "text-xs" : "text-[10px]"} font-medium text-foreground`}>
               {formatDuration(props.duration?.() ?? 0)}
             </Text>
           </View>
@@ -1150,7 +1151,7 @@ function WatchCard(props: {
         playIndicator={openable()}
       />
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="truncate text-sm font-medium text-foreground">{title()}</Text>
+        <Text class={`truncate ${listCardTitleClass} text-foreground`}>{title()}</Text>
         <Text class="truncate text-xs text-muted-foreground">
           {props.item().userName || "未知主播"}
         </Text>
@@ -1270,7 +1271,7 @@ function VideoCard(props: {
       />
       <View class="min-w-0 flex-1 gap-0.5">
         <View class="min-w-0 flex-row items-center gap-1.5">
-          <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{title()}</Text>
+          <Text class={`min-w-0 shrink truncate ${listCardTitleClass} text-foreground`}>{title()}</Text>
           <If when={props.item().kind === "acfun"}>
             <View class="rounded-sm border border-border px-1.5 py-0.5">
               <Text class="text-xs font-medium text-muted-foreground">AcFun</Text>
@@ -1373,7 +1374,7 @@ function DanmakuCard(props: {
             else={
               <View class="min-w-0 flex-row items-center gap-1">
                 <Icon name="radio" size={14} />
-                <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+                <Text class={`min-w-0 truncate ${listCardTitleClass} text-foreground`}>
                   {roomLabel()}
                 </Text>
               </View>
@@ -1394,7 +1395,7 @@ function DanmakuCard(props: {
                 onPress={() => props.onOpenRoom?.(props.item().siteId, roomId())}
               >
                 <Icon name="radio" size={14} />
-                <Text class="min-w-0 truncate text-sm font-medium text-foreground">
+                <Text class={`min-w-0 truncate ${listCardTitleClass} text-foreground`}>
                   {roomLabel()}
                 </Text>
               </HistoryInlineButton>

@@ -4,6 +4,7 @@ import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicat
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 import { isMobile } from "../shell/device";
+import { coverTitleClass, coverTitleHeight } from "../ui/styles";
 
 type Props = {
   directory: CategoryDirectory;
@@ -110,8 +111,8 @@ function LiveCategoryTile(props: { category: LiveSubCategory; selected: boolean;
         </If>
       </View>
       <Text
-        class={`w-full text-center font-medium text-foreground ${isMobile ? "text-(length:--text-cover-title) leading-snug" : "h-8 text-xs leading-4"}`}
-        style={{ numberOfLines: 2, minHeight: isMobile ? Math.ceil(36 * fontScale()) : undefined }}
+        class={`w-full text-center text-foreground ${isMobile ? coverTitleClass : "h-8 text-xs font-medium leading-4"}`}
+        style={{ numberOfLines: 2, minHeight: coverTitleHeight() }}
       >
         {category().name}
       </Text>

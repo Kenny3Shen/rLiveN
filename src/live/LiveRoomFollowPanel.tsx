@@ -22,6 +22,7 @@ import { AnchorStatusBadge } from "../follow/AnchorStatusBadge";
 import { AnchorActions } from "../follow/AnchorActions";
 import { UnfollowDialog } from "../follow/UnfollowDialog";
 import { isMobile } from "../shell/device";
+import { listCardTitleClass } from "../ui/styles";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import {
@@ -615,7 +616,7 @@ function LiveRoomFollowRow(props: {
       />
 
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="truncate text-sm font-medium leading-5 text-foreground">{name()}</Text>
+        <Text class={`truncate ${listCardTitleClass} text-foreground`}>{name()}</Text>
         <View class="min-w-0 flex-row items-center gap-1">
           <Text class="shrink-0 text-xs leading-4 text-muted-foreground">{site()}</Text>
           <If when={liveDuration() !== null}>

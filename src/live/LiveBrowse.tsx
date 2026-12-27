@@ -1,4 +1,4 @@
-import { cleanup, effect, fontScale, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, effect, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
@@ -22,7 +22,7 @@ import {
 import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, RefreshEmpty, RefreshList, Sheet } from "../ui";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
-import { liveContentTextStyle } from "../ui/tokens";
+import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
@@ -103,9 +103,6 @@ function browseEmptyState(snapshot: BrowseSnapshot, category: LiveSubCategory | 
   };
 }
 
-const roomDetailsClass = isMobile ? "gap-1 px-2.5 py-2" : "gap-1 px-3 pb-2.5 pt-2";
-const roomTitleHeight = () => isMobile ? Math.ceil(40 * fontScale()) : undefined;
-
 function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string }) {
   return (
     <View
@@ -119,16 +116,7 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
         {() => (
           <View class={`${skeletonMotion} flex-col overflow-hidden bg-card ring-1 ring-border-subtle rounded-(--radius-card)`}>
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
-            <View class={roomDetailsClass}>
-              <View class="justify-center gap-1" style={{ minHeight: roomTitleHeight() }}>
-                <View class={isMobile ? "h-3.5 rounded-full bg-muted" : "h-4.5 w-4/5 rounded-full bg-muted"} />
-                <If when={isMobile}><View class="h-3.5 w-3/5 rounded-full bg-muted" /></If>
-              </View>
-              <View class="min-h-4 flex-row items-center gap-1">
-                <View class="size-3 shrink-0 rounded-full bg-muted" />
-                <View class="h-3 w-1/2 rounded-full bg-muted" />
-              </View>
-            </View>
+            <CoverCardCaptionSkeleton live />
           </View>
         )}
       </Each>
@@ -930,7 +918,7 @@ function LiveRoomCard(props: {
           else={
             <View class="size-full items-center justify-center gap-1">
               <Icon name="live" size={20} />
-              <Text class="text-sm text-muted-foreground">暂无封面</Text>
+              <Text class={isMobile ? "text-xs text-muted-foreground" : "text-sm text-muted-foreground"}>暂无封面</Text>
             </View>
           }
         >
@@ -954,24 +942,7 @@ function LiveRoomCard(props: {
           )}
         </If>
       </View>
-      <View class={`min-w-0 w-full flex-col ${roomDetailsClass}`}>
-        <Text
-          class={`font-medium text-foreground ${isMobile ? "line-clamp-2 text-sm leading-5" : "truncate text-(length:--text-cover-title) leading-snug"}`}
-          style={{ ...liveContentTextStyle, minHeight: roomTitleHeight() }}
-        >
-          {title()}
-        </Text>
-        <View class="min-h-4 min-w-0 flex-row items-center gap-1">
-          <If when={owner()}>
-            {(name) => (
-              <>
-                <Icon name="user-round" size={12} tone="muted" />
-                <Text class={`min-w-0 flex-1 truncate leading-4 text-muted-foreground ${isMobile ? "text-(length:--text-cover-title)" : "text-xs"}`}>{name()}</Text>
-              </>
-            )}
-          </If>
-        </View>
-      </View>
+      <CoverCardCaption live title={title()} owner={owner()} />
     </Button>
   );
 
