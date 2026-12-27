@@ -1462,7 +1462,9 @@ impl RecordingManager {
         let prepare_error = |reason: String| AppError::new("recording_preview_error", reason);
         let check_cancel = cancel.clone();
         let preview = tokio::task::spawn_blocking(move || {
-            let folder = tempfile::Builder::new().prefix("rlive-recording-replay-").tempdir()
+            let folder = tempfile::Builder::new()
+                .prefix("rlive-recording-replay-")
+                .tempdir_in(rlive_stream_proxy::media_temp_directory())
                 .map_err(|_| prepare_error("无法创建临时回放目录".into()))?;
             let input_size = file.metadata().map_err(|_| missing())?.len();
             let available = available_storage_space(folder.path())
@@ -4996,6 +4998,22 @@ mod tests {
         let path = assert_completed_file(&lib, &stopped);
         assert!(std::fs::read(path).unwrap().starts_with(b"FLV"));
         lib.stop(&second.id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_replay_releases_temporary_mp4_without_removing_recording() {
+        let lib = Library::new();
+        let stored = completed_recording(ID.into(), "回放");
+        let source = lib.put(&stored).join(&stored.media_file);
+        std::fs::write(&source, manager_test_valid_flv_body()).unwrap();
+        let replay = lib.native_playback(ID, Arc::new(AtomicBool::new(false))).await.unwrap();
+        let lease = replay.lease.unwrap();
+        let path = lib.playback.previews.lock().unwrap()[&lease].path.clone();
+        assert!(path.starts_with(rlive_stream_proxy::media_temp_directory()));
+        assert!(path.is_file());
+        lib.release_native_playback(&lease);
+        assert!(!path.parent().unwrap().exists());
+        assert!(source.is_file());
     }
 
     #[tokio::test]

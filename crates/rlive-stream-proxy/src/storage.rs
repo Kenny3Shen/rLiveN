@@ -16,14 +16,13 @@ pub fn configure_temp_directory(directory: &Path) -> Result<(), String> {
     }
 }
 
+pub fn media_temp_directory() -> PathBuf {
+    TEMP_DIRECTORY.get().cloned().unwrap_or_else(std::env::temp_dir)
+}
+
 #[cfg(feature = "flv-remux")]
 pub(crate) fn create_temp_directory(prefix: &str) -> std::io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(prefix);
-    match TEMP_DIRECTORY.get() {
-        Some(directory) => builder.tempdir_in(directory),
-        None => builder.tempdir(),
-    }
+    tempfile::Builder::new().prefix(prefix).tempdir_in(media_temp_directory())
 }
 
 #[cfg(test)]
