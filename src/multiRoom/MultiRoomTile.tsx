@@ -7,7 +7,6 @@ import {
   linkedSignal,
   signal,
   Text,
-  Video,
   View,
   type ViewStyle,
 } from "nsh";
@@ -19,6 +18,7 @@ import type {
   LiveSiteId,
 } from "../live/types";
 import { holdDisplayAwake } from "../player/displayAwake";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 import { Popover } from "../ui/Popover";
 import { Badge, Button, Icon, IconButton } from "../ui";
 import { formatMediaClock, type MultiRoomSwapTarget } from "./multiRoomModel";
@@ -262,7 +262,8 @@ export function MultiRoomTile(props: MultiRoomTileProps) {
 
       <Each of={mediaEntries()} key={(entry) => entry.key}>
         {(entry) => (
-          <Video
+          <PlaybackVideo
+            mode="multi"
             testID={`multi-room-video:${testKey()}`}
             accessibilityLabel={playerLabel()}
             src={entry().url}

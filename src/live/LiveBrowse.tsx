@@ -1,4 +1,4 @@
-import { cleanup, effect, fontScale, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, Video, View, windowSize } from "nsh";
+import { cleanup, effect, fontScale, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
@@ -32,6 +32,7 @@ import { createLiveCoverSource } from "./liveCoverSource";
 import { RoomTransition, type RoomImage } from "./roomTransition";
 import { createLiveRoomCardActions } from "./liveRoomCardActions";
 import { LiveRoomCardMenu } from "./LiveRoomCardMenu";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 import {
   requestLiveRoomPreview,
   type LiveRoomPreviewHandle,
@@ -328,7 +329,8 @@ function LiveRoomResults(props: {
               pointerEvents: "none",
             }}
           >
-            <Video
+            <PlaybackVideo
+              mode="preview"
               src={layer().url}
               paused={false}
               muted

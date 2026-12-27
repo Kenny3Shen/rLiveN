@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, keymap, List, platform, resource, Scroll, signal, Text, Video, View } from "nsh";
+import { batch, cleanup, effect, keymap, List, platform, resource, Scroll, signal, Text, View } from "nsh";
 import type { PressEvent, VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
@@ -18,6 +18,7 @@ import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
 import { createPlayerTouchFeedback } from "../player/touchFeedback";
 import { createStageTap } from "../player/touch";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 import { formatByteSize } from "../shared/formatByteSize";
 import { SITE_LABELS, isSiteId } from "../shared/siteId";
 import { Badge, Button, EmptyState, Icon, IconButton, mediaIconSize, PageTab, PageTabs, type BadgeTone } from "../ui";
@@ -324,7 +325,8 @@ export function RecordingPlayback(props: {
               let loaded = false;
               const current = () => currentMedia()?.key === entry.key;
               return (
-                <Video
+                <PlaybackVideo
+                  mode="vod"
                   testID="recording-playback-video"
                   ref={(node) => { video = node; }}
                   class="absolute inset-0 size-full object-contain"

@@ -13,21 +13,25 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import org.json.JSONObject;
 
 public final class Media3Video extends FrameLayout {
-    private static final int AUDIO_DEFAULT = 0;
-    private static final int AUDIO_PLAYBACK = 1;
+    private static final int MIB = 1024 * 1024;
     private static final float DEFAULT_PROGRESS_INTERVAL = 250;
 
     private final long handle;
     private final TextureView texture;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable prepare = this::prepare;
     private final Runnable progress = this::progress;
+    private final Timeline.Window window = new Timeline.Window();
     private ExoPlayer player;
+    private String mode = "vod";
     private String source;
     private boolean paused;
     private boolean muted;
@@ -41,8 +45,7 @@ public final class Media3Video extends FrameLayout {
     private float volume = 1;
     private float rate = 1;
     private float progressInterval = DEFAULT_PROGRESS_INTERVAL;
-    private int audioSession = AUDIO_DEFAULT;
-    private int resizeMode = 1;
+    private String audioSession;
     private int videoWidth;
     private int videoHeight;
     private float pixelRatio = 1;
@@ -56,7 +59,9 @@ public final class Media3Video extends FrameLayout {
                     duration = usableDuration();
                     ExoPlayer current = player;
                     if (current != null && pendingSeek != C.TIME_UNSET) {
-                        current.seekTo(pendingSeek);
+                        if (canSeek(current)) {
+                            current.seekTo(pendingSeek);
+                        }
                         pendingSeek = C.TIME_UNSET;
                     }
                     emitLoad();
@@ -85,6 +90,11 @@ public final class Media3Video extends FrameLayout {
         }
 
         @Override
+        public void onRenderedFirstFrame() {
+            send("firstFrame", "{}");
+        }
+
+        @Override
         public void onVideoSizeChanged(VideoSize size) {
             boolean updated = size.width != videoWidth || size.height != videoHeight;
             videoWidth = size.width;
@@ -100,7 +110,9 @@ public final class Media3Video extends FrameLayout {
         @Override
         public void onPlayerError(PlaybackException error) {
             main.removeCallbacks(progress);
-            send("error", "{\"message\":" + JSONObject.quote(error.getErrorCodeName()) + "}");
+            emitBuffer(false);
+            String code = JSONObject.quote(error.getErrorCodeName());
+            send("error", "{\"code\":" + code + ",\"message\":" + code + "}");
         }
     };
 
@@ -109,12 +121,46 @@ public final class Media3Video extends FrameLayout {
         this.handle = handle;
         texture = new TextureView(context);
         texture.setOpaque(false);
+        texture.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> fit());
         addView(texture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        player = new ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build();
+    }
+
+    private DefaultLoadControl loadControl() {
+        DefaultLoadControl.Builder builder = new DefaultLoadControl.Builder();
+        switch (mode) {
+            case "live":
+                return builder.setBufferDurationsMs(4000, 12000, 750, 1500).build();
+            case "iptv":
+                return builder.setBufferDurationsMs(6000, 16000, 750, 2000).build();
+            case "short":
+                return builder.setBufferDurationsMs(3000, 10000, 500, 1000)
+                        .setTargetBufferBytes(12 * MIB).build();
+            case "preview":
+                return builder.setBufferDurationsMs(1500, 4000, 500, 1000)
+                        .setTargetBufferBytes(4 * MIB).build();
+            case "multi":
+                return builder.setBufferDurationsMs(3000, 8000, 750, 1500)
+                        .setTargetBufferBytes(8 * MIB).build();
+            default:
+                return builder.build();
+        }
+    }
+
+    private void prepare() {
+        player = new ExoPlayer.Builder(getContext())
+                .setLoadControl(loadControl())
+                .setHandleAudioBecomingNoisy(!"preview".equals(mode))
+                .build();
         player.addListener(listener);
         player.setVideoTextureView(texture);
         applyAudioAttributes();
         applyVolume();
+        applyRate(player);
+        applyRepeat(player);
+        send("loadStart", "{}");
+        player.setMediaItem(MediaItem.fromUri(source));
+        player.setPlayWhenReady(!paused);
+        player.prepare();
     }
 
     public View view() {
@@ -126,6 +172,13 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         switch (name) {
+            case "mode":
+                String next = value == null ? "vod" : string(value);
+                if (!mode.equals(next)) {
+                    mode = next;
+                    resetPlayer();
+                }
+                break;
             case "src":
                 setSource(string(value));
                 break;
@@ -158,12 +211,8 @@ public final class Media3Video extends FrameLayout {
                 progressInterval = Math.max(16, number(value, DEFAULT_PROGRESS_INTERVAL));
                 break;
             case "audioSession":
-                audioSession = (int) number(value, AUDIO_DEFAULT);
+                audioSession = string(value);
                 applyAudioAttributes();
-                break;
-            case "resizeMode":
-                resizeMode = (int) number(value, 1);
-                fit();
                 break;
             default:
                 break;
@@ -179,12 +228,15 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         ExoPlayer current = player;
-        if (current == null || source == null) {
+        if (source == null) {
             return;
         }
         long position = (long) (seconds * 1000);
         if (!loaded) {
             pendingSeek = position;
+            return;
+        }
+        if (current == null || !canSeek(current)) {
             return;
         }
         current.seekTo(position);
@@ -199,6 +251,7 @@ public final class Media3Video extends FrameLayout {
     }
 
     public void destroy() {
+        main.removeCallbacks(prepare);
         main.removeCallbacks(progress);
         ExoPlayer current = player;
         if (current != null) {
@@ -209,12 +262,6 @@ public final class Media3Video extends FrameLayout {
         }
     }
 
-    @Override
-    protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-        super.onSizeChanged(width, height, oldWidth, oldHeight);
-        fit();
-    }
-
     private void setSource(String next) {
         if (next != null && next.isEmpty()) {
             next = null;
@@ -223,6 +270,11 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         source = next;
+        resetPlayer();
+    }
+
+    private void resetPlayer() {
+        destroy();
         loaded = false;
         ended = false;
         buffering = false;
@@ -231,21 +283,9 @@ public final class Media3Video extends FrameLayout {
         videoWidth = 0;
         videoHeight = 0;
         pendingSeek = C.TIME_UNSET;
-        main.removeCallbacks(progress);
-        ExoPlayer current = player;
-        if (current == null) {
-            return;
+        if (source != null) {
+            main.post(prepare);
         }
-        current.stop();
-        if (next == null) {
-            current.clearMediaItems();
-            return;
-        }
-        current.setMediaItem(MediaItem.fromUri(next));
-        current.setPlayWhenReady(!paused);
-        applyRate(current);
-        applyRepeat(current);
-        current.prepare();
     }
 
     private void setPaused(boolean value) {
@@ -261,7 +301,7 @@ public final class Media3Video extends FrameLayout {
         }
         if (ended && source != null) {
             ended = false;
-            current.seekTo(0);
+            current.seekToDefaultPosition();
         }
         scheduleProgress();
     }
@@ -271,7 +311,7 @@ public final class Media3Video extends FrameLayout {
         if (current == null) {
             return;
         }
-        current.setVolume(muted ? 0 : Math.max(0, Math.min(1, volume)));
+        current.setVolume(muted || "preview".equals(mode) ? 0 : Math.max(0, Math.min(1, volume)));
     }
 
     private void applyRate(ExoPlayer current) {
@@ -290,7 +330,7 @@ public final class Media3Video extends FrameLayout {
         if (current == null) {
             return;
         }
-        if (audioSession == AUDIO_DEFAULT) {
+        if (audioSession == null || "default".equals(audioSession)) {
             current.setAudioAttributes(AudioAttributes.DEFAULT, false);
             return;
         }
@@ -298,7 +338,7 @@ public final class Media3Video extends FrameLayout {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .build();
-        current.setAudioAttributes(attributes, audioSession == AUDIO_PLAYBACK);
+        current.setAudioAttributes(attributes, "playback".equals(audioSession));
     }
 
     private void scheduleProgress() {
@@ -312,15 +352,18 @@ public final class Media3Video extends FrameLayout {
         if (current == null || !loaded || paused || ended) {
             return;
         }
-        if (current.isPlaying()) {
-            emitProgress();
-        }
+        if (!current.isPlaying()) return;
+        emitProgress();
         main.postDelayed(progress, (long) Math.max(16, progressInterval));
+    }
+
+    private static boolean canSeek(ExoPlayer current) {
+        return !current.isCurrentMediaItemLive() && current.isCurrentMediaItemSeekable();
     }
 
     private long usableDuration() {
         ExoPlayer current = player;
-        long value = current == null ? 0 : current.getDuration();
+        long value = current != null && canSeek(current) ? current.getDuration() : 0;
         return value == C.TIME_UNSET || value < 0 ? 0 : value;
     }
 
@@ -336,7 +379,12 @@ public final class Media3Video extends FrameLayout {
         if (current == null) {
             return;
         }
-        send("progress", "{\"currentTime\":" + number(current.getCurrentPosition() / 1000.0)
+        long position = current.getCurrentPosition();
+        if (current.isCurrentMediaItemLive()) {
+            current.getCurrentTimeline().getWindow(current.getCurrentMediaItemIndex(), window);
+            position += window.getPositionInFirstPeriodMs();
+        }
+        send("progress", "{\"currentTime\":" + number(position / 1000.0)
                 + ",\"duration\":" + number(usableDuration() / 1000.0) + "}");
     }
 
@@ -355,14 +403,10 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         Matrix matrix = new Matrix();
-        if (resizeMode != 2) {
-            float scaleX = (float) videoWidth / width;
-            float scaleY = (float) videoHeight / height;
-            float scale = resizeMode == 0
-                    ? Math.max((float) width / videoWidth, (float) height / videoHeight)
-                    : Math.min((float) width / videoWidth, (float) height / videoHeight);
-            matrix.setScale(scaleX * scale, scaleY * scale, width / 2f, height / 2f);
-        }
+        float scaleX = videoWidth * pixelRatio / width;
+        float scaleY = (float) videoHeight / height;
+        float scale = "preview".equals(mode) ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY);
+        matrix.setScale(scaleX / scale, scaleY / scale, width / 2f, height / 2f);
         texture.setTransform(matrix);
         texture.invalidate();
     }

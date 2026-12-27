@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, linkedSignal, platform, signal, Text, token, Video, View, type VideoRef, type ViewRef } from "nsh";
+import { cleanup, effect, keymap, linkedSignal, platform, signal, Text, token, View, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { Badge, Button, FollowButton, Icon, IconButton, type BadgeTone } from "../ui";
 import { spinMotion } from "../ui/motion";
@@ -12,6 +12,7 @@ import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/Playe
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createStageTap } from "../player/touch";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 import {
   PlayerAudioControls,
   playerAudioMuted,
@@ -366,7 +367,8 @@ export function IptvPlayer(props: {
                   : `${player}，播放位置 ${Math.floor(seconds)} 秒`;
               };
               return (
-                <Video
+                <PlaybackVideo
+                  mode="iptv"
                   ref={(ref) => { videoRef = ref; }}
                   testID={nativeVideoTestID()}
                   accessibilityLabel={mediaLabel()}

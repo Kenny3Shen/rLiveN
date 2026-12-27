@@ -416,6 +416,7 @@ export function ShortsStage(props: {
                 accessibilityElementsHidden={!current()}
               >
                 <PlaybackVideo
+                  mode="short"
                   ref={(node) => { ref = node; }}
                   testID={current() ? "seekable-video" : offset() < 0 ? "shorts-video-prev" : "shorts-video-next"}
                   class="absolute inset-0 size-full object-contain"

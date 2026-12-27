@@ -49,7 +49,7 @@ export function createIptvPlaybackSession(options: {
     if (reconnectAttempt() > 0) return "reconnecting";
     if (paused()) return "paused";
     if (buffering()) return "buffering";
-    if ((position() ?? 0) > 0) return "playing";
+    if (started()) return "playing";
     return ready() ? "ready" : "connecting";
   });
   const canControl = () => media() !== null;
@@ -121,14 +121,14 @@ export function createIptvPlaybackSession(options: {
           if (!isCurrent()) return;
           const seconds = event.currentTime;
           if (Number.isFinite(seconds) && seconds >= 0) {
-            const wasPlaying = (position() ?? 0) > 0;
-            if (seconds > (position() ?? 0)) {
+            const previous = position();
+            position.set(seconds);
+            if (!started() && !paused() && previous !== null && seconds > previous) {
               recovery.reset();
               reconnectAttempt.set(0);
+              started.set(true);
+              options.onActivity?.();
             }
-            position.set(seconds);
-            if (seconds > 0 && !started()) started.set(true);
-            if (!wasPlaying && seconds > 0) options.onActivity?.();
           }
           options.onMediaProgress(event);
         },

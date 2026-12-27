@@ -1,19 +1,27 @@
-import { nativeComponent, platform, split, Video, type NativeComponentRef, type VideoProps, type VideoRef } from "nsh";
+import { Image, nativeComponent, platform, signal, split, Video, type NativeComponentRef, type VideoProps, type VideoRef } from "nsh";
+
+type PlaybackVideoProps = VideoProps & {
+  mode: "live" | "iptv" | "vod" | "short" | "preview" | "multi";
+};
 
 type Media3VideoEvents = {
+  loadStart: {};
+  firstFrame: {};
   load: { duration: number; size: { width: number; height: number } };
   progress: { currentTime: number; duration: number };
   buffer: { isBuffering: boolean };
   end: {};
-  error: { message: string };
+  error: { message: string; code?: string };
 };
 
-type Media3VideoProps = Omit<VideoProps, "ref" | "onLoadStart" | "onProgress" | "onLoad" | "onError" | "onEnd" | "onBuffer">;
+type Media3VideoProps = Pick<PlaybackVideoProps,
+  "mode" | "src" | "paused" | "muted" | "volume" | "rate" | "repeat" | "progressUpdateInterval" | "audioSession"
+>;
 
 const Media3Video = nativeComponent<Media3VideoProps, Media3VideoEvents>("rlive/Media3Video", {
   props: [
+    "mode",
     "src",
-    "poster",
     "paused",
     "muted",
     "volume",
@@ -22,11 +30,17 @@ const Media3Video = nativeComponent<Media3VideoProps, Media3VideoEvents>("rlive/
     "progressUpdateInterval",
     "audioSession",
   ],
-  events: ["load", "progress", "buffer", "end", "error"],
+  events: ["loadStart", "firstFrame", "load", "progress", "buffer", "end", "error"],
 });
 
-function AndroidPlaybackVideo(props: VideoProps) {
-  const [own, nativeProps] = split(props, ["ref"]);
+export function PlaybackVideo(props: PlaybackVideoProps) {
+  if (platform.os !== "android") {
+    const [, videoProps] = split(props, ["mode"]);
+    return <Video {...videoProps} />;
+  }
+
+  const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart"]);
+  const firstFrame = signal(false);
   const setRef = (node: NativeComponentRef | undefined) => {
     const requestedRef = own.ref;
     const callback = typeof requestedRef === "function"
@@ -41,7 +55,28 @@ function AndroidPlaybackVideo(props: VideoProps) {
     ref.seek = (seconds: number) => node.command("seek", seconds);
     callback(ref);
   };
-  return <Media3Video {...nativeProps} ref={setRef} />;
+  return (
+    <>
+      <Media3Video
+        {...nativeProps}
+        ref={setRef}
+        onLoadStart={() => {
+          firstFrame.set(false);
+          own.onLoadStart?.();
+        }}
+        onFirstFrame={() => firstFrame.set(true)}
+      />
+      <If when={firstFrame() ? undefined : own.poster}>
+        {(poster) => (
+          <Image
+            src={poster()}
+            accessible={false}
+            accessibilityElementsHidden
+            class="absolute inset-0 size-full object-contain"
+            style={{ pointerEvents: "none" }}
+          />
+        )}
+      </If>
+    </>
+  );
 }
-
-export const PlaybackVideo = platform.os === "android" ? AndroidPlaybackVideo : Video;

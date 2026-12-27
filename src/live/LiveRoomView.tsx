@@ -12,7 +12,6 @@ import {
   Text,
   token,
   untracked,
-  Video,
   View,
 } from "nsh";
 import type { ViewRef } from "nsh";
@@ -31,6 +30,7 @@ import { PlayerLockButton } from "../player/PlayerLockButton";
 import { PlayerTouchSurface } from "../player/PlayerTouchSurface";
 import { PlayerAudioOnlyButton, PlayerAudioOnlyIndicator } from "../player/PlayerAudioOnly";
 import { PlayerAudioControls } from "../player/PlayerAudioControls";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createStageTap } from "../player/touch";
@@ -610,13 +610,14 @@ export function LiveRoomView(props: {
             const { media, url, generation } = entry();
             const current = () => nativeVideoGeneration() === generation;
             return (
-              <Video
+              <PlaybackVideo
+                mode="live"
                 testID="live-native-video"
                 accessibilityLabel={liveVideoAccessibilityLabel()}
                 accessibilityElementsHidden={audioOnly()}
                 src={url}
                 progressUpdateInterval={playbackConfirmed() ? 250 : 50}
-                poster={coverSource() ?? undefined}
+                poster={audioOnly() ? undefined : (coverSource() ?? undefined)}
                 controls={false}
                 paused={paused()}
                 muted={playerAudioMuted()}

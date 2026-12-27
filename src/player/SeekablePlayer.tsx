@@ -332,6 +332,7 @@ export function SeekablePlayer(props: {
           });
           return (
             <PlaybackVideo
+              mode={shorts ? "short" : "vod"}
               ref={(ref) => {
                 currentVideo = ref;
                 if (ref || props.src === src) video = ref;

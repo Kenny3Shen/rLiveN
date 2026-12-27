@@ -1,4 +1,39 @@
 import { expect, open, test, type App } from "nsh/test";
+import { createIptvPlaybackSession } from "./iptvPlaybackSession";
+
+test("IPTV 首个非零位置、停顿和暂停不算起播，重试重新确认时钟", async () => {
+  const url = "https://example.com/news.m3u8";
+  const playback = createIptvPlaybackSession({
+    channel: () => ({ id: "news", name: "新闻", group: "新闻", logo: null, url, protocol: "hls", headers: {} }),
+    preview: () => ({ open: async () => url, close: () => {} }),
+    playable: () => true,
+    autoReconnect: () => false,
+    onMediaProgress: () => {},
+  });
+  await Promise.resolve();
+  const first = playback.media()!;
+  first.onLoad();
+  const tick = (currentTime: number) => first.onProgress({ currentTime, duration: 0 });
+  tick(12);
+  tick(12);
+  tick(10);
+  expect(playback.status()).toBe("ready");
+  playback.togglePause();
+  tick(11);
+  expect(playback.started()).toBe(false);
+  playback.togglePause();
+  tick(11.25);
+  expect(playback.status()).toBe("playing");
+  playback.retry();
+  await Promise.resolve();
+  const next = playback.media()!;
+  next.onLoad();
+  tick(14);
+  next.onProgress({ currentTime: 15, duration: 0 });
+  expect(playback.status()).toBe("ready");
+  next.onProgress({ currentTime: 15.25, duration: 0 });
+  expect(playback.status()).toBe("playing");
+});
 
 async function openPage(): Promise<App> {
   return open("./IptvPage.test-entry.tsx", {
