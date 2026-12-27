@@ -273,7 +273,7 @@ export function VideoComments(props: {
 function CommentAvatar(props: { avatar?: string | null; author: string }) {
   const src = () => videoCover(props.avatar ?? "");
   return (
-    <View class="relative size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ring-1 ring-border-subtle" accessible={false}>
+    <View class="relative size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ring-1 ring-border-subtle" accessible={false}>
       <If when={src()} else={<Text class="text-xs font-medium text-muted-foreground">{authorInitial(props.author || "评")}</Text>}>
         {(avatar) => <Image src={avatar()} class="size-full object-cover" accessible={false} />}
       </If>
@@ -326,16 +326,20 @@ function CommentRow(props: {
     <View class={parent() ? "py-3" : "flex-row items-start gap-2.5 border-b border-border-subtle/70 py-3"}>
       <If when={!parent()}><CommentAvatar avatar={props.comment.avatar} author={props.comment.author} /></If>
       <View class={parent() ? "gap-2.5" : "min-w-0 flex-1 gap-1.5"}>
-        <View class="flex-row items-center gap-1.5">
+        <View class="min-h-9 flex-row items-center gap-2.5">
           <If when={parent()}><CommentAvatar avatar={props.comment.avatar} author={props.comment.author} /></If>
-          <Text class="min-w-0 shrink truncate text-[13px] font-medium leading-5 text-foreground">{props.comment.author || "评论用户"}</Text>
-          <If when={byParent()}><Badge label="楼主" tone="secondary" pill class="shrink-0 px-1.5" /></If>
-          <If when={props.comment.isUploader}>
-            <Badge label="UP" tone="primary" pill class="h-4 px-1.5" />
-          </If>
-          <If when={date()}>
-            {(text) => <Text class="ml-auto shrink-0 text-[11px] leading-4 tabular-nums text-muted-foreground">{text()}</Text>}
-          </If>
+          <View class="min-w-0 flex-1">
+            <View class="flex-row items-center gap-1.5">
+              <Text class="min-w-0 shrink truncate text-[13px] font-medium leading-5 text-foreground">{props.comment.author || "评论用户"}</Text>
+              <If when={byParent()}><Badge label="楼主" tone="secondary" pill class="shrink-0 px-1.5" /></If>
+              <If when={props.comment.isUploader}>
+                <Badge label="UP" tone="primary" pill class="h-4 px-1.5" />
+              </If>
+            </View>
+            <If when={date()}>
+              {(text) => <Text class="text-xs leading-4 tabular-nums text-muted-foreground">{text()}</Text>}
+            </If>
+          </View>
         </View>
         <If when={props.comment.content}>
           <CommentLinkedText

@@ -51,6 +51,25 @@ function openComments(
   });
 }
 
+test("一级评论、楼主原文和楼层回复的发布时间与用户名左对齐并位于下方", async () => {
+  const comment = PAGE.items[0];
+  const reply = { ...comment.replies[0], createdAt: new Date(2020, 0, 2, 12).getTime() / 1000 };
+  const parent = { ...comment, createdAt: new Date(2020, 0, 1, 12).getTime() / 1000, isUploader: true, replies: [reply] };
+  const app = await openComments({ ...PAGE, items: [parent] });
+  function checkDate(author: string, date: string) {
+    const name = app.layout(`text:${author}`)!;
+    const time = app.layout(`text:${date}`)!;
+    expect(time.x).toBe(name.x);
+    expect(time.y).toBeGreaterThanOrEqual(name.y + name.height);
+  }
+  await app.waitFor("id:video-comment-content-comment-1");
+  checkDate(parent.author, "2020-01-01");
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-content-reply-1");
+  checkDate(parent.author, "2020-01-01");
+  checkDate(reply.author, "2020-01-02");
+});
+
 test("评论排序往返切换时，标题和按钮都显示当前排序", async () => {
   const orders: string[] = [];
   const app = await openComments(PAGE, undefined, undefined, async (_kind, _id, _page, order) => {
