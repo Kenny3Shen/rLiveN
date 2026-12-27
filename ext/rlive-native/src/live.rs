@@ -22,7 +22,7 @@ use rlive_live::sites::{
     youtube::YoutubeSite,
 };
 use rlive_settings::proxy::ProxyRoute;
-use rlive_stream_proxy::MediaFormat;
+use rlive_stream_proxy::{FlvStartupEvent, MediaFormat};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinHandle;
 
@@ -1026,11 +1026,34 @@ impl Provider {
         let Some(refresh) = refresh else {
             return Err("该直播流不支持原生播放".into());
         };
+        let startup_started = Instant::now();
         RELAY
-            .open_flv_with_shareable_source(client, upstream, share_source, move || {
-                let refresh = refresh.clone();
-                async move { refresh.refresh().await }
-            })
+            .open_flv_with_observer(
+                client,
+                upstream,
+                share_source,
+                Some(Arc::new(move |event| {
+                    let elapsed_ms = startup_started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+                    let (phase, elapsed_ms) = match event {
+                        FlvStartupEvent::Headers { .. } => ("flv-headers", elapsed_ms),
+                        FlvStartupEvent::FirstInputWrite => ("flv-first-input", elapsed_ms),
+                        FlvStartupEvent::StartWindow { segments, available_ms, target_seconds } => {
+                            if available_ms < 8000
+                                && !(segments >= 3 && available_ms >= u64::from(target_seconds) * 3000)
+                                && segments < 8
+                            {
+                                return;
+                            }
+                            ("flv-window-ready", elapsed_ms)
+                        }
+                    };
+                    crate::diagnostics::enqueue_live_start_stage(phase, elapsed_ms);
+                })),
+                move || {
+                    let refresh = refresh.clone();
+                    async move { refresh.refresh().await }
+                },
+            )
             .await
     }
 }

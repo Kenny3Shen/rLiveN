@@ -59,6 +59,15 @@ impl AppLog {
         self.append(line.as_bytes())
     }
 
+    pub fn live_start_stage(&self, phase: &'static str, elapsed_ms: u64) -> io::Result<()> {
+        let line = format!(
+            "{} INFO live-start: {phase}，相对耗时 {elapsed_ms} 毫秒\n",
+            Local::now().format(LOG_TIME_FORMAT)
+        );
+        self.append(line.as_bytes())
+    }
+
+
     pub fn append(&self, entry: &[u8]) -> io::Result<()> {
         if entry.len() as u64 > MAX_FILE_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "日志记录过长"));

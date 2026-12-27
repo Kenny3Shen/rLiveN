@@ -1,5 +1,6 @@
 import {
   DanmakuFavorites,
+  AppDiagnostics,
   History,
   Live,
   LiveCast,
@@ -106,27 +107,56 @@ export const liveApi: LiveApi = {
     return { items: result.items.map(toRoomItem), hasMore: result.hasMore };
   },
   async openRoom(target, quality, sourceId) {
-    return toRoomSession(
-      await diagnose("live-source", Live.openRoom(target.siteId, target.roomId, quality, sourceId ?? null)),
-    );
+    const startedAt = Date.now();
+    void AppDiagnostics.liveStage("prepare-start", 0);
+    let session: LiveRoomSession;
+    try {
+      session = toRoomSession(
+        await diagnose("live-source", Live.openRoom(target.siteId, target.roomId, quality, sourceId ?? null)),
+      );
+    } catch (error) {
+      void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
+      throw error;
+    }
+    if (session.playbackUrl) void AppDiagnostics.liveStage("relay-ready", Date.now() - startedAt);
+    return session;
   },
   roomPreparation: {
     async prepare(target, speculative) {
+      const startedAt = Date.now();
+      if (!speculative) void AppDiagnostics.liveStage("prepare-start", 0);
       const operation = Live.prepareRoom(target.siteId, target.roomId);
-      const result = await (speculative ? operation : diagnose("live-room", operation));
+      let result: NativePreparedRoom;
+      try {
+        result = await (speculative ? operation : diagnose("live-room", operation));
+      } catch (error) {
+        if (!speculative) void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
+        throw error;
+      }
+      if (!speculative) void AppDiagnostics.liveStage("room-ready", Date.now() - startedAt);
       return { ...roomDetails(result), playbackToken: result.playbackToken ?? null };
     },
     async play(playbackToken, target) {
+      const startedAt = Date.now();
       const preference = await readLivePlaybackLine(target);
-      return toRoomSession(await diagnose("live-source", Live.playPreparedRoom(
-        playbackToken,
-        preference?.sourceId ?? null,
-        preference ? Math.min(preference.index, 0xffff_ffff) : null,
-      )));
+      let session: LiveRoomSession;
+      try {
+        session = toRoomSession(await diagnose("live-source", Live.playPreparedRoom(
+          playbackToken,
+          preference?.sourceId ?? null,
+          preference ? Math.min(preference.index, 0xffff_ffff) : null,
+        )));
+      } catch (error) {
+        void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
+        throw error;
+      }
+      if (session.playbackUrl) void AppDiagnostics.liveStage("relay-ready", Date.now() - startedAt);
+      return session;
     },
     discard: Live.discardPreparedRoom,
   },
   closeRoom: Live.closeRoom,
+  liveStage: (phase, elapsedMs) => AppDiagnostics.liveStage(phase, Math.max(0, Math.round(elapsedMs))),
   playbackLink: Live.playbackLink,
   liveSegmentStartMs: Live.liveSegmentStartMs,
   closeRoomsForExit: Live.closeRoomsForExit,

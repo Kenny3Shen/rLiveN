@@ -15,6 +15,16 @@ fn log_store() -> Result<&'static AppLog, String> {
         .map_err(Clone::clone)
 }
 
+pub(crate) fn enqueue_live_start_stage(phase: &'static str, elapsed_ms: u64) {
+    let _ = crate::network::spawn_network(async move {
+        let _ = log_io(move |log| {
+            log.live_start_stage(phase, elapsed_ms)
+                .map_err(|error| error.to_string())
+        })
+        .await;
+    });
+}
+
 async fn log_io<T: Send + 'static>(
     action: impl FnOnce(&AppLog) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -67,6 +77,25 @@ pub struct AppDiagnostics;
 
 #[module]
 impl AppDiagnostics {
+    /// 记录直播起播阶段的固定分类和相对耗时，不接受房间标识或上游数据。
+    pub async fn live_stage(phase: String, elapsed_ms: u64) {
+        let phase = match phase.as_str() {
+            "prepare-start" => "房间资料请求开始",
+            "room-ready" => "房间资料已返回",
+            "relay-ready" => "直播中继已就绪",
+            "player-loaded" => "原生播放器已加载媒体",
+            "clock-first" => "原生播放器已报告媒体时钟",
+            "clock-advanced" => "原生播放器媒体时钟已推进",
+            "clock-stalled" => "原生播放器加载后媒体时钟未推进",
+            "request-failed" => "直播起播请求失败",
+            "flv-headers" => "FLV 上游响应已返回",
+            "flv-first-input" => "FLV 首批数据已送入 FFmpeg",
+            "flv-window-ready" => "FLV 完整分片缓冲已就绪",
+            _ => return,
+        };
+        let _ = log_io(move |log| log.live_start_stage(phase, elapsed_ms).map_err(|error| error.to_string())).await;
+    }
+
     /// 读取两个日志尾部，缺失文件视为空态。
     pub async fn snapshot() -> Result<LogSnapshot, String> {
         log_io(|log| {

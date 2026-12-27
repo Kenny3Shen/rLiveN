@@ -15,7 +15,7 @@ type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
 type PlaybackApi = Pick<LiveApi,
   "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
-  "recordWatch" | "rememberSource" | "liveSegmentStartMs"
+  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveStage"
 >;
 type LiveStream = {
   id: number;
@@ -96,11 +96,16 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     let originMs = 0;
     let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
     let stopped = false;
+    let stalledTimer: number | null = null;
+    let loadedAt: number | null = null;
+    let confirmedStageSent = false;
+    const streamStartedAt = Date.now();
     const current = () => !disposed && !stopped && stream() === media;
 
     function stop(message: string, decodeError = false) {
       if (!current()) return;
       stopped = true;
+      if (stalledTimer !== null) clearTimeout(stalledTimer);
       if (decodeError) reportFailure("live-render");
       const recover = clock.canReconnect() && pendingKind() === null && playableUrl() !== null;
       batch(() => {
@@ -116,6 +121,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       onLoadStart() {
         if (!current()) return;
         loadStartedAt = Date.now();
+        loadedAt = null;
+        if (stalledTimer !== null) clearTimeout(stalledTimer);
         previousTime = null;
         clock.reset();
         resetMedia(true);
@@ -125,11 +132,19 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         mediaSize.set(size);
         mediaLoaded.set(true);
         buffering.set(false);
+        loadedAt = Date.now();
+        api.liveStage?.("player-loaded", loadedAt - streamStartedAt);
+        stalledTimer = setTimeout(() => {
+          if (current() && loadedAt !== null && !playbackConfirmed()) {
+            api.liveStage?.("clock-stalled", Date.now() - loadedAt);
+          }
+        }, 5000);
       },
       onProgress(event) {
         if (!current() || !Number.isFinite(event.currentTime) || event.currentTime < 0) return;
         mediaPosition.update((position) => nextLiveMediaPosition(position, event));
         const currentMs = event.currentTime * 1_000;
+        if (previousTime === null) api.liveStage?.("clock-first", Date.now() - streamStartedAt);
         const reset = previousTime === null || currentMs < previousTime;
         if (reset) {
           const segmentStart = next.playbackUrl && api.liveSegmentStartMs?.(next.playbackUrl, loadStartedAt);
@@ -138,6 +153,11 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         previousTime = currentMs;
         progressListener?.(originMs + currentMs, reset);
         if (!clock.advance(event.currentTime)) return;
+        if (stalledTimer !== null) { clearTimeout(stalledTimer); stalledTimer = null; }
+        if (!confirmedStageSent) {
+          confirmedStageSent = true;
+          api.liveStage?.("clock-advanced", Date.now() - streamStartedAt);
+        }
         playbackConfirmed.set(true);
         buffering.set(false);
         if (rememberSource) {

@@ -23,6 +23,7 @@ const DIAGNOSTIC_MAX_BYTES: u64 = 512 * 1024;
 pub(crate) struct HlsDiagnostic {
     state: Mutex<DiagnosticState>,
     started: StdInstant,
+    next_request_id: AtomicU64,
 }
 
 struct DiagnosticState {
@@ -100,27 +101,24 @@ impl HlsDiagnostic {
                 bytes: 0,
             }),
             started: StdInstant::now(),
+            next_request_id: AtomicU64::new(1),
         }))
     }
 
-    fn event(
-        &self,
-        kind: HlsDiagnosticKind,
-        method: HlsMethod,
-        upstream_status: Option<u16>,
-        local_status: Option<u16>,
-        bytes: u64,
-        written_or_completed: bool,
-    ) {
-        let line = format_event(
-            self.started.elapsed().as_millis(),
-            kind,
-            method,
-            upstream_status,
-            local_status,
-            bytes,
-            written_or_completed,
-        );
+    fn elapsed_ms(&self) -> u128 {
+        self.started.elapsed().as_millis()
+    }
+
+    fn request_id(&self) -> u64 {
+        self.next_request_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn event(&self, event: &DiagnosticEvent) {
+        let line = format_event(event);
+        self.write_line(line);
+    }
+
+    fn write_line(&self, line: String) {
         let mut state = self
             .state
             .lock()
@@ -139,15 +137,51 @@ impl HlsDiagnostic {
     }
 }
 
-/// 一次 HLS 请求的最终诊断。`Drop` 保证早退、取消和错误路径也会记录。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HlsDiagnosticPhase {
+    Started,
+    Finished,
+}
+
+impl HlsDiagnosticPhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Finished => "finished",
+        }
+    }
+}
+
+struct DiagnosticEvent {
+    request_id: u64,
+    phase: HlsDiagnosticPhase,
+    started_at_ms: Option<u128>,
+    upstream_at_ms: Option<u128>,
+    first_body_at_ms: Option<u128>,
+    finished_at_ms: Option<u128>,
+    kind: HlsDiagnosticKind,
+    method: HlsMethod,
+    upstream_status: Option<u16>,
+    local_status: Option<u16>,
+    bytes: u64,
+    written_or_completed: bool,
+}
+
+/// 一次 HLS 请求的时序诊断。请求开始时记录 `started`，`Drop` 保证早退、取消
+/// 和错误路径也会记录 `finished`。两个阶段以 `requestId` 配对；时间为相对该
+/// 会话创建时刻的毫秒数，不记录 URL、请求头或正文。
 ///
 /// `upstreamStatus` 在上游响应到达后设置；`localStatus` 只在本地响应头实际写出后
 /// 设置，否则为 `null`。`bytes` 只累计已确认写入本地 socket 的媒体/清单正文字节，
 /// 不统计本机生成的简短错误文本；取消或中途失败时保留最后确认值，没有中继上游
-/// 正文的错误响应为 `0`。
+/// 正文的错误响应为 `0`。`firstBodyAtMs` 仅在首次确认转发正文字节后设置。
 /// `writtenOrCompleted` 仅在本地响应完整写完时为 `true`。
 pub(crate) struct HlsRequestLog {
     diagnostic: Option<Arc<HlsDiagnostic>>,
+    request_id: Option<u64>,
+    started_at_ms: Option<u128>,
+    upstream_at_ms: Option<u128>,
+    first_body_at_ms: Option<u128>,
     kind: HlsDiagnosticKind,
     method: HlsMethod,
     upstream_status: Option<u16>,
@@ -162,8 +196,14 @@ impl HlsRequestLog {
         kind: HlsDiagnosticKind,
         method: HlsMethod,
     ) -> Self {
+        let request_id = diagnostic.as_ref().map(|value| value.request_id());
+        let started_at_ms = diagnostic.as_ref().map(|value| value.elapsed_ms());
         Self {
             diagnostic,
+            request_id,
+            started_at_ms,
+            upstream_at_ms: None,
+            first_body_at_ms: None,
             kind,
             method,
             upstream_status: None,
@@ -181,8 +221,30 @@ impl HlsRequestLog {
         self.method = method;
     }
 
+    pub(crate) fn start(&self) {
+        if let (Some(diagnostic), Some(request_id), Some(started_at_ms)) =
+            (&self.diagnostic, self.request_id, self.started_at_ms)
+        {
+            diagnostic.event(&DiagnosticEvent {
+                request_id,
+                phase: HlsDiagnosticPhase::Started,
+                started_at_ms: Some(started_at_ms),
+                upstream_at_ms: None,
+                first_body_at_ms: None,
+                finished_at_ms: None,
+                kind: self.kind,
+                method: self.method,
+                upstream_status: None,
+                local_status: None,
+                bytes: 0,
+                written_or_completed: false,
+            });
+        }
+    }
+
     pub(crate) fn upstream(&mut self, status: u16) {
         self.upstream_status = Some(status);
+        self.upstream_at_ms = self.diagnostic.as_ref().map(|value| value.elapsed_ms());
     }
 
     pub(crate) fn local(&mut self, status: u16) {
@@ -191,6 +253,9 @@ impl HlsRequestLog {
 
     /// 记录已完整写入本地 socket 的累计正文字节，不改变完成标记。
     pub(crate) fn advance(&mut self, bytes: u64) {
+        if bytes > 0 && self.first_body_at_ms.is_none() {
+            self.first_body_at_ms = self.diagnostic.as_ref().map(|value| value.elapsed_ms());
+        }
         self.bytes = bytes;
     }
 
@@ -228,36 +293,42 @@ impl HlsRequestLog {
 impl Drop for HlsRequestLog {
     fn drop(&mut self) {
         if let Some(diagnostic) = &self.diagnostic {
-            diagnostic.event(
-                self.kind,
-                self.method,
-                self.upstream_status,
-                self.local_status,
-                self.bytes,
-                self.written_or_completed,
-            );
+            diagnostic.event(&DiagnosticEvent {
+                request_id: self.request_id.unwrap_or_default(),
+                phase: HlsDiagnosticPhase::Finished,
+                started_at_ms: self.started_at_ms,
+                upstream_at_ms: self.upstream_at_ms,
+                first_body_at_ms: self.first_body_at_ms,
+                finished_at_ms: Some(diagnostic.elapsed_ms()),
+                kind: self.kind,
+                method: self.method,
+                upstream_status: self.upstream_status,
+                local_status: self.local_status,
+                bytes: self.bytes,
+                written_or_completed: self.written_or_completed,
+            });
         }
     }
 }
 
-fn format_event(
-    at_ms: u128,
-    kind: HlsDiagnosticKind,
-    method: HlsMethod,
-    upstream_status: Option<u16>,
-    local_status: Option<u16>,
-    bytes: u64,
-    written_or_completed: bool,
-) -> String {
+fn format_event(event: &DiagnosticEvent) -> String {
     let status = |value: Option<u16>| value.map_or_else(|| "null".to_string(), |v| v.to_string());
+    let timestamp =
+        |value: Option<u128>| value.map_or_else(|| "null".to_string(), |v| v.to_string());
     format!(
-        "{{\"atMs\":{at_ms},\"kind\":\"{}\",\"method\":\"{}\",\"upstreamStatus\":{},\"localStatus\":{},\"bytes\":{},\"writtenOrCompleted\":{}}}\n",
-        kind.as_str(),
-        method.as_str(),
-        status(upstream_status),
-        status(local_status),
-        bytes,
-        written_or_completed,
+        "{{\"requestId\":{},\"phase\":\"{}\",\"startedAtMs\":{},\"upstreamAtMs\":{},\"firstBodyAtMs\":{},\"finishedAtMs\":{},\"kind\":\"{}\",\"method\":\"{}\",\"upstreamStatus\":{},\"localStatus\":{},\"bytes\":{},\"writtenOrCompleted\":{}}}\n",
+        event.request_id,
+        event.phase.as_str(),
+        timestamp(event.started_at_ms),
+        timestamp(event.upstream_at_ms),
+        timestamp(event.first_body_at_ms),
+        timestamp(event.finished_at_ms),
+        event.kind.as_str(),
+        event.method.as_str(),
+        status(event.upstream_status),
+        status(event.local_status),
+        event.bytes,
+        event.written_or_completed,
     )
 }
 
@@ -638,29 +709,49 @@ mod tests {
     #[test]
     fn diagnostic_line_has_only_fixed_fields() {
         assert_eq!(
-            format_event(
-                7,
-                HlsDiagnosticKind::Master,
-                HlsMethod::Get,
-                Some(200),
-                Some(200),
-                42,
-                true,
-            ),
-            "{\"atMs\":7,\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true}\n"
+            format_event(&test_event(
+                HlsDiagnosticPhase::Finished,
+                Some(0),
+                Some(4),
+                Some(6),
+                Some(7),
+            )),
+            "{\"requestId\":1,\"phase\":\"finished\",\"startedAtMs\":0,\"upstreamAtMs\":4,\"firstBodyAtMs\":6,\"finishedAtMs\":7,\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true}\n"
         );
+        let mut failed = test_event(HlsDiagnosticPhase::Started, Some(8), None, None, None);
+        failed.kind = HlsDiagnosticKind::Entry;
+        failed.method = HlsMethod::Other;
+        failed.upstream_status = None;
+        failed.local_status = Some(502);
+        failed.bytes = 0;
+        failed.written_or_completed = false;
         assert_eq!(
-            format_event(
-                8,
-                HlsDiagnosticKind::Entry,
-                HlsMethod::Other,
-                None,
-                Some(502),
-                0,
-                false,
-            ),
-            "{\"atMs\":8,\"kind\":\"entry\",\"method\":\"OTHER\",\"upstreamStatus\":null,\"localStatus\":502,\"bytes\":0,\"writtenOrCompleted\":false}\n"
+            format_event(&failed),
+            "{\"requestId\":1,\"phase\":\"started\",\"startedAtMs\":8,\"upstreamAtMs\":null,\"firstBodyAtMs\":null,\"finishedAtMs\":null,\"kind\":\"entry\",\"method\":\"OTHER\",\"upstreamStatus\":null,\"localStatus\":502,\"bytes\":0,\"writtenOrCompleted\":false}\n"
         );
+    }
+
+    fn test_event(
+        phase: HlsDiagnosticPhase,
+        started_at_ms: Option<u128>,
+        upstream_at_ms: Option<u128>,
+        first_body_at_ms: Option<u128>,
+        finished_at_ms: Option<u128>,
+    ) -> DiagnosticEvent {
+        DiagnosticEvent {
+            request_id: 1,
+            phase,
+            started_at_ms,
+            upstream_at_ms,
+            first_body_at_ms,
+            finished_at_ms,
+            kind: HlsDiagnosticKind::Master,
+            method: HlsMethod::Get,
+            upstream_status: Some(200),
+            local_status: Some(200),
+            bytes: 42,
+            written_or_completed: true,
+        }
     }
 
     #[test]
@@ -684,20 +775,48 @@ mod tests {
     }
 
     #[test]
+    fn request_log_records_start_upstream_and_first_body_before_finish() {
+        let path = diagnostic_path();
+        let diagnostic = HlsDiagnostic::open_path(path.clone()).expect("session");
+        let mut log = HlsRequestLog::new(
+            Some(diagnostic.clone()),
+            HlsDiagnosticKind::Resource,
+            HlsMethod::Get,
+        );
+        log.start();
+        assert!(path.exists());
+        log.upstream(200);
+        log.local(200);
+        log.advance(12);
+        drop(log);
+        drop(diagnostic);
+
+        let lines = std::fs::read_to_string(&path).expect("diagnostic file");
+        let records = lines.lines().collect::<Vec<_>>();
+        assert_eq!(records.len(), 2);
+        assert!(records[0].contains("\"requestId\":1,\"phase\":\"started\""));
+        assert!(records[0].contains("\"finishedAtMs\":null"));
+        assert!(records[1].contains("\"requestId\":1,\"phase\":\"finished\""));
+        assert!(!records[1].contains("\"upstreamAtMs\":null"));
+        assert!(!records[1].contains("\"firstBodyAtMs\":null"));
+        assert!(!records[1].contains("\"finishedAtMs\":null"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn diagnostic_file_is_create_new_and_bounded() {
         let path = diagnostic_path();
         let diagnostic = HlsDiagnostic::open_path(path.clone()).expect("first session");
         assert!(HlsDiagnostic::open_path(path.clone()).is_none());
 
         for _ in 0..DIAGNOSTIC_MAX_EVENTS + 8 {
-            diagnostic.event(
-                HlsDiagnosticKind::Resource,
-                HlsMethod::Get,
-                Some(200),
-                Some(200),
-                1,
-                true,
-            );
+            diagnostic.event(&test_event(
+                HlsDiagnosticPhase::Finished,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+            ));
         }
         drop(diagnostic);
 
@@ -716,14 +835,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .bytes = DIAGNOSTIC_MAX_BYTES;
-        diagnostic.event(
-            HlsDiagnosticKind::Entry,
-            HlsMethod::Get,
-            Some(200),
-            Some(200),
-            0,
-            true,
-        );
+        diagnostic.event(&test_event(
+            HlsDiagnosticPhase::Finished,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+        ));
         drop(diagnostic);
 
         assert_eq!(std::fs::metadata(&path).expect("metadata").len(), 0);

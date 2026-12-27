@@ -33,6 +33,25 @@ const MAX_RETRIES: u32 = 3;
 const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_FLV_DIAGNOSTIC_LOG";
 const DIAGNOSTIC_MAX_EVENTS: usize = 1024;
 const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024;
+const MIN_START_BUFFER: Duration = Duration::from_secs(8);
+
+/// FLV 起播过程中可观测的脱敏阶段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlvStartupEvent {
+    /// 上游已返回可取流响应，尚未交给改封装器。
+    Headers { attempt: u32 },
+    /// 第一段有效 FLV 数据已写入改封装器。
+    FirstInputWrite,
+    /// 改封装器当前清单中的完整分片窗口。
+    StartWindow {
+        segments: usize,
+        available_ms: u64,
+        target_seconds: u32,
+    },
+}
+
+/// 在 FLV 中继任务内同步接收阶段事件，不包含上游地址或请求头。
+pub type FlvStartupObserver = Arc<dyn Fn(FlvStartupEvent) + Send + Sync>;
 
 /// 显式设置 `RLIVE_FLV_DIAGNOSTIC_LOG` 为尚不存在的文件时，按会话写入有界
 /// JSONL；未设置时不创建文件，也不增加请求路径上的文件读取。
@@ -149,6 +168,23 @@ impl MediaRelay {
         Refresh: Fn() -> Refreshed + Send + Sync + 'static,
         Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
     {
+        self.open_flv_with_observer(client, upstream, share_source, None, refresh)
+            .await
+    }
+
+    /// 与 `open_flv_with_shareable_source` 相同，并在起播阶段同步通知观察者。
+    pub async fn open_flv_with_observer<Refresh, Refreshed>(
+        &self,
+        client: Client,
+        upstream: Url,
+        share_source: bool,
+        observer: Option<FlvStartupObserver>,
+        refresh: Refresh,
+    ) -> Result<String, String>
+    where
+        Refresh: Fn() -> Refreshed + Send + Sync + 'static,
+        Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
+    {
         if !is_http(&upstream) {
             return Err("FLV 直播仅支持 HTTP(S) 地址".into());
         }
@@ -206,6 +242,7 @@ impl MediaRelay {
                         directory,
                         child,
                         diagnostic,
+                        observer: observer.clone(),
                         manifest_url,
                         timeline,
                     }
@@ -219,6 +256,7 @@ impl MediaRelay {
                             upstream,
                             source,
                             refresh,
+                            observer.clone(),
                         ),
                     )
                     .await;
@@ -242,6 +280,7 @@ impl MediaRelay {
                         task,
                         result,
                         diagnostic,
+                        observer: observer.clone(),
                         manifest_url,
                         timeline,
                     }
@@ -255,6 +294,7 @@ impl MediaRelay {
                             upstream,
                             source,
                             refresh,
+                            observer.clone(),
                         ),
                     )
                     .await;
@@ -323,6 +363,7 @@ struct RemuxSession {
     directory: TempDir,
     child: Child,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    observer: Option<FlvStartupObserver>,
     manifest_url: Url,
     timeline: Arc<LiveTimeline>,
 }
@@ -355,7 +396,7 @@ impl RemuxSession {
                     _ = self.child.wait() => break "FFmpeg 无法继续改封装该直播流".into(),
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), self.observer.as_ref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -381,6 +422,7 @@ struct InProcessRemuxSession {
     task: JoinHandle<()>,
     result: oneshot::Receiver<Result<(), String>>,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    observer: Option<FlvStartupObserver>,
     manifest_url: Url,
     timeline: Arc<LiveTimeline>,
 }
@@ -417,7 +459,7 @@ impl InProcessRemuxSession {
                     },
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), self.observer.as_ref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -555,6 +597,7 @@ async fn feed_flv<Refresh, Refreshed>(
     upstream: Url,
     shareable_source: Option<ShareableSource>,
     refresh: Refresh,
+    observer: Option<FlvStartupObserver>,
 ) -> String
 where
     Refresh: Fn() -> Refreshed,
@@ -563,6 +606,7 @@ where
     let mut initial_url = Some(upstream);
     let mut splicer = FlvSplicer::default();
     let mut started = false;
+    let mut input_reported = false;
     let mut attempts = 0;
     loop {
         let reconnecting = initial_url.is_none();
@@ -596,6 +640,9 @@ where
                 }
             };
             if let Some(mut response) = response {
+                if let Some(observer) = &observer {
+                    observer(FlvStartupEvent::Headers { attempt: attempts });
+                }
                 if started {
                     splicer.begin_rebased_connection();
                 } else {
@@ -625,6 +672,12 @@ where
                             return "FFmpeg 无法读取直播流".into();
                         }
                         started = true;
+                        if !input_reported {
+                            input_reported = true;
+                            if let Some(observer) = &observer {
+                                observer(FlvStartupEvent::FirstInputWrite);
+                            }
+                        }
                         if reconnecting && first_write.is_none() {
                             if let Some(source) = shareable_source.as_ref() {
                                 source.update(&url);
@@ -657,28 +710,58 @@ fn is_http(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
 }
 
-async fn wait_for_playlist(directory: &Path) {
+async fn wait_for_playlist(directory: &Path, observer: Option<&FlvStartupObserver>) {
     let path = directory.join(PLAYLIST);
+    let mut reported = None;
     loop {
-        if tokio::fs::read_to_string(&path)
-            .await
-            .is_ok_and(|playlist| has_start_window(&playlist))
+        if let Ok(playlist) = tokio::fs::read_to_string(&path).await
+            && let Some(window) = start_window(&playlist)
         {
-            return;
+            let current = (window.segments, window.available_ms, window.target_seconds);
+            if reported != Some(current) {
+                reported = Some(current);
+                if let Some(observer) = observer {
+                    observer(FlvStartupEvent::StartWindow {
+                        segments: window.segments,
+                        available_ms: window.available_ms,
+                        target_seconds: window.target_seconds,
+                    });
+                }
+            }
+            if window_ready(window) {
+                return;
+            }
         }
         sleep(Duration::from_millis(125)).await;
     }
 }
 
+#[derive(Clone, Copy)]
+struct StartWindow {
+    segments: usize,
+    available_ms: u64,
+    target_seconds: u32,
+}
+
+#[cfg(test)]
 fn has_start_window(playlist: &str) -> bool {
+    start_window(playlist).is_some_and(window_ready)
+}
+
+fn window_ready(window: StartWindow) -> bool {
+    window.available_ms >= MIN_START_BUFFER.as_millis() as u64
+        || window.segments >= 8
+        || (window.segments >= 3
+            && window.available_ms >= 3 * u64::from(window.target_seconds) * 1_000)
+}
+
+fn start_window(playlist: &str) -> Option<StartWindow> {
     let target = playlist.lines().find_map(|line| {
         line.strip_prefix("#EXT-X-TARGETDURATION:")?
             .parse::<u32>()
             .ok()
     });
-    let Some(target) = target.filter(|target| *target > 0) else {
-        return false;
-    };
+    let target = target.filter(|target| *target > 0)?;
     let durations = playlist.lines().filter_map(|line| {
         line.strip_prefix("#EXTINF:")?
             .split_once(',')?
@@ -690,12 +773,16 @@ fn has_start_window(playlist: &str) -> bool {
     let mut available = 0.0;
     for duration in durations {
         if !duration.is_finite() || duration <= 0.0 {
-            return false;
+            return None;
         }
         available += duration;
         count += 1;
     }
-    count >= 8 || (count >= 3 && available >= 3.0 * f64::from(target))
+    Some(StartWindow {
+        segments: count,
+        available_ms: (available * 1_000.0).round() as u64,
+        target_seconds: target,
+    })
 }
 
 async fn serve_file(
@@ -817,11 +904,13 @@ fn is_segment(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::has_start_window;
+    use std::sync::{Arc, Mutex};
+
+    use super::{FlvStartupEvent, has_start_window, start_window, wait_for_playlist};
 
     #[test]
-    fn variable_segments_must_cover_three_target_durations() {
-        let short = "#EXT-X-TARGETDURATION:4\n#EXTINF:4.1,\n#EXTINF:1.8,\n#EXTINF:2.2,\n";
+    fn variable_segments_need_eight_seconds_of_media() {
+        let short = "#EXT-X-TARGETDURATION:4\n#EXTINF:4.1,\n#EXTINF:1.5,\n#EXTINF:2.0,\n";
         assert!(!has_start_window(short));
         assert!(has_start_window(&format!("{short}#EXTINF:4.0,\n")));
         let full = format!(
@@ -837,5 +926,51 @@ mod tests {
         assert!(!has_start_window(playlist));
         assert!(has_start_window(&format!("{playlist}#EXTINF:2.0,\n")));
         assert!(!has_start_window(&format!("{playlist}#EXTINF:NaN,\n")));
+    }
+
+    #[test]
+    fn one_long_complete_segment_is_enough_and_reports_the_whole_window() {
+        let playlist = "#EXT-X-TARGETDURATION:9\n#EXTINF:8.334,\n";
+        let window = start_window(playlist).unwrap();
+        assert_eq!(window.segments, 1);
+        assert_eq!(window.available_ms, 8_334);
+        assert_eq!(window.target_seconds, 9);
+        assert!(has_start_window(playlist));
+        assert!(!has_start_window(
+            "#EXT-X-TARGETDURATION:9\n#EXTINF:7.999,\n"
+        ));
+        assert!(start_window("#EXT-X-TARGETDURATION:0\n#EXTINF:8.0,\n").is_none());
+        assert!(matches!(
+            FlvStartupEvent::StartWindow {
+                segments: 1,
+                available_ms: 8_334,
+                target_seconds: 9,
+            },
+            FlvStartupEvent::StartWindow { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn start_window_reports_complete_segments_without_upstream_details() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join(super::PLAYLIST),
+            "#EXT-X-TARGETDURATION:9\n#EXTINF:8.334,\n",
+        )
+        .unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let report = events.clone();
+        let observer: super::FlvStartupObserver = Arc::new(move |event| {
+            report.lock().unwrap().push(event);
+        });
+        wait_for_playlist(directory.path(), Some(&observer)).await;
+        assert_eq!(
+            *events.lock().unwrap(),
+            [FlvStartupEvent::StartWindow {
+                segments: 1,
+                available_ms: 8_334,
+                target_seconds: 9,
+            }]
+        );
     }
 }

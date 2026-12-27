@@ -21,7 +21,7 @@ mod flv;
 pub use self::dash::DashTrack;
 
 #[cfg(feature = "flv-remux")]
-pub use self::flv::ffmpeg_path;
+pub use self::flv::{FlvStartupEvent, FlvStartupObserver, ffmpeg_path};
 
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
 const MANIFEST_CLAIM_WINDOW: Duration = Duration::from_secs(1);
@@ -474,6 +474,7 @@ impl Preview {
         if !primary {
             diagnostic.set_kind(HlsDiagnosticKind::Resource);
         }
+        diagnostic.start();
         let url = if primary {
             self.upstream.clone()
         } else if let Some(url) = self
