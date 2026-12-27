@@ -6,6 +6,7 @@
 
 - 日常使用 [`nsh run --target windows` 的 Debug 宿主](../BUILD.md)，不打包发行版。
 - `Run-IptvMedia.ps1` 不加 `-ReleaseWindow` 时使用 NSH Windows 测试宿主检查本机 IPTV 样片。
+- `Test-UiaInputIsolation.ps1`：默认用 `nsh run --target windows --background` 启动隔离的 Debug 宿主，并以原生 `IUIAutomation2` 显式关闭 `AutoSetFocus`，检查启动阶段以及 UI Automation 只读查找、`InvokePattern` 与 `ValuePattern` 不改变前台窗口或键盘焦点；桌面静止时加 `-CheckCursor` 同时检查鼠标位置。`-Attach` 可附着到已运行的后台宿主，`-ProcessId` 用于指定实例；`-Exe` 可验证解压后的发行包，但发行包的普通启动激活会单独报告，不计入 UIA 结果。
 - `Test-FlvRecovery.ps1`：生成受控断流并调用 `media-probe/Measure-Live.ps1`。探针是独立 NSH 小应用，不进入主应用包，也不连接用户数据库。
 
 ## 发行前验收
