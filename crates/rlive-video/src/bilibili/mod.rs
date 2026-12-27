@@ -846,7 +846,7 @@ impl BilibiliClient {
             if let Some(url) = url.cloned() {
                 let actual = json_i64_opt(html5.get("quality"));
                 if request.qn.is_some_and(|target| target > actual)
-                    && let Ok(dash) = self.dash_selection(request, for_playback).await
+                    && let Ok(dash) = self.dash_selection(request).await
                     && is_dash_upgrade(&dash, actual, for_playback)
                 {
                     return Ok(dash);
@@ -877,16 +877,15 @@ impl BilibiliClient {
                 });
             }
         }
-        self.dash_selection(request, for_playback).await
+        self.dash_selection(request).await
     }
 
     async fn dash_selection(
         &self,
         request: &BiliPlayRequest,
-        for_playback: bool,
     ) -> VideoResult<BiliPlaySelection> {
         let dash = self.play_url(request, false).await?;
-        parse_dash_selection(&dash, request, cfg!(target_os = "android") && for_playback)
+        parse_dash_selection(&dash, request)
     }
 
     async fn play_url(&self, request: &BiliPlayRequest, html5: bool) -> VideoResult<Value> {
@@ -1468,7 +1467,6 @@ fn is_dash_upgrade(selection: &BiliPlaySelection, actual: i64, playback: bool) -
 fn parse_dash_selection(
     data: &Value,
     request: &BiliPlayRequest,
-    require_avc: bool,
 ) -> VideoResult<BiliPlaySelection> {
     let dash = data
         .get("dash")
@@ -1484,9 +1482,6 @@ fn parse_dash_selection(
         let track = dash_track(item, "video");
         if qn > 0
             && !track.url.is_empty()
-            && (!require_avc
-                || track.codecs.starts_with("avc1.")
-                || (track.codecs.is_empty() && json_i64_opt(item.get("codecid")) == 7))
             && tracks.get(&qn).is_none_or(|previous| {
                 (track.height, track.bandwidth) > (previous.height, previous.bandwidth)
             })
@@ -1500,14 +1495,7 @@ fn parse_dash_selection(
         .next_back()
         .or_else(|| tracks.first_key_value())
         .ok_or_else(|| {
-            if require_avc {
-                media_error(
-                    "bilibili_dash_empty",
-                    "DASH 没有 Android 播放器支持的 H.264 视频轨",
-                )
-            } else {
-                media_error("bilibili_dash_empty", "DASH 缺少可用视频轨")
-            }
+            media_error("bilibili_dash_empty", "DASH 缺少可用视频轨")
         })?;
     let audio = dash
         .get("audio")
@@ -3362,7 +3350,7 @@ mod tests {
             qn: Some(64),
             ..Default::default()
         };
-        let selection = parse_dash_selection(&data, &request, false).unwrap();
+        let selection = parse_dash_selection(&data, &request).unwrap();
         assert_eq!(selection.quality, "64");
         assert_eq!(
             selection
@@ -3399,7 +3387,7 @@ mod tests {
     }
 
     #[test]
-    fn android_dash_playback_filters_unsupported_codecs_before_ranking_quality() {
+    fn dash_playback_ranks_all_supported_media_tracks() {
         let data = serde_json::json!({
             "accept_quality": [120, 80],
             "dash": {
@@ -3414,17 +3402,9 @@ mod tests {
             qn: Some(120),
             ..Default::default()
         };
-        let android = parse_dash_selection(&data, &request, true).unwrap();
-        assert_eq!(android.quality, "80");
-        assert_eq!(android.video.codecs, "avc1.640028");
-        assert!(
-            android
-                .qualities
-                .iter()
-                .any(|quality| quality.id == "120" && !quality.available)
-        );
-        let desktop = parse_dash_selection(&data, &request, false).unwrap();
-        assert_eq!(desktop.quality, "120");
+        let selection = parse_dash_selection(&data, &request).unwrap();
+        assert_eq!(selection.quality, "120");
+        assert_eq!(selection.video.codecs, "av01.0.13M.08");
     }
 
     #[test]
@@ -3446,7 +3426,7 @@ mod tests {
             qn: Some(80),
             ..Default::default()
         };
-        let hd = parse_dash_selection(&data, &request, false).unwrap();
+        let hd = parse_dash_selection(&data, &request).unwrap();
         assert!(is_dash_upgrade(&hd, 64, true));
         assert!(!is_dash_upgrade(&hd, 80, true));
         let available = |id: &str| {
@@ -3458,14 +3438,14 @@ mod tests {
         assert!(!available("112"));
 
         data["dash"]["video"][0]["id"] = 64.into();
-        let sd = parse_dash_selection(&data, &request, false).unwrap();
+        let sd = parse_dash_selection(&data, &request).unwrap();
         assert!(!is_dash_upgrade(&sd, 64, true));
         data["dash"]["video"][0]["id"] = 80.into();
         data["dash"]["audio"][0]["SegmentBase"] = Value::Null;
-        let missing_index = parse_dash_selection(&data, &request, false).unwrap();
+        let missing_index = parse_dash_selection(&data, &request).unwrap();
         assert!(!is_dash_upgrade(&missing_index, 64, true));
         data["dash"]["audio"] = Value::Null;
-        let silent = parse_dash_selection(&data, &request, false).unwrap();
+        let silent = parse_dash_selection(&data, &request).unwrap();
         assert!(!is_dash_upgrade(&silent, 64, true));
     }
 
@@ -3498,7 +3478,7 @@ mod tests {
             qn: None,
             audio_only: false,
         };
-        let selection = parse_dash_selection(&data, &request, false).unwrap();
+        let selection = parse_dash_selection(&data, &request).unwrap();
         assert_eq!(selection.video.initialization, "0-999");
         assert_eq!(selection.video.index_range, "1000-1200");
         assert_eq!(

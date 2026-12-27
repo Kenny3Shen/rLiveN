@@ -12,7 +12,6 @@ import {
   signal,
   Text,
   untracked,
-  Video,
   View,
   type JSX,
   type VideoRef,
@@ -32,6 +31,7 @@ import { PlayerAudioControls } from "../player/PlayerAudioControls";
 import { PlayerFailureCard } from "../player/PlayerFailureCard";
 import { playerAudioMuted, playerAudioVolume, togglePlayerAudioMute } from "../player/playerAudioPreference";
 import type { PlaybackClock } from "../player/SeekablePlayer";
+import { PlaybackVideo } from "../player/PlaybackVideo";
 
 const RATES = [0.5, 1, 1.25, 1.5, 2, 3];
 const START_TIMEOUT = 30_000;
@@ -415,7 +415,7 @@ export function ShortsStage(props: {
                 style={{ top: offset() * stageHeight(), height: stageHeight() }}
                 accessibilityElementsHidden={!current()}
               >
-                <Video
+                <PlaybackVideo
                   ref={(node) => { ref = node; }}
                   testID={current() ? "seekable-video" : offset() < 0 ? "shorts-video-prev" : "shorts-video-next"}
                   class="absolute inset-0 size-full object-contain"

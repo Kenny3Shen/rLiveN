@@ -9,7 +9,7 @@ permissions = ["CAMERA", "MODIFY_AUDIO_SETTINGS", "WRITE_SETTINGS"]
 application = [
   '<activity android:name="com.shenss.rliven.QrScannerActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />',
 ]
-libraries = ["../../build/android/qr/qrscanner.jar", "../../build/android/qr/zxing-core-3.5.3.jar"]
+libraries = ["../../build/android/qr/qrscanner.jar", "../../build/android/qr/zxing-core-3.5.3.jar", "../../build/android/media3/media3.jar"]
 
 [workspace]
 

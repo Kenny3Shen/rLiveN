@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, Video, View, type JSX, type VideoRef, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, View, type JSX, type VideoRef, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator, mediaIconSize } from "../ui";
@@ -17,6 +17,7 @@ import { PlayerLockButton } from "./PlayerLockButton";
 import { PlayerTouchSurface } from "./PlayerTouchSurface";
 import { createStageTap } from "./touch";
 import { playerAudioMuted, playerAudioVolume, playerAudioVolumePercent, setPlayerAudioVolume, togglePlayerAudioMute } from "./playerAudioPreference";
+import { PlaybackVideo } from "./PlaybackVideo";
 
 export type PlaybackClock = { position: number; duration: number; rate: number; advanced: boolean; running: boolean; seeking: boolean };
 
@@ -330,7 +331,7 @@ export function SeekablePlayer(props: {
             currentVideo = undefined;
           });
           return (
-            <Video
+            <PlaybackVideo
               ref={(ref) => {
                 currentVideo = ref;
                 if (ref || props.src === src) video = ref;

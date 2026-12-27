@@ -15,6 +15,7 @@ prefix=$cache/$abi/sdk
 jobs=${CARGO_BUILD_JOBS:-6}
 mkdir -p "$prefix"
 bash "$PWD/scripts/build-android-qr-scanner.sh"
+bash "$PWD/scripts/build-android-media3.sh"
 fetch() {
   local file=$1 url=$2 digest=$3
   if [[ ! -f "$file" ]]; then

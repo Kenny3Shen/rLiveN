@@ -28,6 +28,8 @@ mod iptv;
 mod live;
 mod live_captions;
 mod live_captions_audio;
+#[cfg(target_os = "android")]
+mod media3_video;
 mod live_cast;
 mod live_category_cache;
 #[cfg(any(target_os = "android", windows, test))]
@@ -673,4 +675,10 @@ fn native(registry: &mut Registry) {
     registry.module::<chat_send::LiveDanmakuSend>();
     registry.module::<unicode::Unicode>();
     registry.module::<video::Video>();
+}
+
+#[cfg(target_os = "android")]
+#[native_components(android)]
+fn native_components(components: &nsh::Components) {
+    media3_video::register(components);
 }

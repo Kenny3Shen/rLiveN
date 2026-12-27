@@ -17,9 +17,6 @@ use tokio::time::timeout;
 use super::{MediaRelay, RelayEntry};
 use crate::local_http;
 
-#[cfg(any(all(target_os = "android", feature = "flv-remux"), test))]
-mod android_ts;
-
 const MASTER_PLAYLIST: &str = "index.m3u8";
 const VIDEO_PLAYLIST: &str = "video.m3u8";
 const VIDEO_INIT: &str = "video-init.mp4";
@@ -161,8 +158,6 @@ struct DashSession {
     video: TrackPlan,
     audio: TrackPlan,
     master: String,
-    #[cfg(all(target_os = "android", feature = "flv-remux"))]
-    transport_stream: String,
 }
 
 impl MediaRelay {
@@ -190,16 +185,12 @@ impl MediaRelay {
             .await
             .map_err(|_| "本机媒体端口无法打开")?;
         let local_url = format!("{}{prefix}/{MASTER_PLAYLIST}", pending.origin());
-        #[cfg(all(target_os = "android", feature = "flv-remux"))]
-        let transport_stream = android_ts::playlist(&video.sidx)?;
         let session = Arc::new(DashSession {
             client,
             prefix: prefix.clone(),
             master: build_master(&video, &audio),
             video,
             audio,
-            #[cfg(all(target_os = "android", feature = "flv-remux"))]
-            transport_stream,
         });
         let metadata = RelayEntry {
             local_url: local_url.clone(),
@@ -250,12 +241,6 @@ impl DashSession {
             .map_err(|_| "本机媒体响应失败")?
         {
             return Ok(());
-        }
-        #[cfg(all(target_os = "android", feature = "flv-remux"))]
-        if name == "/index.m3u8" {
-            return write_playlist(&mut socket, method, &self.transport_stream).await;
-        } else if let Some(index) = android_ts::segment_index(name) {
-            return self.serve_ts(index, method, &head, &mut socket).await;
         }
         match name {
             "/index.m3u8" => write_playlist(&mut socket, method, &self.master).await,
@@ -604,15 +589,12 @@ fn build_master(video: &TrackPlan, audio: &TrackPlan) -> String {
 }
 
 fn build_media_playlist(kind: TrackKind, sidx: &Sidx) -> Result<String, String> {
-    build_playlist(kind, sidx, Some(kind.init_name()), |index| {
-        kind.segment_name(index)
-    })
+    build_playlist(kind, sidx, |index| kind.segment_name(index))
 }
 
 fn build_playlist(
     kind: TrackKind,
     sidx: &Sidx,
-    init_name: Option<&str>,
     segment_name: impl Fn(usize) -> String,
 ) -> Result<String, String> {
     if sidx.timescale == 0 || sidx.segments.is_empty() {
@@ -620,13 +602,10 @@ fn build_playlist(
     }
     let mut previous = 0_u64;
     let mut target_duration = 1_u64;
-    let version = if init_name.is_some() { 7 } else { 3 };
-    let mut manifest = format!("#EXTM3U\n#EXT-X-VERSION:{version}\n");
+    let mut manifest = String::from("#EXTM3U\n#EXT-X-VERSION:7\n");
     let target_at = manifest.len();
     manifest.push_str("#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n");
-    if let Some(init_name) = init_name {
-        manifest.push_str(&format!("#EXT-X-MAP:URI=\"{init_name}\"\n"));
-    }
+    manifest.push_str(&format!("#EXT-X-MAP:URI=\"{}\"\n", kind.init_name()));
     for (index, segment) in sidx.segments.iter().enumerate() {
         let duration = segment
             .t_end
@@ -1101,7 +1080,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(not(all(target_os = "android", feature = "flv-remux")))]
     async fn dash_relay_serves_hls_and_maps_segments_to_upstream_ranges() {
         let (video_blob, video_index_start, video_index_end) =
             media_blob(b"avc1", &[(50, 8_000), (60, 8_000)]);
