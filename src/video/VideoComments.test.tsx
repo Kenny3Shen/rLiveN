@@ -34,9 +34,11 @@ function openComments(
   loadReplies = async () => ({ ...page, items: page.items[0].replies }),
   imageSource: (url: string) => Promise<string | null> = async () => null,
   loadComments: (kind: string, id: string, pageNumber: number, order: string) => Promise<typeof PAGE> = async () => page,
+  reducedMotion = false,
 ) {
   return open("./VideoComments.test-entry.tsx", {
     platform: "windows",
+    reducedMotion,
     width: 340,
     height: 700,
     modules: {
@@ -73,7 +75,7 @@ test("评论排序往返切换时，标题和按钮都显示当前排序", async
   expect(orders).toEqual(["hot", "time", "hot"]);
 });
 
-test("评论配图可用箭头、方向键和缩略图切换，边界不越界，并可打开原图和关闭", async () => {
+test("评论配图可直接预览，并用箭头、方向键和原生菜单操作", async () => {
   const pictures = [
     "https://i0.hdslb.com/first.jpg?sign=one",
     "https://i0.hdslb.com/second.jpg?sign=two",
@@ -82,27 +84,82 @@ test("评论配图可用箭头、方向键和缩略图切换，边界不越界�
   const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
   await app.waitFor("id:comment-image-0");
   await app.press("id:comment-image-1");
-  await app.waitFor("id:comment-image-viewer");
+  await app.waitFor("id:comment-image-overlay");
   expect(app.shows("label:评论图片 2 / 3")).toBe(true);
-  await app.press("id:comment-image-next");
-  await app.waitFor("label:评论图片 3 / 3");
-  expect(app.accessibility("id:comment-image-thumb-2")?.selected).toBe(true);
   await app.press("id:comment-image-prev");
-  await app.waitFor("label:评论图片 2 / 3");
+  await app.waitFor("label:评论图片 1 / 3");
   await app.keyboard.press("right");
+  await app.waitFor("label:评论图片 2 / 3");
+  await app.press("id:comment-image-next");
   await app.waitFor("label:评论图片 3 / 3");
   await app.keyboard.press("right");
   expect(app.shows("label:评论图片 3 / 3")).toBe(true);
-  await app.keyboard.press("left");
-  await app.press("id:comment-image-thumb-0");
+  await app.keyboard.press("end");
+  expect(app.shows("label:评论图片 3 / 3")).toBe(true);
+  await app.keyboard.press("home");
   await app.waitFor("label:评论图片 1 / 3");
   await app.keyboard.press("left");
   expect(app.shows("label:评论图片 1 / 3")).toBe(true);
-  await app.press("id:comment-image-thumb-1");
+  await app.keyboard.press("right");
+  await app.waitFor("label:评论图片 2 / 3");
+  await app.rightClick("id:comment-image-preview");
+  expect(app.shows("label:在浏览器中打开原图")).toBe(true);
   await app.press("id:comment-image-open-external");
   expect(app.openedUrls()).toEqual([pictures[1]]);
+  expect(app.shows("label:评论图片 2 / 3")).toBe(true);
   await app.press("id:comment-image-close");
-  expect(app.shows("id:comment-image-viewer")).toBe(false);
+  expect(app.shows("id:comment-image-overlay")).toBe(false);
+});
+
+test("单张评论配图不显示切图入口，键盘不越界", async () => {
+  const pictures = ["https://i0.hdslb.com/only.jpg?sign=one"];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("id:comment-image-0");
+  await app.waitFor("id:comment-image-overlay");
+  expect(app.shows("id:comment-image-prev")).toBe(false);
+  expect(app.shows("id:comment-image-next")).toBe(false);
+  await app.press("id:comment-image-preview");
+  expect(app.shows("id:comment-image-overlay")).toBe(true);
+  await app.keyboard.press("left");
+  await app.keyboard.press("right");
+  await app.keyboard.press("home");
+  await app.keyboard.press("end");
+  expect(app.shows("label:评论图片 1 / 1")).toBe(true);
+  await app.keyboard.press("shift+f10");
+  await app.waitFor("id:comment-image-open-external");
+  await app.keyboard.press("enter");
+  expect(app.openedUrls()).toEqual(pictures);
+});
+
+test("楼层中关闭配图预览保留当前楼层和原评论", async () => {
+  const pictures = ["https://i0.hdslb.com/parent.jpg"];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("label:查看全部 1 条回复");
+  await app.waitFor("id:video-comment-parent-content");
+  await app.press("id:comment-image-0");
+  await app.waitFor("id:comment-image-overlay");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-comment-parent-content");
+  await app.press("label:返回评论");
+  await app.waitFor("id:video-comment-content-comment-1");
+});
+
+test("多张评论图片可用横向滚动切换，并在首尾停止", async () => {
+  const pictures = [
+    "https://i0.hdslb.com/wheel-first.jpg?sign=one",
+    "https://i0.hdslb.com/wheel-second.jpg?sign=two",
+  ];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] });
+  await app.press("id:comment-image-0");
+  await app.waitFor("label:评论图片 1 / 2");
+  await app.wheel("id:comment-image-preview", { x: 60 });
+  await app.waitFor("label:评论图片 2 / 2");
+  await app.wheel("id:comment-image-preview", { x: 60 });
+  expect(app.shows("label:评论图片 2 / 2")).toBe(true);
+  await app.wheel("id:comment-image-preview", { x: -60 });
+  await app.waitFor("label:评论图片 1 / 2");
+  await app.wheel("id:comment-image-preview", { x: -60 });
+  expect(app.shows("label:评论图片 1 / 2")).toBe(true);
 });
 
 test("评论大图的解码尺寸覆盖 400% 缩放，画布仍保持原尺寸", async () => {
@@ -116,6 +173,23 @@ test("评论大图的解码尺寸覆盖 400% 缩放，画布仍保持原尺寸",
   expect(canvas.width).toBeLessThanOrEqual(340);
   expect(Math.abs(image.width / 4 - canvas.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(image.height / 4 - canvas.height)).toBeLessThanOrEqual(1);
+});
+
+test("减少动态效果时仍能横拖切图，调整窗口后预览不重置，关闭后可重新选择", async () => {
+  const pictures = ["https://i0.hdslb.com/first.jpg", "https://i0.hdslb.com/second.jpg"];
+  const app = await openComments({ ...PAGE, items: [{ ...PAGE.items[0], pictures }] }, undefined, undefined, undefined, true);
+  await app.press("id:comment-image-0");
+  await app.drag("id:comment-image-preview", { x: -90 });
+  await app.waitFor("label:评论图片 2 / 2");
+  await app.setViewport(960, 600);
+  await app.setColorScheme("dark");
+  const preview = app.layout("id:comment-image-preview")!;
+  expect(preview.width).toBeGreaterThan(900);
+  expect(preview.height).toBeGreaterThan(500);
+  expect(app.shows("label:评论图片 2 / 2")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.press("id:comment-image-0");
+  await app.waitFor("label:评论图片 1 / 2");
 });
 
 test("评论图片横拖切图，短拖、垂直拖动和边界处不切换", async () => {
@@ -166,7 +240,8 @@ test("评论图片连续切换不重建整套控件，加载和失败只跟随�
   await app.failImages(pictures[2]);
   await app.waitFor("text:图片加载失败");
   expect(app.accessibility(preview)?.busy).toBe(false);
-  await app.press("id:comment-image-thumb-0");
+  await app.keyboard.press("home");
+  await app.waitFor("label:评论图片 1 / 4");
   expect(app.shows("text:图片加载失败")).toBe(false);
   expect(app.accessibility(preview)?.busy).toBe(true);
 });
@@ -185,10 +260,17 @@ test("评论图片加载失败时可切图，点击重试重新加载，并可�
   await app.press("id:comment-image-retry");
   await app.waitFor("label:正在加载评论图片");
   expect(app.shows("text:图片加载失败")).toBe(false);
+  await app.rightClick("id:comment-image-preview");
+  await app.waitFor("id:comment-image-open-external");
+  expect(app.shows("label:在浏览器中打开原图")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:comment-image-open-external"));
+  expect(app.shows("id:comment-image-overlay")).toBe(true);
+  await app.rightClick("id:comment-image-preview");
   await app.press("id:comment-image-open-external");
   expect(app.openedUrls()).toEqual([pictures[0]]);
   await app.keyboard.press("escape");
-  expect(app.shows("id:comment-image-viewer")).toBe(false);
+  expect(app.shows("id:comment-image-overlay")).toBe(false);
 });
 
 test("评论、回复预览和楼层各自显示 UP 主点赞，区分 UP 主身份和普通点赞", async () => {
