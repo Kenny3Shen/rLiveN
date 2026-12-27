@@ -1,5 +1,6 @@
 import { cleanup, host, mount, MediaSession, signal, Text, View, type MediaMetadata, type MediaSessionAction, type MediaSessionPlaybackState } from "nsh";
 import { Button } from "../ui";
+import { holdDisplayAwake } from "./displayAwake";
 import { bindPlayerMediaSession, setMediaSessionSinkForTest } from "./mediaSession";
 
 function ChildPlayer(props: {
@@ -12,6 +13,7 @@ function ChildPlayer(props: {
   const active = signal(true);
   const paused = signal(false);
 
+  holdDisplayAwake(() => active() && !paused());
   bindPlayerMediaSession({
     active,
     paused,

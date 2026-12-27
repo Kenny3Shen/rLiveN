@@ -17,6 +17,37 @@ async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<Sess
   return JSON.parse(raw) as SessionSnapshot;
 }
 
+test("Android 视频可见时失焦仍保持亮屏，后台或最后一路暂停、卸载后释放", async () => {
+  const requests: boolean[] = [];
+  const app = await open("./mediaSession.test-entry.tsx", {
+    platform: "android",
+    modules: {
+      "rlive-native": {
+        "DisplayPower.setAwake": async (awake: boolean) => {
+          requests.push(awake);
+          return true;
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:toggle-pause-primary");
+  expect(requests).toEqual([true]);
+  await app.setLifecycle("inactive");
+  expect(requests).toEqual([true]);
+  await app.setLifecycle("background");
+  expect(requests).toEqual([true, false]);
+  await app.setLifecycle("active");
+  expect(requests).toEqual([true, false, true]);
+  await app.press("id:toggle-secondary");
+  await app.press("id:toggle-pause-primary");
+  expect(requests).toEqual([true, false, true]);
+  await app.press("id:toggle-pause-secondary");
+  await app.press("id:toggle-pause-primary");
+  await app.press("id:toggle-primary");
+  expect(requests).toEqual([true, false, true, false, true, false]);
+});
+
 test("播放器媒体会话在激活、叠加、暂停和卸载时同步并释放系统 MediaSession", async () => {
   const app = await open("./mediaSession.test-entry.tsx", {
     platform: "windows",

@@ -1,6 +1,6 @@
 //! 播放期间的进程级亮屏和调度请求。
 //!
-//! 使用 `PowerCreateRequest` 与 `PowerSetRequest` 持有显示器和系统请求，
+//! Android 按前台播放状态保持窗口亮屏。Windows 使用 `PowerCreateRequest` 与 `PowerSetRequest` 持有显示器和系统请求，
 //! 不修改电源计划，也不依赖带线程亲和性的 `SetThreadExecutionState`。
 
 use nsh_core::prelude::*;
@@ -110,13 +110,14 @@ mod platform {
         true
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(super) fn set_awake(_awake: bool) -> bool {
         true
     }
 }
 
 #[cfg(target_os = "android")]
-mod android_fullscreen {
+mod android_window {
     use std::sync::Mutex;
 
     use nsh::jni::JNIEnv;
@@ -155,6 +156,22 @@ mod android_fullscreen {
     }
 
     static SAVED: Mutex<Option<SavedState>> = Mutex::new(None);
+
+    pub(super) fn set_awake(awake: bool) -> bool {
+        const FLAG_KEEP_SCREEN_ON: i32 = 0x0000_0080;
+        nsh::with_env(|env| {
+            let Some(activity) = nsh::presenting_activity(env)? else {
+                return Ok(false);
+            };
+            let Some(window) = get_window(env, activity.as_obj())? else {
+                return Ok(false);
+            };
+            let method = if awake { "addFlags" } else { "clearFlags" };
+            env.call_method(&window, method, "(I)V", &[JValue::Int(FLAG_KEEP_SCREEN_ON)])?;
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
 
     pub(super) fn apply(mode: &str) {
         let _ = nsh::with_env(|env| apply_inner(env, mode));
@@ -341,7 +358,12 @@ impl DisplayPower {
     ///
     /// `awake` 为 `false` 时释放已持有的请求，没有活动请求也返回 `true`。
     /// 失败只表示电源请求未建立或未完全清理，调用方仍应继续播放。
-    pub fn set_awake(awake: bool) -> bool {
+    pub async fn set_awake(awake: bool) -> bool {
+        #[cfg(target_os = "android")]
+        return run_on_main_thread(move || android_window::set_awake(awake))
+            .await
+            .unwrap_or(false);
+        #[cfg(not(target_os = "android"))]
         platform::set_awake(awake)
     }
 
@@ -357,7 +379,7 @@ impl DisplayPower {
     pub fn set_mobile_fullscreen(mode: String, cx: &mut ModuleCx) -> bool {
         #[cfg(target_os = "android")]
         {
-            drop(cx.run_on_main_thread(move || android_fullscreen::apply(&mode)));
+            drop(cx.run_on_main_thread(move || android_window::apply(&mode)));
             true
         }
         #[cfg(not(target_os = "android"))]

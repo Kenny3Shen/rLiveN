@@ -138,7 +138,7 @@ export function SeekablePlayer(props: {
     canHide: mobileVideo ? () => advanced() && available() && !buffering() && !popupOpen() && preview() === null : undefined,
   });
   const tap = createStageTap(chrome.toggle, togglePause);
-  holdDisplayAwake(running);
+  holdDisplayAwake(() => running() && !props.audioOnly);
 
   let video: VideoRef | undefined;
   let stage: ViewRef | undefined;
