@@ -24,6 +24,9 @@ export function LiveCaptionOverlay(props: {
   const translationOnly = signal(false);
   const preferences = () => props.session.preferences();
   const translationEnabled = () => preferences()?.translationEnabled ?? false;
+  const captionRows = () => translationEnabled() && !translationOnly() ? 4 : 3;
+  const lineHeight = () => props.fontSize() * 1.625;
+  const captionStyle = () => ({ fontSize: props.fontSize(), lineHeight: lineHeight() });
   const controlsDisabled = () => !preferences() || props.session.preferencesSaving() || saving();
   const selectOpen = new Set<string>();
   let hovered = false;
@@ -125,7 +128,7 @@ export function LiveCaptionOverlay(props: {
         <If when={translationEnabled() && props.session.translationMessage()}>
           {(message) => <Text testID="live-caption-translation-error" role="alert" class="shrink-0 px-3 py-1 text-sm text-media-controls-foreground" style={{ pointerEvents: "none" }}>{message()}</Text>}
         </If>
-        <View class="min-h-0 shrink justify-end overflow-hidden px-3 py-1.5" style={{ height: props.fontSize() * 1.625 * 3 + 14, pointerEvents: "box-none" }}>
+        <View class="min-h-0 shrink justify-end overflow-hidden px-3 py-1.5" style={{ height: lineHeight() * captionRows() + 14, pointerEvents: "box-none" }}>
           <If when={props.phase() === "preparing"}>
             <View testID="live-caption-preparing" class="flex-row items-center gap-2" style={{ pointerEvents: "none" }}>
               <LoadingIndicator label="正在准备语音字幕" tone="media" />
@@ -145,13 +148,20 @@ export function LiveCaptionOverlay(props: {
             <View testID="live-caption-text" class="shrink-0 w-full" accessibilityLiveRegion="polite" style={{ pointerEvents: "none" }}>
               <Each of={props.session.displayLines()} key={(line) => line.id}>
                 {(line) => (
-                  <Text class="shrink-0 w-full font-medium text-media-controls-foreground"
-                    style={{ fontSize: props.fontSize(), lineHeight: props.fontSize() * 1.625, textAlign: "center" }}>
-                    {translationEnabled() && translationOnly() && line().translation ? "" : caption(line().text, line().speakerId)}
-                    <If when={translationEnabled() && line().translation}>
-                      {(translated) => <Text testID="live-caption-translation" class="text-media-controls-foreground/80">{translationOnly() ? translated() : ` ${translated()}`}</Text>}
+                  <View class="shrink-0 w-full">
+                    <If when={!translationEnabled() || !translationOnly() || !line().translation}>
+                      <Text class="text-center font-medium text-media-controls-foreground" style={captionStyle()}>
+                        {caption(line().text, line().speakerId)}
+                      </Text>
                     </If>
-                  </Text>
+                    <If when={translationEnabled() && line().translation}>
+                      {(translated) => (
+                        <Text testID="live-caption-translation" class="text-center font-medium text-media-controls-foreground/80" style={captionStyle()}>
+                          {translated()}
+                        </Text>
+                      )}
+                    </If>
+                  </View>
                 )}
               </Each>
             </View>
