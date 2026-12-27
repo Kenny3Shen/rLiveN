@@ -37,7 +37,7 @@ jobs:
 
       - name: 准备 Rust 和 NSH
         run: |
-          rustup default stable-x86_64-pc-windows-msvc
+          rustup default 1.101.0-x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ProgressPreference = 'SilentlyContinue'
           $archive = Join-Path $env:RUNNER_TEMP 'nsh-windows-x86_64.zip'
