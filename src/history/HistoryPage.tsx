@@ -1270,7 +1270,7 @@ function VideoCard(props: {
       />
       <View class="min-w-0 flex-1 gap-0.5">
         <View class="min-w-0 flex-row items-center gap-1.5">
-          <Text class="min-w-0 truncate text-sm font-medium text-foreground">{title()}</Text>
+          <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{title()}</Text>
           <If when={props.item().kind === "acfun"}>
             <View class="rounded-sm border border-border px-1.5 py-0.5">
               <Text class="text-xs font-medium text-muted-foreground">AcFun</Text>

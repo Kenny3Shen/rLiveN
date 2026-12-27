@@ -1124,6 +1124,35 @@ test("直播与视频记录的删除按钮位于卡片内右侧并垂直居中",
   centered("id:video-card:video:ugc:BV1", "id:delete-video:video:ugc:BV1");
 });
 
+for (const platform of ["windows", "android"] as const) {
+  test(`${platform} 视频历史长标题不挤占平台徽标和删除按钮`, async () => {
+    const title = "超长视频标题".repeat(20);
+    const acfunTitle = "AcFun".repeat(30);
+    const { modules } = standIns({
+      video: [videoItem("ugc", "BV1", title), videoItem("acfun", "ac1", acfunTitle)],
+    });
+    const app = await open("./HistoryPage.callback-test-entry.tsx", {
+      modules,
+      platform,
+      width: platform === "android" ? 360 : 960,
+      height: 780,
+      fontScale: 1.3,
+      reducedMotion: true,
+    });
+
+    await app.press("id:history-tab-video");
+    await app.waitFor("id:delete-video:video:acfun:ac1");
+    const video = app.layout(`text:${title}`)!;
+    const acfun = app.layout(`text:${acfunTitle}`)!;
+    const badge = app.layout("text:AcFun")!;
+    expect(video.width).toBeGreaterThan(0);
+    expect(video.x + video.width).toBeLessThan(app.layout("id:delete-video:video:ugc:BV1")!.x);
+    expect(acfun.width).toBeGreaterThan(0);
+    expect(acfun.x + acfun.width).toBeLessThan(badge.x);
+    expect(badge.x + badge.width).toBeLessThan(app.layout("id:delete-video:video:acfun:ac1")!.x);
+  });
+}
+
 test("Android 直播记录的删除按钮收在卡片内并垂直居中", async () => {
   const { modules } = standIns({ live: [liveItem("room-cat", "猫猫直播间")] });
   const app = await open("./HistoryPage.callback-test-entry.tsx", {
