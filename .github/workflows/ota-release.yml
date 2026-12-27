@@ -22,7 +22,7 @@ jobs:
     outputs:
       uploaded: ${{ steps.artifact.outcome == 'success' }}
     env:
-      NSH_VERSION: '0.11.0'
+      NSH_VERSION: '0.11.1'
     steps:
       - uses: actions/checkout@v6
         with:

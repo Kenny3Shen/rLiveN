@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/Kenny3Shen/rLiveN/releases"><img src="https://img.shields.io/github/v/release/Kenny3Shen/rLiveN?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=5E79FF" alt="最新版本" /></a>
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20x64%20%7C%20Android%208.0%2B-29B87A" alt="支持平台" />
-  <img src="https://img.shields.io/badge/%E6%9E%B6%E6%9E%84-NSH%200.11.0%20%2B%20Rust-7C6BFF" alt="技术架构" />
+  <img src="https://img.shields.io/badge/%E6%9E%B6%E6%9E%84-NSH%200.11.1%20%2B%20Rust-7C6BFF" alt="技术架构" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MITNC--1.0-475569" alt="许可协议" /></a>
 </p>
 
@@ -201,9 +201,9 @@
 
 ## 开发与构建
 
-项目基于 [Native Shell](https://nsh.dev/) `0.11.0` 的 mixed 脚手架，仓库可完全独立编译，无需检出旧版工程，也无需安装任何 npm 依赖。
+项目基于 [Native Shell](https://nsh.dev/) `0.11.1` 的 mixed 脚手架，仓库可完全独立编译，无需检出旧版工程，也无需安装任何 npm 依赖。
 
-- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.11.0 与精简 FFmpeg SDK，在隔离数据目录下运行 `nsh run --target windows`。
+- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.11.1 与精简 FFmpeg SDK，在隔离数据目录下运行 `nsh run --target windows`。
 - **Android 调试**：按 [Android 调试指南](docs/zh/Android调试.md) 在 Linux 或 WSL 中配置 Android SDK / NDK，编译原生依赖后运行 `scripts/run-android.sh`。
 - **发行打包**：正式版仅由 GitHub Actions 自动编译、校验并签名发布，流程详见 [发布流程](docs/zh/发布流程.md)。
 
