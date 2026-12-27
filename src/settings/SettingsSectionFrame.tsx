@@ -47,7 +47,7 @@ export const settingsSwitchStyle = {
     ? { left: 16, right: 16, top: 16, bottom: 16 }
     : { left: 12, right: 12, top: 8, bottom: 8 },
   trackClass:
-    `h-[18.4px] w-8 justify-center rounded-full bg-input p-0 checked:bg-control-active disabled:opacity-50 ${colorMotion}`,
+    `h-[18.4px] w-8 justify-center rounded-full bg-input p-0 checked:bg-control-active checked:hover:bg-control-active/85 checked:active:bg-control-active/75 disabled:opacity-50 ${colorMotion}`,
   thumbClass:
     `size-4 translate-x-[1.2px] rounded-full bg-background checked:translate-x-[15px] ${thumbMotion}`,
 };
