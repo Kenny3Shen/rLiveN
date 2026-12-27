@@ -760,7 +760,9 @@ test("多轨弹幕同时滚动", async () => {
   });
   await app.clock!.pause();
   await app.waitFor("id:live-danmaku-item:6");
+  const steady = app.workCounts();
   await app.clock!.runFor(2_000);
+  expect(app.workCounts().commits).toBe(steady.commits);
   const tracks = new Set<number>();
   for (let index = 1; index <= 6; index++) {
     const row = app.layout(`id:live-danmaku-item:${index}`);
@@ -768,6 +770,32 @@ test("多轨弹幕同时滚动", async () => {
     tracks.add(row.y);
   }
   expect(tracks.size).toBe(6);
+});
+
+test("Android 满轨时合并重复弹幕不重排，退场后可复用轨道", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { selfEchoTest: true, chatCount: 50 } },
+    platform: "android",
+    width: 360, height: 780, clock: {}, reducedMotion: false,
+  });
+  await app.clock!.pause();
+  const first = "id:live-danmaku-item:1";
+  await app.waitFor("id:live-danmaku-item:11");
+  const row = app.layout(first);
+  expect(row?.height).toBe(17);
+  expect(app.shows("id:live-danmaku-item:12")).toBe(false);
+  await app.clock!.runFor(1_500);
+  const before = app.workCounts();
+  await app.press("回显测试就绪");
+  expect(app.layout(first)).toEqual(row);
+  await app.waitFor("id:live-danmaku-item:12");
+  expect(app.shows("id:live-danmaku-item:13")).toBe(false);
+  expect(app.workCounts().textMeasures).toBe(before.textMeasures);
+  await app.clock!.runFor(8_000);
+  expect(app.shows(first)).toBe(false);
+  await app.press("回显测试就绪");
+  await app.waitFor("id:live-danmaku-item:13");
+  expect(app.layout("id:live-danmaku-item:13")?.y).toBe(17);
 });
 
 test("舞台缩放和后续消息不清空在途飘屏，固定回显继续居中", async () => {

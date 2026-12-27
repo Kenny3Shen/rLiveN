@@ -1,4 +1,4 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { cleanup, fpsEnabled, host, mount, platform, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Application } from "nsh/desktop";
 import { LiveCaptionControls } from "./LiveCaptionControls";
@@ -95,7 +95,7 @@ function CaptionTestEntry() {
   );
 }
 
-function DanmakuEchoTestEntry(props: { count: number }) {
+function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean }) {
   const messages = signal<LiveChatMessage[]>([
     { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
     { id: 2, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 2 },
@@ -103,6 +103,24 @@ function DanmakuEchoTestEntry(props: { count: number }) {
       id: index + 3, kind: "chat", userName: "观众", text: `测试多轨弹幕同时滚动 ${index}`, isSelf: false, ts: index + 3,
     })),
   ]);
+  const appearance = { ...DEFAULT_DANMAKU_APPEARANCE };
+  if (props.continuous) {
+    appearance.area = 1;
+    appearance.speed = 200;
+    const samples = messages().slice(1);
+    let sent = 0;
+    const started = performance.now();
+    messages.set([]);
+    const timer = setInterval(() => {
+      const ts = Date.now();
+      messages.set(samples.map((sample) => {
+        const id = ++sent;
+        return { ...sample, id, text: `${sample.text} ${id}`, ts };
+      }));
+      if (sent % 1_000 === 0) console.log("danmaku-bench", sent, Math.round(performance.now() - started));
+    }, 250);
+    cleanup(() => clearInterval(timer));
+  }
   return (
     <View class="relative min-h-0 flex-1 bg-media-stage">
       <Button onPress={() => messages.set([
@@ -114,7 +132,7 @@ function DanmakuEchoTestEntry(props: { count: number }) {
       <LiveDanmakuOverlay
         fixedTracks={new Set()}
         messages={messages}
-        appearance={() => DEFAULT_DANMAKU_APPEARANCE}
+        appearance={() => appearance}
         mergeWindowSeconds={() => 10}
       />
     </View>
@@ -265,4 +283,14 @@ function TestEntry() {
   );
 }
 
-mount(() => <TestEntry />);
+mount(() => {
+  if (platform.os === "windows" && Application.launch().args.includes("--danmaku-bench")) {
+    return <DanmakuEchoTestEntry count={50} continuous />;
+  }
+  if (platform.os !== "android" || Object.keys(host.params).length) return <TestEntry />;
+  return (
+    <If when={fpsEnabled()} else={<TestEntry />}>
+      <DanmakuEchoTestEntry count={50} continuous />
+    </If>
+  );
+});

@@ -16,7 +16,7 @@ import {
   untracked,
   View,
 } from "nsh";
-import type { AnimatedValue, Signal, ViewStyle } from "nsh";
+import type { AnimatedValue, CanvasRenderingContext2D, Signal, ViewStyle } from "nsh";
 import type { DanmakuAppearance } from "rlive-native";
 import {
   createDanmakuContentAggregator,
@@ -46,6 +46,7 @@ const STATIC_MS = 4_000;
 const SELF_DISPLAY_MS = 15_000;
 const TRACK_GAP = 4;
 const BITMAP_PADDING = 6;
+const ANDROID_MOUNTS_PER_FRAME = 8;
 
 type DanmakuItem = {
   id: number;
@@ -57,10 +58,7 @@ type DanmakuItem = {
   exitAt: number;
   offset: AnimatedValue | null;
   color: string | null;
-  rowWidth: Signal<number>;
-  textWidth: Signal<number>;
   parts: readonly DanmakuContentPart[] | null;
-  partWidths: Signal<Readonly<Record<number, number>>>;
   group: { key: string; count: Signal<number>; slotWidth: number } | null;
   timer?: number;
   removed: boolean;
@@ -81,13 +79,17 @@ function normalizeText(value: string) {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function createScrollingBitmap(item: DanmakuItem, appearance: () => DanmakuAppearance) {
+function createScrollingBitmap(
+  item: DanmakuItem,
+  textWidth: () => number,
+  appearance: () => DanmakuAppearance,
+) {
   const source = signal("");
   const loaded = signal("");
-  const width = () => item.textWidth() + BITMAP_PADDING * 2;
+  const width = () => textWidth() + BITMAP_PADDING * 2;
   const height = () => Math.max(16, Math.round(appearance().fontSize * 1.4)) + BITMAP_PADDING * 2;
   effect(() => {
-    const available = item.textWidth();
+    const available = textWidth();
     const { fontSize, fontStroke } = appearance();
     untracked(() => {
       source.set("");
@@ -132,6 +134,8 @@ export function LiveDanmakuOverlay(props: {
   mergeWindowSeconds: () => number;
 }) {
   const items = signal<readonly DanmakuItem[]>([]);
+  const waiting: DanmakuItem[] = [];
+  let mountFrame: number | undefined;
   const zeroWidth = signal(0);
   const appearance = () => props.appearance() ?? DEFAULT_DANMAKU_APPEARANCE;
   const trackHeight = () => Math.max(16, Math.round(appearance().fontSize * 1.4));
@@ -139,6 +143,7 @@ export function LiveDanmakuOverlay(props: {
   const targets = new Map<string, DanmakuItem>();
   let aggregator = createDanmakuContentAggregator(false);
   const stageWidth = signal(0);
+  let measure: CanvasRenderingContext2D | undefined;
   let overlayHeight = 0;
   let laidOut = false;
   let nextTrack = 0;
@@ -148,6 +153,9 @@ export function LiveDanmakuOverlay(props: {
   const textStyle = computed(() => danmakuTextStyle(appearance().fontSize));
 
   function clearAll(updateItems = true) {
+    cancelAnimationFrame(mountFrame);
+    mountFrame = undefined;
+    waiting.length = 0;
     const list = untracked(items);
     for (const item of list) {
       item.removed = true;
@@ -187,6 +195,14 @@ export function LiveDanmakuOverlay(props: {
       .then(finish, finish);
   }
 
+  function mountWaiting() {
+    mountFrame = undefined;
+    if (disposed || !waiting.length) return;
+    const next = waiting.splice(0, ANDROID_MOUNTS_PER_FRAME);
+    items.update((list) => list.concat(next));
+    if (waiting.length) mountFrame = requestAnimationFrame(mountWaiting);
+  }
+
   function admitBatch(batch: readonly LiveChatMessage[]) {
     const { area, opacity, speed } = appearance();
     const overlayWidth = stageWidth();
@@ -198,13 +214,16 @@ export function LiveDanmakuOverlay(props: {
     const current = items();
     const times = Array<number>(trackCount).fill(0);
     let scrolling = 0;
-    for (const item of current) {
+    const reserved = waiting.length ? current.concat(waiting) : current;
+    for (const item of reserved) {
       if (item.pinned || item.track >= trackCount) continue;
       scrolling++;
       const readyAt = item.exitAt - ((overlayWidth - TRACK_GAP) / Math.max(speed, item.speed)) * 1_000;
       times[item.track] = Math.max(times[item.track]!, readyAt);
     }
     const now = performance.now();
+    const stagger = platform.os === "android" && !reduced;
+    let immediate = 0;
     let list: DanmakuItem[] | null = null;
     for (const message of batch) {
       const text = normalizeText(message.text);
@@ -240,21 +259,24 @@ export function LiveDanmakuOverlay(props: {
         exitAt: Number.POSITIVE_INFINITY,
         offset: pinned || reduced ? null : createAnimatedValue(overlayWidth),
         color: message.color ?? null,
-        rowWidth: signal(0),
-        textWidth: signal(0),
         parts,
-        partWidths: signal<Readonly<Record<number, number>>>({}),
         group: key ? { key, count: signal(1), slotWidth: Math.min(countSlotWidth(), overlayWidth / 3) } : null,
         removed: false,
       };
       if (key) targets.set(key, item);
-      (list ??= current.slice()).push(item);
+      if (!pinned && stagger && (waiting.length > 0 || immediate >= ANDROID_MOUNTS_PER_FRAME)) {
+        waiting.push(item);
+      } else {
+        (list ??= current.slice()).push(item);
+        if (!pinned) immediate++;
+      }
       if (pinned) continue;
       scrolling++;
       nextTrack = (track + 1) % trackCount;
       times[track] = Number.POSITIVE_INFINITY;
     }
     if (list !== null) items.set(list);
+    if (waiting.length && mountFrame === undefined) mountFrame = requestAnimationFrame(mountWaiting);
   }
 
   function handleLayout(bounds: { size: { width: number; height: number } }) {
@@ -317,16 +339,65 @@ export function LiveDanmakuOverlay(props: {
           const stroke = () => appearance().fontStroke;
           const color = () => safeDanmuColor(current.color, token("media-danmaku-text"));
           const leadingSpace = current.pinned ? current.group?.slotWidth ?? 0 : 0;
-          const rowWidth = current.rowWidth;
-          const textWidth = current.textWidth;
-          const bitmap = current.offset && !current.parts ? createScrollingBitmap(current, appearance) : null;
           const imageSize = () => appearance().fontSize * DANMAKU_IMAGE_SCALE;
           const contentMaxWidth = () =>
             Math.max(0, maxWidth() - leadingSpace - (current.group?.slotWidth ?? 0));
+          function drawCount(context: CanvasRenderingContext2D, start: number, height: number) {
+            const group = current.group;
+            if (!group || group.count() <= 1) return;
+            context.save();
+            context.beginPath();
+            context.rect(start, 0, group.slotWidth, height);
+            context.clip();
+            paintCanvasText(context, danmakuCountSuffix(group.count()), start, height / 2, stroke(), color());
+            context.restore();
+          }
+          if (platform.os === "android" && current.offset && !current.parts) {
+            const font = danmakuCanvasFont(appearance().fontSize);
+            if (measure?.font !== font) {
+              measure = new OffscreenCanvas(1, 1).getContext("2d");
+              measure.font = font;
+            }
+            const limit = contentMaxWidth();
+            const measured = Math.max(1, Math.ceil(measure.measureText(current.text).width));
+            const text = measured > limit ? fitCanvasText(measure, current.text, limit) : current.text;
+            const width = Math.min(measured, limit);
+            const row = width + (current.group?.slotWidth ?? 0);
+            return (
+              <Canvas
+                testID={`live-danmaku-item:${current.id}`}
+                accessible={false}
+                style={{
+                  position: "absolute",
+                  left: -BITMAP_PADDING,
+                  top: current.track * trackHeight(),
+                  width: row + BITMAP_PADDING * 2,
+                  height: trackHeight(),
+                  opacity: appearance().opacity,
+                  translate: current.offset,
+                }}
+                onLayout={() => startItem(current, row)}
+                draw={(context) => {
+                  context.font = font;
+                  context.textBaseline = "middle";
+                  context.lineCap = "round";
+                  context.lineJoin = "round";
+                  paintCanvasText(context, text, BITMAP_PADDING, trackHeight() / 2, stroke(), color());
+                  drawCount(context, BITMAP_PADDING + width, trackHeight());
+                }}
+              />
+            );
+          }
+          const rowWidth = signal(0);
+          const textWidth = signal(0);
+          const partWidths = signal<Readonly<Record<number, number>>>({});
+          const bitmap = current.offset && !current.parts
+            ? createScrollingBitmap(current, textWidth, appearance)
+            : null;
           const contentWidth = () => {
             const parts = current.parts;
             if (!parts) return textWidth();
-            const widths = current.partWidths();
+            const widths = partWidths();
             let width = 0;
             for (let index = 0; index < parts.length; index += 1) {
               const part = parts[index]!;
@@ -342,14 +413,14 @@ export function LiveDanmakuOverlay(props: {
               testID={`live-danmaku-item:${current.id}`}
               class="absolute flex-row items-center"
               style={{
-                left: current.pinned
-                  ? Math.max(0, (stageWidth() - rowWidth()) / 2)
-                  : 0,
+                alignSelf: current.pinned ? "center" : "auto",
+                left: current.pinned ? undefined : 0,
                 zIndex: current.pinned ? 1 : 0,
                 top: current.track * trackHeight(),
                 height: trackHeight(),
                 maxWidth: maxWidth(),
                 paddingLeft: leadingSpace,
+                paddingRight: current.group?.slotWidth ?? 0,
                 opacity: current.pinned && !rowWidth() ? 0 : appearance().opacity,
                 translate: current.offset ?? 0,
               }}
@@ -392,7 +463,7 @@ export function LiveDanmakuOverlay(props: {
                             onLayout={({ bounds }) => {
                               const width = bounds.size.width;
                               const partIndex = index();
-                              current.partWidths.update((previous) =>
+                              partWidths.update((previous) =>
                                 previous[partIndex] === width
                                   ? previous
                                   : { ...previous, [partIndex]: width },
@@ -428,15 +499,16 @@ export function LiveDanmakuOverlay(props: {
                   }}
                 />
               ) : null}
-              <If when={current.group}>
+              <If when={current.group && current.group.count() > 1 ? current.group : null}>
                 {(group) => (
                   <Text
                     style={[
                       textStyle(),
                       {
+                        position: "absolute",
+                        right: 0,
                         width: group().slotWidth,
                         color: color(),
-                        flexShrink: 0,
                         textOverflow: "clip",
                       },
                       stroke() > 0 ? { opacity: 0 } : null,
@@ -479,25 +551,11 @@ export function LiveDanmakuOverlay(props: {
                         strokeWidth,
                         color(),
                       );
-                      if (!current.group) return;
-                      const count = danmakuCountSuffix(current.group.count());
-                      context.save();
-                      context.beginPath();
-                      context.rect(x + availableWidth, 0, current.group.slotWidth, height);
-                      context.clip();
-                      paintCanvasText(
-                        context,
-                        count,
-                        x + availableWidth,
-                        baseline,
-                        strokeWidth,
-                        color(),
-                      );
-                      context.restore();
+                      drawCount(context, x + availableWidth, height);
                       return;
                     }
 
-                    const widths = current.partWidths();
+                    const widths = partWidths();
                     for (let index = 0; index < parts.length; index += 1) {
                       if (parts[index]!.type === "text" && widths[index] === undefined) return;
                     }
@@ -526,15 +584,7 @@ export function LiveDanmakuOverlay(props: {
                       }
                     }
                     context.restore();
-                    if (!current.group) return;
-                    const count = danmakuCountSuffix(current.group.count());
-                    const groupX = strokeWidth + clipWidth;
-                    context.save();
-                    context.beginPath();
-                    context.rect(groupX, 0, current.group.slotWidth, height);
-                    context.clip();
-                    paintCanvasText(context, count, groupX, baseline, strokeWidth, color());
-                    context.restore();
+                    drawCount(context, strokeWidth + clipWidth, height);
                   }}
                 />
               </If>
