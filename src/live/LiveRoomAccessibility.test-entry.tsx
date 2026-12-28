@@ -5,6 +5,8 @@ import { LiveCaptionControls } from "./LiveCaptionControls";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
 import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
+import { PlaybackVideo } from "../player/PlaybackVideo";
+import { holdDisplayAwake } from "../player/displayAwake";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { createLiveCaptionSession } from "./liveCaptionSession";
 import { captionTranscript } from "./liveCaptionTranscript";
@@ -95,7 +97,39 @@ function CaptionTestEntry() {
   );
 }
 
-function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean }) {
+function BenchmarkVideo(props: { src: string }) {
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  const playing = signal(false);
+  holdDisplayAwake(playing);
+  let lastSecond = -1;
+  return (
+    <PlaybackVideo
+      mode="live"
+      src={props.src}
+      class="absolute inset-0 size-full object-contain"
+      controls={false}
+      muted
+      paused={false}
+      progressUpdateInterval={playing() ? 250 : 50}
+      onLoad={({ size }) => console.log("decode-load", elapsed(), size.width, size.height)}
+      onProgress={({ currentTime }) => {
+        if (currentTime <= 0) return;
+        if (!playing()) playing.set(true);
+        const second = Math.floor(currentTime);
+        if (second === lastSecond) return;
+        lastSecond = second;
+        console.log("decode-clock", elapsed(), Math.round(currentTime * 1000));
+      }}
+      onBuffer={({ isBuffering }) => console.log("decode-buffer", elapsed(), isBuffering)}
+      onEnd={() => { playing.set(false); console.log("decode-end", elapsed()); }}
+      onError={({ code, message }) => { playing.set(false); console.log("decode-error", elapsed(), code, message); }}
+    />
+  );
+}
+
+function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; video?: string }) {
+  const video = signal(props.video);
   const messages = signal<LiveChatMessage[]>([
     { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
     { id: 2, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 2 },
@@ -123,12 +157,25 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean }) {
   }
   return (
     <View class="relative min-h-0 flex-1 bg-media-stage">
-      <Button onPress={() => messages.set([
+      <If when={video()}>{(src) => <BenchmarkVideo src={src()} />}</If>
+      {props.continuous && platform.os === "android" ? (
+        <View class="flex-row justify-center gap-4 pt-10">
+          <Each of={[1080, 2160]}>
+            {(height) => (
+              <Button onPress={() => video.set(
+                `file:///sdcard/Android/data/com.longbridge.nsh.host/files/rlive-bench-${height()}.mp4`,
+              )}>
+                <Text class="p-3 text-media-controls-foreground bg-media-stage">播放 {height()}p</Text>
+              </Button>
+            )}
+          </Each>
+        </View>
+      ) : <Button onPress={() => messages.set([
         { id: 3, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 3 },
         { id: 4, kind: "chat", userName: "观众", text: "新消息", isSelf: false, ts: 4 },
       ])}>
         <Text testID="live-echo-test-state">回显测试就绪</Text>
-      </Button>
+      </Button>}
       <LiveDanmakuOverlay
         fixedTracks={new Set()}
         messages={messages}
@@ -285,7 +332,8 @@ function TestEntry() {
 
 mount(() => {
   if (platform.os === "windows" && Application.launch().args.includes("--danmaku-bench")) {
-    return <DanmakuEchoTestEntry count={50} continuous />;
+    const video = Application.launch().args.find((arg) => arg.startsWith("--bench-video="))?.slice("--bench-video=".length);
+    return <DanmakuEchoTestEntry count={50} continuous video={video} />;
   }
   if (platform.os !== "android" || Object.keys(host.params).length) return <TestEntry />;
   return (
