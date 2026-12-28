@@ -2,10 +2,12 @@ import { Clipboard, openUrl, type JSX } from "nsh";
 import type { BlockedVideoAuthor, VideoCard } from "rlive-native";
 import { setVideoAuthorBlocked, videoAuthorBlockPending, videoCardAuthor } from "./blockedVideoAuthors";
 import { ContextMenu, ContextMenuItem, MenuSeparator, useFeedback } from "../ui";
-import { videoPageId, videoPageUrl, workRoute, type VideoRoute } from "./routes";
+import { videoPageId, videoPageUrl, videoWorkKind, workRoute, type VideoRoute } from "./routes";
+import { useVideoFavorites } from "./videoFavorites";
 
 export function createVideoCardActions() {
   const notify = useFeedback("video-card-action");
+  const favorites = useVideoFavorites();
 
   async function copy(label: string, value: string) {
     const result = await Clipboard.writeText(value).catch(() => "failed");
@@ -29,7 +31,7 @@ export function createVideoCardActions() {
     }
   }
 
-  return { copy, openBrowser, blockAuthor };
+  return { copy, openBrowser, blockAuthor, favorites };
 }
 
 type CardMenuProps = {
@@ -48,6 +50,7 @@ export function VideoCardMenu(props: CardMenuProps & { trigger: JSX.Element }) {
 }
 
 function CardMenuItems(props: CardMenuProps) {
+  const favorites = props.actions.favorites;
   const route = () => workRoute(props.item().kind, props.item().id);
   const noun = () => route()?.kind === "acfun-article" ? "文章" : "视频";
   const currentUrl = () => { const value = route(); return value ? videoPageUrl(value.kind, value.id) : ""; };
@@ -66,6 +69,10 @@ function CardMenuItems(props: CardMenuProps) {
         <ContextMenuItem icon="copy" label="复制标题" onSelect={() => void props.actions.copy("标题", props.item().title.trim())} />
       </If>
       <MenuSeparator />
+      <If when={videoWorkKind(props.item().kind) && Boolean(props.item().id)}>
+        <ContextMenuItem icon="star" label={favorites.has(props.item()) ? "取消收藏" : "收藏视频"}
+          disabled={favorites.busy()} onSelect={() => favorites.toggle(props.item())} />
+      </If>
       <If when={Boolean(props.onAuthor && authorId())}>
         <ContextMenuItem icon="user-round" label="查看作者投稿" onSelect={openAuthor} />
       </If>

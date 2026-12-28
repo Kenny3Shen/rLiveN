@@ -24,6 +24,8 @@ const modules = {
     "Video.comments": async () => ({ items: [], hasMore: false }),
     "Video.sidebarStats": async () => ({}),
     "VideoLibrary.videoHistoryGet": async () => null,
+    "VideoLibrary.videoFavoriteList": async () => [],
+    "VideoLibrary.videoFavoriteSet": async () => undefined,
   },
 };
 
@@ -220,6 +222,8 @@ test("视频卡片长按只开菜单，文章链接与编号保留平台前缀",
   const article = "label:打开 示例文章";
   await app.waitFor(article);
   await app.longPress(article);
+  await app.waitFor("text:复制文章编号");
+  expect(app.shows("text:收藏视频")).toBe(false);
   await app.press("text:复制文章编号");
   expect(app.clipboard()).toBe("aa789");
   await app.longPress(article);
@@ -608,4 +612,103 @@ test("横屏抽屉退场中重新打开不被旧回调关闭，旋转不残留�
   await app.waitFor("id:video-sidebar-backdrop");
   await app.press("id:video-sidebar-backdrop", { position: { x: 80, y: 100 } });
   await app.waitUntil(() => app.layout("id:video-sidebar-backdrop") === null);
+}, 15_000);
+
+test("卡片收藏失败可重试，从收藏进入播放再返回取消收藏", async () => {
+  const card = { kind: "ugc", siteId: "bilibili", id: "BV1test", title: "竖屏测试视频", author: "测试作者", cover: "", duration: 120 };
+  const writes: boolean[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async () => ({ items: [card], hasMore: false }),
+      "VideoLibrary.videoFavoriteSet": async (_item: unknown, favorite: boolean) => {
+        writes.push(favorite);
+        if (writes.length === 1) throw new Error("写入失败");
+      },
+    } },
+  });
+  const target = "label:打开 竖屏测试视频";
+  await app.waitFor(target);
+  await app.rightClick(target);
+  await app.press("text:收藏视频");
+  await app.waitFor("id:video-favorite-error");
+  await app.press("id:video-favorite-retry");
+  await app.waitFor("text:已收藏到本机");
+  expect(app.shows("id:video-playback")).toBe(false);
+  await app.press("id:video-favorites-open");
+  await app.waitFor("id:video-favorites");
+  await app.press(target);
+  await app.waitFor("label:取消收藏");
+  await app.press("role:button[返回]");
+  await app.waitFor("id:video-favorites");
+  await app.rightClick(target);
+  await app.press("text:取消收藏");
+  await app.waitFor("text:还没有收藏的视频");
+  expect(writes).toEqual([true, true, false]);
+  await app.waitFor("id:video-favorite-success", { state: "gone" });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-catalog");
+  await app.rightClick(target);
+  await app.waitFor("text:收藏视频");
+}, 15_000);
+
+test("视频收藏读取失败后可重试，同编号番剧和 AcFun 视频独立显示", async () => {
+  let reads = 0;
+  const item = { id: "123", cover: "", author: "", duration: 0 };
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async () => ({ items: [], hasMore: false }),
+      "VideoLibrary.videoFavoriteList": async () => {
+        if (++reads === 1) throw new Error("读取失败");
+        return [{ ...item, kind: "pgc", title: "番剧" }, { ...item, kind: "acfun", title: "A 站视频" }];
+      },
+    } },
+  });
+  await app.press("id:video-favorites-open");
+  await app.waitFor("text:无法读取视频收藏");
+  await app.press("text:重试");
+  await app.waitFor("label:打开 番剧");
+  await app.rightClick("label:打开 A 站视频");
+  await app.press("text:取消收藏");
+  await app.waitFor("label:打开 A 站视频", { state: "gone" });
+  expect(app.shows("label:打开 番剧")).toBe(true);
+  await app.press("label:返回视频发现");
+  await app.waitFor("id:video-catalog");
+});
+
+test("播放页底栏与更多操作共用作品收藏状态，按作品身份保存", async () => {
+  const saved: { item: { kind: string; id: string; title: string; duration: number }; favorite: boolean }[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "VideoLibrary.videoFavoriteSet": async (item: { kind: string; id: string; title: string; duration: number }, favorite: boolean) => {
+        saved.push({ item, favorite });
+      },
+    } },
+  });
+  const toggle = "id:video-favorite-toggle";
+  await app.waitUntil(() => app.enabled(toggle));
+  expect(app.shows("label:收藏视频")).toBe(true);
+  await app.press(toggle);
+  await app.waitUntil(() => app.shows("label:取消收藏"));
+  expect(saved).toHaveLength(1);
+  expect(saved[0].favorite).toBe(true);
+  expect(saved[0].item).toMatchObject({ kind: "ugc", id: "BV1test", title: "竖屏测试视频", author: "测试作者", duration: 120 });
+
+  await app.waitUntil(() => app.enabled("id:video-more-actions"));
+  await app.press("id:video-more-actions");
+  await app.waitFor("id:video-more-favorite");
+  await app.press("id:video-more-favorite");
+  await app.waitFor("id:video-more-actions-menu", { state: "gone" });
+  await app.waitUntil(() => saved.length === 2 && app.shows("label:收藏视频"));
+  expect(saved[1].favorite).toBe(false);
+  expect(saved[1].item.id).toBe("BV1test");
 }, 15_000);

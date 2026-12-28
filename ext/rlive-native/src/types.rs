@@ -97,6 +97,55 @@ impl From<rlive_history::video::VideoHistoryRecord> for VideoHistoryItem {
     }
 }
 
+/// 一条本机保存的视频收藏。
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct VideoFavoriteItem {
+    /// `ugc`、`pgc` 或 `acfun`。
+    pub kind: String,
+    /// 作品标识。
+    pub id: String,
+    /// 作品标题。
+    pub title: String,
+    /// 作品封面。
+    pub cover: String,
+    /// UGC 的作者名；PGC 为空。
+    pub author: String,
+    /// 作者 UID；没有时为空。
+    pub author_id: Option<String>,
+    /// 作品时长，秒；未知为 0。
+    pub duration: f64,
+}
+
+impl From<rlive_follow::video_favorite::VideoFavoriteRecord> for VideoFavoriteItem {
+    fn from(record: rlive_follow::video_favorite::VideoFavoriteRecord) -> Self {
+        Self {
+            kind: record.kind,
+            id: record.id,
+            title: record.title,
+            cover: record.cover,
+            author: record.author,
+            author_id: record.author_id,
+            duration: record.duration,
+        }
+    }
+}
+
+impl From<VideoFavoriteItem> for rlive_follow::video_favorite::VideoFavoriteRecord {
+    fn from(item: VideoFavoriteItem) -> Self {
+        Self {
+            kind: item.kind,
+            id: item.id,
+            title: item.title,
+            cover: item.cover,
+            author: item.author,
+            author_id: item.author_id,
+            duration: item.duration,
+            // 首次收藏时间由存储层按现有记录或当前时间补齐。
+            saved_at: 0,
+        }
+    }
+}
+
 /// 一条已发送弹幕记录。
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct DanmakuSendHistoryItem {

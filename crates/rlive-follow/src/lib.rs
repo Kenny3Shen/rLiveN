@@ -7,6 +7,7 @@
 mod error;
 pub mod follow;
 pub mod notifications;
+pub mod video_favorite;
 pub mod video_follow;
 
 pub use error::{FollowError, Result};

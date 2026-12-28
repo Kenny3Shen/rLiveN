@@ -1,11 +1,14 @@
-import { host, mount, View } from "nsh";
+import { host, mount, platform } from "nsh";
+import { Window } from "nsh/desktop";
 import { VideoPage } from "./VideoPage";
 import { VideoPlayback } from "./VideoPlayback";
+import { createVideoFavorites, VideoFavorites } from "./videoFavorites";
 
 function TestEntry() {
   if (host.params?.catalog) return <VideoPage entry={null} onWindowFillChange={() => {}} />;
+  const favorites = createVideoFavorites();
   return (
-    <View class="min-h-0 flex-1 bg-background">
+    <VideoFavorites.Provider value={favorites}>
       <VideoPlayback
         route={{ kind: "ugc", id: "BV1test" }}
         onBack={() => {}}
@@ -13,8 +16,8 @@ function TestEntry() {
         onOpen={() => {}}
         onWindowFillChange={() => {}}
       />
-    </View>
+    </VideoFavorites.Provider>
   );
 }
 
-mount(() => <TestEntry />);
+mount(() => platform.desktop && host.params?.catalog ? <Window id="main">{TestEntry}</Window> : <TestEntry />);

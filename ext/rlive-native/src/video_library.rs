@@ -1,17 +1,20 @@
-//! B 站本地视频关注、分组与视频观看历史的 NSH 桥。
+//! B 站本地视频关注、分组、视频观看历史与视频收藏的 NSH 桥。
 //!
-//! 关注和分组复用 `rlive_follow::video_follow`，历史写入与续播查询复用
+//! 关注和分组复用 `rlive_follow::video_follow`，收藏复用
+//! `rlive_follow::video_favorite`，历史写入与续播查询复用
 //! `rlive_history::video`。数据库仍由现有 crate store 打开和校验；本模块不创建
-//! 数据库或表，也不替代 `History` 已有的视频历史查询、删除与清空入口。
+//! 表，也不替代 `History` 已有的视频历史查询、删除与清空入口。首次收藏时可在
+//! 没有数据库的位置按标准 schema 新建库。
 
 use nsh_core::prelude::*;
+use rlive_follow::video_favorite;
 use rlive_follow::video_follow::{
     self, BILIBILI_SITE_ID, VideoFollowGroupRecord, VideoFollowRecord,
 };
 use rlive_history::video::{self, VideoHistoryRecord};
 use rusqlite::Connection;
 
-use crate::{VideoHistoryItem, run, store};
+use crate::{VideoFavoriteItem, VideoHistoryItem, run, store};
 
 /// 一条本地保存的 B 站视频关注。
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -70,6 +73,23 @@ fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or_default()
+}
+
+fn list_favorites(connection: &Connection) -> rlive_history::Result<Vec<VideoFavoriteItem>> {
+    Ok(video_favorite::list(connection)
+        .map_err(follow_error)?
+        .into_iter()
+        .map(VideoFavoriteItem::from)
+        .collect())
+}
+
+fn set_favorite(
+    connection: &Connection,
+    item: &VideoFavoriteItem,
+    favorite: bool,
+    now: i64,
+) -> rlive_history::Result<()> {
+    video_favorite::set(connection, item.clone().into(), favorite, now).map_err(follow_error)
 }
 
 fn list_follows(connection: &Connection) -> rlive_history::Result<Vec<VideoFollowItem>> {
@@ -169,7 +189,7 @@ fn set_history(connection: &Connection, mut item: VideoHistoryItem) -> rlive_his
     )
 }
 
-/// 视频关注、分组与观看历史写入。
+/// 视频关注、分组、观看历史与收藏写入。
 #[module]
 pub struct VideoLibrary;
 
@@ -254,6 +274,34 @@ impl VideoLibrary {
     pub async fn video_history_set(item: VideoHistoryItem) -> Result<(), String> {
         run(move || store::write(None, move |connection| set_history(connection, item))).await
     }
+
+    /// 返回本机保存的视频收藏，最近收藏的在前；没有数据库时返回空列表。
+    pub async fn video_favorite_list() -> Result<Vec<VideoFavoriteItem>, String> {
+        run(|| match store::read(None, list_favorites) {
+            Err(error) if error.code() == "history_database_missing" => Ok(Vec::new()),
+            result => result,
+        })
+        .await
+    }
+
+    /// 收藏或取消收藏一个视频；首次收藏允许在没有数据库时新建标准库。
+    pub async fn video_favorite_set(item: VideoFavoriteItem, favorite: bool) -> Result<(), String> {
+        let now = now_millis();
+        run(move || {
+            if favorite {
+                return store::write_or_create(|connection| {
+                    set_favorite(connection, &item, true, now)
+                });
+            }
+            match store::write(None, |connection| {
+                set_favorite(connection, &item, false, now)
+            }) {
+                Err(error) if error.code() == "history_database_missing" => Ok(()),
+                result => result,
+            }
+        })
+        .await
+    }
 }
 
 async fn run_database<T, F>(task: F) -> Result<T, String>
@@ -274,6 +322,43 @@ mod tests {
         let connection = rlive_history::test_support::open_in_memory().unwrap();
         connection.execute_batch(video_follow::SCHEMA).unwrap();
         connection
+            .execute_batch("CREATE TABLE IF NOT EXISTS settings_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+            .unwrap();
+        connection
+    }
+
+    fn favorite_item(kind: &str, id: &str) -> VideoFavoriteItem {
+        VideoFavoriteItem {
+            kind: kind.into(),
+            id: id.into(),
+            title: format!("favorite-{id}"),
+            cover: "https://example.test/cover.jpg".into(),
+            author: "UP".into(),
+            author_id: Some("42".into()),
+            duration: 300.0,
+        }
+    }
+
+    #[test]
+    fn favorites_round_trip_and_keep_first_saved_order() {
+        let connection = connection();
+        set_favorite(&connection, &favorite_item("ugc", "BV1"), true, 100).unwrap();
+        set_favorite(&connection, &favorite_item("acfun", "49004803"), true, 200).unwrap();
+
+        let favorites = list_favorites(&connection).unwrap();
+        assert_eq!(
+            favorites
+                .iter()
+                .map(|favorite| favorite.id.as_str())
+                .collect::<Vec<_>>(),
+            ["49004803", "BV1"]
+        );
+        assert_eq!(favorites[1].author_id.as_deref(), Some("42"));
+
+        set_favorite(&connection, &favorite_item("ugc", "BV1"), false, 300).unwrap();
+        let favorites = list_favorites(&connection).unwrap();
+        assert_eq!(favorites.len(), 1);
+        assert_eq!(favorites[0].kind, "acfun");
     }
 
     fn history_item(kind: &str, oid: &str) -> VideoHistoryItem {

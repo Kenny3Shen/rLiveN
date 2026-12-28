@@ -20,6 +20,7 @@ import { VideoDanmakuList, VideoDanmakuToggle, createVideoDanmaku } from "./Vide
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
 import { SIDEBAR_TABS, VideoRelatedPanel, VideoSidebarSkeleton, VideoSidebarTabs, type SidebarTab } from "./VideoPlaybackSidebar";
 import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
+import { useVideoFavorites } from "./videoFavorites";
 import { isVideoFinished, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 import { isMobile } from "../shell/device";
 
@@ -300,6 +301,9 @@ function VideoStageFrame(props: { stacked: boolean; children: JSX.Element }) {
 function VideoPlaybackActions(props: {
   kind: VideoWorkKind;
   notice?: string;
+  favorite?: boolean;
+  favoriteBusy?: boolean;
+  onFavorite?: () => void;
   onDownload?: () => void;
   onCopy?: () => void;
   onOpenLink?: () => void;
@@ -308,6 +312,7 @@ function VideoPlaybackActions(props: {
     <PlayerActionBar testID="video-playback-actions" leading={
       <If when={props.notice}><Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{props.notice}</Text></If>
     }>
+      <PlayerActionButton icon="star" label={props.favorite ? "取消收藏" : "收藏视频"} testID="video-favorite-toggle" disabled={!props.onFavorite || props.favoriteBusy === true} onPress={() => props.onFavorite?.()} />
       <If when={props.kind !== "acfun"}>
         <PlayerActionButton icon="download" label="下载当前集" testID="video-download-current" disabled={!props.onDownload} onPress={() => props.onDownload?.()} />
       </If>
@@ -358,6 +363,13 @@ function VideoPartPlayback(props: {
   const work = props.detail;
   const part = props.part;
   const kind = props.kind;
+  const favorites = useVideoFavorites();
+  const favorite = () => favorites.has(work);
+  const favoriteTarget = () => ({
+    kind, id: work.id, title: work.title, cover: work.cover,
+    author: work.author, authorId: work.authorId ?? null,
+    duration: work.parts.length === 1 ? work.parts[0].duration : 0,
+  });
   const webUrl = videoPageUrl(kind, kind === "pgc" && part.epId ? `ep${part.epId.replace(/^ep/, "")}` : work.id);
   const request = signal(0);
   const confirmedQualities = signal<VideoQuality[]>([]);
@@ -576,7 +588,8 @@ function VideoPartPlayback(props: {
               trigger={(onPress) => <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" tone="media" selected={actionsOpen()} class={actionsOpen() ? "bg-media-control-hover" : undefined} testID="video-more-actions" onPress={onPress} />}>
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
                 <If when={!isMobile}><Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text></If>
-                <View role="group" accessibilityLabel="播放操作" class={isMobile ? "mt-2 grid w-full grid-cols-3 gap-1" : "mt-2 grid w-full grid-cols-4 gap-1.5"}>
+                <View role="group" accessibilityLabel="播放操作" class={isMobile ? "mt-2 grid w-full grid-cols-3 gap-1" : kind === "acfun" ? "mt-2 grid w-full grid-cols-4 gap-1.5" : "mt-2 grid w-full grid-cols-5 gap-1.5"}>
+                  <MediaActionTile icon="star" label={favorite() ? "取消收藏" : "收藏视频"} accessibleName={favorite() ? "取消收藏" : "收藏视频"} selected={favorite()} disabled={favorites.busy()} testID="video-more-favorite" onPress={() => moreAction(() => favorites.toggle(favoriteTarget()))} />
                   <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
                   <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
                   <MediaActionTile icon="link-2" label="复制链接" accessibleName="复制链接" testID="video-more-copy-link" onPress={() => moreAction(copyLink)} />
@@ -676,7 +689,7 @@ function VideoPartPlayback(props: {
         </If>
       </View>
       <If when={!isMobile && !props.immersive}>
-        <VideoPlaybackActions kind={kind} notice={notice()} onDownload={canDownload() ? chooseDownload : undefined} onCopy={copyLink} onOpenLink={openLink} />
+        <VideoPlaybackActions kind={kind} notice={notice()} favorite={favorite()} favoriteBusy={favorites.busy()} onFavorite={() => favorites.toggle(favoriteTarget())} onDownload={canDownload() ? chooseDownload : undefined} onCopy={copyLink} onOpenLink={openLink} />
       </If>
       <DownloadDialog open={download() !== null} target={download()} onOpenChange={(open) => { if (!open) download.set(null); }} onStarted={() => notice.set("已加入下载队列，可到关注页查看。")} />
     </View>

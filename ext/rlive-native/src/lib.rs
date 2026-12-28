@@ -78,7 +78,7 @@ pub use settings::{
     LiveSitePreferences, ProxySettings, StartupPreferences,
 };
 pub(crate) use store::{read_database, write_database};
-pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoHistoryItem};
+pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoFavoriteItem, VideoHistoryItem};
 
 /// 原生窗口与现有安装共用的本机设置。
 #[module]

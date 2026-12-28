@@ -3,7 +3,8 @@ import { BackHandler } from "nsh/mobile";
 import { ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createPageTransition } from "../ui/motion";
 import { VideoArticlePage } from "./VideoArticlePage";
-import { createVideoCatalog, VideoAuthorRoute, VideoCatalog } from "./VideoCatalog";
+import { createVideoCatalog, VideoAuthorRoute, VideoCatalog, VideoFavoritesRoute } from "./VideoCatalog";
+import { createVideoFavorites, VideoFavorites } from "./videoFavorites";
 import { VideoShorts } from "./VideoShorts";
 import type { VideoRoute } from "./routes";
 import { VideoPlayback } from "./VideoPlayback";
@@ -24,6 +25,7 @@ export function VideoPage(props: VideoPageProps) {
 }
 
 function VideoRoutes(props: VideoPageProps) {
+  const favorites = createVideoFavorites();
   const stack = signal<VideoRoute[]>(props.entry ? [props.entry] : []);
   const active = computed(() => stack().at(-1));
   const catalog = props.catalog ?? createVideoCatalog();
@@ -35,6 +37,7 @@ function VideoRoutes(props: VideoPageProps) {
 
   const transition = ImageTransition();
   const navigation = isMobile ? createPageTransition() : undefined;
+  let restoreFavoritesFocus = false;
 
   function open(target: VideoRoute, image?: VideoImage) {
     const current = active();
@@ -54,6 +57,7 @@ function VideoRoutes(props: VideoPageProps) {
     else {
       transition?.back();
       if (!transition?.returning()) navigation?.play("back");
+      restoreFavoritesFocus = active()?.kind === "favorites";
       stack.set(routes.slice(0, -1));
     }
   }
@@ -64,9 +68,13 @@ function VideoRoutes(props: VideoPageProps) {
     stack.set([]);
   }
 
+  function handlesBack() {
+    const kind = active()?.kind;
+    return kind === "favorites" || kind === "author" || kind === "acfun-article";
+  }
+
   effect(() => {
-    const current = active();
-    if (!current || (current.kind !== "author" && current.kind !== "acfun-article")) return;
+    if (!handlesBack()) return;
     return keymap.bind("escape", back, { when: "notEditing", scope: isMobile ? "app" : "window" });
   });
 
@@ -81,8 +89,7 @@ function VideoRoutes(props: VideoPageProps) {
 
   effect(() => {
     if (!isMobile) return;
-    const current = active();
-    if (current?.kind !== "author" && current?.kind !== "acfun-article") return;
+    if (!handlesBack()) return;
     return BackHandler.on("press", () => {
       if (active() === undefined) return false;
       back();
@@ -92,10 +99,12 @@ function VideoRoutes(props: VideoPageProps) {
 
   return (
     <View class="min-h-0 flex-1 bg-background" style={navigation?.style}>
-      <If when={!active()}><VideoCatalog catalog={catalog} onOpen={open} onBack={props.onExit ? back : undefined} /></If>
+      <VideoFavorites.Provider value={favorites}>
+      <If when={!active()}><VideoCatalog catalog={catalog} onOpen={open} onBack={props.onExit ? back : undefined} restoreFavoritesFocus={restoreFavoritesFocus} /></If>
       <Each of={stack()}>
         {(route) => {
           const current = route();
+          if (current.kind === "favorites") return <VideoFavoritesRoute active={active() === current} onBack={back} onOpen={open} />;
           if (current.kind === "search") {
             const search = createVideoCatalog(current);
             return <If when={active() === current}><VideoCatalog catalog={search} onOpen={open} onSearchBack={back} /></If>;
@@ -110,6 +119,7 @@ function VideoRoutes(props: VideoPageProps) {
           return <VideoPlayback active={active() === current} route={{ kind: current.kind, id: current.id, partId: current.partId }} onBack={back} onHome={home} onOpen={open} onWindowFillChange={props.onWindowFillChange} />;
         }}
       </Each>
+      </VideoFavorites.Provider>
     </View>
   );
 }

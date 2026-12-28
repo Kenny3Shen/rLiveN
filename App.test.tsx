@@ -35,6 +35,7 @@ const baseNativeModules = {
   "Live.browse": async () => ({ items: [], hasMore: false }),
   "Live.categories": async () => [],
   "Video.browse": async () => ({ items: [], hasMore: false }),
+  "VideoLibrary.videoFavoriteList": async () => [],
   "Video.timelinePreview": async () => ({ images: [], times: [], columns: 0, rows: 0, width: 0, height: 0 }),
   "History.historyList": async () => [],
   "History.historyRemove": async () => undefined,
@@ -1830,10 +1831,10 @@ for (const colorScheme of ["dark", "light"] as const) {
     const popup = "id:video-more-actions-menu";
     await app.press(more);
     await app.waitFor(popup);
-    const tiles = ["danmaku-settings", "download", "copy-link", "open-link"].map((name) => app.layout(`id:video-more-${name}`)!);
+    const tiles = ["favorite", "danmaku-settings", "download", "copy-link", "open-link"].map((name) => app.layout(`id:video-more-${name}`)!);
     expect(tiles.every((tile) => tile.height === 64)).toBe(true);
     expect(tiles.every((tile) => tile.y === tiles[0].y)).toBe(true);
-    expect(tiles[3].x + tiles[3].width - tiles[0].x).toBeLessThanOrEqual(500);
+    expect(tiles[4].x + tiles[4].width - tiles[0].x).toBeLessThanOrEqual(500);
     await app.press("id:video-more-copy-link");
     await app.waitFor(popup, { state: "gone" });
     await app.press(more);
