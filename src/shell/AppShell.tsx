@@ -63,7 +63,7 @@ export function AppShell(props: ShellNavigationOptions & {
       state?: AnchorFollowPageState,
     ) => void;
     initialState: () => AnchorFollowPageState | null;
-    openVideo: (target: VideoRoute) => void;
+    openVideo: (target: VideoRoute, image?: VideoImage) => void;
     openVideoBrowse: () => void;
     onWindowFillChange: (filled: boolean) => void;
   }) => JSX.Element;
@@ -197,7 +197,7 @@ export function AppShell(props: ShellNavigationOptions & {
                 openLive: () => select("live"),
                 openRoom: (target, image, state) => navigation.openRoom(target, "follow", image, state),
                 initialState: navigation.takeFollowState,
-                openVideo: (target) => openVideo(target, "follow"),
+                openVideo: (target, image) => openVideo(target, "follow", image),
                 openVideoBrowse: () => openVideo(null, "follow"),
                 onWindowFillChange,
               })}

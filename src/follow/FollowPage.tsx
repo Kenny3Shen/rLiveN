@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { RoomImage } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
@@ -7,6 +7,8 @@ import { RecordingsPage } from "../recording/RecordingsPage";
 import type { RecordingController } from "../recording/recordingController";
 import { Downloads } from "../downloads";
 import {
+  ChipTab,
+  ChipTabs,
   CollectionFilterHeader,
   Icon,
   IconButton,
@@ -22,6 +24,17 @@ import { createTabTransition } from "../ui/motion";
 import { AnchorFollowPage } from "./AnchorFollowPage";
 import type { AnchorFollowApi, AnchorFollowPageState, FollowView } from "./types";
 import { isMobile } from "../shell/device";
+
+const sections = [
+  { id: "anchors", label: "直播", icon: "live", categories: ["anchors", "recording"] },
+  { id: "video", label: "视频", icon: "video", categories: ["video", "downloads", "favorites"] },
+  { id: "iptv", label: "IPTV", icon: "iptv", categories: ["iptv", "iptv-recording"] },
+] as const;
+
+const categoryLabels: Record<FollowView, string> = {
+  anchors: "主播", recording: "录制", iptv: "频道", "iptv-recording": "录制",
+  video: "UP 主", downloads: "下载", favorites: "收藏",
+};
 
 export function FollowPage(props: {
   onMobilePlayerChange?: (active: boolean) => void;
@@ -40,14 +53,15 @@ export function FollowPage(props: {
   onOpenHistory?: () => void;
   iptv: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
   video?: () => JSX.Element;
+  favorites?: () => JSX.Element;
   downloads?: (onPlayingChange: (playing: boolean) => void) => JSX.Element;
 }) {
-  const iptvPlaying = signal(false);
-  const recordingPlaying = signal(false);
-  const downloadPlaying = signal(false);
+  const playing = signal(false);
+  function onPlayingChange(active: boolean) {
+    playing.set(active);
+    props.onMobilePlayerChange?.(active);
+  }
   const downloads = Downloads();
-  const recordingActiveCount = () => props.recording?.active().length ?? 0;
-  const downloadActiveCount = () => downloads?.activeCount() ?? 0;
   const headerFilter = signal<CollectionFilterHeaderEntry | null>(null);
   const filterHeaderSlot: CollectionFilterHeaderSlot = {
     register(entry) {
@@ -57,27 +71,28 @@ export function FollowPage(props: {
       };
     },
   };
-  const mobileViews = (): readonly FollowView[] => [
-    "anchors",
-    ...(props.video !== undefined ? ["video" as const] : []),
-    "iptv",
-    ...(props.recording ? ["recording" as const] : []),
-    ...(props.downloads ? ["downloads" as const] : []),
-  ];
+  const tabs = computed(() => sections.filter((section) => section.id !== "video" || props.video));
+  const current = computed(() => sections.find((section) => section.categories.some((view) => view === props.view))!);
+  const categories = computed(() => current().categories.filter((view) => {
+    if (view === "recording" || view === "iptv-recording") return Boolean(props.recording);
+    if (view === "downloads") return Boolean(props.downloads);
+    if (view === "favorites") return Boolean(props.favorites);
+    return true;
+  }));
+  function selectTab(section: typeof sections[number]) {
+    if (section !== current()) props.onViewChange(section.id);
+  }
   const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && !iptvPlaying() && !recordingPlaying() && !downloadPlaying(),
-    count: () => mobileViews().length,
-    index: () => mobileViews().indexOf(props.view),
-    onIndexChange: (index) => {
-      const target = mobileViews()[index];
-      if (target && target !== props.view) props.onViewChange(target);
-    },
+    enabled: () => isMobile && !playing(),
+    count: () => tabs().length,
+    index: () => tabs().indexOf(current()),
+    onIndexChange: (index) => selectTab(tabs()[index]),
   });
   const tabTransition = createTabTransition(() => props.view);
 
   return (
     <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
-      <If when={!iptvPlaying() && !recordingPlaying() && !downloadPlaying()}>
+      <If when={!playing()}>
         <PageHeader
           trailing={isMobile && headerFilter() ? (
             <If when={headerFilter()}>
@@ -99,55 +114,44 @@ export function FollowPage(props: {
           ) : undefined}
         >
           <PageTabs label="关注类型">
-            <PageTab
-              label="直播"
-              icon={<Icon name="live" size={16} tone={props.view === "anchors" ? "foreground" : "muted"} />}
-              selected={props.view === "anchors"}
-              testID="follow-tab-anchors"
-              onPress={() => props.onViewChange("anchors")}
-            />
-            <If when={props.video !== undefined}>
-              <PageTab
-                label="视频"
-                icon={<Icon name="video" size={16} tone={props.view === "video" ? "foreground" : "muted"} />}
-                selected={props.view === "video"}
-                testID="follow-tab-video"
-                onPress={() => props.onViewChange("video")}
-              />
-            </If>
-            <PageTab
-              label="IPTV"
-              icon={<Icon name="iptv" size={16} tone={props.view === "iptv" ? "foreground" : "muted"} />}
-              selected={props.view === "iptv"}
-              testID="follow-tab-iptv"
-              onPress={() => props.onViewChange("iptv")}
-            />
-            <If when={props.recording}>
-              {(recording) => (
-                <PageTab
-                  label="录制"
-                  badge={recordingActiveCount() > 0 ? indicatorCountLabel(recordingActiveCount()) : undefined}
-                  accessibilityDescription={recordingActiveCount() > 0 ? `${recordingActiveCount()} 个进行中的录制任务` : undefined}
-                  icon={<Icon name="cassette-tape" size={16} tone={props.view === "recording" ? "foreground" : "muted"} />}
-                  selected={props.view === "recording"}
-                  testID="follow-tab-recording"
-                  onPress={() => props.onViewChange("recording")}
-                />
-              )}
-            </If>
-            <If when={props.downloads !== undefined}>
-              <PageTab
-                label="下载"
-                badge={downloadActiveCount() > 0 ? indicatorCountLabel(downloadActiveCount()) : undefined}
-                accessibilityDescription={downloadActiveCount() > 0 ? `${downloadActiveCount()} 个进行中的下载任务` : undefined}
-                icon={<Icon name="download" size={16} tone={props.view === "downloads" ? "foreground" : "muted"} />}
-                selected={props.view === "downloads"}
-                testID="follow-tab-downloads"
-                onPress={() => props.onViewChange("downloads")}
-              />
-            </If>
+            <Each of={tabs()} key={(section) => section.id}>
+              {(section) => {
+                const selected = () => section() === current();
+                const count = computed(() => section().id === "video"
+                  ? downloads?.activeCount() ?? 0
+                  : props.recording?.activeCount(section().id === "iptv" ? "iptv" : "live") ?? 0);
+                return (
+                  <PageTab
+                    label={section().label}
+                    icon={<Icon name={section().icon} size={16} tone={selected() ? "foreground" : "muted"} />}
+                    selected={selected()}
+                    badge={count() > 0 ? indicatorCountLabel(count()) : undefined}
+                    accessibilityDescription={count() > 0 ? `${count()} 个进行中的${section().id === "video" ? "下载" : "录制"}任务` : undefined}
+                    testID={`follow-tab-${section().id}`}
+                    onPress={() => selectTab(section())}
+                  />
+                );
+              }}
+            </Each>
           </PageTabs>
         </PageHeader>
+        <If when={categories().length > 1}>
+          <View testID="follow-category-bar" class={`mx-auto h-10 w-full max-w-[1600px] shrink-0 flex-row items-center border-b border-border-subtle ${isMobile ? "px-4" : "px-5"}`}>
+            <ChipTabs label="关注分类" align={isMobile ? "start" : "center"} compact>
+              <Each of={categories()}>
+                {(view) => (
+                  <ChipTab
+                    label={categoryLabels[view()]}
+                    fitLabel={isMobile}
+                    selected={props.view === view()}
+                    testID={`follow-category-${view()}`}
+                    onPress={() => props.onViewChange(view())}
+                  />
+                )}
+              </Each>
+            </ChipTabs>
+          </View>
+        </If>
       </If>
 
       <CollectionFilterHeader.Provider value={isMobile ? filterHeaderSlot : undefined}>
@@ -164,19 +168,11 @@ export function FollowPage(props: {
             />
           </If>
           <If when={props.view === "video"}>{() => props.video?.()}</If>
-          <If when={props.view === "downloads"}>{() => props.downloads?.((active) => {
-            downloadPlaying.set(active);
-            props.onMobilePlayerChange?.(active);
-          })}</If>
-          <If when={props.view === "iptv"}>{() => props.iptv((active) => {
-            iptvPlaying.set(active);
-            props.onMobilePlayerChange?.(active);
-          })}</If>
-          <If when={props.view === "recording" ? props.recording : undefined}>
-            {(recording) => <RecordingsPage controller={recording()} onPlayingChange={(active) => {
-              recordingPlaying.set(active);
-              props.onMobilePlayerChange?.(active);
-            }} />}
+          <If when={props.view === "favorites"}>{() => props.favorites?.()}</If>
+          <If when={props.view === "downloads"}>{() => props.downloads?.(onPlayingChange)}</If>
+          <If when={props.view === "iptv"}>{() => props.iptv(onPlayingChange)}</If>
+          <If when={props.view === "recording" || props.view === "iptv-recording" ? props.recording : undefined}>
+            {(recording) => <RecordingsPage controller={recording()} source={props.view === "iptv-recording" ? "iptv" : "live"} onPlayingChange={onPlayingChange} />}
           </If>
         </View>
       </CollectionFilterHeader.Provider>

@@ -11,7 +11,7 @@ import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMo
 import { colorMotion } from "../ui/motion";
 import { listCardTitleClass } from "../ui/styles";
 import { AssExportDialog } from "./AssExportDialog";
-import { type RecordingController, recordingMessage } from "./recordingController";
+import { type RecordingController, recordingMessage, recordingSource, type RecordingTarget } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
 import { RecordingPlayback } from "./RecordingPlayback";
 import { rememberReplayPosition } from "./replayPosition";
@@ -26,7 +26,6 @@ const scopes = [
 const platforms = [
   { value: "all", title: "全部平台" },
   ...LIVE_SITE_IDS.map((site) => ({ value: site, title: SITE_LABELS[site] })),
-  { value: "iptv", title: "IPTV" },
 ];
 
 function LiveRecordingCover(props: { site: () => SiteId; cover: () => string }) {
@@ -60,6 +59,7 @@ function RecordingCover(props: { item: () => NativeRecordingItem }) {
 
 export function RecordingsPage(props: {
   controller: RecordingController;
+  source: RecordingTarget["kind"];
   onPlayingChange?: (playing: boolean) => void;
 }) {
   const scope = signal<Scope>("all");
@@ -75,7 +75,8 @@ export function RecordingsPage(props: {
     const completed = (saved() ?? []).filter((item) => item.status !== "recording");
     const byScope = scope() === "active" ? active : scope() === "saved" ? completed : [...active, ...completed];
     const selectedPlatform = platform();
-    return selectedPlatform === "all" ? byScope : byScope.filter((item) => (item.siteId ?? "iptv") === selectedPlatform);
+    return byScope.filter((item) => recordingSource(item) === props.source &&
+      (selectedPlatform === "all" || item.siteId === selectedPlatform));
   });
   const groups = computed(() => {
     const rows = new Map<string, { label: string; count: number; icon: "user-round" | "iptv" }>();
@@ -140,26 +141,28 @@ export function RecordingsPage(props: {
           groups().find((entry) => entry.key === selectedGroup())?.label,
         ].filter(Boolean).join("、") : undefined}
         sidebar={<>
-          <Select
-            items={platforms}
-            value={platform()}
-            onChange={({ value }) => {
-              if (value === null) return;
-              platform.set(value);
-              group.set(null);
-            }}
-            accessibilityLabel="按平台筛选录制"
-            popupClass="min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-            itemClass="rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted"
-            trigger={
-              <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
-                <Icon name="list-filter" size={16} tone="foreground" />
-                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{platforms.find((entry) => entry.value === platform())?.title}</Text>
-                <Icon name="chevron-down" size={14} />
-              </View>
-            }
-          />
-          <Separator class="my-1" />
+          <If when={props.source === "live"}>
+            <Select
+              items={platforms}
+              value={platform()}
+              onChange={({ value }) => {
+                if (value === null) return;
+                platform.set(value);
+                group.set(null);
+              }}
+              accessibilityLabel="按平台筛选录制"
+              popupClass="min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
+              itemClass="rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted"
+              trigger={
+                <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+                  <Icon name="list-filter" size={16} tone="foreground" />
+                  <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{platforms.find((entry) => entry.value === platform())?.title}</Text>
+                  <Icon name="chevron-down" size={14} />
+                </View>
+              }
+            />
+            <Separator class="my-1" />
+          </If>
           <Text class="mb-1 px-2 text-sm text-muted-foreground">范围</Text>
           <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1" indicatorClass="inset-x-0 rounded-lg bg-secondary">
             <Each of={scopes} key={(entry) => entry.value}>
@@ -186,7 +189,7 @@ export function RecordingsPage(props: {
             <Separator class="my-1" />
           </If>
           <View class="mb-1 flex-row items-center justify-between px-2">
-            <Text class="text-sm text-muted-foreground">主播与频道</Text>
+            <Text class="text-sm text-muted-foreground">{props.source === "live" ? "主播" : "频道"}</Text>
             <Text class="text-xs tabular-nums text-muted-foreground">{groups().length}</Text>
           </View>
           <Each of={groups()} key={(entry) => entry.key}>
@@ -216,7 +219,7 @@ export function RecordingsPage(props: {
               collection
               class="rounded-[16.8px] border border-dashed border-border"
               title={platform() !== "all" ? "没有符合条件的录制" : scope() === "active" ? "当前没有录制中的任务" : "还没有本地录制"}
-              description={platform() !== "all" ? "试试切换平台或录制范围。" : "在直播间或 IPTV 播放页点击录制按钮开始。"}
+              description={platform() !== "all" ? "试试切换平台或录制范围。" : props.source === "live" ? "在直播间点击录制按钮开始。" : "在 IPTV 播放页点击录制按钮开始。"}
               icon="cassette-tape"
             />
           </If>

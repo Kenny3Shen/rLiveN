@@ -8,7 +8,7 @@ import type { IptvFavorite, IptvFavoriteGroup } from "../features/iptv/types";
 export type { AnchorTagItem as AnchorTag } from "rlive-native";
 export type { IptvFavorite, IptvFavoriteGroup } from "../features/iptv/types";
 
-export type FollowView = "anchors" | "iptv" | "recording" | "video" | "downloads";
+export type FollowView = "anchors" | "recording" | "iptv" | "iptv-recording" | "video" | "downloads" | "favorites";
 
 export type AnchorFollowPageState = {
   platform: string;

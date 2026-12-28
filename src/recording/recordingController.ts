@@ -23,6 +23,10 @@ type RecordingStartOptions = {
 type RecordingLeave = { target: RecordingTarget; navigate: () => void };
 type LeaveChoice = "continue" | "stop";
 
+export function recordingSource(item: NativeRecordingItem): RecordingTarget["kind"] {
+  return item.siteId ? "live" : "iptv";
+}
+
 export function recordingMessage(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error.trim();
   if (error instanceof Error && error.message.trim()) return error.message.trim();
@@ -58,6 +62,9 @@ function sameRecording(left: NativeRecordingItem, right: NativeRecordingItem | u
 
 export function createRecordingController() {
   const active = signal<NativeRecordingItem[]>([]);
+  const activeCount = (source?: RecordingTarget["kind"]) => source
+    ? active().filter((item) => recordingSource(item) === source).length
+    : active().length;
   const pending = signal<ReadonlySet<string>>(new Set());
   const revision = signal(0);
   const notices = signal<{ text: string; error: boolean } | null>(null);
@@ -309,7 +316,7 @@ export function createRecordingController() {
   });
 
   return {
-    active, activeFor, pending, revision, notices, notify, start, stop, shutdown,
+    active, activeCount, activeFor, pending, revision, notices, notify, start, stop, shutdown,
     targetForFollow, startFollow, toggleAuto,
     trackPlayback, guardLeave, leaveRequest, leaveItem, leaveChoice, leaveError, cancelLeave, confirmLeave,
     busy: (target: RecordingTarget) => pending().has(activeFor(target)?.sourceKey ?? sourceKey(target)),

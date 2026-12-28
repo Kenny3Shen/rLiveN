@@ -29,6 +29,7 @@ function TestEntry() {
           follows={follows}
           recording={recording}
           onOpenRoom={() => {}}
+          video={() => <Text>视频关注</Text>}
           downloads={() => (
             <View testID="badge-downloads-stub">
               <Text>下载占位</Text>

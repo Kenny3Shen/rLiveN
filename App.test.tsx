@@ -1,5 +1,5 @@
 import { expect, open, test, type LayoutTreeNode } from "nsh/test";
-import type { VideoSearchFilters } from "rlive-native";
+import type { NativeRecordingItem, VideoSearchFilters } from "rlive-native";
 
 const desktop = { platform: "windows", width: 1280, height: 720, clock: {} } as const;
 const minimumWindow = { ...desktop, width: 960, height: 600 };
@@ -36,6 +36,8 @@ const baseNativeModules = {
   "Live.categories": async () => [],
   "Video.browse": async () => ({ items: [], hasMore: false }),
   "VideoLibrary.videoFavoriteList": async () => [],
+  "VideoLibrary.videoFollowList": async () => [],
+  "VideoLibrary.videoFollowGroupList": async () => [],
   "Video.timelinePreview": async () => ({ images: [], times: [], columns: 0, rows: 0, width: 0, height: 0 }),
   "History.historyList": async () => [],
   "History.historyRemove": async () => undefined,
@@ -2586,6 +2588,69 @@ test("关注页取消关注 UP 主和删除分组均需确认，取消不写入"
   expect(groupRemoves).toBe(1);
 }, 20_000);
 
+test("视频收藏读取失败后可重试，同编号番剧和 AcFun 视频独立显示", async () => {
+  let reads = 0;
+  const item = { id: "123", cover: "", author: "", duration: 0 };
+  const app = await open("./App.tsx", {
+    ...minimumWindow, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "VideoLibrary.videoFavoriteSet": async () => undefined,
+      "VideoLibrary.videoFavoriteList": async () => {
+        if (++reads === 1) throw new Error("读取失败");
+        return [{ ...item, kind: "pgc", title: "番剧" }, { ...item, kind: "acfun", title: "A 站视频" }];
+      },
+    } },
+  });
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-video");
+  await app.press("id:follow-category-favorites");
+  await app.waitFor("text:无法读取视频收藏");
+  await app.press("text:重试");
+  await app.waitFor("label:打开 番剧");
+  await app.rightClick("label:打开 A 站视频");
+  await app.press("text:取消收藏");
+  await app.waitFor("label:打开 A 站视频", { state: "gone" });
+  expect(app.shows("label:打开 番剧")).toBe(true);
+  expect(app.accessibility("id:follow-category-favorites")?.selected).toBe(true);
+});
+
+test("关注页视频分类可打开收藏并从播放页返回，取消收藏后原位显示空态", async () => {
+  const card = { kind: "ugc", id: "BV1saved", title: "收藏作品", author: "示例作者", cover: "", duration: 120 };
+  let saved = true;
+  const app = await open("./App.tsx", {
+    ...minimumWindow, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "VideoLibrary.videoFavoriteList": async () => saved ? [card] : [],
+      "VideoLibrary.videoFavoriteSet": async (_item: unknown, favorite: boolean) => { saved = favorite; },
+      "VideoLibrary.videoHistoryGet": async () => null,
+      "Video.detail": async () => { throw new Error("测试视频不可用"); },
+    } },
+  });
+  await app.press("id:nav-follow");
+  expect(app.layout("id:follow-category-bar")?.height).toBe(40);
+  expect(app.shows("id:follow-tab-recording")).toBe(false);
+  expect(app.shows("id:follow-tab-downloads")).toBe(false);
+  expect(app.shows("id:follow-category-downloads")).toBe(false);
+  await app.press("id:follow-tab-video");
+  expect(app.accessibility("id:follow-category-video")?.selected).toBe(true);
+  await app.press("id:follow-category-favorites");
+  const target = "label:打开 收藏作品";
+  await app.waitFor(target);
+  expect(app.shows("label:返回视频发现")).toBe(false);
+  await app.press(target);
+  await app.waitFor("id:video-playback");
+  await app.keyboard.press("escape");
+  await app.waitFor(target);
+  expect(app.accessibility("id:follow-tab-video")?.selected).toBe(true);
+  expect(app.accessibility("id:follow-category-favorites")?.selected).toBe(true);
+  await app.rightClick(target);
+  await app.press("text:取消收藏");
+  await app.waitFor("text:还没有收藏的视频");
+  expect(saved).toBe(false);
+});
+
 test("离线播放从续播位置读取本地弹幕，开关飘屏不访问平台", async () => {
   const segments: number[] = [];
   let online = 0;
@@ -2610,10 +2675,12 @@ test("离线播放从续播位置读取本地弹幕，开关飘屏不访问平�
     } },
   });
   await app.press("id:nav-follow");
-  await app.press("id:follow-tab-downloads");
+  await app.press("id:follow-tab-video");
+  await app.press("id:follow-category-downloads");
   await app.waitFor("id:download-play:offline");
   await app.press("id:download-play:offline");
   await app.waitFor("label:关闭飘屏");
+  expect(app.shows("id:follow-category-bar")).toBe(false);
   await app.press("label:关闭飘屏");
   await app.press("label:开启飘屏");
   await app.waitFor("label:关闭飘屏");
@@ -2625,11 +2692,12 @@ test("删除录制和下载均需确认，取消不写入", async () => {
   let recordingDeletes = 0;
   let downloadRemoves = 0;
   const now = Date.now();
-  let recordings = [{
+  let recordings: NativeRecordingItem[] = [{
     id: "rec-1", sourceKey: "iptv:rec-1", title: "示例录制", userName: "", cover: "", userAvatar: "",
     protocol: "hls", status: "completed", startedAt: now, durationMs: 60_000, sizeBytes: 1024,
     includeDanmaku: false, continueOnLeave: true, danmakuCount: 0,
   }];
+  recordings.push({ ...recordings[0], id: "rec-2", sourceKey: "live:twitch:alpha", title: "主播录制", siteId: "twitch" });
   let downloads = [{
     id: "download-1", kind: "ugc", contentId: "BV1confirm", partId: "1", title: "示例下载", cover: "",
     author: "示例作者", duration: 60, quality: 80, qualityLabel: "1080P", status: "completed",
@@ -2655,8 +2723,13 @@ test("删除录制和下载均需确认，取消不写入", async () => {
   });
 
   await app.press("id:nav-follow");
-  await app.press("id:follow-tab-recording");
-  await app.waitFor("id:recordings-page");
+  await app.press("id:follow-category-recording");
+  await app.waitFor("label:回放 主播录制");
+  expect(app.shows("label:回放 示例录制")).toBe(false);
+  await app.press("id:follow-tab-iptv");
+  await app.press("id:follow-category-iptv-recording");
+  await app.waitFor("label:回放 示例录制");
+  expect(app.shows("label:回放 主播录制")).toBe(false);
   await app.press("label:删除录制");
   await app.waitFor("id:recording-delete-dialog");
   expect(app.texts().join("\n")).toContain("示例录制");
@@ -2671,7 +2744,8 @@ test("删除录制和下载均需确认，取消不写入", async () => {
   await app.waitUntil(() => !app.shows("id:recording-delete-dialog") && !app.shows("id:recording-row"));
   expect(recordingDeletes).toBe(1);
 
-  await app.press("id:follow-tab-downloads");
+  await app.press("id:follow-tab-video");
+  await app.press("id:follow-category-downloads");
   await app.waitFor("id:downloads-list");
   await app.press("id:download-delete:download-1");
   await app.waitFor("id:download-delete-dialog");

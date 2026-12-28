@@ -19,7 +19,7 @@ import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, FeedbackToasts, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
@@ -33,7 +33,7 @@ import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFee
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
-import { useVideoFavorites, videoCardKey as cardKey } from "./videoFavorites";
+import { createVideoFavorites, VideoFavorites, videoCardKey as cardKey } from "./videoFavorites";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { isMobile } from "../shell/device";
 
@@ -217,7 +217,6 @@ export function VideoCatalog(props: {
   onOpen: (route: VideoRoute, image?: VideoImage) => void;
   onBack?: () => void;
   onSearchBack?: () => void;
-  restoreFavoritesFocus?: boolean;
 }) {
   const catalog = props.catalog;
   const view = () => catalog.view();
@@ -252,8 +251,8 @@ export function VideoCatalog(props: {
   const reveal = createCollectionMotion(videoGridColumns, !hasItems());
 
   let searchInput: InputRef | null = null;
-  let restoreFocus: "search" | "favorites" | null = props.restoreFavoritesFocus ? "favorites" : null;
-  cleanup(() => { restoreFocus = null; });
+  let restoreSearchFocus = false;
+  cleanup(() => { restoreSearchFocus = false; });
 
   function openSearch() {
     navigation?.play("forward");
@@ -262,7 +261,7 @@ export function VideoCatalog(props: {
 
   function closeSearch() {
     if (props.onSearchBack) return props.onSearchBack();
-    restoreFocus = "search";
+    restoreSearchFocus = true;
     navigation?.play("back");
     catalog.closeSearch();
   }
@@ -272,11 +271,11 @@ export function VideoCatalog(props: {
     searchInput?.focus();
   }
 
-  function attachEntry(node: ViewRef | null, entry: "search" | "favorites") {
-    if (!node || restoreFocus !== entry) return;
+  function attachSearchEntry(node: ViewRef | null) {
+    if (!node || !restoreSearchFocus) return;
     void node.measure().then((layout) => {
-      if (!layout || restoreFocus !== entry || view() !== "browse") return;
-      restoreFocus = null;
+      if (!layout || !restoreSearchFocus || view() !== "browse") return;
+      restoreSearchFocus = false;
       node.focus();
     });
   }
@@ -331,10 +330,7 @@ export function VideoCatalog(props: {
             testID="video-catalog-back"
             onPress={props.onBack}
           />
-        ) : (
-          <PageAction icon="star" label="视频收藏" quiet testID="video-favorites-open"
-            viewRef={(node) => attachEntry(node, "favorites")} onPress={() => props.onOpen({ kind: "favorites" })} />
-        )}
+        ) : undefined}
         trailing={view() === "browse" ? (
           <View class="flex-row items-center gap-1">
             <If when={catalog.site() === "bilibili"}>
@@ -352,7 +348,7 @@ export function VideoCatalog(props: {
               label="搜索视频"
               accessibilityLabel="搜索视频"
               testID="video-search-open"
-              viewRef={(node) => attachEntry(node, "search")}
+              viewRef={attachSearchEntry}
               onPress={openSearch}
             />
           </View>
@@ -810,45 +806,37 @@ function CatalogCard(props: {
   );
 }
 
-export function VideoFavoritesRoute(props: {
-  active: boolean;
-  onBack: () => void;
-  onOpen: (route: VideoRoute, image?: VideoImage) => void;
-}) {
-  const favorites = useVideoFavorites();
-  const actions = createVideoCardActions();
-  const reveal = createCollectionMotion(videoGridColumns);
-  let scrollTop = 0;
-  let backButton: ViewRef | null = null;
-  effect(() => {
-    if (props.active && !favorites.loading() && !favorites.cards().length) backButton?.focus();
-  });
+export function VideoFavoritesPage(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
+  return <FeedbackToasts><EmbeddedVideoFavorites onOpen={props.onOpen} /></FeedbackToasts>;
+}
+
+function EmbeddedVideoFavorites(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
+  const favorites = createVideoFavorites();
   return (
-    <If when={props.active}>
-      <View class="min-h-0 flex-1" testID="video-favorites">
-        <PageHeader leading={<IconButton icon="arrow-left" label="返回视频发现" size={isMobile ? "touchIcon" : "iconSm"}
-          viewRef={(node) => { backButton = node; }} onPress={props.onBack} />}>
-          <View class="justify-center">
-            <Text role="header" class="text-base font-semibold text-foreground">视频收藏</Text>
-          </View>
-        </PageHeader>
-        <View class={isMobile ? "min-h-0 flex-1 pb-4 pl-4 pt-2" : "mx-auto min-h-0 w-full max-w-[1600px] flex-1 pb-5 pl-5 pt-3"}>
-          <If when={favorites.loading()}><VideoCardSkeletonGrid /></If>
-          <If when={favorites.failed()}>
-            <EmptyState icon="circle-alert" title="无法读取视频收藏" description="请检查本机数据库后重试。"
-              action={<Button label="重试" size="sm" onPress={favorites.retry} />} />
-          </If>
-          <If when={!favorites.failed() && !favorites.loading() && !favorites.cards().length}>
-            <EmptyState icon="star" title="还没有收藏的视频" description="在视频卡片菜单或播放页选择「收藏视频」。" />
-          </If>
-          <If when={favorites.cards().length > 0}>
-            <VideoCardList items={favorites.cards()} actions={actions} label="视频收藏列表" reveal={reveal}
-              scrollTop={scrollTop} onScroll={(offset) => { if (props.active) scrollTop = Math.max(0, offset); }}
-              onOpen={props.onOpen} />
-          </If>
-        </View>
-      </View>
-    </If>
+    <VideoFavorites.Provider value={favorites}>
+      <VideoFavoritesList onOpen={props.onOpen} />
+    </VideoFavorites.Provider>
+  );
+}
+
+function VideoFavoritesList(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
+  const actions = createVideoCardActions();
+  const favorites = actions.favorites;
+  const reveal = createCollectionMotion(videoGridColumns);
+  return (
+    <View testID="video-favorites" class={isMobile ? "min-h-0 flex-1 pb-4 pl-4 pt-2" : "mx-auto min-h-0 w-full max-w-[1600px] flex-1 pb-5 pl-5 pt-3"}>
+      <If when={favorites.loading()}><VideoCardSkeletonGrid /></If>
+      <If when={favorites.failed()}>
+        <EmptyState icon="circle-alert" title="无法读取视频收藏" description="请检查本机数据库后重试。"
+          action={<Button label="重试" size="sm" onPress={favorites.retry} />} />
+      </If>
+      <If when={!favorites.failed() && !favorites.loading() && !favorites.cards().length}>
+        <EmptyState icon="star" title="还没有收藏的视频" description="在视频卡片菜单或播放页选择「收藏视频」。" />
+      </If>
+      <If when={favorites.cards().length > 0}>
+        <VideoCardList items={favorites.cards()} actions={actions} label="视频收藏列表" reveal={reveal} onOpen={props.onOpen} />
+      </If>
+    </View>
   );
 }
 

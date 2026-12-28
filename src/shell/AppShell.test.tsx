@@ -93,6 +93,17 @@ test("仅录制任务活跃时从其他页面进入关注直达录制页签，�
   expect(app.texts()).toContain("anchors");
 });
 
+test("仅 IPTV 录制时直达频道录制，直播与 IPTV 同时录制时保持原分类", async () => {
+  for (const recordingCount of [0, 1]) {
+    const app = await open("./AppShell.test-entry.tsx", {
+      platform: "windows", width: 960, height: 600,
+      host: { params: { recordingCount, iptvRecordingCount: 2 } },
+    });
+    await app.press("id:nav-follow");
+    await app.waitFor(recordingCount ? "text:anchors" : "text:iptv-recording");
+  }
+});
+
 test("Cookie 失效与更新并存时设置入口一并描述两项提醒", async () => {
   const app = await open("./AppShell.test-entry.tsx", {
     platform: "windows",

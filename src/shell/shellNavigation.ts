@@ -17,7 +17,7 @@ export type ShellNavigationOptions = {
   guardNavigation?: (navigate: () => void) => void;
   onOpenIptv?: () => void;
   onOpeningRoom?: (target: LiveRoomTarget) => void;
-  activeRecordingCount?: () => number;
+  activeRecordingCount?: (source?: "live" | "iptv") => number;
   activeDownloadCount?: () => number;
 };
 
@@ -53,13 +53,11 @@ export function createShellNavigation(
   }
 
   function selectFollowViewForActiveTasks() {
-    const recordings = options.activeRecordingCount?.() ?? 0;
-    const downloads = options.activeDownloadCount?.() ?? 0;
-    const current = followView();
-    const currentActive = (current === "recording" && recordings > 0) || (current === "downloads" && downloads > 0);
-    if (currentActive) return;
-    if (recordings > 0 && downloads === 0) followView.set("recording");
-    else if (downloads > 0 && recordings === 0) followView.set("downloads");
+    const active: FollowView[] = [];
+    if (options.activeRecordingCount?.("live")) active.push("recording");
+    if (options.activeRecordingCount?.("iptv")) active.push("iptv-recording");
+    if (options.activeDownloadCount?.()) active.push("downloads");
+    if (active.length === 1) followView.set(active[0]);
   }
 
   function select(next: ShellDestination) {

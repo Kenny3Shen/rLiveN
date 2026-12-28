@@ -5,7 +5,6 @@ type VideoWorkRoute = { kind: VideoWorkKind | "acfun-article"; id: string; partI
 export type VideoSearchRoute = { kind: "search"; site: "bilibili" | "acfun"; keyword: string };
 
 export type VideoRoute =
-  | { kind: "favorites" }
   | VideoSearchRoute
   | VideoWorkRoute
   | { kind: "author"; id: string; title: string }

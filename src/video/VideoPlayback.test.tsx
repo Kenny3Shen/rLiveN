@@ -614,7 +614,7 @@ test("横屏抽屉退场中重新打开不被旧回调关闭，旋转不残留�
   await app.waitUntil(() => app.layout("id:video-sidebar-backdrop") === null);
 }, 15_000);
 
-test("卡片收藏失败可重试，从收藏进入播放再返回取消收藏", async () => {
+test("视频首页不显示收藏入口，卡片收藏可重试并与播放页共享状态", async () => {
   const card = { kind: "ugc", siteId: "bilibili", id: "BV1test", title: "竖屏测试视频", author: "测试作者", cover: "", duration: 120 };
   const writes: boolean[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
@@ -638,50 +638,20 @@ test("卡片收藏失败可重试，从收藏进入播放再返回取消收藏",
   await app.press("id:video-favorite-retry");
   await app.waitFor("text:已收藏到本机");
   expect(app.shows("id:video-playback")).toBe(false);
-  await app.press("id:video-favorites-open");
-  await app.waitFor("id:video-favorites");
+  expect(app.shows("id:video-favorites-open")).toBe(false);
+  expect(app.shows("label:视频收藏")).toBe(false);
   await app.press(target);
   await app.waitFor("label:取消收藏");
   await app.press("role:button[返回]");
-  await app.waitFor("id:video-favorites");
+  await app.waitFor("id:video-catalog");
   await app.rightClick(target);
   await app.press("text:取消收藏");
-  await app.waitFor("text:还没有收藏的视频");
+  await app.waitFor("text:已取消收藏");
   expect(writes).toEqual([true, true, false]);
   await app.waitFor("id:video-favorite-success", { state: "gone" });
-  await app.keyboard.press("escape");
-  await app.waitFor("id:video-catalog");
   await app.rightClick(target);
   await app.waitFor("text:收藏视频");
 }, 15_000);
-
-test("视频收藏读取失败后可重试，同编号番剧和 AcFun 视频独立显示", async () => {
-  let reads = 0;
-  const item = { id: "123", cover: "", author: "", duration: 0 };
-  const app = await open("./VideoPlayback.test-entry.tsx", {
-    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
-    host: { params: { catalog: true } },
-    modules: { "rlive-native": {
-      ...modules["rlive-native"],
-      "Settings.getVideoRecommendApi": async () => "app",
-      "Video.browse": async () => ({ items: [], hasMore: false }),
-      "VideoLibrary.videoFavoriteList": async () => {
-        if (++reads === 1) throw new Error("读取失败");
-        return [{ ...item, kind: "pgc", title: "番剧" }, { ...item, kind: "acfun", title: "A 站视频" }];
-      },
-    } },
-  });
-  await app.press("id:video-favorites-open");
-  await app.waitFor("text:无法读取视频收藏");
-  await app.press("text:重试");
-  await app.waitFor("label:打开 番剧");
-  await app.rightClick("label:打开 A 站视频");
-  await app.press("text:取消收藏");
-  await app.waitFor("label:打开 A 站视频", { state: "gone" });
-  expect(app.shows("label:打开 番剧")).toBe(true);
-  await app.press("label:返回视频发现");
-  await app.waitFor("id:video-catalog");
-});
 
 test("播放页底栏与更多操作共用作品收藏状态，按作品身份保存", async () => {
   const saved: { item: { kind: string; id: string; title: string; duration: number }; favorite: boolean }[] = [];

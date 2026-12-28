@@ -5,17 +5,19 @@ import { AppShell } from "./AppShell";
 function TestEntry() {
   const params = host.params as {
     recordingCount?: number;
+    iptvRecordingCount?: number;
     downloadCount?: number;
     updateAvailable?: boolean;
     expiredCookieDescription?: string;
   } | undefined;
   const recordingCount = signal(params?.recordingCount ?? 0);
+  const iptvRecordingCount = signal(params?.iptvRecordingCount ?? 0);
   const downloadCount = signal(params?.downloadCount ?? 0);
   return (
     <AppShell
       updateAvailable={params?.updateAvailable === true}
       expiredCookieDescription={params?.expiredCookieDescription}
-      activeRecordingCount={() => recordingCount()}
+      activeRecordingCount={(source) => source === "live" ? recordingCount() : source === "iptv" ? iptvRecordingCount() : recordingCount() + iptvRecordingCount()}
       activeDownloadCount={() => downloadCount()}
       history={() => (
         <View testID="history-page" class="flex-1 p-4">
@@ -45,6 +47,7 @@ function TestEntry() {
             testID="follow-test-clear-tasks"
             onPress={() => {
               recordingCount.set(0);
+              iptvRecordingCount.set(0);
               downloadCount.set(0);
             }}
           />
