@@ -228,3 +228,23 @@ test("桌面短视频按列表顺序播放，换片与互动同列且底栏只�
   await app.press("id:shorts-danmaku-toggle");
   await app.waitFor("label:开启飘屏");
 }, 15_000);
+
+test("短视频暂停时拖动进度条立即更新位置并保持暂停", async () => {
+  const app = await openShorts();
+  const video = "id:seekable-video";
+  await app.nativeEvent(video, "load", { duration: 60, size: { width: 720, height: 1280 } });
+  await app.press("id:shorts-gestures");
+  await app.waitFor("label:播放");
+  const thumb = app.layout("role:adjustable[播放进度]")!;
+  await app.touch([{ id: 1, actions: [
+    { type: "down", target: "role:adjustable[播放进度]" },
+    { type: "move", position: { x: thumb.width / 2 + 80, y: thumb.height / 2 } },
+    { type: "up" },
+  ] }]);
+  const seeks = (app.nativeCommands(video) ?? []).filter(({ name }) => name === "seek");
+  expect(seeks).toHaveLength(1);
+  const target = seeks[0].args as number;
+  expect(target).toBeGreaterThan(10);
+  expect(Number(app.accessibility("role:adjustable[播放进度]")?.value)).toBeCloseTo(target, 1);
+  expect(app.shows("label:播放")).toBe(true);
+});

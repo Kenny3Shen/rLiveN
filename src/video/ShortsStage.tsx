@@ -84,7 +84,8 @@ export function ShortsStage(props: {
   const rate = signal(1);
   const autoNext = signal(false);
   const audioOpen = signal(false);
-  const seekPending = linkedSignal(() => { props.src; return false; });
+  const seekTarget = linkedSignal<number | null>(() => { props.src; return null; });
+  const timelinePosition = () => seekTarget() ?? position();
   const focused = signal(false);
   const stageHeight = signal(640);
   const incoming = signal<VideoCard | undefined>();
@@ -106,7 +107,7 @@ export function ShortsStage(props: {
   const rateOpen = linkedSignal(() => { available(); return false; });
   const ownPopupOpen = () => audioOpen() || rateOpen();
   const popupOpen = () => ownPopupOpen() || props.dialogOpen === true;
-  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
+  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && seekTarget() === null && available());
   const holdingSpeed = linkedSignal(() => {
     props.currentItem?.id;
     return false;
@@ -118,7 +119,7 @@ export function ShortsStage(props: {
     duration: duration(),
     rate: playbackRate(),
     advanced: advanced(),
-    seeking: seekPending(),
+    seeking: seekTarget() !== null,
     running: running(),
   }));
 
@@ -129,7 +130,6 @@ export function ShortsStage(props: {
   let stage: ViewRef | undefined;
   let rateTrigger: ViewRef | null = null;
   let lastClock: number | null = null;
-  let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let pendingStep: -1 | 1 | null = null;
   let pendingStepFrame: number | undefined;
@@ -164,10 +164,9 @@ export function ShortsStage(props: {
       pendingSeek = target;
       return;
     }
-    seeking = target;
     seekUntil = Date.now() + 2000;
     lastClock = null;
-    seekPending.set(true);
+    seekTarget.set(target);
     video.seek(target);
   }
 
@@ -196,14 +195,14 @@ export function ShortsStage(props: {
     const src = props.src;
     if (!item || !src || !loaded() || !Number.isFinite(seconds) || seconds < 0) return;
     updateLength(total);
-    if (seeking !== null && Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+    const target = seekTarget();
+    if (target !== null && Math.abs(seconds - target) > 1.5 && Date.now() < seekUntil) return;
     batch(() => {
-      seeking = null;
       if (props.currentItem === item && props.src === src && !paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
       lastClock = seconds;
       if (props.currentItem === item && props.src === src) {
         position.set(seconds);
-        seekPending.set(false);
+        seekTarget.set(null);
       }
     });
   }
@@ -292,7 +291,6 @@ export function ShortsStage(props: {
   effect(() => {
     props.src;
     lastClock = null;
-    seeking = null;
   });
 
   effect(() => {
@@ -321,8 +319,8 @@ export function ShortsStage(props: {
       f: toggleNativeFullScreen,
     }, { when: "notEditing" });
     const arrows = keymap.bind({
-      left: () => seek((seeking ?? position()) - 5),
-      right: () => seek((seeking ?? position()) + 5),
+      left: () => seek(timelinePosition() - 5),
+      right: () => seek(timelinePosition() + 5),
       up: () => animateStep(-1),
       down: () => animateStep(1),
     }, { when: "notEditing", repeat: true });
@@ -340,7 +338,7 @@ export function ShortsStage(props: {
     rateTrigger = null;
   });
 
-  const displayPosition = () => preview() ?? position();
+  const displayPosition = () => preview() ?? timelinePosition();
 
   return (
     <View

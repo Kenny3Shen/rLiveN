@@ -686,3 +686,38 @@ test("播放页顶部控制栏与更多操作共用作品收藏状态，按作�
   expect(saved[1].favorite).toBe(false);
   expect(saved[1].item.id).toBe("BV1test");
 }, 15_000);
+
+test("暂停时拖动进度条立即更新位置、拦截旧进度并在恢复播放后接管", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true, modules,
+  });
+  const video = "id:seekable-video";
+  await app.waitFor(video);
+  await app.nativeEvent(video, "load", { duration: 120, size: { width: 1280, height: 720 } });
+  await app.nativeEvent(video, "progress", { currentTime: 20, duration: 120 });
+  await app.waitFor("label:暂停");
+  await app.press("label:暂停");
+  await app.waitFor("label:播放");
+  const thumb = app.layout("role:adjustable[播放进度]")!;
+  await app.touch([{ id: 1, actions: [
+    { type: "down", target: "role:adjustable[播放进度]" },
+    { type: "move", position: { x: thumb.width / 2 + 100, y: thumb.height / 2 } },
+    { type: "up" },
+  ] }]);
+  const seeks = (app.nativeCommands(video) ?? []).filter(({ name }) => name === "seek");
+  expect(seeks).toHaveLength(1);
+  const target = seeks[0].args as number;
+  expect(target).toBeGreaterThan(30);
+  const position = () => Number(app.accessibility("role:adjustable[播放进度]")?.value);
+  expect(position()).toBeCloseTo(target, 1);
+  expect(app.shows("label:播放")).toBe(true);
+  expect(app.shows("label:暂停")).toBe(false);
+
+  await app.nativeEvent(video, "progress", { currentTime: 20, duration: 120 });
+  expect(position()).toBeCloseTo(target, 1);
+  await app.press("label:播放");
+  await app.waitFor("label:暂停");
+  const next = target + 0.8;
+  await app.nativeEvent(video, "progress", { currentTime: next, duration: 120 });
+  expect(position()).toBeCloseTo(next, 1);
+});

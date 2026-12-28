@@ -80,7 +80,8 @@ export function SeekablePlayer(props: {
   const shorts = props.controls === "shorts";
   const audioOpen = signal(false);
   const chaptersOpen = signal(false);
-  const seekPending = linkedSignal(() => { props.src; return false; });
+  const seekTarget = linkedSignal<number | null>(() => { props.src; return null; });
+  const timelinePosition = () => seekTarget() ?? position();
   const focused = signal(false);
   const isActive = () => props.active !== false;
   const effectivePaused = () => paused() || !isActive();
@@ -98,7 +99,7 @@ export function SeekablePlayer(props: {
   const rateOpen = linkedSignal(() => { available(); return false; });
   const popupOpen = () => audioOpen() || rateOpen() || chaptersOpen() || props.dialogOpen === true;
   // 控制栏休眠与显示常亮只跟随播放状态，媒体进度更新不算用户活动。
-  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && !seekPending() && available());
+  const running = computed(() => isActive() && advanced() && !paused() && !buffering() && seekTarget() === null && available());
   const holdingSpeed = linkedSignal(() => {
     props.src;
     if (shorts) props.itemKey;
@@ -107,7 +108,7 @@ export function SeekablePlayer(props: {
   const accelerated = computed(() => holdingSpeed() && running() && !popupOpen());
   const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
-    position: position(), duration: duration(), rate: playbackRate(), advanced: advanced(), seeking: seekPending(),
+    position: position(), duration: duration(), rate: playbackRate(), advanced: advanced(), seeking: seekTarget() !== null,
     running: running(),
   }));
   const { fullScreen, toggleFullScreen, restoreWindowMode } = props.fullscreen ?? createPlayerFullscreen({
@@ -146,22 +147,20 @@ export function SeekablePlayer(props: {
   let lastClock: number | null = null;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
   let stageLongPressConsumed = false;
-  let seeking: number | null = null;
   let pendingSeek: number | null = null;
   let seekUntil = 0;
   const sources = () => props.src && !failure() ? [props.src] : [];
 
   function seek(seconds: number) {
     if (!Number.isFinite(seconds) || failure()) return;
+    const target = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
     if (!video || !loaded()) {
-      pendingSeek = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
+      pendingSeek = target;
       return;
     }
-    const target = Math.max(0, duration() > 0 ? Math.min(duration(), seconds) : seconds);
-    seeking = target;
     seekUntil = Date.now() + 2000;
     lastClock = null;
-    seekPending.set(true);
+    seekTarget.set(target);
     video.seek(target);
     ended.set(false);
   }
@@ -186,11 +185,6 @@ export function SeekablePlayer(props: {
     onStop: () => { if (!paused() && !ended()) togglePause(); },
   });
 
-  function resetSourcePlayback() {
-    lastClock = null;
-    seeking = null;
-  }
-
   function updateLength(seconds: number) {
     if (Number.isFinite(seconds) && seconds > 0) length.set(seconds);
   }
@@ -198,13 +192,13 @@ export function SeekablePlayer(props: {
   function updateClock(seconds: number, total: number) {
     if (!loaded() || !Number.isFinite(seconds) || seconds < 0) return;
     updateLength(total);
-    if (seeking !== null && Math.abs(seconds - seeking) > 1.5 && Date.now() < seekUntil) return;
+    const target = seekTarget();
+    if (target !== null && (effectivePaused() || (Math.abs(seconds - target) > 1.5 && Date.now() < seekUntil))) return;
     batch(() => {
-      seeking = null;
       if (!paused() && lastClock !== null && seconds > lastClock + 0.01) advanced.set(true);
       lastClock = seconds;
       position.set(seconds);
-      seekPending.set(false);
+      seekTarget.set(null);
     });
   }
 
@@ -252,7 +246,7 @@ export function SeekablePlayer(props: {
 
   effect(() => {
     props.src;
-    resetSourcePlayback();
+    lastClock = null;
   });
   effect(() => {
     if (platform.os !== "android" || !isActive()) return;
@@ -283,7 +277,7 @@ export function SeekablePlayer(props: {
       space: wake(togglePause), k: wake(togglePause), m: wake(togglePlayerAudioMute), f: wake(toggleNativeFullScreen),
     }, { when: "notEditing" });
     const arrows = keymap.bind({
-      left: wake(() => seek((seeking ?? position()) - 5)), right: wake(() => seek((seeking ?? position()) + 5)),
+      left: wake(() => seek(timelinePosition() - 5)), right: wake(() => seek(timelinePosition() + 5)),
       up: wake(() => shorts ? step(-1) : setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) + 5)),
       down: wake(() => shorts ? step(1) : setPlayerAudioVolume((playerAudioMuted() ? 0 : playerAudioVolumePercent()) - 5)),
     }, { when: "notEditing", repeat: true });
@@ -363,7 +357,7 @@ export function SeekablePlayer(props: {
               onEnd={() => {
                 if (!current() || !advanced()) return;
                 if (props.repeat) { seek(0); return; }
-                batch(() => { ended.set(true); paused.set(true); position.set(duration() || position()); });
+                batch(() => { ended.set(true); paused.set(true); seekTarget.set(null); position.set(duration() || position()); });
                 props.onEnded?.();
               }}
               onError={() => { if (current()) nativeFailure.set("播放器无法打开此媒体。"); }}
@@ -383,7 +377,7 @@ export function SeekablePlayer(props: {
           feedback={() => accelerated() ? "3 倍速播放中"
             : preview() !== null ? `${formatMediaTime(preview()!)} / ${formatMediaTime(duration())}` : null}
           onPress={(event) => { if (!popupOpen()) tap(event); }}
-          seek={{ enabled: () => available() && loaded() && duration() > 0, position, duration, onPreview: preview.set, onSeek: seek }}
+          seek={{ enabled: () => available() && loaded() && duration() > 0, position: timelinePosition, duration, onPreview: preview.set, onSeek: seek }}
           canHold={() => running() && !popupOpen()}
           onHold={holdingSpeed.set} onActivity={chrome.reveal}
           locked={() => locked() || !isActive() || popupOpen()}
@@ -433,7 +427,7 @@ export function SeekablePlayer(props: {
         <View class={shorts ? "mx-auto min-w-0 max-w-xl flex-1 gap-1" : "min-w-0 flex-1 gap-1"}>
           {props.mediaInfo}
           <MediaTimeline
-            position={preview() ?? position()}
+            position={preview() ?? timelinePosition()}
             duration={duration()}
             disabled={!loaded() || !available()}
             onPreview={preview.set}
