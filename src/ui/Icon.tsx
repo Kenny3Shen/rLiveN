@@ -86,6 +86,7 @@ import smilePlusIcon from "./icons/smile-plus.svg";
 import smartphoneIcon from "./icons/smartphone.svg";
 import squareIcon from "./icons/square.svg";
 import starIcon from "./icons/star.svg";
+import starFilledIcon from "./icons/star-filled.svg";
 import sunIcon from "./icons/sun.svg";
 import timerIcon from "./icons/timer.svg";
 import trashIcon from "./icons/trash.svg";
@@ -187,6 +188,7 @@ const sources = {
   smartphone: smartphoneIcon,
   square: squareIcon,
   star: starIcon,
+  "star-filled": starFilledIcon,
   sun: sunIcon,
   timer: timerIcon,
   trash: trashIcon,

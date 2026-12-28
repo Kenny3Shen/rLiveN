@@ -653,7 +653,7 @@ test("视频首页不显示收藏入口，卡片收藏可重试并与播放页�
   await app.waitFor("text:收藏视频");
 }, 15_000);
 
-test("播放页底栏与更多操作共用作品收藏状态，按作品身份保存", async () => {
+test("播放页顶部控制栏与更多操作共用作品收藏状态，按作品身份保存", async () => {
   const saved: { item: { kind: string; id: string; title: string; duration: number }; favorite: boolean }[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
@@ -664,9 +664,13 @@ test("播放页底栏与更多操作共用作品收藏状态，按作品身份�
       },
     } },
   });
-  const toggle = "id:video-favorite-toggle";
+  const toggle = "id:seekable-player-hud >> id:video-favorite-toggle";
   await app.waitUntil(() => app.enabled(toggle));
+  expect(app.shows("id:video-playback-actions >> id:video-favorite-toggle")).toBe(false);
   expect(app.shows("label:收藏视频")).toBe(true);
+  await app.waitUntil(() => app.enabled("id:video-window-fill"));
+  await app.press("id:video-window-fill");
+  await app.waitFor("id:video-playback-actions", { state: "gone" });
   await app.press(toggle);
   await app.waitUntil(() => app.shows("label:取消收藏"));
   expect(saved).toHaveLength(1);
