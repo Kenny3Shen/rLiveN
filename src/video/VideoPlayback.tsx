@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, effect, openUrl, platform, resource, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, openUrl, platform, resource, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -10,12 +10,13 @@ import { playerAudioMuted, playerAudioVolume } from "../player/playerAudioPrefer
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
 import { VideoDubbingSettingsSection } from "../settings/VideoDubbingSettingsSection";
-import { Button, FeedbackToasts, Icon, IconButton, MediaActionTile, mediaIconSize, SwapIcon } from "../ui";
+import { Button, FeedbackToasts, Icon, IconButton, MediaActionTile, mediaIconSize, Submenu, SwapIcon } from "../ui";
 import { createDrawerMotion, createEntrance, createTabTransition, spinMotion } from "../ui/motion";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { ImageTransition } from "../ui/imageTransition";
-import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
-import { readCaptionCues, VideoOverlays } from "./VideoOverlays";
+import { MediaMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
+import { VideoOverlays } from "./VideoOverlays";
+import { createVideoSecondaryCaptions, readCaptionCues } from "./videoCaptions";
 import { VideoComments } from "./VideoComments";
 import { videoErrorText } from "./videoFeed";
 import { VideoDanmakuList, VideoDanmakuToggle, createVideoDanmaku } from "./VideoDanmaku";
@@ -28,6 +29,17 @@ import { isMobile } from "../shell/device";
 import { createVideoDubbing } from "./videoDubbing";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
+
+function VideoStageNotice(props: { message: string; failed: boolean; testID: string }) {
+  return <If when={props.message}>
+    {(message) => <View class="max-w-80 flex-row items-center gap-2 rounded-lg bg-media-popover px-3 py-2" testID={props.testID}>
+      <If when={!props.failed}>
+        <View class={`shrink-0 ${spinMotion}`}><Icon name="loader-circle" size={16} tone="media" /></View>
+      </If>
+      <Text accessibilityLiveRegion="polite" class={props.failed ? "min-w-0 text-sm text-destructive" : "min-w-0 text-sm text-media-controls-foreground"}>{message()}</Text>
+    </View>}
+  </If>;
+}
 
 function matchesHistory(part: VideoPart, record: VideoHistoryItem): boolean {
   if (record.kind === "acfun") return part.id === record.partId;
@@ -391,7 +403,6 @@ function VideoPartPlayback(props: {
   const download = signal<DownloadTarget | null>(null);
   const clock = signal<PlaybackClock>({ position: 0, duration: part.duration, rate: 1, advanced: false, running: false, seeking: false });
   const captionOpen = signal(false);
-  let captionTrigger: ViewRef | null = null;
   const actionsOpen = signal(false);
   let afterActionsClose: (() => void) | undefined;
   const filterOpen = signal(false);
@@ -426,8 +437,18 @@ function VideoPartPlayback(props: {
   );
   const captions = () => playerMeta()?.subtitles ?? [];
   const captionsDisabled = () => !captions().length && playerMeta.state() !== "errored";
-  const captionSource = () => captions().find((track) => track.lan === selectedCaption())?.url;
+  const primaryCaptionTrack = computed(() => captions().find((track) => track.lan === selectedCaption()));
+  const captionSource = () => primaryCaptionTrack()?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
+  const primaryCaptionCues = () => captionSource() && captionCues.state() === "ready" ? captionCues() : undefined;
+  const secondaryCaption = createVideoSecondaryCaptions({
+    enabled: platform.os === "windows",
+    active: () => props.active && !props.audioOnly,
+    tracks: captions,
+    primaryTrack: primaryCaptionTrack,
+    primaryCues: primaryCaptionCues,
+    position: () => clock().advanced ? clock().position : resume(),
+  });
   const dubbing = createVideoDubbing({
     tracks: captions,
     active: () => props.active,
@@ -446,6 +467,13 @@ function VideoPartPlayback(props: {
   const follows = resource(() => kind === "ugc" && Boolean(work.authorId), () => videoLibrary.load());
   const followed = () => follows()?.follows.some((value) => value.mid === work.authorId) ?? false;
   const savingFollow = signal(false);
+
+  function toggleCaption(language: string) {
+    batch(() => {
+      selectedCaption.set(selectedCaption() === language ? null : language);
+      secondaryCaption.select(null);
+    });
+  }
 
   function saveClock(clock: PlaybackClock) {
     if (Math.abs(clock.position - lastSavedPosition) < 0.1) return;
@@ -564,7 +592,6 @@ function VideoPartPlayback(props: {
   cleanup(() => {
     closed = true;
     seek = undefined;
-    captionTrigger = null;
     props.onPopupChange(false);
     if (sessionId) NativeVideo.close(sessionId);
     if (watch) saveClock(watch);
@@ -592,16 +619,13 @@ function VideoPartPlayback(props: {
           onNext={props.onNextPart} audioOnly={props.audioOnly}
           dialogOpen={download() !== null || actionsOpen() || captionOpen() || filterOpen() || commentDialogOpen()}
           onDialogOpenChange={props.onPopupChange}
-          renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={captionSource() && captionCues.state() === "ready" ? captionCues() ?? [] : []} />}
+          renderOverlay={(mediaClock) => <VideoOverlays clock={mediaClock} danmaku={props.showDanmaku ? danmaku.items() : []} appearance={danmaku.appearance()} captions={primaryCaptionCues() ?? []} secondaryCaptions={secondaryCaption.cues()} />}
           stageActions={
-            <If when={platform.os === "windows" && props.active && dubbing.notice()}>
-              {(message) => <View class="absolute right-3 top-14 ml-3 max-w-80 flex-row items-center gap-2 rounded-lg bg-media-popover px-3 py-2"
-                style={{ pointerEvents: "none" }} testID="video-dubbing-notice">
-                <If when={!dubbing.status().failed}>
-                  <View class={`shrink-0 ${spinMotion}`}><Icon name="loader-circle" size={16} tone="media" /></View>
-                </If>
-                <Text accessibilityLiveRegion="polite" class={dubbing.status().failed ? "min-w-0 text-sm text-destructive" : "min-w-0 text-sm text-media-controls-foreground"}>{message()}</Text>
-              </View>}
+            <If when={platform.os === "windows" && props.active && (secondaryCaption.notice() || dubbing.notice())}>
+              <View class="absolute inset-x-3 top-14 items-end gap-2" style={{ pointerEvents: "none" }}>
+                <VideoStageNotice message={secondaryCaption.notice()} failed={secondaryCaption.failed()} testID="video-caption-notice" />
+                <VideoStageNotice message={dubbing.notice()} failed={dubbing.status().failed} testID="video-dubbing-notice" />
+              </View>
             </If>
           }
           hudLeading={<VideoHomeButton onPress={props.onHome} />}
@@ -645,31 +669,41 @@ function VideoPartPlayback(props: {
             <If when={work.parts.length > 1 || work.collection?.parts.length}><MediaMenuOption size="compact" label="自动切集" checked={props.autoNext} toggle onSelect={props.onAutoNext} /></If>
           </>}
           overlayAction={<VideoOverlayActions bilibili={work.siteId === "bilibili"} showDanmaku={props.showDanmaku} onDanmaku={props.onDanmaku}>
-              <MediaHoverMenu
-                disabled={captionsDisabled}
+              <MediaMenu
+                open={captionOpen()}
+                glass={false}
                 placement="top" align="end" offset={6} margin={8}
-                radiusClass="rounded-xl" popupClass="w-44 p-1"
+                radiusClass="rounded-xl" popupClass={platform.os === "windows" ? "w-52 p-1" : "w-44 p-1"}
                 accessibilityLabel="平台字幕菜单"
-                onCancel={() => captionTrigger?.focus()}
                 onOpenChange={({ open }) => captionOpen.set(open)}
-                trigger={(events) => (
-                  <Button {...events} variant="media" size="media" accessibilityLabel="平台字幕" disabled={captionsDisabled()}
-                    viewRef={(node) => { captionTrigger = node; }}
+                trigger={(
+                  <Button variant="media" size="media" accessibilityLabel="平台字幕" disabled={captionsDisabled()}
                     selected={selectedCaption() !== null} testID="video-captions-toggle"
                     class={captionOpen() ? "bg-media-control-hover" : undefined}>
                     <SwapIcon name={selectedCaption() ? "captions" : "captions-off"} size={mediaIconSize()} tone="media" />
                   </Button>
                 )}
               >
-                <MediaMenuOption label="关闭字幕" checked={!selectedCaption()} testID="video-captions-off" onSelect={() => selectedCaption.set(null)} />
                 <Each of={captions()} key={(track) => track.lan}>
-                  {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan} testID={`video-captions-${track().lan}`} onSelect={() => selectedCaption.set(track().lan)} />}
+                  {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan} toggle testID={`video-captions-${track().lan}`} onSelect={() => toggleCaption(track().lan)} />}
                 </Each>
                 <If when={playerMeta.state() === "errored"}>
                   <MediaMenuOption label="重试读取字幕列表" onSelect={() => void playerMeta.refetch()} />
                 </If>
                 <If when={captionSource() && captionCues.state() === "errored"}>
                   <MediaMenuOption label="重试加载字幕" onSelect={() => void captionCues.refetch()} />
+                </If>
+                <If when={secondaryCaption.options().length > 0}>
+                  <MediaMenuSeparator />
+                  <Submenu trigger={<MediaMenuOption label="双语字幕" submenu testID="video-captions-secondary-menu" />}>
+                    <MediaMenuOption label="仅显示主字幕" checked={!secondaryCaption.selected()} testID="video-captions-secondary-off" onSelect={() => secondaryCaption.select(null)} />
+                    <Each of={secondaryCaption.options()} key={(option) => option.language}>
+                      {(option) => <MediaMenuOption label={option().label} checked={secondaryCaption.selected() === option().language} testID={`video-captions-secondary-${option().language}`} onSelect={() => secondaryCaption.select(option())} />}
+                    </Each>
+                    <If when={secondaryCaption.failed()}>
+                      <MediaMenuOption label="重试加载副字幕" onSelect={secondaryCaption.retry} />
+                    </If>
+                  </Submenu>
                 </If>
                 <If when={platform.os === "windows" && captions().length > 0}>
                   <MediaMenuSeparator />
@@ -678,7 +712,7 @@ function VideoPartPlayback(props: {
                   <MediaMenuOption label="中文配音" checked={dubbing.language() === "zh"} testID="video-dubbing-zh" onSelect={() => dubbing.language.set("zh")} />
                   <MediaMenuOption label="英语配音" checked={dubbing.language() === "en"} testID="video-dubbing-en" onSelect={() => dubbing.language.set("en")} />
                 </If>
-              </MediaHoverMenu>
+              </MediaMenu>
           </VideoOverlayActions>}
           panelAction={
             <If when={isMobile || !props.immersive}>

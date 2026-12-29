@@ -23,7 +23,7 @@ type MediaPopupProps = {
 
 type PopupLifecycle = Pick<PopoverProps, "open" | "defaultOpen" | "onPosition" | "onOpen" | "onClose" | "onOpenChange">;
 
-function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
+function createMediaPopup(props: MediaPopupProps & PopupLifecycle & { glass?: boolean }) {
   const hostWindow = currentWindow();
   const bounds = signal<Bounds | null>(null);
   const positioned = signal(false);
@@ -32,7 +32,7 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle) {
   const ready = () => open() && positioned();
   const glassVisible = linkedSignal(() => ready() && reduceMotion());
   const fitsWindow = () => {
-    if (!platform.desktop) return false;
+    if (!platform.desktop || props.glass === false) return false;
     const frame = bounds();
     if (!frame) return false;
     const { width, height } = hostWindow.state()?.contentBounds.size ?? windowSize();
@@ -180,9 +180,9 @@ export function MediaPanel(props: {
   );
 }
 
-export function MediaMenu(props: MenuProps & MediaPopupProps) {
+export function MediaMenu(props: MenuProps & MediaPopupProps & { glass?: boolean }) {
   if (isMobile) {
-    const [, native] = split(props, ["radiusClass", "popupClass"]);
+    const [, native] = split(props, ["radiusClass", "popupClass", "glass"]);
     return (
       <Menu
         {...native}
@@ -195,7 +195,7 @@ export function MediaMenu(props: MenuProps & MediaPopupProps) {
     );
   }
   const [surface, native] = split(props, [
-    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass",
+    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass", "glass",
     "open", "defaultOpen", "onPosition", "onOpen", "onOpenChange", "onClose",
   ]);
   const {
@@ -357,9 +357,10 @@ export function MediaMenuOption(props: {
   layout?: "row" | "tile";
   checked?: boolean;
   toggle?: boolean;
+  submenu?: boolean;
   disabled?: boolean;
   testID?: string;
-  onSelect: () => void;
+  onSelect?: () => void;
 }) {
   return (
     <MenuItem
@@ -373,6 +374,7 @@ export function MediaMenuOption(props: {
     >
       <Text class={`min-w-0 flex-1 text-sm text-media-controls-foreground ${props.size === "compact" ? "truncate font-medium" : ""}`}>{props.label}</Text>
       <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
+      <If when={props.submenu}><Icon name="chevron-right" size={14} tone="media" /></If>
     </MenuItem>
   );
 }

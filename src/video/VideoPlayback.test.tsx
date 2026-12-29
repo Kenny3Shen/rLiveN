@@ -437,6 +437,147 @@ test("Windows 无字幕时禁用平台字幕按钮，播放设置不再列出配
   expect(app.shows("id:video-dubbing-zh")).toBe(false);
 }, 15_000);
 
+const captionTrigger = "id:video-captions-toggle";
+const captionSubmenu = "id:video-captions-secondary-menu";
+const primaryCaption = "id:video-caption-primary";
+const secondaryCaption = "id:video-caption-secondary";
+const chineseTrack = { lan: "zh-CN", label: "简体中文", url: "https://example.test/zh.vtt" };
+const englishTrack = { lan: "en", label: "English", url: "https://example.test/en.vtt" };
+const chineseVtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n主字幕";
+
+test("Windows 字幕默认关闭，二级菜单提供其他平台语言并优先使用人工轨", async () => {
+  const loaded: string[] = [];
+  const japaneseTrack = { lan: "ja", label: "日语", url: "https://example.test/ja.vtt" };
+  const traditionalTrack = { lan: "zh-TW", label: "繁体中文", url: "https://example.test/zh-tw.vtt" };
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.playerMeta": async () => ({ subtitles: [chineseTrack, { lan: "ai-en", label: "自动英语", url: "https://example.test/ai.vtt" }, englishTrack, japaneseTrack, traditionalTrack], chapters: [] }),
+      "Video.subtitle": async (url: string) => {
+        loaded.push(url);
+        return url === chineseTrack.url ? chineseVtt : "WEBVTT\n\n00:00:02.000 --> 00:00:06.000\nEnglish line";
+      },
+    } },
+  });
+  await app.waitUntil(() => app.enabled(captionTrigger));
+  await app.press(captionTrigger);
+  expect(app.shows(captionSubmenu)).toBe(false);
+  expect(app.shows("关闭字幕")).toBe(false);
+  expect(app.accessibility("id:video-captions-zh-CN")?.checked).toBe("false");
+  expect(loaded).toEqual([]);
+  await app.press("id:video-captions-zh-CN");
+  await app.press(captionTrigger);
+  expect(app.shows("id:video-captions-secondary-en")).toBe(false);
+  await app.keyboard.press("end");
+  for (let index = 0; index < 3; index++) await app.keyboard.press("up");
+  await app.keyboard.press("right");
+  await app.waitFor("id:video-captions-secondary-en");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-captions-secondary-en", { state: "gone" });
+  expect(app.shows(captionSubmenu)).toBe(true);
+  await app.press(captionSubmenu);
+  expect(app.shows("id:video-captions-secondary-zh-cn")).toBe(false);
+  expect(app.shows("id:video-captions-secondary-zh-tw")).toBe(true);
+  expect(app.shows("id:video-captions-secondary-ja")).toBe(true);
+  expect(app.shows("Google 翻译为英语")).toBe(false);
+  await app.press("id:video-captions-secondary-en");
+  await app.waitUntil(() => loaded.length === 2);
+  expect(loaded).toEqual([chineseTrack.url, englishTrack.url]);
+  await app.press(captionTrigger);
+  await app.press(captionSubmenu);
+  expect(app.accessibility("id:video-captions-secondary-en")?.checked).toBe("true");
+  await app.press("id:video-captions-secondary-off");
+  await app.press(captionTrigger);
+  await app.press(captionSubmenu);
+  expect(app.accessibility("id:video-captions-secondary-off")?.checked).toBe("true");
+  await app.press("id:video-captions-secondary-ja");
+  await app.waitUntil(() => loaded.includes(japaneseTrack.url));
+  await app.press(captionTrigger);
+  await app.press("id:video-captions-en");
+  await app.press(captionTrigger);
+  expect(app.accessibility("id:video-captions-en")?.checked).toBe("true");
+  await app.press(captionSubmenu);
+  expect(app.accessibility("id:video-captions-secondary-off")?.checked).toBe("true");
+  await app.press("id:video-captions-secondary-zh-tw");
+  await app.waitUntil(() => loaded.includes(traditionalTrack.url));
+  await app.press(captionTrigger);
+  await app.press("id:video-captions-en");
+  await app.press(captionTrigger);
+  expect(app.accessibility("id:video-captions-en")?.checked).toBe("false");
+  expect(app.shows(captionSubmenu)).toBe(false);
+}, 15_000);
+
+test("Windows 双语字幕分别按播放时钟显示，跳转时隐藏", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, reducedMotion: true,
+    host: { params: { captionClock: true } },
+  });
+  expect(app.shows(primaryCaption)).toBe(false);
+  expect(app.shows(secondaryCaption)).toBe(false);
+  await app.press("开始播放");
+  await app.waitFor(primaryCaption);
+  expect(app.shows(secondaryCaption)).toBe(false);
+  await app.press("推进至两轨重叠");
+  await app.waitFor(secondaryCaption);
+  expect(app.layout(primaryCaption)!.y).toBeLessThan(app.layout(secondaryCaption)!.y);
+  await app.press("推进至主字幕结束");
+  await app.waitFor(primaryCaption, { state: "gone" });
+  expect(app.shows(secondaryCaption)).toBe(true);
+  await app.press("开始跳转");
+  await app.waitFor(secondaryCaption, { state: "gone" });
+}, 15_000);
+
+test("Windows 双语字幕明确选择才翻译，失败保留主字幕选项并可重试，关闭后忽略失败", async () => {
+  const requests: unknown[] = [];
+  let fail: ((reason: Error) => void) | undefined;
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.playerMeta": async () => ({ subtitles: [chineseTrack], chapters: [] }),
+      "Video.subtitle": async () => chineseVtt,
+      "LiveCaptions.translateBatch": async (texts: string[], from: string, to: string) => {
+        requests.push({ texts, from, to });
+        if (requests.length === 1) throw new Error("测试翻译失败");
+        if (requests.length === 2) return ["Translated line"];
+        return new Promise<string[]>((_, reject) => { fail = reject; });
+      },
+    } },
+  });
+  await app.waitUntil(() => app.enabled(captionTrigger));
+  await app.press(captionTrigger);
+  await app.press("id:video-captions-zh-CN");
+  await app.press(captionTrigger);
+  await app.press(captionSubmenu);
+  await app.waitFor("Google 翻译为英语");
+  expect(requests).toEqual([]);
+  await app.press("id:video-captions-secondary-en");
+  await app.waitFor("无法翻译副字幕");
+  expect(requests).toEqual([{ texts: ["主字幕"], from: "auto", to: "en" }]);
+  await app.press(captionTrigger);
+  expect(app.accessibility("id:video-captions-zh-CN")?.checked).toBe("true");
+  await app.press(captionSubmenu);
+  await app.press("重试加载副字幕");
+  await app.waitUntil(() => requests.length === 2);
+  await app.waitFor("id:video-caption-notice", { state: "gone" });
+  await app.press(captionTrigger);
+  await app.press(captionSubmenu);
+  await app.press("id:video-captions-secondary-off");
+  await app.press(captionTrigger);
+  await app.press(captionSubmenu);
+  await app.press("id:video-captions-secondary-en");
+  await app.waitFor("正在翻译副字幕");
+  await app.waitUntil(() => fail !== undefined);
+  await app.press(captionTrigger);
+  await app.press("id:video-captions-zh-CN");
+  fail?.(new Error("关闭后的翻译失败"));
+  await app.waitFor("id:video-caption-notice", { state: "gone" });
+  await app.press(captionTrigger);
+  expect(app.shows(captionSubmenu)).toBe(false);
+  expect(app.shows("id:video-caption-notice")).toBe(false);
+}, 15_000);
+
 test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单", async () => {
   const selected: string[] = [];
   const disposed: string[] = [];
@@ -480,7 +621,7 @@ test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单
   await app.waitFor("id:video-dubbing-en");
   expect(app.layout("id:video-dubbing-en")!.y).toBe(english.y);
   expect(app.texts().filter((text) => text === loadingMessage)).toEqual([loadingMessage]);
-  expect(app.accessibility("id:video-captions-off")?.checked).toBe("true");
+  expect(app.accessibility("id:video-captions-en")?.checked).toBe("false");
   expect(app.accessibility("id:video-dubbing-zh")?.checked).toBe("true");
   await app.press("id:video-dubbing-en");
   await app.waitUntil(() => selected.length === 2);

@@ -2,7 +2,7 @@ import { cleanup, computed, effect, resource, signal, untracked, type Accessor }
 import { Video, VideoDubbing } from "rlive-native";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { dubbingPreferences, loadDubbingPreferences } from "../settings/videoDubbingPreferences";
-import { readCaptionCues } from "./VideoOverlays";
+import { readCaptionCues } from "./videoCaptions";
 
 export type DubbingLanguage = "off" | "zh" | "en";
 export type DubbingStatus = { speaking: boolean; message: string; failed: boolean };

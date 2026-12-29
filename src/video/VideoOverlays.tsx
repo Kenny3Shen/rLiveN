@@ -6,36 +6,7 @@ import { createVideoDanmakuClock, planVideoDanmakuRamp } from "./videoDanmakuClo
 import { createVideoDanmakuTimeline, type VideoDanmakuPlacement } from "./videoDanmakuTimeline";
 import { isMobile } from "../shell/device";
 import { mobileFullscreenActive } from "../player/fullscreen";
-
-type CaptionCue = { start: number; end: number; text: string };
-
-function clockSeconds(time: string): number {
-  return time.replace(",", ".").split(":").reduce((result, part) => result * 60 + Number(part), 0);
-}
-
-export function readCaptionCues(source: string): CaptionCue[] {
-  if (!source || source.length > 2 * 1024 * 1024) return [];
-  if (source.trimStart().startsWith("{")) {
-    try {
-      const parsed: { body?: { from: number; to: number; content: string }[] } = JSON.parse(source);
-      return (parsed.body ?? []).filter((cue) => typeof cue.content === "string" && Number.isFinite(cue.from) && cue.to > cue.from)
-        .map((cue) => ({ start: cue.from, end: cue.to, text: cue.content }));
-    } catch { return []; }
-  }
-  const cues: CaptionCue[] = [];
-  for (const block of source.trim().split(/\r?\n\s*\r?\n/)) {
-    const lines = block.split(/\r?\n/);
-    const timeIndex = lines.findIndex((line) => line.includes("-->"));
-    if (timeIndex < 0) continue;
-    const [startText, endText] = lines[timeIndex].trim().split(/\s+-->\s+/);
-    if (!startText || !endText) continue;
-    const start = clockSeconds(startText);
-    const end = clockSeconds(endText.split(/\s+/)[0]);
-    const text = lines.slice(timeIndex + 1).join("\n").replace(/<[^>]*>/g, "");
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start && text) cues.push({ start, end, text });
-  }
-  return cues;
-}
+import type { CaptionCue } from "./videoCaptions";
 
 const STEP_END = Easing.steps(1, "end");
 
@@ -47,11 +18,18 @@ export function VideoOverlays(props: {
   danmaku: readonly VideoDanmakuItem[];
   appearance: DanmakuAppearance;
   captions: readonly CaptionCue[];
+  secondaryCaptions?: readonly CaptionCue[];
 }) {
-  const cue = computed(() => {
+  const captionPosition = computed(() => {
     const clock = props.clock();
-    return clock.advanced && !clock.seeking ? props.captions.find(({ start, end }) => start <= clock.position && clock.position < end)?.text : undefined;
+    return clock.advanced && !clock.seeking ? clock.position : undefined;
   });
+  const captionAt = (cues: readonly CaptionCue[] | undefined) => {
+    const position = captionPosition();
+    return position === undefined ? undefined : cues?.find(({ start, end }) => start <= position && position < end)?.text;
+  };
+  const primaryCaption = computed(() => captionAt(props.captions));
+  const secondaryCaption = computed(() => captionAt(props.secondaryCaptions));
   const playhead = createAnimatedValue(0);
   const updateClock = createVideoDanmakuClock();
   const window = signal<DanmakuWindow | null>(null);
@@ -173,8 +151,15 @@ export function VideoOverlays(props: {
   return (
     <View class="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
       <Canvas class="absolute inset-0" draw={(context, { width, height }) => draw(context, width, height)} />
-      <If when={cue()}>
-        {(text) => <View class="absolute inset-x-8 bottom-20 items-center"><Text class="line-clamp-3 rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground">{text()}</Text></View>}
+      <If when={Boolean(primaryCaption() || secondaryCaption())}>
+        <View class="absolute inset-x-8 bottom-20 items-center gap-1">
+          <If when={primaryCaption()}>
+            {(text) => <Text testID="video-caption-primary" class={`rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground ${secondaryCaption() ? "line-clamp-2" : "line-clamp-3"}`}>{text()}</Text>}
+          </If>
+          <If when={secondaryCaption()}>
+            {(text) => <Text testID="video-caption-secondary" class="line-clamp-2 rounded-md bg-media-stage/80 px-3 py-1 text-center text-base text-media-controls-foreground">{text()}</Text>}
+          </If>
+        </View>
       </If>
     </View>
   );
