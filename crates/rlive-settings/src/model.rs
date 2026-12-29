@@ -21,6 +21,11 @@ pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
     "proxy_mode",
     "asr_model",
     "live_start_notifications_enabled",
+    "video_dubbing_chinese_voice",
+    "video_dubbing_english_voice",
+    "video_dubbing_volume",
+    "video_dubbing_original_volume",
+    "video_dubbing_auto_translate",
 ];
 
 /// 可由用户在「设置 → 外观配置 → 主页入口」中隐藏的导航入口 id。
@@ -46,6 +51,10 @@ pub const DANMAKU_FONT_STROKE_DEFAULT: f32 = default_danmaku_font_stroke(IS_MOBI
 pub const ASR_FONT_SIZE_MIN: u32 = 12;
 pub const ASR_FONT_SIZE_MAX: u32 = 48;
 pub const ASR_FONT_SIZE_DEFAULT: u32 = 20;
+pub const VIDEO_DUBBING_VOLUME_DEFAULT: u32 = 100;
+pub const VIDEO_DUBBING_ORIGINAL_VOLUME_DEFAULT: u32 = 20;
+pub const VIDEO_DUBBING_CHINESE_VOICES: &[&str] = &["serena", "vivian", "uncle_fu"];
+pub const VIDEO_DUBBING_ENGLISH_VOICES: &[&str] = &["ryan", "aiden"];
 
 /// 播放器弹幕描边只接受半像素步进；损坏或越界值回到当前默认值。
 ///
@@ -97,6 +106,18 @@ pub fn normalize_asr_recognition_preferences(settings: &mut AppSettings) {
         seen.insert(word.to_lowercase())
     });
     settings.asr_hotwords.truncate(100);
+}
+
+/// 修复 AI 配音音色和音量，保证手工修改的旧记录与界面使用同一套范围。
+pub fn normalize_video_dubbing_preferences(settings: &mut AppSettings) {
+    if !VIDEO_DUBBING_CHINESE_VOICES.contains(&settings.video_dubbing_chinese_voice.as_str()) {
+        settings.video_dubbing_chinese_voice = "serena".to_owned();
+    }
+    if !VIDEO_DUBBING_ENGLISH_VOICES.contains(&settings.video_dubbing_english_voice.as_str()) {
+        settings.video_dubbing_english_voice = "ryan".to_owned();
+    }
+    settings.video_dubbing_volume = settings.video_dubbing_volume.min(100);
+    settings.video_dubbing_original_volume = settings.video_dubbing_original_volume.min(100);
 }
 
 /// 录制弹幕伴生文件转换为 ASS 字幕时使用的外观、排版与过滤设置。
@@ -347,6 +368,21 @@ pub struct AppSettings {
     pub asr_translation_from: String,
     /// Google 翻译目标语言，`auto` 表示自动选择。
     pub asr_translation_to: String,
+    /// AI 配音的中文音色：`serena`、`vivian` 或 `uncle_fu`。
+    #[serde(default = "default_video_dubbing_chinese_voice")]
+    pub video_dubbing_chinese_voice: String,
+    /// AI 配音的英语音色：`ryan` 或 `aiden`。
+    #[serde(default = "default_video_dubbing_english_voice")]
+    pub video_dubbing_english_voice: String,
+    /// AI 配音音量，百分比 0 ..= 100。
+    #[serde(default = "default_video_dubbing_volume")]
+    pub video_dubbing_volume: u32,
+    /// 朗读配音时保留的原声音量，百分比 0 ..= 100。
+    #[serde(default = "default_video_dubbing_original_volume")]
+    pub video_dubbing_original_volume: u32,
+    /// 缺少目标语言字幕时，是否自动翻译另一种语言的字幕。
+    #[serde(default = "default_video_dubbing_auto_translate")]
+    pub video_dubbing_auto_translate: bool,
     /// 本设备的自定义 IPTV M3U 地址（可选）。
     ///
     /// 播放列表 URL 可能标识私有来源或包含访问 token，
@@ -422,6 +458,26 @@ fn default_asr_model() -> String {
     "qwen3".into()
 }
 
+fn default_video_dubbing_chinese_voice() -> String {
+    "serena".into()
+}
+
+fn default_video_dubbing_english_voice() -> String {
+    "ryan".into()
+}
+
+fn default_video_dubbing_volume() -> u32 {
+    VIDEO_DUBBING_VOLUME_DEFAULT
+}
+
+fn default_video_dubbing_original_volume() -> u32 {
+    VIDEO_DUBBING_ORIGINAL_VOLUME_DEFAULT
+}
+
+fn default_video_dubbing_auto_translate() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -466,6 +522,11 @@ impl Default for AppSettings {
             asr_translation_enabled: false,
             asr_translation_from: "auto".into(),
             asr_translation_to: "zh-CN".into(),
+            video_dubbing_chinese_voice: default_video_dubbing_chinese_voice(),
+            video_dubbing_english_voice: default_video_dubbing_english_voice(),
+            video_dubbing_volume: default_video_dubbing_volume(),
+            video_dubbing_original_volume: default_video_dubbing_original_volume(),
+            video_dubbing_auto_translate: default_video_dubbing_auto_translate(),
             iptv_custom_m3u_url: None,
             legacy_recording_continue_after_leave: false,
             legacy_danmaku_collision_mode: None,
@@ -510,6 +571,37 @@ impl AppSettings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn video_dubbing_defaults_backfill_and_normalize() {
+        let mut legacy = serde_json::to_value(AppSettings::default()).unwrap();
+        for field in [
+            "video_dubbing_chinese_voice",
+            "video_dubbing_english_voice",
+            "video_dubbing_volume",
+            "video_dubbing_original_volume",
+            "video_dubbing_auto_translate",
+        ] {
+            legacy.as_object_mut().unwrap().remove(field);
+        }
+        let settings = crate::decode_saved_settings(&legacy.to_string()).unwrap();
+        assert_eq!(settings.video_dubbing_chinese_voice, "serena");
+        assert_eq!(settings.video_dubbing_english_voice, "ryan");
+        assert_eq!(settings.video_dubbing_volume, 100);
+        assert_eq!(settings.video_dubbing_original_volume, 20);
+        assert!(settings.video_dubbing_auto_translate);
+
+        let mut invalid = settings;
+        invalid.video_dubbing_chinese_voice = "unknown".into();
+        invalid.video_dubbing_english_voice = "unknown".into();
+        invalid.video_dubbing_volume = 101;
+        invalid.video_dubbing_original_volume = 101;
+        normalize_video_dubbing_preferences(&mut invalid);
+        assert_eq!(invalid.video_dubbing_chinese_voice, "serena");
+        assert_eq!(invalid.video_dubbing_english_voice, "ryan");
+        assert_eq!(invalid.video_dubbing_volume, 100);
+        assert_eq!(invalid.video_dubbing_original_volume, 100);
+    }
 
     #[test]
     fn mobile_danmaku_defaults_use_compact_font_with_outline() {

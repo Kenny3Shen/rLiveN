@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import type { LiveCaptionPreferences } from "rlive-native";
+import type { LiveCaptionPreferences, VideoDubbingPreferences } from "rlive-native";
 
 function nativeModules(overrides: Record<string, (...args: any[]) => unknown> = {}) {
   return {
@@ -849,6 +849,34 @@ test("手机热词面板关闭动画结束后可重开，返回先取消编辑",
   await app.back();
   await app.waitFor(hotwords + "-drawer", { state: "gone" });
   expect(app.shows("id:settings-playback-back")).toBe(true);
+}, 15_000);
+
+test("Windows 全局配音设置保存失败可重试，保留其他音色、音量和翻译偏好", async () => {
+  const initial = { chineseVoice: "serena", englishVoice: "aiden", volume: 65, originalVolume: 10, autoTranslate: false };
+  const saved: VideoDubbingPreferences[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 900,
+    modules: nativeModules({
+      "Settings.getVideoDubbingPreferences": async () => initial,
+      "Settings.setVideoDubbingPreferences": async (preferences: VideoDubbingPreferences) => {
+        saved.push(preferences);
+        if (saved.length === 1) throw new Error("settings read only");
+        return preferences;
+      },
+    }),
+  });
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-dubbing-zh");
+  await app.scroll("id:settings-playback-scroll", 640);
+  await app.press("id:settings-dubbing-zh");
+  await app.press("text:Uncle Fu");
+  await app.waitFor("id:settings-dubbing-save-error");
+  expect(saved[0]).toEqual({ ...initial, chineseVoice: "uncle_fu" });
+  expect(app.shows("id:settings-dubbing-zh >> text:Serena")).toBe(true);
+  await app.press("id:settings-dubbing-save-retry");
+  await app.waitFor("id:settings-dubbing-save-error", { state: "gone" });
+  expect(saved[1]).toEqual(saved[0]);
+  expect(app.accessibility("id:settings-dubbing-translate")?.checked).toBe("false");
 }, 15_000);
 
 test("字幕设置自动保存，失败后可重试并应用原生返回值", async () => {

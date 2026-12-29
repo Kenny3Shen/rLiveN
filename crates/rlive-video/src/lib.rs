@@ -1,10 +1,11 @@
 //! Bilibili 与 AcFun 视频点播业务。
 //!
-//! 该 crate 只负责站点请求、解析与可播放源解析。NSH 桥接、本机媒体中继和
+//! 该 crate 负责站点请求、可播放源解析与字幕配音时间轴。NSH 桥接、本机媒体中继和
 //! 账号/代理设置留在 `ext/rlive-native`；下载持久化与视频关注历史不属于这里。
 
 mod acfun;
 mod bilibili;
+pub mod dubbing;
 mod http;
 mod model;
 

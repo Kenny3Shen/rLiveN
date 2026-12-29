@@ -63,6 +63,8 @@ export function SeekablePlayer(props: {
   audioOnly?: boolean;
   repeat?: boolean;
   active?: boolean;
+  /** 叠加在用户音量偏好之上的播放输出增益，0 到 1；用于配音时压低原声。 */
+  outputVolume?: number;
 }) {
   const mobile = !platform.desktop;
   const mobileVideo = mobile && props.controls !== "shorts";
@@ -338,7 +340,7 @@ export function SeekablePlayer(props: {
               focusable={false}
               paused={effectivePaused()}
               muted={playerAudioMuted() || !isActive()}
-              volume={playerAudioVolume()}
+              volume={playerAudioVolume() * Math.min(1, Math.max(0, props.outputVolume ?? 1))}
               rate={playbackRate()}
               onLoad={({ duration: seconds, size }) => {
                 if (!current()) return;

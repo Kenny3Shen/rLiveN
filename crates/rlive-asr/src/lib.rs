@@ -1,8 +1,8 @@
-//! 本地流式 ASR 模型生命周期与转写服务（CrispASR + Qwen3-ASR / xASR）。
+//! 基于 CrispASR 的本地语音模型生命周期与推理服务，包括流式字幕识别和
+//! Qwen3-TTS CustomVoice 文字朗读。
 //!
-//! 模型刻意不在应用启动时下载或加载。用户必须在设置中主动开启，
-//! `enable` 才会启动后台任务。音频由 Web 播放器以 16 kHz 单声道
-//! f32 PCM 提供。
+//! 不在应用启动时下载或加载模型。开启语音字幕后，ASR 接收 16 kHz 单声道
+//! f32 PCM；开启视频配音后，TTS 独立加载并生成 24 kHz 单声道 f32 PCM。
 //!
 //! CrispASR 运行库按平台在首次启用时下载（见 `runtime`），经 `libloading` 加载。
 //! 两个模型都是离线调用：`stream` 用 Silero VAD 分句，语句进行中只重解码
@@ -14,6 +14,9 @@ mod crispasr;
 mod download;
 mod runtime;
 mod stream;
+mod tts;
+
+pub use self::tts::{TtsLanguage, TtsManager};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -77,6 +80,11 @@ const SPEAKER_MODEL: ModelFile = ModelFile {
 };
 
 const RUNTIME_DIR_NAME: &str = "crispasr-runtime";
+static RUNTIME_ASSETS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) async fn lock_runtime_assets() -> tokio::sync::MutexGuard<'static, ()> {
+    RUNTIME_ASSETS_LOCK.lock().await
+}
 
 /// 旧版 sherpa-onnx 留在 `models/asr` 下的资产，切换后不再使用。
 const LEGACY_MODEL_ENTRIES: &[&str] = &[
@@ -1139,6 +1147,7 @@ impl AsrManager {
         .await
         .map_err(|_| AppError::new("asr_runtime_probe", "字幕运行库检测失败"))?
         .map_err(|reason| AppError::new("asr_unsupported", reason))?;
+        let runtime_assets = lock_runtime_assets().await;
         let runtime_dir = &self.inner.runtime_dir;
         let runtime_installed = package.is_installed(runtime_dir);
         let missing_models: Vec<_> = required_models(options)
@@ -1201,6 +1210,7 @@ impl AsrManager {
             runtime::remove_stale_entries(package, &runtime_root);
         })
         .await;
+        drop(runtime_assets);
 
         tokio::fs::create_dir_all(&self.inner.model_dir)
             .await

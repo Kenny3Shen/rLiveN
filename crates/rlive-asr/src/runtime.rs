@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use rlive_live::error::{AppError, AppResult};
 
@@ -368,6 +368,7 @@ fn select_package(
 }
 
 static LOADED: OnceLock<&'static RuntimePackage> = OnceLock::new();
+static LOAD_LOCK: Mutex<()> = Mutex::new(());
 
 /// 进程内已加载的运行库包。
 pub fn loaded() -> Option<&'static RuntimePackage> {
@@ -376,6 +377,9 @@ pub fn loaded() -> Option<&'static RuntimePackage> {
 
 /// 加载已安装的包；进程内只能加载一个包。
 pub fn load(package: &'static RuntimePackage, runtime_root: &Path) -> AppResult<()> {
+    let _loading = LOAD_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if !package.is_installed(runtime_root) {
         return Err(AppError::new("asr_runtime_load", "字幕运行库文件不完整"));
     }

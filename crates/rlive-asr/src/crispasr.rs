@@ -2,8 +2,8 @@
 //!
 //! 运行库不是构建输入：首次启用字幕时才从 CrispASR release 下载到应用数据目录，
 //! 这里用 `libloading` 按绝对路径加载并常驻到进程结束（ggml 的 GPU 后端不支持
-//! 安全卸载）。只声明 rLive 用到的符号：Qwen3-ASR / xASR 会话、Silero VAD 增量打分，
-//! 以及 TitaNet 说话人嵌入。
+//! 安全卸载）。只声明 rLive 用到的符号：Qwen3-ASR / xASR 会话、Qwen3-TTS
+//! 合成会话、Silero VAD 增量打分，以及 TitaNet 说话人嵌入。
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -48,6 +48,13 @@ type VadFree = unsafe extern "C" fn(*mut c_void);
 type TitanetInit = unsafe extern "C" fn(*const c_char, i32) -> *mut c_void;
 type TitanetEmbed = unsafe extern "C" fn(*mut c_void, *const f32, i32, *mut f32) -> i32;
 type TitanetFree = unsafe extern "C" fn(*mut c_void);
+type SessionSynthesize = unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_int) -> *mut f32;
+type SessionSetCodecPath = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+type SessionSetSpeakerName = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+type SessionSetTargetLanguage = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+type SessionOutputSampleRate = unsafe extern "C" fn(*mut c_void) -> c_int;
+type SessionLastSynthError = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+type PcmFree = unsafe extern "C" fn(*mut f32);
 type RuntimeVersion = unsafe extern "C" fn() -> *const c_char;
 
 const C_API_VERSION: &str = "0.7.1";
@@ -69,6 +76,13 @@ struct Api {
     titanet_init: TitanetInit,
     titanet_embed: TitanetEmbed,
     titanet_free: TitanetFree,
+    session_synthesize: SessionSynthesize,
+    session_set_codec_path: SessionSetCodecPath,
+    session_set_speaker_name: SessionSetSpeakerName,
+    session_set_target_language: SessionSetTargetLanguage,
+    session_output_sample_rate: SessionOutputSampleRate,
+    session_last_synth_error: SessionLastSynthError,
+    pcm_free: PcmFree,
 }
 
 struct LoadedRuntime {
@@ -177,6 +191,16 @@ unsafe fn resolve(library: &Library) -> Result<Api, String> {
             titanet_init: symbol(library, b"crispasr_titanet_init\0")?,
             titanet_embed: symbol(library, b"crispasr_titanet_embed\0")?,
             titanet_free: symbol(library, b"crispasr_titanet_free\0")?,
+            session_synthesize: symbol(library, b"crispasr_session_synthesize\0")?,
+            session_set_codec_path: symbol(library, b"crispasr_session_set_codec_path\0")?,
+            session_set_speaker_name: symbol(library, b"crispasr_session_set_speaker_name\0")?,
+            session_set_target_language: symbol(
+                library,
+                b"crispasr_session_set_target_language\0",
+            )?,
+            session_output_sample_rate: symbol(library, b"crispasr_session_output_sample_rate\0")?,
+            session_last_synth_error: symbol(library, b"crispasr_session_last_synth_error\0")?,
+            pcm_free: symbol(library, b"crispasr_pcm_free\0")?,
         })
     }
 }
@@ -224,7 +248,10 @@ impl Session {
         };
         let handle = unsafe { (api.session_open)(model.as_ptr(), backend.as_ptr(), &params) };
         if handle.is_null() {
-            return Err("CrispASR could not open the ASR model".to_string());
+            return Err(format!(
+                "CrispASR 无法打开 {} 模型",
+                backend.to_string_lossy()
+            ));
         }
         Ok(Self { handle })
     }
@@ -271,6 +298,70 @@ impl Drop for Session {
         if let Ok(api) = api() {
             unsafe { (api.session_close)(self.handle) };
         }
+    }
+}
+
+pub struct TtsSession(Session);
+
+impl TtsSession {
+    pub fn open(model: &Path, codec: &Path, threads: i32, use_gpu: bool) -> Result<Self, String> {
+        let api = api()?;
+        let codec = path_cstring(codec)?;
+        let session = Session::open(model, "qwen3-tts-customvoice", threads, use_gpu)?;
+        let status = unsafe { (api.session_set_codec_path)(session.handle, codec.as_ptr()) };
+        if status != 0 {
+            return Err(format!("Qwen3-TTS 声码器加载失败（{status}）"));
+        }
+        Ok(Self(session))
+    }
+
+    pub fn synthesize(
+        &mut self,
+        text: &str,
+        voice: &str,
+        language: &str,
+    ) -> Result<Vec<f32>, String> {
+        let api = api()?;
+        let text = CString::new(text).map_err(|_| "合成文本包含 NUL".to_string())?;
+        let voice = CString::new(voice).map_err(|_| "音色名包含 NUL".to_string())?;
+        let language = CString::new(language).map_err(|_| "合成语言包含 NUL".to_string())?;
+        let handle = self.0.handle;
+        let voice_status = unsafe { (api.session_set_speaker_name)(handle, voice.as_ptr()) };
+        if voice_status != 0 {
+            return Err(format!("Qwen3-TTS 不支持所选音色（{voice_status}）"));
+        }
+        let language_status =
+            unsafe { (api.session_set_target_language)(handle, language.as_ptr()) };
+        if language_status != 0 {
+            return Err(format!("Qwen3-TTS 不支持所选语言（{language_status}）"));
+        }
+        let mut samples = 0;
+        let pcm = unsafe { (api.session_synthesize)(handle, text.as_ptr(), &mut samples) };
+        if pcm.is_null() || samples <= 0 {
+            if !pcm.is_null() {
+                unsafe { (api.pcm_free)(pcm) };
+            }
+            let error = unsafe { (api.session_last_synth_error)(handle) };
+            let error = if error.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(error) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            return Err(if error.is_empty() {
+                "Qwen3-TTS 语音合成失败".to_string()
+            } else {
+                format!("Qwen3-TTS 语音合成失败：{error}")
+            });
+        }
+        let rate = unsafe { (api.session_output_sample_rate)(handle) };
+        let output = unsafe { std::slice::from_raw_parts(pcm, samples as usize) }.to_vec();
+        unsafe { (api.pcm_free)(pcm) };
+        if rate != 24_000 {
+            return Err(format!("Qwen3-TTS 输出采样率异常：{rate} Hz"));
+        }
+        Ok(output)
     }
 }
 

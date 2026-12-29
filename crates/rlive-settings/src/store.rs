@@ -11,6 +11,7 @@ use crate::SETTINGS_KEY;
 use crate::model::{
     AppSettings, DANMAKU_MERGE_WINDOW_SECONDS_MAX, HOME_ENTRY_IDS, RecordingAssSettings,
     normalize_asr_recognition_preferences, normalize_danmaku_font_stroke,
+    normalize_video_dubbing_preferences,
 };
 
 /// 设置存储读写失败。
@@ -331,6 +332,7 @@ pub fn get_with_status(
     normalize_danmaku_preferences(&mut settings);
     settings.normalize_video_blocked_uploaders();
     normalize_asr_preferences(&mut settings);
+    normalize_video_dubbing_preferences(&mut settings);
     normalize_recording_preferences(&mut settings);
     Ok((settings, true))
 }
@@ -350,6 +352,7 @@ pub fn set(
     normalize_danmaku_preferences(&mut normalized);
     normalized.normalize_video_blocked_uploaders();
     normalize_asr_preferences(&mut normalized);
+    normalize_video_dubbing_preferences(&mut normalized);
     normalize_recording_preferences(&mut normalized);
     let json = serde_json::to_string(&normalized).map_err(|e| {
         SettingsStoreError::new(

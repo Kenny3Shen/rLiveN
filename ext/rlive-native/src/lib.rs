@@ -22,6 +22,7 @@ mod device_levels;
 mod diagnostics;
 mod display_power;
 mod douyu_checkin;
+mod dub_audio;
 mod follow;
 mod images;
 mod iptv;
@@ -46,6 +47,7 @@ mod types;
 mod unicode;
 mod video;
 mod video_download;
+mod video_dubbing;
 mod video_library;
 
 use std::path::{Path, PathBuf};
@@ -75,7 +77,7 @@ pub(crate) use rlive_live::http_client::client_for_route;
 pub(crate) use settings::configured_proxy_route;
 pub use settings::{
     BlockedVideoAuthor, DanmakuAppearance, DanmakuFilter, LiveCaptionPreferences,
-    LiveSitePreferences, ProxySettings, StartupPreferences,
+    LiveSitePreferences, ProxySettings, StartupPreferences, VideoDubbingPreferences,
 };
 pub(crate) use store::{read_database, write_database};
 pub use types::{DanmakuSendHistoryItem, HistoryItem, VideoFavoriteItem, VideoHistoryItem};
@@ -367,6 +369,31 @@ impl Settings {
         run(move || {
             store::write(None, |connection| {
                 settings::set_live_caption_preferences(connection, preferences)
+            })
+        })
+        .await
+    }
+
+    /// 读取 AI 配音音色、音量与自动翻译偏好；没有数据库时返回默认值，不创建数据库。
+    pub async fn get_video_dubbing_preferences() -> Result<VideoDubbingPreferences, String> {
+        run(
+            || match store::read(None, settings::get_video_dubbing_preferences) {
+                Err(error) if error.code() == "history_database_missing" => {
+                    Ok(VideoDubbingPreferences::default())
+                }
+                result => result,
+            },
+        )
+        .await
+    }
+
+    /// 规范化并保存 AI 配音偏好，不覆盖数据库中的其他设置。
+    pub async fn set_video_dubbing_preferences(
+        preferences: VideoDubbingPreferences,
+    ) -> Result<VideoDubbingPreferences, String> {
+        run(move || {
+            store::write_or_create(|connection| {
+                settings::set_video_dubbing_preferences(connection, preferences)
             })
         })
         .await
@@ -675,6 +702,7 @@ fn native(registry: &mut Registry) {
     registry.module::<chat_send::LiveDanmakuSend>();
     registry.module::<unicode::Unicode>();
     registry.module::<video::Video>();
+    registry.module::<video_dubbing::VideoDubbing>();
 }
 
 #[cfg(target_os = "android")]

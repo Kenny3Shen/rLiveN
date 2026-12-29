@@ -8,6 +8,7 @@ use rlive_settings::{
         AppSettings, BACKFILLED_SETTINGS_FIELDS, DANMAKU_FONT_STROKE_MAX, DANMAKU_FONT_STROKE_MIN,
         DANMAKU_MERGE_WINDOW_SECONDS_MAX, ProxyMode, VideoRecommendApi, normalize_asr_font_size,
         normalize_asr_recognition_preferences, normalize_danmaku_font_stroke,
+        normalize_video_dubbing_preferences,
     },
     site::{SitePreferenceError, SitePreferences, update_site_preferences},
 };
@@ -164,6 +165,54 @@ impl LiveCaptionPreferences {
             asr_font_size: self.font_size,
             ..AppSettings::default()
         })
+    }
+}
+
+/// AI 配音的音色、音量与自动翻译偏好。
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct VideoDubbingPreferences {
+    /// 中文音色：`serena`、`vivian` 或 `uncle_fu`。
+    pub chinese_voice: String,
+    /// 英语音色：`ryan` 或 `aiden`。
+    pub english_voice: String,
+    /// 配音音量，百分比 0 ..= 100。
+    pub volume: u32,
+    /// 朗读时保留的原声音量，百分比 0 ..= 100。
+    pub original_volume: u32,
+    /// 缺少目标语言字幕时，是否自动翻译另一种语言的字幕。
+    pub auto_translate: bool,
+}
+
+impl From<AppSettings> for VideoDubbingPreferences {
+    fn from(mut settings: AppSettings) -> Self {
+        normalize_video_dubbing_preferences(&mut settings);
+        Self {
+            chinese_voice: settings.video_dubbing_chinese_voice,
+            english_voice: settings.video_dubbing_english_voice,
+            volume: settings.video_dubbing_volume,
+            original_volume: settings.video_dubbing_original_volume,
+            auto_translate: settings.video_dubbing_auto_translate,
+        }
+    }
+}
+
+impl Default for VideoDubbingPreferences {
+    fn default() -> Self {
+        AppSettings::default().into()
+    }
+}
+
+impl VideoDubbingPreferences {
+    fn normalized(self) -> Self {
+        AppSettings {
+            video_dubbing_chinese_voice: self.chinese_voice,
+            video_dubbing_english_voice: self.english_voice,
+            video_dubbing_volume: self.volume,
+            video_dubbing_original_volume: self.original_volume,
+            video_dubbing_auto_translate: self.auto_translate,
+            ..AppSettings::default()
+        }
+        .into()
     }
 }
 
@@ -428,6 +477,46 @@ pub(crate) fn get_live_caption_preferences(
     connection: &Connection,
 ) -> Result<LiveCaptionPreferences> {
     read_preserved_settings(connection).map(Into::into)
+}
+
+pub(crate) fn get_video_dubbing_preferences(
+    connection: &Connection,
+) -> Result<VideoDubbingPreferences> {
+    read_preserved_settings(connection).map(Into::into)
+}
+
+pub(crate) fn set_video_dubbing_preferences(
+    connection: &Connection,
+    preferences: VideoDubbingPreferences,
+) -> Result<VideoDubbingPreferences> {
+    let preferences = preferences.normalized();
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if let Some(raw) = saved(&transaction)? {
+        decode_for_preserved_update(&raw)?;
+        let patch = serde_json::json!({
+            "video_dubbing_chinese_voice": &preferences.chinese_voice,
+            "video_dubbing_english_voice": &preferences.english_voice,
+            "video_dubbing_volume": preferences.volume,
+            "video_dubbing_original_volume": preferences.original_volume,
+            "video_dubbing_auto_translate": preferences.auto_translate,
+        });
+        transaction.execute(
+            "UPDATE settings_kv SET value = json_patch(value, ?1) WHERE key = ?2",
+            params![patch.to_string(), SETTINGS_KEY],
+        )?;
+    } else {
+        let settings = AppSettings {
+            video_dubbing_chinese_voice: preferences.chinese_voice.clone(),
+            video_dubbing_english_voice: preferences.english_voice.clone(),
+            video_dubbing_volume: preferences.volume,
+            video_dubbing_original_volume: preferences.original_volume,
+            video_dubbing_auto_translate: preferences.auto_translate,
+            ..AppSettings::default()
+        };
+        insert_settings(&transaction, &settings, "无法保存 AI 配音设置")?;
+    }
+    transaction.commit()?;
+    Ok(preferences)
 }
 
 pub(crate) fn set_recording_preferences(
@@ -1426,6 +1515,111 @@ mod tests {
         original["asr_translation_from"] = "en".into();
         original["asr_translation_to"] = "auto".into();
         assert_eq!(updated, original);
+    }
+
+    #[test]
+    fn video_dubbing_defaults_legacy_fields_and_preserves_other_settings() {
+        let connection = database();
+        assert_eq!(
+            get_video_dubbing_preferences(&connection).unwrap(),
+            VideoDubbingPreferences {
+                chinese_voice: "serena".into(),
+                english_voice: "ryan".into(),
+                volume: 100,
+                original_volume: 20,
+                auto_translate: true,
+            }
+        );
+        assert!(saved(&connection).unwrap().is_none());
+
+        let mut original = serde_json::to_value(AppSettings::default()).unwrap();
+        original["theme"] = "dark".into();
+        original["future_setting"] = serde_json::json!({"keep": true});
+        for field in [
+            "video_dubbing_chinese_voice",
+            "video_dubbing_english_voice",
+            "video_dubbing_volume",
+            "video_dubbing_original_volume",
+            "video_dubbing_auto_translate",
+        ] {
+            original.as_object_mut().unwrap().remove(field);
+        }
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1, ?2)",
+                params![SETTINGS_KEY, original.to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            get_video_dubbing_preferences(&connection).unwrap(),
+            VideoDubbingPreferences::default()
+        );
+
+        let saved_preferences = set_video_dubbing_preferences(
+            &connection,
+            VideoDubbingPreferences {
+                chinese_voice: "uncle_fu".into(),
+                english_voice: "aiden".into(),
+                volume: 70,
+                original_volume: 10,
+                auto_translate: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            get_video_dubbing_preferences(&connection).unwrap(),
+            saved_preferences
+        );
+        let updated: serde_json::Value =
+            serde_json::from_str(&saved(&connection).unwrap().unwrap()).unwrap();
+        assert_eq!(updated["theme"], "dark");
+        assert_eq!(updated["future_setting"], original["future_setting"]);
+        assert_eq!(updated["video_dubbing_chinese_voice"], "uncle_fu");
+        assert_eq!(updated["video_dubbing_english_voice"], "aiden");
+        assert_eq!(updated["video_dubbing_volume"], 70);
+        assert_eq!(updated["video_dubbing_original_volume"], 10);
+        assert_eq!(updated["video_dubbing_auto_translate"], false);
+    }
+
+    #[test]
+    fn video_dubbing_preferences_normalize_invalid_values() {
+        let connection = database();
+        let normalized = set_video_dubbing_preferences(
+            &connection,
+            VideoDubbingPreferences {
+                chinese_voice: "unknown".into(),
+                english_voice: "unknown".into(),
+                volume: 101,
+                original_volume: 900,
+                auto_translate: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(normalized.chinese_voice, "serena");
+        assert_eq!(normalized.english_voice, "ryan");
+        assert_eq!(normalized.volume, 100);
+        assert_eq!(normalized.original_volume, 100);
+        assert!(!normalized.auto_translate);
+        assert_eq!(
+            get_video_dubbing_preferences(&connection).unwrap(),
+            normalized
+        );
+    }
+
+    #[test]
+    fn video_dubbing_types_match_the_ts_contract() {
+        let typescript = nsh_core::element::declarations(&crate::registry(), &[]);
+        for signature in [
+            "getVideoDubbingPreferences(): Promise<VideoDubbingPreferences>;",
+            "setVideoDubbingPreferences(preferences: VideoDubbingPreferences): Promise<VideoDubbingPreferences>;",
+            "chineseVoice: string;",
+            "englishVoice: string;",
+            "volume: number;",
+            "originalVolume: number;",
+            "autoTranslate: boolean;",
+        ] {
+            assert!(typescript.contains(signature), "缺少 {signature}");
+        }
     }
 
     #[test]

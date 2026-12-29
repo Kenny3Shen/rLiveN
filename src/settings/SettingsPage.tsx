@@ -1,4 +1,4 @@
-import { effect, keymap, signal, View } from "nsh";
+import { effect, keymap, platform, signal, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { isMobile } from "../shell/device";
 import { AboutSettingsSection } from "./AboutSettingsSection";
@@ -9,6 +9,7 @@ import { DanmakuFilterSettingsSection } from "./DanmakuFilterSettingsSection";
 import { DataManagementSettingsSection } from "./DataManagementSettingsSection";
 import { HomeEntrySettingsSection } from "./HomeEntrySettingsSection";
 import { LiveCaptionSettingsSection } from "./LiveCaptionSettingsSection";
+import { VideoDubbingSettingsSection } from "./VideoDubbingSettingsSection";
 import {
   LiveStartNotificationSettingsSection,
   type LiveStartNotificationControls,
@@ -140,6 +141,9 @@ export function SettingsPage(props: {
               </If>
               <DanmakuAppearanceSettingsSection />
               <LiveCaptionSettingsSection onDialogOpenChange={dialogOpen.set} />
+              <If when={platform.os === "windows"}>
+                <VideoDubbingSettingsSection />
+              </If>
               <DanmakuFilterSettingsSection onDialogOpenChange={dialogOpen.set} />
             </If>
 
