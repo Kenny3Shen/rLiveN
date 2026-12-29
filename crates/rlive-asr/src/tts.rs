@@ -6,7 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use rlive_live::error::{AppError, AppResult};
-use rlive_settings::model::{VIDEO_DUBBING_CHINESE_VOICES, VIDEO_DUBBING_ENGLISH_VOICES};
+use rlive_settings::model::{
+    VIDEO_DUBBING_CHINESE_VOICES, VIDEO_DUBBING_ENGLISH_VOICES, VIDEO_DUBBING_MODEL_06B,
+    VIDEO_DUBBING_MODEL_17B,
+};
 use rlive_settings::proxy::ProxyRoute;
 
 use super::crispasr::TtsSession;
@@ -15,12 +18,20 @@ use super::{ModelFile, RUNTIME_DIR_NAME, asr_download_client, download, lock_run
 
 const MODEL_DIR_NAME: &str = "models/tts";
 
-const QWEN3_TTS_MODEL: ModelFile = ModelFile {
+const QWEN3_TTS_06B: ModelFile = ModelFile {
     label: "Qwen3-TTS 0.6B CustomVoice Q8 模型",
     file_name: "qwen3-tts-12hz-0.6b-customvoice-q8_0.gguf",
     url: "https://huggingface.co/cstr/qwen3-tts-0.6b-customvoice-GGUF/resolve/29094dcb46f19b0898616aa9aeb876aa9aa6e086/qwen3-tts-12hz-0.6b-customvoice-q8_0.gguf",
     size: 967_980_192,
     sha256: "5227dcbc4df7c5533341d111cc469fa491a48e722b23dd10f553181b52dff2d9",
+};
+
+const QWEN3_TTS_17B: ModelFile = ModelFile {
+    label: "Qwen3-TTS 1.7B CustomVoice Q8 模型",
+    file_name: "qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf",
+    url: "https://huggingface.co/cstr/qwen3-tts-1.7b-customvoice-GGUF/resolve/4b5b1f6433ab161098601c0bcdc8a69dbf0830ad/qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf",
+    size: 2_042_225_952,
+    sha256: "3985813e21a3f27407110ba3afcd8f12ebc19734a5160ec31992637cd62aa67e",
 };
 
 const QWEN3_TTS_CODEC: ModelFile = ModelFile {
@@ -31,7 +42,16 @@ const QWEN3_TTS_CODEC: ModelFile = ModelFile {
     sha256: "70dc95dbfdd9aa5d9d406236ff771d061bf17b0cda02a72513953355606e719b",
 };
 
-const TTS_MODELS: [&ModelFile; 2] = [&QWEN3_TTS_MODEL, &QWEN3_TTS_CODEC];
+const TTS_ASSETS: [&ModelFile; 3] = [&QWEN3_TTS_06B, &QWEN3_TTS_17B, &QWEN3_TTS_CODEC];
+
+fn model_assets(model: &str) -> AppResult<[&'static ModelFile; 2]> {
+    let model = match model {
+        VIDEO_DUBBING_MODEL_06B => &QWEN3_TTS_06B,
+        VIDEO_DUBBING_MODEL_17B => &QWEN3_TTS_17B,
+        _ => return Err(AppError::new("tts_model_invalid", "不支持的配音模型")),
+    };
+    Ok([model, &QWEN3_TTS_CODEC])
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TtsLanguage {
@@ -78,6 +98,7 @@ impl TtsManager {
     pub async fn prepare(
         &mut self,
         route: &ProxyRoute,
+        model: &str,
         provider: &str,
         on_update: impl Fn(String),
         cancelled: impl Fn() -> bool,
@@ -85,6 +106,7 @@ impl TtsManager {
         if self.session.is_some() {
             return Ok(());
         }
+        let assets = model_assets(model)?;
         if let Some(reason) = runtime::unsupported_reason() {
             return Err(AppError::new("tts_unsupported", reason));
         }
@@ -116,7 +138,7 @@ impl TtsManager {
             .await
             .map_err(|_| AppError::new("tts_model_dir", "无法创建语音模型目录"))?;
         remove_stale_partials(&self.model_dir).await;
-        for model in TTS_MODELS {
+        for model in assets {
             if cancelled() {
                 return Err(cancelled_error());
             }
@@ -137,19 +159,24 @@ impl TtsManager {
                 .await
                 .map_err(|_| AppError::new("tts_model_write", "语音模型文件替换失败"))?;
         }
-        if !assets_complete(&self.model_dir) {
+        if !assets
+            .iter()
+            .all(|model| file_complete(&self.model_dir, model))
+        {
             return Err(AppError::new("tts_model_download", "语音模型文件不完整"));
         }
         if cancelled() {
             return Err(cancelled_error());
         }
 
-        on_update("正在加载 Qwen3-TTS 模型…".to_string());
-        let model = self.model_dir.join(QWEN3_TTS_MODEL.file_name);
-        let codec = self.model_dir.join(QWEN3_TTS_CODEC.file_name);
+        let [model, codec] = assets;
+        on_update(format!("正在加载{}…", model.label));
+        let model = self.model_dir.join(model.file_name);
+        let codec = self.model_dir.join(codec.file_name);
         let runtime_root = self.runtime_dir.clone();
         let provider = provider.to_owned();
         let session = tokio::task::spawn_blocking(move || {
+            let package = runtime::loaded().unwrap_or(package);
             runtime::load(package, &runtime_root).map_err(|error| error.message)?;
             let use_gpu = runtime::package_has_gpu(package)
                 && super::effective_asr_provider("qwen3-tts", &provider)
@@ -299,7 +326,7 @@ fn progress_percent(written: u64, total: u64) -> String {
 }
 
 async fn remove_stale_partials(model_dir: &Path) {
-    let keep = TTS_MODELS
+    let keep = TTS_ASSETS
         .iter()
         .map(|model| model.partial_name())
         .collect::<Vec<_>>();
@@ -321,12 +348,6 @@ fn file_complete(model_dir: &Path, model: &ModelFile) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() == model.size)
 }
 
-fn assets_complete(model_dir: &Path) -> bool {
-    TTS_MODELS
-        .iter()
-        .all(|model| file_complete(model_dir, model))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,12 +355,20 @@ mod tests {
 
     #[test]
     fn manifest_and_voices_are_pinned() {
-        assert!(QWEN3_TTS_MODEL.file_name.contains("customvoice-q8_0"));
-        assert_eq!(QWEN3_TTS_CODEC.file_name, "qwen3-tts-tokenizer-12hz.gguf");
-        assert_eq!(
-            TTS_MODELS.iter().map(|model| model.size).sum::<u64>(),
-            1_326_433_472
-        );
+        for (id, size, variant) in [
+            (VIDEO_DUBBING_MODEL_06B, 1_326_433_472, "0.6b"),
+            (VIDEO_DUBBING_MODEL_17B, 2_400_679_232, "1.7b"),
+        ] {
+            let assets = model_assets(id).unwrap();
+            let [model, codec] = assets;
+            assert_eq!(
+                model.file_name,
+                format!("qwen3-tts-12hz-{variant}-customvoice-q8_0.gguf")
+            );
+            assert_eq!(codec.file_name, "qwen3-tts-tokenizer-12hz.gguf");
+            assert_eq!(assets.iter().map(|model| model.size).sum::<u64>(), size);
+        }
+        assert!(model_assets("unknown").is_err());
         assert_eq!(TtsLanguage::Chinese.code(), "zh");
         assert_eq!(TtsLanguage::English.code(), "en");
         for voice in ["serena", "vivian", "uncle_fu"] {
@@ -361,11 +390,14 @@ mod tests {
             .expect("RLIVE_TTS_TEST_DIR must point to an installed TTS data directory");
         let mut manager = TtsManager::new(&directory);
         let updates = std::sync::Mutex::new(Vec::new());
+        let model = std::env::var("RLIVE_TTS_TEST_MODEL")
+            .unwrap_or_else(|_| VIDEO_DUBBING_MODEL_06B.to_owned());
         let provider =
             std::env::var("RLIVE_TTS_TEST_PROVIDER").unwrap_or_else(|_| "cpu".to_string());
         manager
             .prepare(
                 &ProxyRoute::Direct,
+                &model,
                 &provider,
                 |message| updates.lock().unwrap().push(message),
                 || false,

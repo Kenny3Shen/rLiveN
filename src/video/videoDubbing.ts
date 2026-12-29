@@ -38,12 +38,20 @@ export function createVideoDubbing(options: {
     return { target, source: selected.source, cues };
   });
 
-  const voice = computed(() => {
+  const synthesis = computed(() => {
     const data = source.state() === "ready" ? source() : undefined;
     const preferences = dubbingPreferences();
     if (!data || !preferences) return null;
     if (data.source !== data.target && !preferences.autoTranslate) return null;
-    return data.target === "zh" ? preferences.chineseVoice : preferences.englishVoice;
+    return {
+      voice: data.target === "zh" ? preferences.chineseVoice : preferences.englishVoice,
+      model: preferences.model,
+      provider: preferences.provider,
+    };
+  }, {
+    equals: (previous, next) => previous?.voice === next?.voice
+      && previous?.model === next?.model
+      && previous?.provider === next?.provider,
   });
 
   function publish(next: DubbingStatus) {
@@ -68,7 +76,7 @@ export function createVideoDubbing(options: {
     const state = source.state();
     const ready = state === "ready";
     const data = ready ? source() : undefined;
-    const speaker = voice();
+    const config = synthesis();
     untracked(() => {
       if (session !== null) VideoDubbing.dispose(session);
       session = null;
@@ -79,11 +87,11 @@ export function createVideoDubbing(options: {
         publish({ speaking: false, message: errorText(source.error(), "无法准备配音字幕。"), failed: true });
       } else if (!ready || !data) {
         publish({ speaking: false, message: "正在准备配音字幕", failed: false });
-      } else if (!speaker) {
+      } else if (!config) {
         publish({ speaking: false, message: "没有目标语言字幕，请在设置中开启自动翻译字幕。", failed: true });
       } else {
         try {
-          session = VideoDubbing.create(data.target, data.source, data.cues, speaker);
+          session = VideoDubbing.create(data.target, data.source, data.cues, config.voice, config.model, config.provider);
           update();
         } catch (error) {
           publish({ speaking: false, message: errorText(error, "无法启动 AI 配音。"), failed: true });
@@ -96,7 +104,7 @@ export function createVideoDubbing(options: {
     const active = options.active();
     const target = language();
     const ready = source.state() === "ready";
-    if (!active || target === "off" || !ready || !source() || !voice()) {
+    if (!active || target === "off" || !ready || !source() || !synthesis()) {
       untracked(() => {
         update(false);
         gain.set(1);

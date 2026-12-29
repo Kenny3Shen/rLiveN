@@ -3,6 +3,7 @@ import type { DownloadStartInput } from "../downloads";
 import type { VideoDubbingPreferences } from "rlive-native";
 
 const dubbingDefaults: VideoDubbingPreferences = {
+  model: "qwen3-tts-0.6b", provider: "auto",
   chineseVoice: "serena", englishVoice: "ryan", volume: 100, originalVolume: 20, autoTranslate: true,
 };
 
@@ -687,9 +688,10 @@ test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单
   await app.waitFor("id:video-dubbing-notice", { state: "gone" });
 }, 15_000);
 
-test("Windows 侧栏配音设置控制翻译、音色和混音，调整音量不重建会话", async () => {
+test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，混音不重建", async () => {
   let saved = { ...dubbingDefaults, autoTranslate: false, volume: 50 };
-  const speakers: string[] = [];
+  const sessions: { voice: string; model: string; provider: string }[] = [];
+  let disposals = 0;
   const volumes: number[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
@@ -700,28 +702,28 @@ test("Windows 侧栏配音设置控制翻译、音色和混音，调整音量不
       "Video.playerMeta": async () => ({ subtitles: [{ lan: "ai-en", label: "自动英语", url: "https://example.test/en.vtt" }], chapters: [] }),
       "Video.subtitle": async () => "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello",
       "VideoDubbing.selectTrack": { url: "https://example.test/en.vtt", source: "en" },
-      "VideoDubbing.create": (_target: string, _source: string, _cues: unknown, voice: string) => {
-        speakers.push(voice);
-        return "dub-1";
+      "VideoDubbing.create": (_target: string, _source: string, _cues: unknown, voice: string, model: string, provider: string) => {
+        sessions.push({ voice, model, provider });
+        return "dub-" + sessions.length;
       },
       "VideoDubbing.update": (_id: string, _position: number, _running: boolean, _rate: number, volume: number) => {
         volumes.push(volume);
         return { speaking: false, message: "", failed: false };
       },
-      "VideoDubbing.dispose": () => undefined,
+      "VideoDubbing.dispose": () => { disposals += 1; },
     } },
   });
   await app.waitUntil(() => app.enabled("id:video-captions-toggle"));
   await app.press("id:video-captions-toggle");
   await app.press("id:video-dubbing-zh");
   await app.waitFor("没有目标语言字幕，请在设置中开启自动翻译字幕。");
-  expect(speakers).toEqual([]);
+  expect(sessions).toEqual([]);
   await app.press("id:video-sidebar-settings");
   await app.waitFor("id:settings-dubbing-translate");
   expect(app.accessibility("id:settings-dubbing-translate")?.checked).toBe("false");
   await app.press("id:settings-dubbing-translate");
-  await app.waitUntil(() => speakers.length === 1);
-  expect(speakers).toEqual(["serena"]);
+  await app.waitUntil(() => sessions.length === 1);
+  expect(sessions[0]).toEqual({ voice: "serena", model: "qwen3-tts-0.6b", provider: "auto" });
   expect(volumes[0]).toBe(0.4);
   await app.drag("label:配音音量", { x: 130, y: 0 });
   await app.waitUntil(() => saved.volume === 100);
@@ -731,17 +733,27 @@ test("Windows 侧栏配音设置控制翻译、音色和混音，调整音量不
   await app.press("id:settings-dubbing-en");
   await app.press("text:Aiden");
   await app.waitUntil(() => saved.englishVoice === "aiden");
-  expect(speakers).toEqual(["serena"]);
+  expect(sessions.length).toBe(1);
+  expect(disposals).toBe(0);
   await app.press("id:settings-dubbing-zh");
   await app.press("text:Vivian");
-  await app.waitUntil(() => speakers.length === 2);
-  expect(speakers).toEqual(["serena", "vivian"]);
+  await app.waitUntil(() => sessions.length === 2);
+  expect(sessions[1]).toEqual({ ...sessions[0], voice: "vivian" });
+  await app.press("id:settings-dubbing-model");
+  await app.press("text:Qwen3-TTS 1.7B");
+  await app.waitUntil(() => sessions.length === 3);
+  expect(sessions[2]).toEqual({ ...sessions[1], model: "qwen3-tts-1.7b" });
+  await app.press("id:settings-dubbing-provider");
+  await app.press("text:CUDA");
+  await app.waitUntil(() => sessions.length === 4);
+  expect(sessions[3]).toEqual({ ...sessions[2], provider: "cuda" });
+  expect(disposals).toBe(3);
   await app.press("id:settings-dubbing-translate");
   await app.waitFor("没有目标语言字幕，请在设置中开启自动翻译字幕。");
   await app.press("id:video-captions-toggle");
   await app.press("id:video-dubbing-en");
-  await app.waitUntil(() => speakers.length === 3);
-  expect(speakers).toEqual(["serena", "vivian", "aiden"]);
+  await app.waitUntil(() => sessions.length === 5);
+  expect(sessions[4]).toEqual({ ...sessions[3], voice: "aiden" });
 }, 15_000);
 
 test("桌面播放操作锚定在顶部，Escape 只关闭浮层", async () => {

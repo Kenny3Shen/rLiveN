@@ -168,9 +168,11 @@ impl LiveCaptionPreferences {
     }
 }
 
-/// AI 配音的音色、音量与自动翻译偏好。
+/// AI 配音的模型、推理后端、音色、音量与自动翻译偏好。
 #[derive(Debug, Clone, PartialEq, Eq, JsObject)]
 pub struct VideoDubbingPreferences {
+    pub model: String,
+    pub provider: String,
     /// 中文音色：`serena`、`vivian` 或 `uncle_fu`。
     pub chinese_voice: String,
     /// 英语音色：`ryan` 或 `aiden`。
@@ -187,6 +189,8 @@ impl From<AppSettings> for VideoDubbingPreferences {
     fn from(mut settings: AppSettings) -> Self {
         normalize_video_dubbing_preferences(&mut settings);
         Self {
+            model: settings.video_dubbing_model,
+            provider: settings.video_dubbing_provider,
             chinese_voice: settings.video_dubbing_chinese_voice,
             english_voice: settings.video_dubbing_english_voice,
             volume: settings.video_dubbing_volume,
@@ -205,6 +209,8 @@ impl Default for VideoDubbingPreferences {
 impl VideoDubbingPreferences {
     fn normalized(self) -> Self {
         AppSettings {
+            video_dubbing_model: self.model,
+            video_dubbing_provider: self.provider,
             video_dubbing_chinese_voice: self.chinese_voice,
             video_dubbing_english_voice: self.english_voice,
             video_dubbing_volume: self.volume,
@@ -494,6 +500,8 @@ pub(crate) fn set_video_dubbing_preferences(
     if let Some(raw) = saved(&transaction)? {
         decode_for_preserved_update(&raw)?;
         let patch = serde_json::json!({
+            "video_dubbing_model": &preferences.model,
+            "video_dubbing_provider": &preferences.provider,
             "video_dubbing_chinese_voice": &preferences.chinese_voice,
             "video_dubbing_english_voice": &preferences.english_voice,
             "video_dubbing_volume": preferences.volume,
@@ -506,6 +514,8 @@ pub(crate) fn set_video_dubbing_preferences(
         )?;
     } else {
         let settings = AppSettings {
+            video_dubbing_model: preferences.model.clone(),
+            video_dubbing_provider: preferences.provider.clone(),
             video_dubbing_chinese_voice: preferences.chinese_voice.clone(),
             video_dubbing_english_voice: preferences.english_voice.clone(),
             video_dubbing_volume: preferences.volume,
@@ -936,6 +946,13 @@ fn read_configured_settings<T>(read: impl FnOnce(Option<&Connection>) -> Result<
 
 pub fn configured_proxy_route() -> Result<rlive_settings::proxy::ProxyRoute> {
     Ok(configured_app_settings()?.proxy_route())
+}
+
+pub(crate) fn configured_preserved_proxy_route() -> Result<rlive_settings::proxy::ProxyRoute> {
+    read_configured_settings(|connection| match connection {
+        Some(connection) => read_proxy_route(connection),
+        None => Ok(AppSettings::default().proxy_route()),
+    })
 }
 
 pub(crate) fn configured_live_caption_preferences()
@@ -1523,6 +1540,8 @@ mod tests {
         assert_eq!(
             get_video_dubbing_preferences(&connection).unwrap(),
             VideoDubbingPreferences {
+                model: "qwen3-tts-0.6b".into(),
+                provider: "auto".into(),
                 chinese_voice: "serena".into(),
                 english_voice: "ryan".into(),
                 volume: 100,
@@ -1535,7 +1554,10 @@ mod tests {
         let mut original = serde_json::to_value(AppSettings::default()).unwrap();
         original["theme"] = "dark".into();
         original["future_setting"] = serde_json::json!({"keep": true});
+        original["asr_provider"] = "cpu".into();
         for field in [
+            "video_dubbing_model",
+            "video_dubbing_provider",
             "video_dubbing_chinese_voice",
             "video_dubbing_english_voice",
             "video_dubbing_volume",
@@ -1558,6 +1580,8 @@ mod tests {
         let saved_preferences = set_video_dubbing_preferences(
             &connection,
             VideoDubbingPreferences {
+                model: "qwen3-tts-1.7b".into(),
+                provider: "cuda".into(),
                 chinese_voice: "uncle_fu".into(),
                 english_voice: "aiden".into(),
                 volume: 70,
@@ -1574,6 +1598,9 @@ mod tests {
             serde_json::from_str(&saved(&connection).unwrap().unwrap()).unwrap();
         assert_eq!(updated["theme"], "dark");
         assert_eq!(updated["future_setting"], original["future_setting"]);
+        assert_eq!(updated["asr_provider"], "cpu");
+        assert_eq!(updated["video_dubbing_model"], "qwen3-tts-1.7b");
+        assert_eq!(updated["video_dubbing_provider"], "cuda");
         assert_eq!(updated["video_dubbing_chinese_voice"], "uncle_fu");
         assert_eq!(updated["video_dubbing_english_voice"], "aiden");
         assert_eq!(updated["video_dubbing_volume"], 70);
@@ -1587,6 +1614,8 @@ mod tests {
         let normalized = set_video_dubbing_preferences(
             &connection,
             VideoDubbingPreferences {
+                model: "unknown".into(),
+                provider: "unknown".into(),
                 chinese_voice: "unknown".into(),
                 english_voice: "unknown".into(),
                 volume: 101,
@@ -1595,6 +1624,8 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(normalized.model, "qwen3-tts-0.6b");
+        assert_eq!(normalized.provider, "auto");
         assert_eq!(normalized.chinese_voice, "serena");
         assert_eq!(normalized.english_voice, "ryan");
         assert_eq!(normalized.volume, 100);
@@ -1612,6 +1643,7 @@ mod tests {
         for signature in [
             "getVideoDubbingPreferences(): Promise<VideoDubbingPreferences>;",
             "setVideoDubbingPreferences(preferences: VideoDubbingPreferences): Promise<VideoDubbingPreferences>;",
+            "create(target: string, source: string, cues: (DubCue)[], voice: string, model: string, provider: string): string;",
             "chineseVoice: string;",
             "englishVoice: string;",
             "volume: number;",
@@ -1620,6 +1652,15 @@ mod tests {
         ] {
             assert!(typescript.contains(signature), "缺少 {signature}");
         }
+        let preferences = typescript
+            .split_once("export interface VideoDubbingPreferences {")
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0;
+        assert!(preferences.contains("model: string;"));
+        assert!(preferences.contains("provider: string;"));
     }
 
     #[test]

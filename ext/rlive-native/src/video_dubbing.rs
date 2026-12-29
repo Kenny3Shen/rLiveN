@@ -181,6 +181,8 @@ impl VideoDubbing {
         source: String,
         cues: Vec<DubCue>,
         voice: String,
+        model: String,
+        provider: String,
     ) -> Result<String, String> {
         if !cfg!(windows) {
             return Err("AI 配音仅支持 Windows".into());
@@ -211,7 +213,15 @@ impl VideoDubbing {
             if cues.is_empty() {
                 return Err("字幕没有可朗读的内容".into());
             }
-            synthesize(session, Arc::new(cues), language, voice, source != target)
+            synthesize(
+                session,
+                Arc::new(cues),
+                language,
+                voice,
+                source != target,
+                &model,
+                &provider,
+            )
         })?;
         let id = uuid::Uuid::new_v4().to_string();
         sessions().insert(id.clone(), session);
@@ -258,17 +268,20 @@ fn synthesize(
     language: TtsLanguage,
     voice: String,
     translate: bool,
+    model: &str,
+    provider: &str,
 ) -> Result<(), String> {
     let runtime = crate::network::runtime()?;
     let mut manager = TtsManager::new(&crate::native_data_directory("asr", "nsh-asr")?);
     {
         let _prepare = PREPARE.lock().unwrap_or_else(|error| error.into_inner());
-        let (route, preferences) = crate::settings::configured_live_caption_preferences()
+        let route = crate::settings::configured_preserved_proxy_route()
             .map_err(|error| error.to_string())?;
         runtime
             .block_on(manager.prepare(
                 &route,
-                &preferences.provider,
+                model,
+                provider,
                 |message| session.message(message),
                 || session.state().stopped,
             ))

@@ -6,6 +6,15 @@ import { loadDubbingPreferences, saveDubbingPreferences } from "./videoDubbingPr
 import { SettingsLabel, SettingsRow, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
 import { SettingsSlider } from "./SettingsSlider";
 
+const MODELS = [
+  { value: "qwen3-tts-0.6b", title: "Qwen3-TTS 0.6B" },
+  { value: "qwen3-tts-1.7b", title: "Qwen3-TTS 1.7B" },
+];
+const PROVIDERS = [
+  { value: "auto", title: "自动" },
+  { value: "cpu", title: "CPU" },
+  { value: "cuda", title: "CUDA" },
+];
 const CHINESE_VOICES = [
   { value: "serena", title: "Serena" },
   { value: "vivian", title: "Vivian" },
@@ -17,7 +26,9 @@ const ENGLISH_VOICES = [
 ];
 
 function samePreferences(left: VideoDubbingPreferences, right: VideoDubbingPreferences) {
-  return left.chineseVoice === right.chineseVoice
+  return left.model === right.model
+    && left.provider === right.provider
+    && left.chineseVoice === right.chineseVoice
     && left.englishVoice === right.englishVoice
     && left.volume === right.volume
     && left.originalVolume === right.originalVolume
@@ -92,6 +103,18 @@ export function VideoDubbingSettingsSection(props: { compact?: boolean }) {
       <If when={current()}>
         {(preferences) => (
           <View class="flex-col">
+            <SettingsRow
+              compact={props.compact}
+              testID="settings-dubbing-model-row"
+              title={<SettingsLabel compact={props.compact} title="配音模型" />}
+              control={<PreferenceSelect label="配音模型" testID="settings-dubbing-model" items={MODELS} value={preferences().model} disabled={saving()} compact={props.compact} onChange={(model) => update({ model })} />}
+            />
+            <SettingsRow
+              compact={props.compact}
+              testID="settings-dubbing-provider-row"
+              title={<SettingsLabel compact={props.compact} title="推理后端" />}
+              control={<PreferenceSelect label="推理后端" testID="settings-dubbing-provider" items={PROVIDERS} value={preferences().provider} disabled={saving()} compact={props.compact} onChange={(provider) => update({ provider })} />}
+            />
             <SettingsRow
               compact={props.compact}
               testID="settings-dubbing-zh-row"

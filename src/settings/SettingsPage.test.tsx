@@ -851,8 +851,10 @@ test("手机热词面板关闭动画结束后可重开，返回先取消编辑",
   expect(app.shows("id:settings-playback-back")).toBe(true);
 }, 15_000);
 
-test("Windows 全局配音设置保存失败可重试，保留其他音色、音量和翻译偏好", async () => {
-  const initial = { chineseVoice: "serena", englishVoice: "aiden", volume: 65, originalVolume: 10, autoTranslate: false };
+test("Windows 全局配音模型保存失败可重试，保留后端、音色、音量和翻译偏好", async () => {
+  const initial: VideoDubbingPreferences = {
+    model: "qwen3-tts-0.6b", provider: "cpu", chineseVoice: "serena", englishVoice: "aiden", volume: 65, originalVolume: 10, autoTranslate: false,
+  };
   const saved: VideoDubbingPreferences[] = [];
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows", width: 1280, height: 900,
@@ -866,16 +868,18 @@ test("Windows 全局配音设置保存失败可重试，保留其他音色、音
     }),
   });
   await app.press("id:settings-open-playback");
-  await app.waitFor("id:settings-dubbing-zh");
+  await app.waitFor("id:settings-dubbing-model");
   await app.scroll("id:settings-playback-scroll", 640);
-  await app.press("id:settings-dubbing-zh");
-  await app.press("text:Uncle Fu");
+  expect(app.shows("id:settings-dubbing-provider >> text:CPU")).toBe(true);
+  await app.press("id:settings-dubbing-model");
+  await app.press("text:Qwen3-TTS 1.7B");
   await app.waitFor("id:settings-dubbing-save-error");
-  expect(saved[0]).toEqual({ ...initial, chineseVoice: "uncle_fu" });
-  expect(app.shows("id:settings-dubbing-zh >> text:Serena")).toBe(true);
+  expect(saved[0]).toEqual({ ...initial, model: "qwen3-tts-1.7b" });
+  expect(app.shows("id:settings-dubbing-model >> text:Qwen3-TTS 0.6B")).toBe(true);
   await app.press("id:settings-dubbing-save-retry");
   await app.waitFor("id:settings-dubbing-save-error", { state: "gone" });
   expect(saved[1]).toEqual(saved[0]);
+  await app.waitFor("id:settings-dubbing-model >> text:Qwen3-TTS 1.7B");
   expect(app.accessibility("id:settings-dubbing-translate")?.checked).toBe("false");
 }, 15_000);
 
