@@ -1,7 +1,8 @@
-import { cleanup, effect, linkedSignal, Overlay, platform, reduceMotion, Scroll, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewStyle } from "nsh";
+import { cleanup, effect, linkedSignal, Overlay, platform, reduceMotion, Scroll, signal, split, Text, View, windowSize, type Bounds, type JSX, type ViewRef, type ViewStyle } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverProps } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { isMobile } from "../shell/device";
+import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { Sheet } from "./Sheet";
@@ -98,9 +99,9 @@ function createMediaPopup(props: MediaPopupProps & PopupLifecycle & { glass?: bo
   return { popupClass, popupStartingClass, popupEndingClass, onPosition, onOpen, onOpenChange, onClose, Glass };
 }
 
-export function MediaPopover(props: PopoverProps & MediaPopupProps) {
+export function MediaPopover(props: PopoverProps & MediaPopupProps & { glass?: boolean }) {
   const [surface, native] = split(props, [
-    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass",
+    "radiusClass", "popupClass", "popupStartingClass", "popupEndingClass", "glass",
     "open", "defaultOpen", "onPosition", "onOpen", "onOpenChange", "onClose",
   ]);
   const {
@@ -231,6 +232,7 @@ function hoverDisabled(disabled: HoverDisabled | undefined): boolean {
 export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupProps & {
   trigger: (events: HoverEvents) => JSX.Element;
   disabled?: HoverDisabled;
+  glass?: boolean;
 }) {
   const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open"]);
   const localOpen = signal(false);
@@ -287,8 +289,10 @@ export function MediaHoverMenu(props: Omit<MenuProps, "trigger"> & MediaPopupPro
 export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPopupProps & {
   trigger: (events: HoverEvents) => JSX.Element;
   disabled?: HoverDisabled;
+  glass?: boolean;
+  keepOpen?: boolean;
 }) {
-  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open"]);
+  const [own, native] = split(props, ["trigger", "children", "onOpenChange", "popupClass", "disabled", "open", "keepOpen"]);
   const localOpen = signal(false);
   const open = () => own.open ?? localOpen();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -304,9 +308,14 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
   }
   function schedule(next: boolean) {
     cancelTimer();
-    if (next && hoverDisabled(own.disabled)) return;
-    timer = setTimeout(() => change(next), next ? 150 : 250);
+    if (next ? hoverDisabled(own.disabled) : own.keepOpen) return;
+    timer = setTimeout(() => {
+      if (next || !own.keepOpen) change(next);
+    }, next ? 150 : 250);
   }
+  effect(() => {
+    if (own.keepOpen) cancelTimer();
+  });
   effect(() => {
     if (!hoverDisabled(own.disabled)) return;
     cancelTimer();
@@ -336,6 +345,23 @@ export function MediaHoverPopover(props: Omit<PopoverProps, "trigger"> & MediaPo
         {own.children}
       </View>
     </MediaPopover>
+  );
+}
+
+export function MediaPopoverOption(props: {
+  label: string;
+  checked?: boolean;
+  testID?: string;
+  viewRef?: (node: ViewRef | null) => void;
+  onSelect: () => void;
+}) {
+  return (
+    <Button variant="media" size="sm" class="justify-start px-2.5 selected:bg-media-control-hover"
+      accessibilityLabel={props.label} testID={props.testID} viewRef={props.viewRef}
+      selected={props.checked} onPress={props.onSelect}>
+      <Text class="min-w-0 flex-1 text-sm text-media-controls-foreground">{props.label}</Text>
+      <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
+    </Button>
   );
 }
 

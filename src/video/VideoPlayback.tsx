@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, effect, openUrl, platform, resource, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, openUrl, platform, resource, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Video as NativeVideo, type VideoDetail, type VideoHistoryItem, type VideoPart, type VideoQuality } from "rlive-native";
 import { DownloadDialog, type DownloadTarget } from "../downloads";
 import { PlayerActionBar, PlayerActionButton } from "../player/PlayerActionBar";
@@ -10,11 +10,12 @@ import { playerAudioMuted, playerAudioVolume } from "../player/playerAudioPrefer
 import { DanmakuAppearanceSettingsSection } from "../settings/DanmakuAppearanceSettingsSection";
 import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsSection";
 import { VideoDubbingSettingsSection } from "../settings/VideoDubbingSettingsSection";
-import { Button, FeedbackToasts, Icon, IconButton, MediaActionTile, mediaIconSize, Submenu, SwapIcon } from "../ui";
+import { Button, FeedbackToasts, Icon, IconButton, MediaActionTile, mediaIconSize, SwapIcon } from "../ui";
 import { createDrawerMotion, createEntrance, createTabTransition, spinMotion } from "../ui/motion";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { ImageTransition } from "../ui/imageTransition";
-import { MediaMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel } from "../ui/MediaPopup";
+import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel, MediaPopoverOption } from "../ui/MediaPopup";
+import { MediaSelect } from "../ui/MediaSelect";
 import { VideoOverlays } from "./VideoOverlays";
 import { createVideoSecondaryCaptions, readCaptionCues } from "./videoCaptions";
 import { VideoComments } from "./VideoComments";
@@ -29,6 +30,10 @@ import { isMobile } from "../shell/device";
 import { createVideoDubbing } from "./videoDubbing";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
+
+const windowsCaptions = platform.os === "windows";
+const CaptionPopup = windowsCaptions ? MediaHoverPopover : MediaHoverMenu;
+const CaptionOption = windowsCaptions ? MediaPopoverOption : MediaMenuOption;
 
 function VideoStageNotice(props: { message: string; failed: boolean; testID: string }) {
   return <If when={props.message}>
@@ -403,6 +408,9 @@ function VideoPartPlayback(props: {
   const download = signal<DownloadTarget | null>(null);
   const clock = signal<PlaybackClock>({ position: 0, duration: part.duration, rate: 1, advanced: false, running: false, seeking: false });
   const captionOpen = signal(false);
+  const captionSelectOpen = signal(false);
+  let captionOffButton: ViewRef | null = null;
+  let focusCaptionOptions = false;
   const actionsOpen = signal(false);
   let afterActionsClose: (() => void) | undefined;
   const filterOpen = signal(false);
@@ -436,13 +444,13 @@ function VideoPartPlayback(props: {
     () => NativeVideo.playerMeta(kind, work.id, part.id),
   );
   const captions = () => playerMeta()?.subtitles ?? [];
-  const captionsDisabled = () => !captions().length && playerMeta.state() !== "errored";
+  const captionsDisabled = () => !props.active || (!captions().length && playerMeta.state() !== "errored");
   const primaryCaptionTrack = computed(() => captions().find((track) => track.lan === selectedCaption()));
   const captionSource = () => primaryCaptionTrack()?.url;
   const captionCues = resource(captionSource, async (url) => readCaptionCues(await NativeVideo.subtitle(url)));
   const primaryCaptionCues = () => captionSource() && captionCues.state() === "ready" ? captionCues() : undefined;
   const secondaryCaption = createVideoSecondaryCaptions({
-    enabled: platform.os === "windows",
+    enabled: windowsCaptions,
     active: () => props.active && !props.audioOnly,
     tracks: captions,
     primaryTrack: primaryCaptionTrack,
@@ -468,11 +476,17 @@ function VideoPartPlayback(props: {
   const followed = () => follows()?.follows.some((value) => value.mid === work.authorId) ?? false;
   const savingFollow = signal(false);
 
-  function toggleCaption(language: string) {
+  function selectCaption(language: string | null) {
+    if (selectedCaption() === language) return;
     batch(() => {
-      selectedCaption.set(selectedCaption() === language ? null : language);
+      selectedCaption.set(language);
       secondaryCaption.select(null);
     });
+  }
+
+  function captionAction(action: () => void) {
+    action();
+    if (windowsCaptions) captionOpen.set(false);
   }
 
   function saveClock(clock: PlaybackClock) {
@@ -669,50 +683,79 @@ function VideoPartPlayback(props: {
             <If when={work.parts.length > 1 || work.collection?.parts.length}><MediaMenuOption size="compact" label="自动切集" checked={props.autoNext} toggle onSelect={props.onAutoNext} /></If>
           </>}
           overlayAction={<VideoOverlayActions bilibili={work.siteId === "bilibili"} showDanmaku={props.showDanmaku} onDanmaku={props.onDanmaku}>
-              <MediaMenu
+              <CaptionPopup
                 open={captionOpen()}
+                {...(windowsCaptions ? { keepOpen: captionSelectOpen() } : {})}
+                disabled={captionsDisabled}
                 glass={false}
                 placement="top" align="end" offset={6} margin={8}
-                radiusClass="rounded-xl" popupClass={platform.os === "windows" ? "w-52 p-1" : "w-44 p-1"}
+                radiusClass="rounded-xl" popupClass={windowsCaptions ? "w-52 p-1" : "w-44 p-1"}
                 accessibilityLabel="平台字幕菜单"
-                onOpenChange={({ open }) => captionOpen.set(open)}
-                trigger={(
-                  <Button variant="media" size="media" accessibilityLabel="平台字幕" disabled={captionsDisabled()}
+                onOpenChange={({ open, reason }) => {
+                  focusCaptionOptions = open && reason === "triggerPress";
+                  captionOpen.set(open);
+                }}
+                onOpen={() => {
+                  if (focusCaptionOptions) captionOffButton?.focus();
+                }}
+                trigger={(events) => (
+                  <Button {...events} variant="media" size="media" accessibilityLabel="平台字幕" disabled={captionsDisabled()}
                     selected={selectedCaption() !== null} testID="video-captions-toggle"
                     class={captionOpen() ? "bg-media-control-hover" : undefined}>
                     <SwapIcon name={selectedCaption() ? "captions" : "captions-off"} size={mediaIconSize()} tone="media" />
                   </Button>
                 )}
               >
-                <Each of={captions()} key={(track) => track.lan}>
-                  {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan} toggle testID={`video-captions-${track().lan}`} onSelect={() => toggleCaption(track().lan)} />}
-                </Each>
-                <If when={playerMeta.state() === "errored"}>
-                  <MediaMenuOption label="重试读取字幕列表" onSelect={() => void playerMeta.refetch()} />
-                </If>
-                <If when={captionSource() && captionCues.state() === "errored"}>
-                  <MediaMenuOption label="重试加载字幕" onSelect={() => void captionCues.refetch()} />
-                </If>
-                <If when={secondaryCaption.options().length > 0}>
-                  <MediaMenuSeparator />
-                  <Submenu trigger={<MediaMenuOption label="双语字幕" submenu testID="video-captions-secondary-menu" />}>
-                    <MediaMenuOption label="仅显示主字幕" checked={!secondaryCaption.selected()} testID="video-captions-secondary-off" onSelect={() => secondaryCaption.select(null)} />
-                    <Each of={secondaryCaption.options()} key={(option) => option.language}>
-                      {(option) => <MediaMenuOption label={option().label} checked={secondaryCaption.selected() === option().language} testID={`video-captions-secondary-${option().language}`} onSelect={() => secondaryCaption.select(option())} />}
+                  <MediaMenuHeading label="字幕" />
+                  <CaptionOption label="关闭字幕" checked={selectedCaption() === null} testID="video-captions-off"
+                    viewRef={(node) => { captionOffButton = node; }} onSelect={() => captionAction(() => selectCaption(null))} />
+                  <If when={windowsCaptions && captions().length > 0}>
+                    <View class="gap-1.5 px-2.5 py-1">
+                      <View class="flex-row items-center gap-2">
+                        <Text class="text-sm text-media-controls-foreground">主字幕</Text>
+                        <View class="min-w-0 flex-1">
+                          <MediaSelect fullWidth label="主字幕" testID="video-captions-primary-select" placeholder="未选择"
+                            onOpenChange={captionSelectOpen.set}
+                            items={captions().map((track) => ({ value: track.lan, title: track.label }))}
+                            value={selectedCaption()} onChange={selectCaption} />
+                        </View>
+                      </View>
+                      <View class="flex-row items-center gap-2">
+                        <Text class="text-sm text-media-controls-foreground">副字幕</Text>
+                        <View class="min-w-0 flex-1">
+                          <MediaSelect fullWidth label="副字幕" testID="video-captions-secondary-select"
+                            onOpenChange={captionSelectOpen.set}
+                            disabled={secondaryCaption.options().length === 0}
+                            items={[{ value: "", title: "关闭副字幕" }, ...secondaryCaption.options().map((option) => ({ value: option.language, title: option.label }))]}
+                            value={secondaryCaption.selected() ?? ""}
+                            onChange={(value) => secondaryCaption.select(secondaryCaption.options().find((option) => option.language === value) ?? null)} />
+                        </View>
+                      </View>
+                    </View>
+                  </If>
+                  <If when={!windowsCaptions}>
+                    <Each of={captions()} key={(track) => track.lan}>
+                      {(track) => <MediaMenuOption label={track().label} checked={selectedCaption() === track().lan}
+                        onSelect={() => selectCaption(track().lan)} />}
                     </Each>
-                    <If when={secondaryCaption.failed()}>
-                      <MediaMenuOption label="重试加载副字幕" onSelect={secondaryCaption.retry} />
-                    </If>
-                  </Submenu>
-                </If>
-                <If when={platform.os === "windows" && captions().length > 0}>
-                  <MediaMenuSeparator />
-                  <MediaMenuHeading label="AI 配音" />
-                  <MediaMenuOption label="关闭配音" checked={dubbing.language() === "off"} testID="video-dubbing-off" onSelect={() => dubbing.language.set("off")} />
-                  <MediaMenuOption label="中文配音" checked={dubbing.language() === "zh"} testID="video-dubbing-zh" onSelect={() => dubbing.language.set("zh")} />
-                  <MediaMenuOption label="英语配音" checked={dubbing.language() === "en"} testID="video-dubbing-en" onSelect={() => dubbing.language.set("en")} />
-                </If>
-              </MediaMenu>
+                  </If>
+                  <If when={playerMeta.state() === "errored"}>
+                    <CaptionOption label="重试读取字幕列表" onSelect={() => captionAction(() => void playerMeta.refetch())} />
+                  </If>
+                  <If when={captionSource() && captionCues.state() === "errored"}>
+                    <CaptionOption label="重试加载字幕" onSelect={() => captionAction(() => void captionCues.refetch())} />
+                  </If>
+                  <If when={secondaryCaption.failed()}>
+                    <CaptionOption label="重试加载副字幕" onSelect={() => captionAction(secondaryCaption.retry)} />
+                  </If>
+                  <If when={windowsCaptions && captions().length > 0}>
+                    <MediaMenuSeparator />
+                    <MediaMenuHeading label="AI 配音" />
+                    <CaptionOption label="关闭配音" checked={dubbing.language() === "off"} testID="video-dubbing-off" onSelect={() => captionAction(() => dubbing.language.set("off"))} />
+                    <CaptionOption label="中文配音" checked={dubbing.language() === "zh"} testID="video-dubbing-zh" onSelect={() => captionAction(() => dubbing.language.set("zh"))} />
+                    <CaptionOption label="英语配音" checked={dubbing.language() === "en"} testID="video-dubbing-en" onSelect={() => captionAction(() => dubbing.language.set("en"))} />
+                  </If>
+              </CaptionPopup>
           </VideoOverlayActions>}
           panelAction={
             <If when={isMobile || !props.immersive}>
