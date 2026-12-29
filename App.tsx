@@ -40,7 +40,8 @@ import { Button, FeedbackToasts } from "./src/ui";
 import { UpdateDialog } from "./src/updates/UpdateDialog";
 import { UpdateNotifier } from "./src/updates/UpdateNotifier";
 import { initializeUpdateCheck, updateCandidate, updateNotice } from "./src/updates/updateSession";
-import { createVideoCatalog, VideoFavoritesPage } from "./src/video/VideoCatalog";
+import { createVideoCatalog } from "./src/video/VideoCatalog";
+import { VideoFavoritesPage } from "./src/video/VideoFavoritesPage";
 import { VideoFollowsPage } from "./src/video/VideoFollowsPage";
 import { VideoPage } from "./src/video/VideoPage";
 import { videoWorkKind } from "./src/video/routes";
@@ -163,7 +164,7 @@ function App(props: { recording: RecordingController }) {
             />
           )}
           downloads={(onPlayingChange) => <DownloadsPage onPlayingChange={onPlayingChange} />}
-          favorites={() => <VideoFavoritesPage onOpen={actions.openVideo} />}
+          favorites={() => <VideoFavoritesPage initialView={actions.favoriteView()} onOpen={actions.openVideo} />}
           iptv={(onPlayingChange) => (
             <IptvFollowPage
               recording={props.recording}

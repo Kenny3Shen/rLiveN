@@ -13,6 +13,13 @@ type FollowGroup = {
 };
 
 const groupCopy = {
+  favorite: {
+    label: "视频收藏栏",
+    description: "右键视频卡片可选择收藏栏或移动已收藏的视频。",
+    countUnit: "个视频",
+    deleteDescription: "其中的视频会移回默认收藏栏，不会取消收藏。",
+    footer: "默认收藏栏始终保留。",
+  },
   anchor: {
     label: "主播关注分组",
     description: "分组只用于整理主播关注，不会改变关注状态。",
@@ -49,7 +56,8 @@ export function FollowGroupManagerDialog(props: {
 }) {
   const scope = props.scope ?? "iptv";
   const copy = groupCopy[scope];
-  const prefix = `${scope}-follow-group`;
+  const noun = scope === "favorite" ? "收藏栏" : "分组";
+  const prefix = scope === "favorite" ? "video-favorite-group" : `${scope}-follow-group`;
   const rowID = (action: string, id: string) => `${prefix}-${action}${scope === "iptv" ? "-" : ":"}${id}`;
   const name = signal("");
   const nameError = signal("");
@@ -81,7 +89,7 @@ export function FollowGroupManagerDialog(props: {
     if (busy()) return;
     const value = name().trim();
     if (value.length === 0) {
-      nameError.set("请输入分组名称。");
+      nameError.set(`请输入${noun}名称。`);
       return;
     }
 
@@ -128,7 +136,7 @@ export function FollowGroupManagerDialog(props: {
 
         <View class="gap-2 rounded-(--radius) border border-border bg-background/50 p-3">
           <Text class="text-sm font-medium text-foreground">
-            {editing() === null ? "新建分组" : `重命名“${editing()?.name}”`}
+            {editing() === null ? `新建${noun}` : `重命名“${editing()?.name}”`}
           </Text>
           <View class="flex-row items-center gap-2">
             <Input
@@ -139,7 +147,7 @@ export function FollowGroupManagerDialog(props: {
                 nameError.set("");
               }}
               onSubmit={() => void saveName()}
-              placeholder="分组名称"
+              placeholder={`${noun}名称`}
               accessibilityLabel={`${copy.label}名称`}
               maxLength={GROUP_NAME_MAX}
               readonly={busy()}
@@ -170,7 +178,7 @@ export function FollowGroupManagerDialog(props: {
                 variant="ghost"
                 size="sm"
                 disabled={busy()}
-                accessibilityLabel="取消编辑分组名称"
+                accessibilityLabel={`取消编辑${noun}名称`}
                 testID={`${prefix}-cancel-edit`}
                 onPress={cancelEdit}
               />
@@ -197,15 +205,15 @@ export function FollowGroupManagerDialog(props: {
 
         <View class="gap-2">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-medium text-foreground">已有分组</Text>
+            <Text class="text-sm font-medium text-foreground">已有{noun}</Text>
             <Text class="text-sm text-muted-foreground">
-              {props.groups().length} 个分组
+              {props.groups().length} 个{noun}
             </Text>
           </View>
 
           <If when={props.groups().length === 0}>
             <View class="items-center gap-2 rounded-(--radius) border border-border bg-background/60 p-6">
-              <Text class="text-sm font-medium text-foreground">还没有自定义分组</Text>
+              <Text class="text-sm font-medium text-foreground">还没有自定义{noun}</Text>
               <Text class="text-center text-sm text-muted-foreground">
                 输入名称创建后，可在这里重命名或删除。
               </Text>
@@ -240,7 +248,7 @@ export function FollowGroupManagerDialog(props: {
                         variant="ghost"
                         size="sm"
                         disabled={busy()}
-                        accessibilityLabel={`重命名分组 ${group().name}`}
+                        accessibilityLabel={`重命名${noun} ${group().name}`}
                         testID={rowID("rename", group().id)}
                         onPress={() => startRename(group())}
                       />
@@ -249,7 +257,7 @@ export function FollowGroupManagerDialog(props: {
                         variant="danger"
                         size="sm"
                         disabled={busy()}
-                        accessibilityLabel={`删除分组 ${group().name}`}
+                        accessibilityLabel={`删除${noun} ${group().name}`}
                         testID={rowID("delete", group().id)}
                         onPress={() => requestDelete(group())}
                       />
@@ -264,7 +272,7 @@ export function FollowGroupManagerDialog(props: {
       </Scroll>
       <View class="shrink-0 flex-row items-center gap-3 border-t border-border bg-muted/50 px-4 py-3">
         <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-          共 {props.groups().length} 个分组，{copy.footer}
+          共 {props.groups().length} 个{noun}，{copy.footer}
         </Text>
         <Button
           label="完成"
@@ -279,9 +287,9 @@ export function FollowGroupManagerDialog(props: {
       <ConfirmDialog
         open={pendingDelete() !== null}
         icon="trash"
-        title={`删除分组「${pendingDelete()?.name}」？`}
+        title={`删除${noun}「${pendingDelete()?.name}」？`}
         description={copy.deleteDescription}
-        confirmLabel="删除分组"
+        confirmLabel={`删除${noun}`}
         testID={`${prefix}-delete-confirm`}
         cancelTestID={`${prefix}-delete-cancel`}
         confirmTestID={`${prefix}-delete-confirm-action`}

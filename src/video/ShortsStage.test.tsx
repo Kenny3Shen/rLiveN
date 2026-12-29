@@ -29,6 +29,7 @@ const modules = {
     "Video.close": () => undefined,
     "VideoLibrary.videoFollowList": async () => [],
     "VideoLibrary.videoFavoriteList": async () => [],
+    "VideoLibrary.videoFavoriteGroups": async () => [],
     "VideoLibrary.videoFollowGroupList": async () => [],
     "VideoLibrary.videoFollowUpsert": async () => undefined,
     "VideoLibrary.videoFollowRemove": async () => undefined,

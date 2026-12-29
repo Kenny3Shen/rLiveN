@@ -33,6 +33,7 @@ const modules = {
     "VideoLibrary.videoHistoryGet": async () => null,
     "VideoLibrary.videoFavoriteList": async () => [],
     "VideoLibrary.videoFavoriteSet": async () => undefined,
+    "VideoLibrary.videoFavoriteGroups": async () => [],
   },
 };
 
@@ -991,6 +992,37 @@ test("视频首页不显示收藏入口，卡片收藏可重试并与播放页�
   await app.waitFor("id:video-favorite-success", { state: "gone" });
   await app.rightClick(target);
   await app.waitFor("text:收藏视频");
+}, 15_000);
+
+test("视频首页可将未收藏的视频直接收藏到自定义栏", async () => {
+  const card = { kind: "ugc", siteId: "bilibili", id: "BV1study", title: "直接收藏测试", author: "测试作者", cover: "", duration: 120 };
+  const writes: { item: { kind: string; id: string; title: string; groupId?: string }; favorite: boolean }[] = [];
+  let moves = 0;
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600, clock: {}, reducedMotion: true,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.browse": async () => ({ items: [card], hasMore: false }),
+      "VideoLibrary.videoFavoriteGroups": async () => [{ id: "study", name: "学习" }],
+      "VideoLibrary.videoFavoriteSet": async (
+        item: { kind: string; id: string; title: string; groupId?: string },
+        favorite: boolean,
+      ) => { writes.push({ item, favorite }); },
+      "VideoLibrary.videoFavoriteMove": async () => { moves++; },
+    } },
+  });
+  const target = "label:打开 直接收藏测试";
+  await app.waitFor(target);
+  await app.rightClick(target);
+  await app.press("id:video-favorite-choose");
+  await app.press("id:video-favorite-target:study");
+  await app.waitUntil(() => writes.length === 1);
+  expect(writes[0].favorite).toBe(true);
+  expect(writes[0].item).toMatchObject({ kind: "ugc", id: "BV1study", title: "直接收藏测试", groupId: "study" });
+  expect(moves).toBe(0);
+  expect(app.shows("id:video-catalog")).toBe(true);
+  expect(app.shows("id:video-playback")).toBe(false);
 }, 15_000);
 
 test("播放页顶部控制栏与更多操作共用作品收藏状态，按作品身份保存", async () => {

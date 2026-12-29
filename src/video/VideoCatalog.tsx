@@ -13,12 +13,13 @@ import {
   windowSize,
   type InputRef,
   type JSX,
+  type ListRef,
   type ViewRef,
 } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, EmptyState, FeedbackToasts, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { videoAuthorBlocksLoading, visibleVideoCards } from "./blockedVideoAuthors";
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { formatMediaTime } from "../ui/MediaTimeline";
@@ -33,7 +34,7 @@ import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoS
 import { VideoSearchBar } from "./VideoSearchBar";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
-import { createVideoFavorites, VideoFavorites, videoCardKey as cardKey } from "./videoFavorites";
+import { videoCardKey as cardKey } from "./videoFavorites";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { isMobile } from "../shell/device";
 
@@ -632,7 +633,9 @@ export function VideoCardGrid(props: VideoCardGridProps) {
   );
 }
 
-function VideoCardList(props: Omit<VideoCardGridProps, "state"> & {
+export function VideoCardList(props: Omit<VideoCardGridProps, "state"> & {
+  columns?: number;
+  listRef?: (ref: ListRef | null) => void;
   items: readonly VideoCard[];
   actions: ReturnType<typeof createVideoCardActions>;
 }) {
@@ -642,13 +645,13 @@ function VideoCardList(props: Omit<VideoCardGridProps, "state"> & {
   let lastScrollOffset = props.scrollTop ?? 0;
   return (
     <RefreshList
-      ref={(node) => { viewportRef = node; }}
+      ref={(node) => { viewportRef = node; props.listRef?.(node); }}
       testID="video-cards"
       accessibilityLabel={props.label ?? "视频列表"}
       class="min-h-0 flex-1"
       each={props.items}
       keyExtractor={cardKey}
-      numColumns={videoGridColumns()}
+      numColumns={props.columns ?? videoGridColumns()}
       estimatedItemSize={164}
       contentStyle={{ columnGap: isMobile ? 8 : 12, rowGap: isMobile ? 12 : 16, paddingLeft: 1, paddingRight: isMobile ? 16 : 30, paddingTop: 1, paddingBottom: 16 }}
       contentOffset={props.scrollTop === undefined ? undefined : { y: props.scrollTop }}
@@ -683,14 +686,14 @@ function VideoCardList(props: Omit<VideoCardGridProps, "state"> & {
   );
 }
 
-function VideoCardSkeletonGrid() {
+export function VideoCardSkeletonGrid(props: { columns?: number }) {
   return (
     <View
       testID="video-cards-loading"
       accessibilityLabel="正在加载视频"
       accessibilityLiveRegion="polite"
       class={`grid pl-px ${isMobile ? "gap-x-2 gap-y-3 pr-4" : "gap-x-3 gap-y-4 pr-[30px]"}`}
-      style={{ gridTemplateColumns: `repeat(${videoGridColumns()}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${props.columns ?? videoGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
         {() => (
@@ -779,40 +782,6 @@ function CatalogCard(props: {
       </View>
       <CoverCardCaption title={title()} owner={owner()} />
     </Button>
-  );
-}
-
-export function VideoFavoritesPage(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
-  return <FeedbackToasts><EmbeddedVideoFavorites onOpen={props.onOpen} /></FeedbackToasts>;
-}
-
-function EmbeddedVideoFavorites(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
-  const favorites = createVideoFavorites();
-  return (
-    <VideoFavorites.Provider value={favorites}>
-      <VideoFavoritesList onOpen={props.onOpen} />
-    </VideoFavorites.Provider>
-  );
-}
-
-function VideoFavoritesList(props: { onOpen: (route: VideoRoute, image?: VideoImage) => void }) {
-  const actions = createVideoCardActions();
-  const favorites = actions.favorites;
-  const reveal = createCollectionMotion(videoGridColumns);
-  return (
-    <View testID="video-favorites" class={isMobile ? "min-h-0 flex-1 pb-4 pl-4 pt-2" : "mx-auto min-h-0 w-full max-w-[1600px] flex-1 pb-5 pl-5 pt-3"}>
-      <If when={favorites.loading()}><VideoCardSkeletonGrid /></If>
-      <If when={favorites.failed()}>
-        <EmptyState icon="circle-alert" title="无法读取视频收藏" description="请检查本机数据库后重试。"
-          action={<Button label="重试" size="sm" onPress={favorites.retry} />} />
-      </If>
-      <If when={!favorites.failed() && !favorites.loading() && !favorites.cards().length}>
-        <EmptyState icon="star" title="还没有收藏的视频" description="在视频卡片菜单或播放页选择「收藏视频」。" />
-      </If>
-      <If when={favorites.cards().length > 0}>
-        <VideoCardList items={favorites.cards()} actions={actions} label="视频收藏列表" reveal={reveal} onOpen={props.onOpen} />
-      </If>
-    </View>
   );
 }
 

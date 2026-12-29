@@ -14,6 +14,7 @@ import {
 } from "../settings/homeEntryPreference";
 import { createEntrance } from "../ui/motion";
 import type { VideoRoute } from "../video/routes";
+import type { VideoFavoriteView } from "../video/videoFavorites";
 import { ShellTitleBar } from "./ShellTitleBar";
 import { Sidebar } from "./Sidebar";
 import { createShellNavigation, type ShellNavigationOptions } from "./shellNavigation";
@@ -63,7 +64,8 @@ export function AppShell(props: ShellNavigationOptions & {
       state?: AnchorFollowPageState,
     ) => void;
     initialState: () => AnchorFollowPageState | null;
-    openVideo: (target: VideoRoute, image?: VideoImage) => void;
+    favoriteView: () => VideoFavoriteView | undefined;
+    openVideo: (target: VideoRoute, image?: VideoImage, view?: VideoFavoriteView) => void;
     openVideoBrowse: () => void;
     onWindowFillChange: (filled: boolean) => void;
   }) => JSX.Element;
@@ -126,8 +128,8 @@ export function AppShell(props: ShellNavigationOptions & {
     return liveWindow.state()?.mode === "fullScreen";
   }
 
-  function openVideo(entry: VideoRoute | null, origin: "history" | "follow", image?: VideoImage) {
-    if (props.video) navigation.openVideo(entry, origin, image);
+  function openVideo(entry: VideoRoute | null, origin: "history" | "follow", image?: VideoImage, view?: VideoFavoriteView) {
+    if (props.video) navigation.openVideo(entry, origin, image, view);
   }
 
   return (
@@ -197,7 +199,8 @@ export function AppShell(props: ShellNavigationOptions & {
                 openLive: () => select("live"),
                 openRoom: (target, image, state) => navigation.openRoom(target, "follow", image, state),
                 initialState: navigation.takeFollowState,
-                openVideo: (target, image) => openVideo(target, "follow", image),
+                favoriteView: navigation.favoriteView,
+                openVideo: (target, image, view) => openVideo(target, "follow", image, view),
                 openVideoBrowse: () => openVideo(null, "follow"),
                 onWindowFillChange,
               })}

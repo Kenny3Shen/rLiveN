@@ -37,6 +37,7 @@ const baseNativeModules = {
   "Video.browse": async () => ({ items: [], hasMore: false }),
   "Video.searchSuggestions": async () => [],
   "VideoLibrary.videoFavoriteList": async () => [],
+  "VideoLibrary.videoFavoriteGroups": async () => [],
   "VideoLibrary.videoFollowList": async () => [],
   "VideoLibrary.videoFollowGroupList": async () => [],
   "Video.timelinePreview": async () => ({ images: [], times: [], columns: 0, rows: 0, width: 0, height: 0 }),
@@ -2755,16 +2756,168 @@ test("关注页视频分类可打开收藏并从播放页返回，取消收藏�
   const target = "label:打开 收藏作品";
   await app.waitFor(target);
   expect(app.shows("label:返回视频发现")).toBe(false);
+  await app.press("id:video-favorite-default");
+  await app.type("id:video-favorite-search", "bvsaved");
+  await app.waitFor("text:没有匹配的视频");
+  await app.press("text:清除筛选");
+  await app.type("id:video-favorite-search", "示例 bv1saved");
+  await app.waitFor(target);
   await app.press(target);
   await app.waitFor("id:video-playback");
   await app.keyboard.press("escape");
   await app.waitFor(target);
+  expect(app.value("id:video-favorite-search")).toBe("示例 bv1saved");
+  expect(app.accessibility("id:video-favorite-default")?.selected).toBe(true);
+  await app.press("label:清除搜索");
+  await app.press("id:video-favorite-all");
   expect(app.accessibility("id:follow-tab-video")?.selected).toBe(true);
   expect(app.accessibility("id:follow-category-favorites")?.selected).toBe(true);
   await app.rightClick(target);
   await app.press("text:取消收藏");
   await app.waitFor("text:还没有收藏的视频");
   expect(saved).toBe(false);
+});
+
+test("视频收藏自定义栏可创建、重命名、移动作品并确认删除", async () => {
+  let groups = [{ id: "g1", name: "常看" }];
+  let items = [
+    { kind: "pgc", id: "123", title: "番剧作品", cover: "", author: "", duration: 120, savedAt: 200, groupId: "g1" },
+    { kind: "acfun", id: "123", title: "A 站作品", cover: "", author: "", duration: 60, savedAt: 100 },
+  ];
+  const moves: string[][] = [];
+  let groupDeletes = 0;
+  const app = await open("./App.tsx", {
+    ...desktop, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "VideoLibrary.videoFavoriteList": async () => items,
+      "VideoLibrary.videoFavoriteGroups": async () => groups,
+      "VideoLibrary.videoFavoriteGroupCreate": async (name: string) => {
+        if (name === "常看") throw new Error("video_favorite_group_conflict: 收藏栏名称已存在");
+        const group = { id: "g2", name };
+        groups = [...groups, group];
+        return group;
+      },
+      "VideoLibrary.videoFavoriteGroupRename": async (id: string, name: string) => {
+        groups = groups.map((group) => group.id === id ? { ...group, name } : group);
+      },
+      "VideoLibrary.videoFavoriteGroupDelete": async (id: string) => {
+        groupDeletes++;
+        groups = groups.filter((group) => group.id !== id);
+        items = items.map((item) => item.groupId === id ? { ...item, groupId: undefined } : item);
+      },
+      "VideoLibrary.videoFavoriteMove": async (kind: string, id: string, groupId: string) => {
+        moves.push([kind, id, groupId]);
+        items = items.map((item) => item.kind === kind && item.id === id
+          ? { ...item, groupId: groupId || undefined } : item);
+      },
+    } },
+  });
+  const pgc = "label:打开 番剧作品";
+  const acfun = "label:打开 A 站作品";
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-video");
+  await app.press("id:follow-category-favorites");
+  await app.waitFor(pgc);
+  await app.press("id:video-favorite-manage");
+  await app.waitFor("id:video-favorite-group-dialog");
+  await app.type("id:video-favorite-group-name-input", "常看");
+  await app.press("id:video-favorite-group-save");
+  await app.waitFor("text:收藏栏名称已存在");
+  expect(app.value("id:video-favorite-group-name-input")).toBe("常看");
+  await app.clear("id:video-favorite-group-name-input");
+  await app.type("id:video-favorite-group-name-input", "待看");
+  await app.press("id:video-favorite-group-save");
+  await app.waitFor("id:video-favorite-group-row:g2");
+  await app.press("id:video-favorite-group-rename:g2");
+  await app.clear("id:video-favorite-group-name-input");
+  await app.type("id:video-favorite-group-name-input", "学习");
+  await app.press("id:video-favorite-group-save");
+  await app.waitUntil(() => groups[1]?.name === "学习");
+  await app.press("id:video-favorite-group-dialog-done");
+  await app.waitUntil(() => !app.shows("id:video-favorite-group-dialog"));
+
+  await app.rightClick(pgc);
+  await app.press("id:video-favorite-choose");
+  await app.press("id:video-favorite-target:g2");
+  await app.waitUntil(() => moves.length === 1);
+  expect(moves[0]).toEqual(["pgc", "123", "g2"]);
+  await app.press("id:video-favorite-group:g2");
+  await app.waitFor(pgc);
+  await app.waitUntil(() => !app.shows(acfun));
+
+  await app.press("id:video-favorite-manage");
+  await app.waitFor("id:video-favorite-group-dialog");
+  await app.press("id:video-favorite-group-delete:g2");
+  await app.waitFor("id:video-favorite-group-delete-confirm");
+  await app.press("id:video-favorite-group-delete-cancel");
+  await app.waitUntil(() => !app.shows("id:video-favorite-group-delete-confirm"));
+  expect(groupDeletes).toBe(0);
+  await app.press("id:video-favorite-group-delete:g2");
+  await app.waitFor("id:video-favorite-group-delete-confirm");
+  await app.press("id:video-favorite-group-delete-confirm-action");
+  await app.waitUntil(() => groupDeletes === 1 && !app.shows("id:video-favorite-group-row:g2"));
+  await app.press("id:video-favorite-group-dialog-done");
+  await app.waitUntil(() => !app.shows("id:video-favorite-group-dialog"));
+  await app.waitFor(pgc);
+  await app.waitFor(acfun);
+  expect(app.accessibility("id:video-favorite-all")?.selected).toBe(true);
+  expect(items).toHaveLength(2);
+});
+
+test("视频收藏可按类型、标题和作者筛选，清空搜索并切换排序", async () => {
+  const items = [
+    { kind: "ugc", id: "BVnew", title: "新动画", cover: "", author: "乙", duration: 120, savedAt: 300 },
+    { kind: "acfun", id: "123", title: "AcFun 作品", cover: "", author: "创作者", duration: 900, savedAt: 200 },
+    { kind: "pgc", id: "123", title: "热门番剧", cover: "", author: "", duration: 60, savedAt: 100 },
+    { kind: "ugc", id: "BVold", title: "旧动画", cover: "", author: "甲", duration: 30, savedAt: 50 },
+  ];
+  const titles = items.map((item) => item.title);
+  const app = await open("./App.tsx", {
+    ...desktop, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "VideoLibrary.videoFavoriteList": async () => items,
+    } },
+  });
+  const order = () => titles.flatMap((title) => {
+    const frame = app.layout(`label:打开 ${title}`);
+    return frame ? [{ title, frame }] : [];
+  }).sort((left, right) => left.frame.y - right.frame.y || left.frame.x - right.frame.x)
+    .map((entry) => entry.title);
+  const only = (title: string) => app.waitUntil(() =>
+    app.shows(`label:打开 ${title}`) && titles.filter((item) => item !== title)
+      .every((item) => !app.shows(`label:打开 ${item}`)));
+  await app.press("id:nav-follow");
+  await app.press("id:follow-tab-video");
+  await app.press("id:follow-category-favorites");
+  await app.waitUntil(() => order().join("|") === [...titles].join("|"));
+
+  await app.press("id:video-favorite-kind");
+  await app.press("text:AcFun 视频");
+  await only("AcFun 作品");
+  await app.press("id:video-favorite-kind");
+  await app.press("text:全部类型");
+  await app.waitUntil(() => order().length === titles.length);
+
+  await app.type("id:video-favorite-search", "创作者");
+  await only("AcFun 作品");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.value("id:video-favorite-search") === "" && order().length === titles.length);
+  await app.type("id:video-favorite-search", "旧动画");
+  await only("旧动画");
+  await app.clear("id:video-favorite-search");
+  await app.waitUntil(() => order().length === titles.length);
+
+  await app.press("id:video-favorite-sort");
+  await app.press("text:最早收藏");
+  await app.waitUntil(() => order()[0] === "旧动画");
+  await app.press("id:video-favorite-sort");
+  await app.press("text:时长从长到短");
+  await app.waitUntil(() => order()[0] === "AcFun 作品");
+  await app.press("id:video-favorite-sort");
+  await app.press("text:时长从短到长");
+  await app.waitUntil(() => order()[0] === "旧动画");
 });
 
 test("离线播放从续播位置读取本地弹幕，开关飘屏不访问平台", async () => {

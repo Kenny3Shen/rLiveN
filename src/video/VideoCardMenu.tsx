@@ -1,9 +1,9 @@
 import { Clipboard, openUrl, type JSX } from "nsh";
 import type { BlockedVideoAuthor, VideoCard } from "rlive-native";
 import { setVideoAuthorBlocked, videoAuthorBlockPending, videoCardAuthor } from "./blockedVideoAuthors";
-import { ContextMenu, ContextMenuItem, MenuSeparator, useFeedback } from "../ui";
+import { ContextMenu, ContextMenuItem, MenuSeparator, Submenu, useFeedback } from "../ui";
 import { videoPageId, videoPageUrl, videoWorkKind, workRoute, type VideoRoute } from "./routes";
-import { useVideoFavorites } from "./videoFavorites";
+import { defaultFavoriteGroup, useVideoFavorites } from "./videoFavorites";
 
 export function createVideoCardActions() {
   const notify = useFeedback("video-card-action");
@@ -51,6 +51,7 @@ export function VideoCardMenu(props: CardMenuProps & { trigger: JSX.Element }) {
 
 function CardMenuItems(props: CardMenuProps) {
   const favorites = props.actions.favorites;
+  const currentGroup = () => favorites.has(props.item()) ? favorites.groupId(props.item()) : null;
   const route = () => workRoute(props.item().kind, props.item().id);
   const noun = () => route()?.kind === "acfun-article" ? "文章" : "视频";
   const currentUrl = () => { const value = route(); return value ? videoPageUrl(value.kind, value.id) : ""; };
@@ -72,6 +73,22 @@ function CardMenuItems(props: CardMenuProps) {
       <If when={videoWorkKind(props.item().kind) && Boolean(props.item().id)}>
         <ContextMenuItem icon="star" label={favorites.has(props.item()) ? "取消收藏" : "收藏视频"}
           disabled={favorites.busy()} onSelect={() => favorites.toggle(props.item())} />
+        <If when={favorites.groups().length > 0}>
+          <Submenu
+            trigger={<ContextMenuItem testID="video-favorite-choose" icon="folder-open" submenu
+              label={favorites.has(props.item()) ? "移至收藏栏" : "收藏到"} disabled={favorites.busy()} />}
+            back={<ContextMenuItem label="返回卡片操作" icon="arrow-left" />}
+          >
+            <Each of={[defaultFavoriteGroup, ...favorites.groups()]} key={(group) => group.id}>
+              {(group) => (
+                <ContextMenuItem label={group().name} icon={group().id ? "folder-open" : "inbox"}
+                  testID={"video-favorite-target:" + (group().id || "default")}
+                  checked={currentGroup() === group().id} disabled={favorites.busy() || currentGroup() === group().id}
+                  onSelect={() => favorites.toggle(props.item(), group())} />
+              )}
+            </Each>
+          </Submenu>
+        </If>
       </If>
       <If when={Boolean(props.onAuthor && authorId())}>
         <ContextMenuItem icon="user-round" label="查看作者投稿" onSelect={openAuthor} />

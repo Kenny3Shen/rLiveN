@@ -5,13 +5,14 @@ import type { RoomImage } from "../live/roomTransition";
 import type { LiveRoomTarget } from "../live/types";
 import type { createImageTransition, VideoImage } from "../ui/imageTransition";
 import type { VideoRoute } from "../video/routes";
+import type { VideoFavoriteView } from "../video/videoFavorites";
 import type { ShellDestination } from "./navigation";
 
 type ListOrigin = "history" | "follow";
 type ShellRoute =
-  | { kind: "page"; destination: ShellDestination }
+  | { kind: "page"; destination: ShellDestination; favoriteView?: VideoFavoriteView }
   | { kind: "room"; target: LiveRoomTarget; origin: "live" | ListOrigin }
-  | { kind: "video"; entry: VideoRoute | null; origin: ListOrigin };
+  | { kind: "video"; entry: VideoRoute | null; origin: ListOrigin; favoriteView?: VideoFavoriteView };
 
 export type ShellNavigationOptions = {
   guardNavigation?: (navigate: () => void) => void;
@@ -79,6 +80,8 @@ export function createShellNavigation(
     if (view === followView()) return;
     navigate(() => {
       followState = null;
+      const current = route();
+      if (current.kind === "page" && current.favoriteView) route.set({ kind: "page", destination: "follow" });
       followView.set(view);
     });
   }
@@ -113,11 +116,11 @@ export function createShellNavigation(
     openRoom(target, current.kind === "room" ? current.origin : "live", image);
   }
 
-  function openVideo(entry: VideoRoute | null, origin: ListOrigin, image?: VideoImage) {
+  function openVideo(entry: VideoRoute | null, origin: ListOrigin, image?: VideoImage, favoriteView?: VideoFavoriteView) {
     navigate(() => {
       transition.reset(image);
       playerWindowFilled.set(false);
-      route.set({ kind: "video", entry, origin });
+      route.set({ kind: "video", entry, origin, favoriteView });
     });
   }
 
@@ -128,7 +131,7 @@ export function createShellNavigation(
       transition.back();
       playerWindowFilled.set(false);
       if (current.kind === "video") mobilePagePlayerActive.set(false);
-      route.set({ kind: "page", destination: current.origin });
+      route.set({ kind: "page", destination: current.origin, favoriteView: current.kind === "video" ? current.favoriteView : undefined });
     });
   }
 
@@ -136,6 +139,10 @@ export function createShellNavigation(
     destination, roomTarget, videoEntry,
     hasVideoBack: () => route().kind === "video",
     followView: () => followView(),
+    favoriteView: () => {
+      const current = route();
+      return current.kind === "page" ? current.favoriteView : undefined;
+    },
     historyState: () => historyState(),
     rememberHistoryState: historyState.set,
     playerWindowFilled: () => playerWindowFilled(),

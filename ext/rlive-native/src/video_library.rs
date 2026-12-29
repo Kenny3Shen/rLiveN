@@ -14,7 +14,7 @@ use rlive_follow::video_follow::{
 use rlive_history::video::{self, VideoHistoryRecord};
 use rusqlite::Connection;
 
-use crate::{VideoFavoriteItem, VideoHistoryItem, run, store};
+use crate::{VideoFavoriteGroup, VideoFavoriteItem, VideoHistoryItem, run, store};
 
 /// 一条本地保存的 B 站视频关注。
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -80,6 +80,14 @@ fn list_favorites(connection: &Connection) -> rlive_history::Result<Vec<VideoFav
         .map_err(follow_error)?
         .into_iter()
         .map(VideoFavoriteItem::from)
+        .collect())
+}
+
+fn list_favorite_groups(connection: &Connection) -> rlive_history::Result<Vec<VideoFavoriteGroup>> {
+    Ok(video_favorite::list_groups(connection)
+        .map_err(follow_error)?
+        .into_iter()
+        .map(VideoFavoriteGroup::from)
         .collect())
 }
 
@@ -302,6 +310,65 @@ impl VideoLibrary {
         })
         .await
     }
+
+    /// 返回自定义视频收藏栏，按创建顺序排列；没有数据库时返回空列表。
+    pub async fn video_favorite_groups() -> Result<Vec<VideoFavoriteGroup>, String> {
+        run(|| match store::read(None, list_favorite_groups) {
+            Err(error) if error.code() == "history_database_missing" => Ok(Vec::new()),
+            result => result,
+        })
+        .await
+    }
+
+    /// 新建自定义视频收藏栏；显式创建允许在没有数据库时新建标准库。
+    pub async fn video_favorite_group_create(name: String) -> Result<VideoFavoriteGroup, String> {
+        run(move || {
+            store::write_or_create(|connection| {
+                video_favorite::create_group(connection, &name)
+                    .map(VideoFavoriteGroup::from)
+                    .map_err(follow_error)
+            })
+        })
+        .await
+    }
+
+    /// 重命名自定义视频收藏栏，不影响栏内作品。
+    pub async fn video_favorite_group_rename(id: String, name: String) -> Result<(), String> {
+        run(move || {
+            store::write(None, |connection| {
+                video_favorite::rename_group(connection, &id, &name).map_err(follow_error)
+            })
+        })
+        .await
+    }
+
+    /// 删除自定义视频收藏栏；栏内作品移回默认收藏栏并保留收藏时间。
+    pub async fn video_favorite_group_delete(id: String) -> Result<(), String> {
+        run(move || {
+            match store::write(None, |connection| {
+                video_favorite::remove_group(connection, &id).map_err(follow_error)
+            }) {
+                Err(error) if error.code() == "history_database_missing" => Ok(()),
+                result => result,
+            }
+        })
+        .await
+    }
+
+    /// 将已有收藏移入自定义收藏栏；`groupId` 为空时移回默认收藏栏。
+    pub async fn video_favorite_move(
+        kind: String,
+        id: String,
+        group_id: String,
+    ) -> Result<(), String> {
+        run(move || {
+            store::write(None, |connection| {
+                video_favorite::set_group(connection, &kind, &id, Some(group_id.as_str()))
+                    .map_err(follow_error)
+            })
+        })
+        .await
+    }
 }
 
 async fn run_database<T, F>(task: F) -> Result<T, String>
@@ -336,6 +403,7 @@ mod tests {
             author: "UP".into(),
             author_id: Some("42".into()),
             duration: 300.0,
+            group_id: None,
         }
     }
 
@@ -359,6 +427,33 @@ mod tests {
         let favorites = list_favorites(&connection).unwrap();
         assert_eq!(favorites.len(), 1);
         assert_eq!(favorites[0].kind, "acfun");
+    }
+
+    #[test]
+    fn favorite_groups_and_membership_round_trip_through_bridge_types() {
+        let connection = connection();
+        let group = video_favorite::create_group(&connection, "学习").unwrap();
+        let mut item = favorite_item("ugc", "BV1");
+        item.group_id = Some(group.id.clone());
+        set_favorite(&connection, &item, true, 100).unwrap();
+
+        assert_eq!(
+            list_favorite_groups(&connection).unwrap(),
+            [VideoFavoriteGroup {
+                id: group.id.clone(),
+                name: "学习".into(),
+            }]
+        );
+        assert_eq!(
+            list_favorites(&connection).unwrap()[0].group_id,
+            Some(group.id.clone())
+        );
+
+        video_favorite::remove_group(&connection, &group.id).unwrap();
+        assert!(list_favorite_groups(&connection).unwrap().is_empty());
+        let item = &list_favorites(&connection).unwrap()[0];
+        assert_eq!(item.group_id, None);
+        assert_eq!(video_favorite::list(&connection).unwrap()[0].saved_at, 100);
     }
 
     fn history_item(kind: &str, oid: &str) -> VideoHistoryItem {

@@ -114,6 +114,26 @@ pub struct VideoFavoriteItem {
     pub author_id: Option<String>,
     /// 作品时长，秒；未知为 0。
     pub duration: f64,
+    /// 所属自定义收藏栏；没有时属于默认收藏栏。
+    pub group_id: Option<String>,
+}
+
+/// 一个自定义视频收藏栏。
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct VideoFavoriteGroup {
+    /// 稳定标识。
+    pub id: String,
+    /// 收藏栏名称。
+    pub name: String,
+}
+
+impl From<rlive_follow::video_favorite::VideoFavoriteGroupRecord> for VideoFavoriteGroup {
+    fn from(record: rlive_follow::video_favorite::VideoFavoriteGroupRecord) -> Self {
+        Self {
+            id: record.id,
+            name: record.name,
+        }
+    }
 }
 
 impl From<rlive_follow::video_favorite::VideoFavoriteRecord> for VideoFavoriteItem {
@@ -126,6 +146,7 @@ impl From<rlive_follow::video_favorite::VideoFavoriteRecord> for VideoFavoriteIt
             author: record.author,
             author_id: record.author_id,
             duration: record.duration,
+            group_id: record.group_id,
         }
     }
 }
@@ -140,6 +161,7 @@ impl From<VideoFavoriteItem> for rlive_follow::video_favorite::VideoFavoriteReco
             author: item.author,
             author_id: item.author_id,
             duration: item.duration,
+            group_id: item.group_id,
             // 首次收藏时间由存储层按现有记录或当前时间补齐。
             saved_at: 0,
         }
