@@ -311,6 +311,17 @@ impl Video {
         source::search_zones().into_iter().map(section).collect()
     }
 
+    /// 获取站内视频搜索关键词联想；请求失败时由调用方保留普通关键词搜索。
+    pub async fn search_suggestions(site_id: String, keyword: String) -> Result<Vec<String>, String> {
+        run_network(async move {
+            let (settings, _) = configured_site_session(None).await?;
+            source::search_suggestions(&site_id, &keyword, &settings.proxy_route())
+                .await
+                .map_err(error)
+        })
+        .await
+    }
+
     /// 浏览推荐、热门、分区、搜索、作者投稿、PGC 或竖屏流。AcFun 文章发现使用上一批返回的游标。
     pub async fn browse(
         site_id: String,

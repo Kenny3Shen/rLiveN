@@ -86,6 +86,8 @@ const SEARCH_ZONES: &[(&str, u32)] = &[
 ];
 
 const SEARCH_ORDERS: &[&str] = &["", "click", "pubdate", "dm", "stow", "scores"];
+const SEARCH_SUGGEST_URL: &str = "https://s.search.bilibili.com/main/suggest";
+const SEARCH_SUGGEST_LIMIT: usize = 6;
 
 pub(crate) fn sections() -> Vec<VideoSection> {
     let mut sections = [
@@ -204,6 +206,16 @@ impl BilibiliClient {
             "vertical" => self.shorts(query, false).await,
             _ => Err(media_error("bilibili_section_invalid", "不支持的视频栏目")),
         }
+    }
+
+    pub async fn search_suggestions(&self, keyword: &str) -> VideoResult<Vec<String>> {
+        let query = [
+            ("term".to_string(), keyword.to_string()),
+            ("main_ver".to_string(), "v1".to_string()),
+            ("highlight".to_string(), String::new()),
+        ];
+        let value = self.http.public_json(SEARCH_SUGGEST_URL, &query).await?;
+        parse_search_suggestions(&value)
     }
 
     async fn recommend(&self, page: u32) -> VideoResult<VideoPage> {
@@ -2135,6 +2147,27 @@ fn search_request(
     ))
 }
 
+fn parse_search_suggestions(value: &Value) -> VideoResult<Vec<String>> {
+    let Some(tags) = value.get("result").and_then(|result| result.get("tag")) else {
+        return Ok(Vec::new());
+    };
+    let tags = tags
+        .as_array()
+        .ok_or_else(|| media_error("bilibili_suggest_shape", "Bilibili 搜索联想缺少候选数组"))?;
+    let mut seen = HashSet::new();
+    Ok(tags
+        .iter()
+        .filter_map(|tag| {
+            tag.as_str()
+                .or_else(|| tag.get("value")?.as_str())
+                .or_else(|| tag.get("term")?.as_str())
+        })
+        .map(|value| strip_tags(value).trim().to_owned())
+        .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+        .take(SEARCH_SUGGEST_LIMIT)
+        .collect())
+}
+
 #[cfg(test)]
 mod search_tests {
     use super::*;
@@ -2147,6 +2180,37 @@ mod search_tests {
         assert_eq!(
             parse_search(&malformed, 1).unwrap_err().code,
             "bilibili_search_shape"
+        );
+    }
+
+    #[test]
+    fn parses_clean_unique_search_suggestions() {
+        let value = serde_json::json!({
+            "code": 0,
+            "result": {
+                "tag": [
+                    {"value": " 动画 ", "term": "动画"},
+                    {"value": "<em class=\"suggest_high_light\">动画</em>电影"},
+                    {"value": "动画"},
+                    {"value": " "},
+                    {"term": "动画制作教程"},
+                    "动画短片"
+                ]
+            }
+        });
+        assert_eq!(
+            parse_search_suggestions(&value).unwrap(),
+            ["动画", "动画电影", "动画制作教程", "动画短片"]
+        );
+        assert_eq!(
+            parse_search_suggestions(&serde_json::json!({"result": {}})).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            parse_search_suggestions(&serde_json::json!({"result": {"tag": "bad"}}))
+                .unwrap_err()
+                .code,
+            "bilibili_suggest_shape"
         );
     }
 

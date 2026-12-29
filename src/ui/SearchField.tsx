@@ -1,4 +1,14 @@
-import { Input } from "nsh/base";
+import { Input, type InputProps } from "nsh/base";
+import { isMobile } from "../shell/device";
+
+export function SearchInput(props: InputProps) {
+  return (
+    <Input
+      {...props}
+      class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
+    />
+  );
+}
 
 export function SearchField(props: {
   label: string;

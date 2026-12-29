@@ -15,7 +15,6 @@ import {
   type JSX,
   type ViewRef,
 } from "nsh";
-import { Input } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { Video as NativeVideo, type VideoCard, type VideoSearchFilters } from "rlive-native";
@@ -31,6 +30,7 @@ import { cardMetaClass } from "../ui/styles";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
+import { VideoSearchBar } from "./VideoSearchBar";
 import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { createVideoFavorites, VideoFavorites, videoCardKey as cardKey } from "./videoFavorites";
@@ -244,7 +244,7 @@ export function VideoCatalog(props: {
   const searchArticle = () => catalog.site() === "acfun" && catalog.section() === "article";
   const searchNoun = () => searchArticle() ? "文章" : "视频";
   const searchTarget = () => searchArticle() ? "AcFun 文章" : `${siteLabel(catalog.site())}视频`;
-  const direct = () => parseVideoRoute(catalog.input());
+  const direct = computed(() => parseVideoRoute(catalog.input()));
   const resultIdentity = () =>
     `${view()}:${catalog.site()}:${catalog.section()}:${catalog.query()}:${state().generation}`;
   const feedLabel = () => view() === "search" ? "搜索结果" : "视频";
@@ -402,42 +402,18 @@ export function VideoCatalog(props: {
             accessibilityLabel="视频搜索"
             class={`mx-auto w-full max-w-3xl shrink-0 gap-2 ${isMobile ? "flex-col" : "flex-row items-center"}`}
           >
-            <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}>
-              <Input
-                testID="video-search-input"
-                ref={(node) => { searchInput = node; }}
-                value={catalog.input()}
-                onChange={({ value }) => catalog.input.set(value)}
-                onSubmit={() => catalog.runSearch()}
-                submitBehavior="submit"
-                autoFocus
-                autoCorrect={false}
-                maxLength={300}
-                placeholder={
-                  searchArticle() ? "搜索 AcFun 文章" : "搜索视频或输入链接"
-                }
-                accessibilityLabel={`搜索${searchTarget()}`}
-                class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
-              />
-              <If when={catalog.input().length > 0}>
-                <IconButton
-                  icon="x"
-                  size={isMobile ? "iconSm" : "iconXs"}
-                  iconSize={14}
-                  label="清除视频搜索输入"
-                  testID="video-search-clear"
-                  onPress={clearSearch}
-                />
-              </If>
-              <IconButton
-                icon="search"
-                size={isMobile ? "iconSm" : "iconXs"}
-                iconSize={16}
-                label={`搜索${searchNoun()}`}
-                testID="video-search-submit"
-                onPress={() => catalog.runSearch()}
-              />
-            </View>
+            <VideoSearchBar
+              site={catalog.site()}
+              article={searchArticle()}
+              target={searchTarget()}
+              direct={Boolean(direct())}
+              value={catalog.input()}
+              query={catalog.query()}
+              inputRef={(node) => { searchInput = node; }}
+              onChange={catalog.input.set}
+              onSearch={catalog.runSearch}
+              onClear={clearSearch}
+            />
             <If when={direct()}>
               {(route) => (
                 <Button

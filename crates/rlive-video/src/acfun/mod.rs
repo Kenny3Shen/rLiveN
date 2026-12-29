@@ -117,6 +117,10 @@ impl AcfunClient {
         }
     }
 
+    pub async fn search_suggestions(&self, keyword: &str) -> VideoResult<Vec<String>> {
+        self.content.video_search_suggestions(keyword).await
+    }
+
     pub async fn detail(&self, kind: &str, id: &str) -> VideoResult<VideoDetail> {
         match kind {
             "acfun" => {

@@ -59,6 +59,31 @@ pub fn search_zones() -> Vec<VideoSection> {
     bilibili::search_zones()
 }
 
+/// 获取站内视频搜索关键词联想。空白词直接返回空列表，网络失败也不影响直接搜索。
+pub async fn search_suggestions(
+    site_id: &str,
+    keyword: &str,
+    route: &ProxyRoute,
+) -> VideoResult<Vec<String>> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Ok(Vec::new());
+    }
+    match site_id {
+        SITE_BILIBILI => {
+            BilibiliClient::new(route_client(route, None)?, "", route)
+                .search_suggestions(keyword)
+                .await
+        }
+        SITE_ACFUN => {
+            AcfunClient::new(route_client(route, None)?)
+                .search_suggestions(keyword)
+                .await
+        }
+        _ => Err(VideoError::new("video_site_invalid", "不支持的视频站点")),
+    }
+}
+
 fn route_client(route: &ProxyRoute, cookie: Option<&str>) -> VideoResult<reqwest::Client> {
     let _ = cookie;
     rlive_live::http_client::client_for_route(route)

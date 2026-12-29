@@ -35,6 +35,7 @@ const baseNativeModules = {
   "Live.browse": async () => ({ items: [], hasMore: false }),
   "Live.categories": async () => [],
   "Video.browse": async () => ({ items: [], hasMore: false }),
+  "Video.searchSuggestions": async () => [],
   "VideoLibrary.videoFavoriteList": async () => [],
   "VideoLibrary.videoFollowList": async () => [],
   "VideoLibrary.videoFollowGroupList": async () => [],
@@ -2213,6 +2214,103 @@ test("关闭默认续录后先等待录制操作，再换台或离页", async ()
   expect(stopped).toBe("parity-b");
 }, 15_000);
 
+test("视频搜索联想支持键盘选词和点击，最近搜索独立保存、复用和清理", async () => {
+  const searches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    storage: { video_search_history: '[" 电影 ","电影","纪录片"]', live_search_history: '["直播"]' },
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.searchSuggestions": async (site: string, keyword: string) => [keyword + "短片", keyword + "电影", site],
+      "Video.browse": async (_site: string, section: string, keyword: string) => {
+        if (section === "search") searches.push(keyword);
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.press("id:video-search-open");
+  await app.waitFor("label:复用最近搜索 电影");
+  expect(app.shows("label:复用最近搜索 直播")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-search-history", { state: "gone" });
+  await app.type("id:video-search-input", "动画");
+  await app.waitFor("label:搜索联想 动画电影");
+  expect(searches).toEqual([]);
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:video-search-empty");
+  expect(app.value("id:video-search-input")).toBe("动画电影");
+  expect(searches).toEqual(["动画电影"]);
+  await app.press("id:video-search-clear");
+  await app.waitFor("label:复用最近搜索 动画电影");
+  await app.press("label:删除最近搜索 纪录片");
+  await app.press("label:复用最近搜索 电影");
+  await app.waitFor("id:video-search-empty");
+  expect(searches).toEqual(["动画电影", "电影"]);
+  expect(app.storage().video_search_history).toBe('["电影","动画电影"]');
+  await app.press("id:video-search-clear");
+  await app.press("id:video-search-history-clear");
+  await app.waitFor("id:video-search-history", { state: "gone" });
+  expect(app.storage().video_search_history).toBe("[]");
+  expect(app.storage().live_search_history).toBe('["直播"]');
+  await app.press("id:video-site-acfun");
+  await app.type("id:video-search-input", "动画");
+  await app.waitFor("label:搜索联想 acfun");
+  await app.press("label:搜索联想 动画短片");
+  await app.waitFor("id:video-search-empty");
+  expect(app.storage().video_search_history).toBe('["动画短片"]');
+});
+
+test("视频搜索联想防抖并忽略迟到回复，失败仍可提交，链接不请求联想", async () => {
+  const requests: string[] = [];
+  let finish: ((values: string[]) => void) | undefined;
+  const app = await open("./App.tsx", {
+    ...minimumWindow,
+    reducedMotion: true,
+    colorScheme: "dark",
+    modules: { "rlive-native": {
+      ...baseNativeModules,
+      "Video.searchSuggestions": async (_site: string, keyword: string) => {
+        requests.push(keyword);
+        if (keyword === "动画") return new Promise<string[]>((resolve) => { finish = resolve; });
+        if (keyword === "动画片") return ["动画片推荐"];
+        throw new Error("联想不可用");
+      },
+    } },
+  });
+  await app.press("id:nav-video");
+  await app.press("id:video-search-open");
+  await app.type("id:video-search-input", "动");
+  await app.type("id:video-search-input", "画");
+  await app.waitUntil(() => !!finish);
+  await app.type("id:video-search-input", "片");
+  await app.waitFor("label:搜索联想 动画片推荐");
+  finish?.(["动画过期"]);
+  await app.wait(300);
+  expect(app.shows("label:搜索联想 动画片推荐")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:video-search-suggestions", { state: "gone" });
+  await app.type("id:video-search-input", "集");
+  await app.wait(400);
+  expect(app.shows("id:video-search-suggestions")).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitFor("id:video-search-empty");
+  expect(app.storage().video_search_history).toBe('["动画片集"]');
+  await app.press("id:video-search-clear");
+  await app.type("id:video-search-input", "片集");
+  await app.waitFor("label:搜索联想 动画片集");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.storage().video_search_history === '["片集","动画片集"]');
+  await app.press("id:video-search-clear");
+  await app.type("id:video-search-input", "https://www.bilibili.com/video/BV1GJ411x7h7");
+  await app.waitFor("id:video-search-direct-open");
+  await app.wait(400);
+  expect(requests).toEqual(["动画", "动画片", "动画片集", "片集"]);
+  expect(app.storage().video_search_history).toBe('["片集","动画片集"]');
+});
+
 test("视频搜索组合筛选从首屏重查，续载保留条件，换词后重置", async () => {
   const requests: { keyword: string; page: number; filters: VideoSearchFilters }[] = [];
   const app = await open("./App.tsx", {
@@ -2279,11 +2377,16 @@ test("视频搜索组合筛选从首屏重查，续载保留条件，换词后�
 
 test("视频搜索按平台和文章入口请求，原生失败可重试", async () => {
   const queries: string[][] = [];
+  const suggestions: string[] = [];
   const app = await open("./App.tsx", {
     ...minimumWindow,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
+        "Video.searchSuggestions": async (_site: string, keyword: string) => {
+          suggestions.push(keyword);
+          return [];
+        },
         "Video.browse": async (site: string, section: string, keyword: string | null, page: number) => {
           if (!keyword) return { items: [], hasMore: false };
           queries.push([site, section, keyword, String(page)]);
@@ -2320,6 +2423,11 @@ test("视频搜索按平台和文章入口请求，原生失败可重试", async
   await app.press("id:video-section-acfun-article");
   await app.press("id:video-search-open");
   await app.waitFor("text:没有找到相关文章");
+  await app.press("id:video-search-clear");
+  await app.type("id:video-search-input", "动");
+  await app.waitFor("label:搜索联想 动画");
+  await app.wait(300);
+  expect(suggestions).toEqual([]);
   expect(queries).toEqual([
     ["bilibili", "search", "动画", "1"],
     ["acfun", "search", "动画", "1"],

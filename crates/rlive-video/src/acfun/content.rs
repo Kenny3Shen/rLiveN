@@ -278,7 +278,6 @@ impl AcfunContentClient {
 
     /// 视频搜索联想。AcFun 只提供 JSONP 响应，因此固定回调名后在这里剥离外壳，
     /// 只把内部 JSON 交给解析器，绝不在应用内执行上游脚本。
-    #[allow(dead_code)]
     pub(crate) async fn video_search_suggestions(&self, keyword: &str) -> AppResult<Vec<String>> {
         let keyword = keyword.trim();
         if keyword.is_empty() {
@@ -675,7 +674,6 @@ fn api_result(value: &Value, what: &str) -> AppResult<()> {
     }
 }
 
-#[allow(dead_code)]
 fn parse_video_search_suggestions(raw: &str) -> AppResult<Vec<String>> {
     let text = raw.trim().trim_end_matches(';');
     let json = text
