@@ -43,7 +43,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-appearance",
     tileClass: "bg-settings-appearance/12",
     searchText:
-      "外观 配置 主题 深色 暗色 浅色 亮色 亮暗 明暗 模式 跟随系统 动态背景 控制栏",
+      "外观 配置 主题 深色 暗色 浅色 亮色 亮暗 明暗 模式 跟随系统 动态背景 窗口背景 材质 纯色 Mica Mica Alt 亚克力 Acrylic 控制栏",
   },
   playback: {
     key: "playback",

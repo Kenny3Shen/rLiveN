@@ -1,11 +1,13 @@
 import { Image, Text, View } from "nsh";
 import brand from "../../assets/rlive.png";
+import { hasWindowBackdrop } from "../settings/windowBackdrop";
 import { layout, WindowTitleBar } from "../ui";
 
 export function ShellTitleBar() {
   return (
     <WindowTitleBar
       testID="shell-titlebar"
+      class={hasWindowBackdrop() ? "bg-sidebar/20" : "bg-sidebar"}
       accessibilityLabel="应用标题栏"
     >
       <View

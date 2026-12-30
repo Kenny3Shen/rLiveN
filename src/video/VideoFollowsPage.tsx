@@ -308,7 +308,7 @@ export function VideoFollowsPage(props: VideoFollowsPageProps) {
   return (
     <View
       testID="video-follows-page"
-      class="relative min-h-0 flex-1 bg-background"
+      class="relative min-h-0 flex-1"
     >
       <CollectionLayout
         sidebarLabel="视频关注分组"

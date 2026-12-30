@@ -107,7 +107,7 @@ export function SettingsPage(props: {
   });
 
   return (
-    <View testID="settings-page" class="min-h-0 flex-1 flex-col bg-background">
+    <View testID="settings-page" class="min-h-0 flex-1 flex-col">
       <If when={activeSection() === null}>
         <SettingsOverview
           expiredCookieDescription={props.webAccounts.expiredCookieDescription()}

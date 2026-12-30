@@ -494,7 +494,7 @@ export function LiveBrowse(props: {
   });
 
   return (
-    <View testID="live-browse" class="relative min-h-0 flex-1 bg-background">
+    <View testID="live-browse" class="relative min-h-0 flex-1">
       <If when={!compactSearch()}>
         <PageHeader
           leading={props.view() !== "browse" && !(isMobile && catalogOpen()) ? (

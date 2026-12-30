@@ -310,7 +310,7 @@ export function VideoCatalog(props: {
   });
 
   return (
-    <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1 bg-background">
+    <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1">
       <PageHeader
         trailingPair={view() === "browse" && catalog.site() === "bilibili"}
         leading={view() === "search" ? (

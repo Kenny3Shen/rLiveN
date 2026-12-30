@@ -545,7 +545,7 @@ export function AnchorFollowPage(props: {
   const visibleGroupCounts = computed(() => countGroups(matchingFollows()));
 
   return (
-    <View testID="anchor-follow-page" class="relative min-h-0 flex-1 bg-background">
+    <View testID="anchor-follow-page" class="relative min-h-0 flex-1">
       <CollectionLayout
         sidebarLabel="直播分组"
         filterSummary={isMobile ? [

@@ -48,7 +48,7 @@ export function SettingsWithDirectPlayback(props: {
   return (
     <View
       testID="settings-direct-playback-host"
-      class="min-h-0 flex-1 flex-col bg-background"
+      class="min-h-0 flex-1 flex-col"
     >
       <View
         testID="settings-direct-playback-settings"

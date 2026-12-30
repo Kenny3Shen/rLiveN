@@ -1,6 +1,7 @@
-import { effect, Text, View } from "nsh";
+import { effect, platform, View } from "nsh";
 import { useFeedback } from "../ui";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
+import { backdropWriteFailed, setWindowBackground, windowBackdrop, windowBackgrounds } from "./windowBackdrop";
 import {
   setThemePreference,
   themePreference,
@@ -20,13 +21,18 @@ const themeOptions = [
 
 export function AppearanceSettingsSection() {
   const notify = useFeedback("theme-write");
+  const notifyBackdrop = useFeedback("backdrop-write");
   effect(() => {
     notify(themeWriteFailed() ? { kind: "error", text: "仅本次生效" } : null);
+  });
+  effect(() => {
+    notifyBackdrop(backdropWriteFailed() ? { kind: "error", text: "窗口背景仅本次生效" } : null);
   });
 
   return (
     <SettingsSectionFrame title="外观" testID="theme-settings">
       <SettingsRow
+        last={platform.os !== "windows"}
         title={<SettingsLabel title="亮暗模式" hint="可固定使用浅色或深色，也可跟随系统切换。" />}
         control={
           <View class="flex-row items-center gap-1">
@@ -42,19 +48,25 @@ export function AppearanceSettingsSection() {
           </View>
         }
       />
-      <SettingsRow
-        title="动态背景效果"
-        control={
-          <Text
-            testID="theme-dynamic-background-unavailable"
-            accessibilityLabel="动态背景效果暂不可用"
-            class="text-sm text-muted-foreground"
-          >
-            暂不可用
-          </Text>
-        }
-        last
-      />
+      <If when={platform.os === "windows"}>
+        <SettingsRow
+          title="窗口背景"
+          hint="Mica、Mica Alt 和亚克力需要 Windows 11 22H2 或更高版本，并开启系统透明效果。"
+          control={
+            <View class="flex-row items-center gap-1">
+              {windowBackgrounds.map(option => (
+                <SettingsChoiceButton
+                  label={option.label}
+                  selected={windowBackdrop() === option.backdrop}
+                  testID={`window-background-${option.value}`}
+                  onPress={() => void setWindowBackground(option)}
+                />
+              ))}
+            </View>
+          }
+          last
+        />
+      </If>
     </SettingsSectionFrame>
   );
 }

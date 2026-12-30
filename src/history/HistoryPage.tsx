@@ -503,7 +503,7 @@ export function HistoryPage(props: HistoryPageProps) {
   ) : undefined;
 
   return (
-    <View testID="history-page" class="relative min-h-0 flex-1 bg-background">
+    <View testID="history-page" class="relative min-h-0 flex-1">
       <If when={!compactSearch()}>
         <PageHeader leading={backButton()} trailing={
           <Button

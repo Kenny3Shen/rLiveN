@@ -33,6 +33,7 @@ import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNot
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { readStartupPreferences } from "./src/settings/startupPreferences";
 import { createWebAccountSession } from "./src/settings/webAccountSession";
+import { initializeWindowBackdrop, windowBackdrop } from "./src/settings/windowBackdrop";
 import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
@@ -50,6 +51,7 @@ function App(props: { recording: RecordingController }) {
   const startup = platform.os === "android" || platform.os === "windows" ? readStartupPreferences() : undefined;
   const liveBrowse = createLiveBrowseSession(liveApi, startup);
   initializeThemePreference(startup);
+  void initializeWindowBackdrop();
   const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts, startup);
@@ -273,13 +275,14 @@ function RecordingAppWindow() {
     <Window
       id="main"
       title="rLiveN"
+      backdrop={windowBackdrop()}
       titleBar={{ style: "hidden", height: 36 }}
       defaultSize={{ width: 1280, height: 720 }}
       minSize={{ width: 960, height: 600 }}
       closeOnPress={false}
       onClosePress={requestExit}
     >
-      <View class="flex-1 bg-background">
+      <View class="flex-1">
         <App recording={recording} />
         <RecordingWindowFeedback
           controller={recording}

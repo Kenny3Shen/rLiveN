@@ -12,6 +12,7 @@ import {
   createHomeEntryControls,
   type HomeEntryControls,
 } from "../settings/homeEntryPreference";
+import { hasWindowBackdrop } from "../settings/windowBackdrop";
 import { createEntrance } from "../ui/motion";
 import type { VideoRoute } from "../video/routes";
 import type { VideoFavoriteView } from "../video/videoFavorites";
@@ -134,7 +135,7 @@ export function AppShell(props: ShellNavigationOptions & {
 
   return (
     <ImageTransition.Provider value={transition}>
-    <View class={`flex-1 ${mobileFullscreenActive() ? "bg-media-stage" : "bg-background"}`}>
+    <View class={`flex-1 ${mobileFullscreenActive() ? "bg-media-stage" : hasWindowBackdrop() ? "bg-background/20" : "bg-background"}`}>
       <If when={!isMobile && !nativeFullScreen()}>
         <ShellTitleBar />
       </If>

@@ -1995,6 +1995,34 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
   expect(saveCalls).toHaveLength(4);
 }, 25_000);
 
+test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗模式", async () => {
+  const start = async (storage: Record<string, string>) => {
+    const app = await open("./App.tsx", {
+      ...minimumWindow, storage, reducedMotion: true, modules: { "rlive-native": baseNativeModules },
+    });
+    await app.press("id:nav-settings");
+    await app.press("id:settings-open-appearance");
+    await app.waitFor("id:window-background-solid");
+    return app;
+  };
+  const key = "appearance.windowBackground";
+  const app = await start({ [key]: "invalid" });
+  expect(app.accessibility("id:window-background-solid")?.selected).toBe(true);
+  const solid = app.viewStyle("id:app-sidebar")?.backgroundColor;
+  for (const [value, label] of [["mica", "Mica"], ["mica-alt", "Mica Alt"], ["acrylic", "亚克力"]]) {
+    await app.press(`role:button[${label}]`);
+    expect(app.accessibility(`id:window-background-${value}`)?.selected).toBe(true);
+    expect(app.viewStyle("id:app-sidebar")?.backgroundColor).not.toBe(solid);
+    await app.waitUntil(() => app.storage()[key] === value);
+  }
+  const restored = await start(app.storage());
+  expect(restored.accessibility("id:window-background-acrylic")?.selected).toBe(true);
+  expect(restored.accessibility("id:theme-system")?.selected).toBe(true);
+  await restored.press("role:button[纯色]");
+  expect(restored.viewStyle("id:app-sidebar")?.backgroundColor).toBe(solid);
+  await restored.waitUntil(() => restored.storage()[key] === "solid");
+}, 25_000);
+
 test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统", async () => {
   const setCalls: string[] = [];
   const app = await open("./App.tsx", {

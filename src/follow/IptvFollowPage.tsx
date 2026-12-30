@@ -337,7 +337,7 @@ export function IptvFollowPage(props: {
   }
 
   return (
-    <View testID="iptv-follow-page" class="min-h-0 flex-1 bg-background">
+    <View testID="iptv-follow-page" class="min-h-0 flex-1">
       <If when={playing()}>
         {(favorite) => (
           <IptvPlayer

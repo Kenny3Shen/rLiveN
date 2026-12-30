@@ -82,7 +82,7 @@ export function MultiRoomPage(props: MultiRoomPageProps) {
       testID="multi-room-page"
       role="region"
       accessibilityLabel="多画面"
-      class="min-h-0 flex-1 flex-col bg-background"
+      class="min-h-0 flex-1 flex-col"
     >
       <If when={!state.filled()}>
         <View

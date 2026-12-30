@@ -96,7 +96,7 @@ function VideoRoutes(props: VideoPageProps) {
   });
 
   return (
-    <View class="min-h-0 flex-1 bg-background" style={navigation?.style}>
+    <View class="min-h-0 flex-1" style={navigation?.style}>
       <VideoFavorites.Provider value={favorites}>
       <If when={!active()}><VideoCatalog catalog={catalog} onOpen={open} onBack={props.onExit ? back : undefined} /></If>
       <Each of={stack()}>

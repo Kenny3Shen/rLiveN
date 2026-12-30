@@ -268,7 +268,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   }
 
   return (
-    <View testID="iptv-page" class="min-h-0 flex-1 bg-background">
+    <View testID="iptv-page" class="min-h-0 flex-1">
       <If when={activeChannel()}>
         {(channel) => (
           <IptvPlayer

@@ -91,7 +91,7 @@ export function FollowPage(props: {
   const tabTransition = createTabTransition(() => props.view);
 
   return (
-    <View testID="follow-page" class="min-h-0 flex-1 flex-col bg-background">
+    <View testID="follow-page" class="min-h-0 flex-1 flex-col">
       <If when={!playing()}>
         <PageHeader
           trailing={isMobile && headerFilter() ? (

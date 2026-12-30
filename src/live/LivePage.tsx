@@ -48,7 +48,7 @@ export function LivePage(props: LivePageProps) {
 
   function browsePage() {
     return (
-      <NavPage headerVisible={false} testID="live-browse-page" class="flex-1 bg-background">
+      <NavPage headerVisible={false} contentBackground={false} testID="live-browse-page" class="flex-1">
         <If when={session.defaultSaveFailed()}>
           <Text accessibilityLiveRegion="polite" class="px-5 py-2 text-sm text-muted-foreground">
             默认平台未保存，本次切换仍然有效。
@@ -136,7 +136,7 @@ export function LivePage(props: LivePageProps) {
 
   const hasBrowsed = computed((previous: boolean | undefined): boolean => !!previous || props.target === null);
   return (
-    <View testID="live-page" class="min-h-0 flex-1 bg-background">
+    <View testID="live-page" class="min-h-0 flex-1">
       <If when={hasBrowsed()} else={roomPage(false)}>
         {browseStack()}
       </If>
