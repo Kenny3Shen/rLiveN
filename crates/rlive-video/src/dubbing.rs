@@ -1,20 +1,21 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use rlive_settings::model::VIDEO_DUBBING_LANGUAGES;
 
 pub fn select_track<'track>(
     target: &str,
     tracks: impl Iterator<Item = (&'track str, &'track str)>,
 ) -> Option<(&'static str, &'track str)> {
+    if !VIDEO_DUBBING_LANGUAGES.contains(&target) {
+        return None;
+    }
     tracks
         .filter_map(|(code, url)| {
             let normalized = code.trim().to_ascii_lowercase().replace('_', "-");
             let base = normalized.strip_prefix("ai-").unwrap_or(&normalized);
-            let language = match base.split('-').next()? {
-                "zh" => "zh",
-                "en" => "en",
-                _ => return None,
-            };
+            let code = base.split('-').next()?;
+            let language = *VIDEO_DUBBING_LANGUAGES.iter().find(|&&id| id == code)?;
             let automatic = base != normalized || base.ends_with("-ai");
             (!url.trim().is_empty()).then_some((language, automatic, url))
         })
@@ -129,7 +130,15 @@ mod tests {
             select_track("zh", [("ai-en-US", "en")].into_iter()),
             Some(("en", "en"))
         );
-        assert_eq!(select_track("en", [("ja", "other")].into_iter()), None);
+        for &code in VIDEO_DUBBING_LANGUAGES {
+            let tag = format!("ai-{}_region", code.to_uppercase());
+            assert_eq!(
+                select_track(code, [(tag.as_str(), "track")].into_iter()),
+                Some((code, "track"))
+            );
+        }
+        assert_eq!(select_track("en", [("xx", "other")].into_iter()), None);
+        assert_eq!(select_track("xx", tracks.into_iter()), None);
     }
 
     fn cue(start: f64, end: f64, text: &str) -> Cue {

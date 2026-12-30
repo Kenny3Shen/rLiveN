@@ -135,6 +135,10 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           assets=(windows/*-windows-x86_64.zip windows/rLiveN.zip android/rLiveN.apk android/*-android-*.apk dist/*)
+          for voice in serena vivian uncle_fu dylan eric ryan aiden ono_anna sohee; do
+            cp "crates/rlive-asr/voices/$voice.wav" "rlive-voice-$voice.wav"
+            assets+=("rlive-voice-$voice.wav")
+          done
           if [[ -f windows/rLiveN-setup.exe ]]; then
             assets+=(windows/rLiveN-setup.exe)
           fi

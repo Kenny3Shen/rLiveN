@@ -7,29 +7,32 @@ import { SettingsLabel, SettingsRow, SettingsSectionFrame, settingsSwitchStyle }
 import { SettingsSlider } from "./SettingsSlider";
 
 const MODELS = [
-  { value: "qwen3-tts-0.6b", title: "Qwen3-TTS 0.6B" },
-  { value: "qwen3-tts-1.7b", title: "Qwen3-TTS 1.7B" },
+  { value: "qwen3-tts-0.6b", title: "Qwen3-TTS Base 0.6B" },
+  { value: "qwen3-tts-1.7b", title: "Qwen3-TTS Base 1.7B" },
 ];
 const PROVIDERS = [
   { value: "auto", title: "自动" },
   { value: "cpu", title: "CPU" },
   { value: "cuda", title: "CUDA" },
 ];
-const CHINESE_VOICES = [
-  { value: "serena", title: "Serena" },
-  { value: "vivian", title: "Vivian" },
-  { value: "uncle_fu", title: "Uncle Fu" },
+const VOICES = [
+  { value: "serena", title: "Serena（女）" },
+  { value: "vivian", title: "Vivian（女）" },
+  { value: "uncle_fu", title: "Uncle Fu（男）" },
+  { value: "dylan", title: "Dylan（男）" },
+  { value: "eric", title: "Eric（男）" },
+  { value: "ryan", title: "Ryan（男）" },
+  { value: "aiden", title: "Aiden（男）" },
+  { value: "ono_anna", title: "Ono Anna（女）" },
+  { value: "sohee", title: "Sohee（女）" },
 ];
-const ENGLISH_VOICES = [
-  { value: "ryan", title: "Ryan" },
-  { value: "aiden", title: "Aiden" },
-];
+const VOICE_CLONE_HINT = "开启后，所有配音语言都从当前进度附近提取视频原声，仅本次配音有效。请只使用本人或获授权的声音。首次使用可能需下载约 168 MB 的识别模型。";
 
 function samePreferences(left: VideoDubbingPreferences, right: VideoDubbingPreferences) {
   return left.model === right.model
     && left.provider === right.provider
-    && left.chineseVoice === right.chineseVoice
-    && left.englishVoice === right.englishVoice
+    && left.voiceClone === right.voiceClone
+    && left.voice === right.voice
     && left.volume === right.volume
     && left.originalVolume === right.originalVolume
     && left.autoTranslate === right.autoTranslate;
@@ -106,8 +109,8 @@ export function VideoDubbingSettingsSection(props: { compact?: boolean }) {
             <SettingsRow
               compact={props.compact}
               testID="settings-dubbing-model-row"
-              title={<SettingsLabel compact={props.compact} title="配音模型" />}
-              control={<PreferenceSelect label="配音模型" testID="settings-dubbing-model" items={MODELS} value={preferences().model} disabled={saving()} compact={props.compact} onChange={(model) => update({ model })} />}
+              title={<SettingsLabel compact={props.compact} title="TTS模型" />}
+              control={<PreferenceSelect wide label="TTS模型" testID="settings-dubbing-model" items={MODELS} value={preferences().model} disabled={saving()} compact={props.compact} onChange={(model) => update({ model })} />}
             />
             <SettingsRow
               compact={props.compact}
@@ -117,15 +120,15 @@ export function VideoDubbingSettingsSection(props: { compact?: boolean }) {
             />
             <SettingsRow
               compact={props.compact}
-              testID="settings-dubbing-zh-row"
-              title={<SettingsLabel compact={props.compact} title="中文音色" />}
-              control={<PreferenceSelect label="中文音色" testID="settings-dubbing-zh" items={CHINESE_VOICES} value={preferences().chineseVoice} disabled={saving()} compact={props.compact} onChange={(chineseVoice) => update({ chineseVoice })} />}
+              testID="settings-dubbing-clone-row"
+              title={<SettingsLabel compact={props.compact} title="音色克隆" hint={VOICE_CLONE_HINT} />}
+              control={<Switch testID="settings-dubbing-clone" checked={preferences().voiceClone} disabled={saving()} accessibilityLabel="音色克隆" accessibilityDescription="用当前视频原声替代预设音色" {...settingsSwitchStyle} onChange={({ checked }) => update({ voiceClone: checked })} />}
             />
             <SettingsRow
               compact={props.compact}
-              testID="settings-dubbing-en-row"
-              title={<SettingsLabel compact={props.compact} title="英语音色" />}
-              control={<PreferenceSelect label="英语音色" testID="settings-dubbing-en" items={ENGLISH_VOICES} value={preferences().englishVoice} disabled={saving()} compact={props.compact} onChange={(englishVoice) => update({ englishVoice })} />}
+              testID="settings-dubbing-voice-row"
+              title={<SettingsLabel compact={props.compact} title="配音音色" hint="所有配音语言共用此音色。首次使用时只下载所选音色，之后在本机复用。" />}
+              control={<PreferenceSelect label="配音音色" testID="settings-dubbing-voice" items={VOICES} value={preferences().voice} disabled={saving() || preferences().voiceClone} onChange={(voice) => update({ voice })} />}
             />
             <SettingsRow
               compact={props.compact}

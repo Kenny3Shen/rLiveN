@@ -173,10 +173,9 @@ impl LiveCaptionPreferences {
 pub struct VideoDubbingPreferences {
     pub model: String,
     pub provider: String,
-    /// 中文音色：`serena`、`vivian` 或 `uncle_fu`。
-    pub chinese_voice: String,
-    /// 英语音色：`ryan` 或 `aiden`。
-    pub english_voice: String,
+    pub voice_clone: bool,
+    /// 各配音语言共用的预设音色。
+    pub voice: String,
     /// 配音音量，百分比 0 ..= 100。
     pub volume: u32,
     /// 朗读时保留的原声音量，百分比 0 ..= 100。
@@ -191,8 +190,8 @@ impl From<AppSettings> for VideoDubbingPreferences {
         Self {
             model: settings.video_dubbing_model,
             provider: settings.video_dubbing_provider,
-            chinese_voice: settings.video_dubbing_chinese_voice,
-            english_voice: settings.video_dubbing_english_voice,
+            voice_clone: settings.video_dubbing_voice_clone,
+            voice: settings.video_dubbing_voice,
             volume: settings.video_dubbing_volume,
             original_volume: settings.video_dubbing_original_volume,
             auto_translate: settings.video_dubbing_auto_translate,
@@ -211,8 +210,8 @@ impl VideoDubbingPreferences {
         AppSettings {
             video_dubbing_model: self.model,
             video_dubbing_provider: self.provider,
-            video_dubbing_chinese_voice: self.chinese_voice,
-            video_dubbing_english_voice: self.english_voice,
+            video_dubbing_voice_clone: self.voice_clone,
+            video_dubbing_voice: self.voice,
             video_dubbing_volume: self.volume,
             video_dubbing_original_volume: self.original_volume,
             video_dubbing_auto_translate: self.auto_translate,
@@ -502,8 +501,8 @@ pub(crate) fn set_video_dubbing_preferences(
         let patch = serde_json::json!({
             "video_dubbing_model": &preferences.model,
             "video_dubbing_provider": &preferences.provider,
-            "video_dubbing_chinese_voice": &preferences.chinese_voice,
-            "video_dubbing_english_voice": &preferences.english_voice,
+            "video_dubbing_voice_clone": preferences.voice_clone,
+            "video_dubbing_voice": &preferences.voice,
             "video_dubbing_volume": preferences.volume,
             "video_dubbing_original_volume": preferences.original_volume,
             "video_dubbing_auto_translate": preferences.auto_translate,
@@ -516,8 +515,8 @@ pub(crate) fn set_video_dubbing_preferences(
         let settings = AppSettings {
             video_dubbing_model: preferences.model.clone(),
             video_dubbing_provider: preferences.provider.clone(),
-            video_dubbing_chinese_voice: preferences.chinese_voice.clone(),
-            video_dubbing_english_voice: preferences.english_voice.clone(),
+            video_dubbing_voice_clone: preferences.voice_clone,
+            video_dubbing_voice: preferences.voice.clone(),
             video_dubbing_volume: preferences.volume,
             video_dubbing_original_volume: preferences.original_volume,
             video_dubbing_auto_translate: preferences.auto_translate,
@@ -1535,15 +1534,15 @@ mod tests {
     }
 
     #[test]
-    fn video_dubbing_defaults_legacy_fields_and_preserves_other_settings() {
+    fn video_dubbing_defaults_missing_fields_and_preserves_other_settings() {
         let connection = database();
         assert_eq!(
             get_video_dubbing_preferences(&connection).unwrap(),
             VideoDubbingPreferences {
                 model: "qwen3-tts-0.6b".into(),
                 provider: "auto".into(),
-                chinese_voice: "serena".into(),
-                english_voice: "ryan".into(),
+                voice: "serena".into(),
+                voice_clone: false,
                 volume: 100,
                 original_volume: 20,
                 auto_translate: true,
@@ -1558,8 +1557,8 @@ mod tests {
         for field in [
             "video_dubbing_model",
             "video_dubbing_provider",
-            "video_dubbing_chinese_voice",
-            "video_dubbing_english_voice",
+            "video_dubbing_voice_clone",
+            "video_dubbing_voice",
             "video_dubbing_volume",
             "video_dubbing_original_volume",
             "video_dubbing_auto_translate",
@@ -1582,8 +1581,8 @@ mod tests {
             VideoDubbingPreferences {
                 model: "qwen3-tts-1.7b".into(),
                 provider: "cuda".into(),
-                chinese_voice: "uncle_fu".into(),
-                english_voice: "aiden".into(),
+                voice: "uncle_fu".into(),
+                voice_clone: true,
                 volume: 70,
                 original_volume: 10,
                 auto_translate: false,
@@ -1601,8 +1600,8 @@ mod tests {
         assert_eq!(updated["asr_provider"], "cpu");
         assert_eq!(updated["video_dubbing_model"], "qwen3-tts-1.7b");
         assert_eq!(updated["video_dubbing_provider"], "cuda");
-        assert_eq!(updated["video_dubbing_chinese_voice"], "uncle_fu");
-        assert_eq!(updated["video_dubbing_english_voice"], "aiden");
+        assert_eq!(updated["video_dubbing_voice_clone"], true);
+        assert_eq!(updated["video_dubbing_voice"], "uncle_fu");
         assert_eq!(updated["video_dubbing_volume"], 70);
         assert_eq!(updated["video_dubbing_original_volume"], 10);
         assert_eq!(updated["video_dubbing_auto_translate"], false);
@@ -1616,8 +1615,8 @@ mod tests {
             VideoDubbingPreferences {
                 model: "unknown".into(),
                 provider: "unknown".into(),
-                chinese_voice: "unknown".into(),
-                english_voice: "unknown".into(),
+                voice: "unknown".into(),
+                voice_clone: false,
                 volume: 101,
                 original_volume: 900,
                 auto_translate: false,
@@ -1626,8 +1625,7 @@ mod tests {
         .unwrap();
         assert_eq!(normalized.model, "qwen3-tts-0.6b");
         assert_eq!(normalized.provider, "auto");
-        assert_eq!(normalized.chinese_voice, "serena");
-        assert_eq!(normalized.english_voice, "ryan");
+        assert_eq!(normalized.voice, "serena");
         assert_eq!(normalized.volume, 100);
         assert_eq!(normalized.original_volume, 100);
         assert!(!normalized.auto_translate);
@@ -1643,9 +1641,8 @@ mod tests {
         for signature in [
             "getVideoDubbingPreferences(): Promise<VideoDubbingPreferences>;",
             "setVideoDubbingPreferences(preferences: VideoDubbingPreferences): Promise<VideoDubbingPreferences>;",
-            "create(target: string, source: string, cues: (DubCue)[], voice: string, model: string, provider: string): string;",
-            "chineseVoice: string;",
-            "englishVoice: string;",
+            "create(target: string, source: string, cues: (DubCue)[], voice: string, model: string, provider: string, playbackSession: string, position: number): string;",
+            "voiceClone: boolean;",
             "volume: number;",
             "originalVolume: number;",
             "autoTranslate: boolean;",
@@ -1659,6 +1656,7 @@ mod tests {
             .split_once('}')
             .unwrap()
             .0;
+        assert!(preferences.contains("voice: string;"));
         assert!(preferences.contains("model: string;"));
         assert!(preferences.contains("provider: string;"));
     }

@@ -18,8 +18,35 @@ use crate::network::{RELAY, media_client, open_media};
 use crate::{close_media, run_network};
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
-static SESSIONS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+static SESSIONS: LazyLock<Mutex<HashMap<String, PlaybackSession>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct PlaybackSession {
+    local_url: String,
+    audio_url: Option<String>,
+}
+
+fn register_playback(local_url: &str, audio_url: Option<String>) -> String {
+    let session_id = new_session_id();
+    let session = PlaybackSession {
+        local_url: local_url.to_owned(),
+        audio_url,
+    };
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session_id.clone(), session);
+    session_id
+}
+
+pub(crate) fn playback_audio_url(session_id: &str) -> Option<String> {
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(session_id)
+        .map(|session| session.audio_url.as_ref().unwrap_or(&session.local_url))
+        .cloned()
+}
 
 #[derive(JsObject)]
 pub struct VideoSite {
@@ -611,14 +638,12 @@ impl Video {
         if session_id.trim().is_empty() {
             return;
         }
-        let urls = SESSIONS
+        let session = SESSIONS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&session_id);
-        if let Some(urls) = urls {
-            for url in urls {
-                close_media(&url);
-            }
+        if let Some(session) = session {
+            close_media(&session.local_url);
         }
     }
 }
@@ -643,11 +668,7 @@ async fn open_native(
         _ => MediaFormat::Mp4,
     };
     let local_url = open_media(route, url, format, header_map(&play.headers)?).await?;
-    let session_id = new_session_id();
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(session_id.clone(), vec![local_url.clone()]);
+    let session_id = register_playback(&local_url, None);
     Ok(VideoPlayback {
         session_id,
         mode: "native".into(),
@@ -682,11 +703,10 @@ async fn open_dash(play: source::VideoPlayback, route: &ProxyRoute) -> Result<Vi
         .and_then(dash_track)?;
     let client = media_client(route, header_map(&play.headers)?)?;
     let local_url = RELAY.open_dash(client, video, audio).await?;
-    let session_id = new_session_id();
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(session_id.clone(), vec![local_url.clone()]);
+    let audio_url = local_url
+        .strip_suffix("/index.m3u8")
+        .map(|base| format!("{base}/audio.m3u8"));
+    let session_id = register_playback(&local_url, audio_url);
     Ok(VideoPlayback {
         session_id,
         mode: "native".into(),
@@ -731,6 +751,19 @@ fn new_session_id() -> String {
         "video-{millis}-{}",
         NEXT_SESSION.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+#[test]
+fn video_dubbing_resolves_only_active_playback_audio() {
+    let master = "http://127.0.0.1:3001/test/index.m3u8";
+    let audio = "http://127.0.0.1:3001/test/audio.m3u8";
+    assert!(playback_audio_url(master).is_none());
+    for (track, expected) in [(None, master), (Some(audio.to_owned()), audio)] {
+        let id = register_playback(master, track);
+        assert_eq!(playback_audio_url(&id).as_deref(), Some(expected));
+        Video::close(id.clone());
+        assert!(playback_audio_url(&id).is_none());
+    }
 }
 
 fn header_map(headers: &BTreeMap<String, String>) -> Result<HeaderMap, String> {

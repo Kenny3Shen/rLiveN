@@ -43,6 +43,7 @@ const MAX_BATCH_CHARS = 20_000;
 const MAX_CUE_CHARS = 5_000;
 
 const LANGUAGE_NAMES: Record<string, string> = {
+  zh: "中文",
   "zh-cn": "简体中文",
   "zh-tw": "繁体中文",
   en: "英语",
@@ -66,7 +67,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   ms: "马来语",
 };
 
-function languageName(language: string) {
+export function languageName(language: string) {
   return LANGUAGE_NAMES[language] ?? language.toUpperCase();
 }
 

@@ -4,7 +4,7 @@ import type { VideoDubbingPreferences } from "rlive-native";
 
 const dubbingDefaults: VideoDubbingPreferences = {
   model: "qwen3-tts-0.6b", provider: "auto",
-  chineseVoice: "serena", englishVoice: "ryan", volume: 100, originalVolume: 20, autoTranslate: true,
+  voiceClone: false, voice: "serena", volume: 100, originalVolume: 20, autoTranslate: true,
 };
 
 const modules = {
@@ -420,7 +420,7 @@ test("触屏播放设置使用宽菜单，切换倍速后关闭并保留选择",
   await app.press(trigger);
   await app.waitFor(option);
   expect(app.accessibility(option)?.checked).toBe("true");
-  expect(app.shows("id:video-dubbing-zh")).toBe(false);
+  expect(app.shows("id:video-dubbing-language")).toBe(false);
   await app.keyboard.press("escape");
   await app.waitFor(option, { state: "gone" });
 }, 15_000);
@@ -436,12 +436,13 @@ test("Windows 无字幕时禁用平台字幕按钮，播放设置不再列出配
   await app.press(trigger);
   await app.waitFor("循环播放");
   expect(app.shows("AI 配音")).toBe(false);
-  expect(app.shows("id:video-dubbing-zh")).toBe(false);
+  expect(app.shows("id:video-dubbing-language")).toBe(false);
 }, 15_000);
 
 const captionTrigger = "id:video-captions-toggle";
 const captionOff = "id:video-captions-off";
 const primarySelect = "role:combobox[主字幕]";
+const dubbingSelect = "role:combobox[配音语言]";
 const secondarySelect = "role:combobox[副字幕]";
 const chineseOption = "role:option[简体中文]";
 const englishOption = "role:option[English]";
@@ -631,7 +632,7 @@ test("Windows 双语字幕明确选择才翻译，失败保留主字幕选项并
   expect(app.shows("id:video-caption-notice")).toBe(false);
 }, 15_000);
 
-test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单", async () => {
+test("Windows 可按字幕切换十种配音语言，模型加载提示独立于菜单", async () => {
   const selected: string[] = [];
   const disposed: string[] = [];
   const loadingMessage = "正在加载 Qwen3-TTS 模型…";
@@ -653,17 +654,23 @@ test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单
   const trigger = "id:video-captions-toggle";
   await app.waitUntil(() => app.enabled(trigger));
   await app.press(trigger);
-  await app.waitUntil(() => app.enabled("id:video-dubbing-zh"));
+  await app.waitUntil(() => app.enabled("id:video-dubbing-language"));
   expect(app.shows("AI 配音")).toBe(true);
   expect(app.shows("优先朗读目标语言字幕；缺少时会把字幕文本发送给 Google 翻译。首次使用需下载约 1.33 GB 模型。")).toBe(false);
-  expect(app.layout("id:video-dubbing-off")!.y).toBeGreaterThan(app.layout(secondarySelect)!.y);
-  const english = app.layout("id:video-dubbing-en")!;
-  expect(english.height).toBeGreaterThanOrEqual(32);
-  expect(english.y + english.height).toBeLessThan(720);
-  await app.press("id:video-dubbing-zh");
+  const language = app.layout(dubbingSelect)!;
+  expect(language.y).toBeGreaterThan(app.layout(secondarySelect)!.y);
+  expect(language.y + language.height).toBeLessThan(720);
+  await app.press(dubbingSelect);
+  for (const title of ["关闭配音", "中文", "英语", "日语", "韩语", "德语", "法语", "俄语", "葡萄牙语", "西班牙语", "意大利语"]) {
+    expect(app.shows(`role:option[${title}]`)).toBe(true);
+  }
+  await app.keyboard.press("escape");
+  await app.waitFor("role:option[中文]", { state: "gone" });
+  await app.press(dubbingSelect);
+  await app.press("role:option[中文]");
   await app.waitUntil(() => selected.length === 1);
   expect(selected).toEqual(["zh"]);
-  await app.waitFor("id:video-dubbing-zh", { state: "gone" });
+  await app.waitFor("id:video-dubbing-language", { state: "gone" });
   await app.waitFor("id:video-dubbing-notice");
   expect(app.texts()).toContain(loadingMessage);
   const notice = app.layout("id:video-dubbing-notice")!;
@@ -671,27 +678,28 @@ test("Windows 可按字幕切换中英配音，模型加载提示独立于菜单
   expect(notice.x + notice.width).toBeLessThan(stage.x + stage.width);
   expect(notice.y).toBeGreaterThan(stage.y);
   await app.press(trigger);
-  await app.waitFor("id:video-dubbing-en");
-  expect(app.layout("id:video-dubbing-en")!.y).toBe(english.y);
+  await app.waitFor(dubbingSelect);
+  expect(app.layout(dubbingSelect)!.y).toBe(language.y);
   expect(app.texts().filter((text) => text === loadingMessage)).toEqual([loadingMessage]);
   expect(app.accessibility(captionOff)?.selected).toBe(true);
-  expect(app.accessibility("id:video-dubbing-zh")?.selected).toBe(true);
-  await app.press("id:video-dubbing-en");
+  await app.press(dubbingSelect);
+  expect(app.accessibility("role:option[中文]")?.selected).toBe(true);
+  await app.press("role:option[日语]");
   await app.waitUntil(() => selected.length === 2);
-  expect(selected).toEqual(["zh", "en"]);
+  expect(selected).toEqual(["zh", "ja"]);
   expect(disposed).toEqual(["dub-1"]);
   await app.waitFor("id:video-dubbing-notice");
   expect(app.texts()).toContain(loadingMessage);
   await app.press(trigger);
-  await app.waitFor("id:video-dubbing-off");
-  await app.press("id:video-dubbing-off");
+  await app.press(dubbingSelect);
+  await app.press("role:option[关闭配音]");
   await app.waitUntil(() => disposed.length === 2);
   await app.waitFor("id:video-dubbing-notice", { state: "gone" });
 }, 15_000);
 
 test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，混音不重建", async () => {
   let saved = { ...dubbingDefaults, autoTranslate: false, volume: 50 };
-  const sessions: { voice: string; model: string; provider: string }[] = [];
+  const sessions: { voice: string; model: string; provider: string; playbackSession: string; position: number }[] = [];
   let disposals = 0;
   const volumes: number[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
@@ -703,8 +711,17 @@ test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，
       "Video.playerMeta": async () => ({ subtitles: [{ lan: "ai-en", label: "自动英语", url: "https://example.test/en.vtt" }], chapters: [] }),
       "Video.subtitle": async () => "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello",
       "VideoDubbing.selectTrack": { url: "https://example.test/en.vtt", source: "en" },
-      "VideoDubbing.create": (_target: string, _source: string, _cues: unknown, voice: string, model: string, provider: string) => {
-        sessions.push({ voice, model, provider });
+      "VideoDubbing.create": (
+        _target: string,
+        _source: string,
+        _cues: unknown,
+        voice: string,
+        model: string,
+        provider: string,
+        playbackSession: string,
+        position: number,
+      ) => {
+        sessions.push({ voice, model, provider, playbackSession, position });
         return "dub-" + sessions.length;
       },
       "VideoDubbing.update": (_id: string, _position: number, _running: boolean, _rate: number, volume: number) => {
@@ -716,7 +733,8 @@ test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，
   });
   await app.waitUntil(() => app.enabled("id:video-captions-toggle"));
   await app.press("id:video-captions-toggle");
-  await app.press("id:video-dubbing-zh");
+  await app.press(dubbingSelect);
+  await app.press("role:option[中文]");
   await app.waitFor("没有目标语言字幕，请在设置中开启自动翻译字幕。");
   expect(sessions).toEqual([]);
   await app.press("id:video-sidebar-settings");
@@ -724,24 +742,23 @@ test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，
   expect(app.accessibility("id:settings-dubbing-translate")?.checked).toBe("false");
   await app.press("id:settings-dubbing-translate");
   await app.waitUntil(() => sessions.length === 1);
-  expect(sessions[0]).toEqual({ voice: "serena", model: "qwen3-tts-0.6b", provider: "auto" });
+  expect(sessions[0]).toEqual({ voice: "serena", model: "qwen3-tts-0.6b", provider: "auto", playbackSession: "", position: 0 });
   expect(volumes[0]).toBe(0.4);
   await app.drag("label:配音音量", { x: 130, y: 0 });
   await app.waitUntil(() => saved.volume === 100);
   await app.waitUntil(() => volumes.includes(0.8));
   await app.drag("label:朗读时原声音量", { x: -130, y: 0 });
   await app.waitUntil(() => saved.originalVolume === 0);
-  await app.press("id:settings-dubbing-en");
-  await app.press("text:Aiden");
-  await app.waitUntil(() => saved.englishVoice === "aiden");
   expect(sessions.length).toBe(1);
   expect(disposals).toBe(0);
-  await app.press("id:settings-dubbing-zh");
-  await app.press("text:Vivian");
+  await app.press("id:settings-dubbing-voice");
+  await app.press("role:option[Aiden（男）]");
   await app.waitUntil(() => sessions.length === 2);
-  expect(sessions[1]).toEqual({ ...sessions[0], voice: "vivian" });
+  expect(sessions[1]).toEqual({ ...sessions[0], voice: "aiden" });
+  expect(app.shows("id:settings-dubbing-voice >> text:Aiden（男）")).toBe(true);
+  expect(app.shows("id:settings-dubbing-model-row >> text:TTS模型")).toBe(true);
   await app.press("id:settings-dubbing-model");
-  await app.press("text:Qwen3-TTS 1.7B");
+  await app.press("text:Qwen3-TTS Base 1.7B");
   await app.waitUntil(() => sessions.length === 3);
   expect(sessions[2]).toEqual({ ...sessions[1], model: "qwen3-tts-1.7b" });
   await app.press("id:settings-dubbing-provider");
@@ -752,9 +769,79 @@ test("Windows 侧栏配音切换模型、后端和当前音色时重建会话，
   await app.press("id:settings-dubbing-translate");
   await app.waitFor("没有目标语言字幕，请在设置中开启自动翻译字幕。");
   await app.press("id:video-captions-toggle");
-  await app.press("id:video-dubbing-en");
+  await app.press(dubbingSelect);
+  await app.press("role:option[英语]");
   await app.waitUntil(() => sessions.length === 5);
-  expect(sessions[4]).toEqual({ ...sessions[3], voice: "aiden" });
+  expect(sessions[4]).toEqual(sessions[3]);
+  await app.press("id:settings-dubbing-clone");
+  await app.waitUntil(() => sessions.length === 6);
+  expect(sessions[5]).toEqual({ ...sessions[4], voice: "custom", playbackSession: "test" });
+  await app.press("id:settings-dubbing-clone");
+  await app.waitUntil(() => sessions.length === 7);
+  expect(sessions[6]).toEqual(sessions[4]);
+}, 15_000);
+
+test("Windows 音色克隆等待播放会话就绪，按续播进度建立会话且更新不重建", async () => {
+  const saved = { ...dubbingDefaults, autoTranslate: true, voiceClone: true };
+  const sessions: { voice: string; playbackSession: string; position: number }[] = [];
+  const updates: number[] = [];
+  let disposals = 0;
+  let finishOpen: ((video: { sessionId: string; url: string; qualities: { id: string; label: string; available: boolean }[]; quality: string }) => void) | undefined;
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoDubbingPreferences": async () => saved,
+      "VideoLibrary.videoHistoryGet": async () => ({
+        kind: "ugc", oid: "BV1test", cid: 1, duration: 120, progress: 12,
+        title: "竖屏测试视频", cover: "", author: "测试作者", partTitle: "正片",
+        bvid: "BV1test", epId: "", aid: "", partId: "", watchedAt: 1,
+      }),
+      "Video.open": () => new Promise<{ sessionId: string; url: string; qualities: { id: string; label: string; available: boolean }[]; quality: string }>((resolve) => {
+        finishOpen = resolve;
+      }),
+      "Video.playerMeta": async () => ({ subtitles: [{ lan: "ai-en", label: "自动英语", url: "https://example.test/en.vtt" }], chapters: [] }),
+      "Video.subtitle": async () => "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello",
+      "VideoDubbing.selectTrack": { url: "https://example.test/en.vtt", source: "en" },
+      "VideoDubbing.create": (
+        _target: string,
+        _source: string,
+        _cues: unknown,
+        voice: string,
+        _model: string,
+        _provider: string,
+        playbackSession: string,
+        position: number,
+      ) => {
+        sessions.push({ voice, playbackSession, position });
+        return "dub-" + sessions.length;
+      },
+      "VideoDubbing.update": (_id: string, position: number) => {
+        updates.push(position);
+        return { speaking: false, message: "", failed: false };
+      },
+      "VideoDubbing.dispose": () => { disposals += 1; },
+    } },
+  });
+  await app.waitUntil(() => app.enabled("id:video-captions-toggle"));
+  await app.press("id:video-captions-toggle");
+  await app.press(dubbingSelect);
+  await app.press("role:option[中文]");
+  await app.waitFor("正在准备视频原声");
+  expect(sessions).toEqual([]);
+  await app.waitUntil(() => finishOpen !== undefined);
+  finishOpen?.({
+    sessionId: "video-session", url: "https://example.test/test.mp4",
+    qualities: [{ id: "0", label: "平台默认", available: true }], quality: "0",
+  });
+  await app.waitUntil(() => sessions.length === 1);
+  expect(sessions[0]).toEqual({ voice: "custom", playbackSession: "video-session", position: 12 });
+  await app.waitFor("正在准备视频原声", { state: "gone" });
+
+  await app.clock!.fastForward(250);
+  await app.waitUntil(() => updates.length > 0);
+  expect(sessions).toHaveLength(1);
+  expect(disposals).toBe(0);
 }, 15_000);
 
 test("桌面播放操作锚定在顶部，Escape 只关闭浮层", async () => {

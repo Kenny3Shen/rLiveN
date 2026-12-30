@@ -23,8 +23,8 @@ pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
     "live_start_notifications_enabled",
     "video_dubbing_model",
     "video_dubbing_provider",
-    "video_dubbing_chinese_voice",
-    "video_dubbing_english_voice",
+    "video_dubbing_voice_clone",
+    "video_dubbing_voice",
     "video_dubbing_volume",
     "video_dubbing_original_volume",
     "video_dubbing_auto_translate",
@@ -57,8 +57,11 @@ pub const VIDEO_DUBBING_MODEL_06B: &str = "qwen3-tts-0.6b";
 pub const VIDEO_DUBBING_MODEL_17B: &str = "qwen3-tts-1.7b";
 pub const VIDEO_DUBBING_VOLUME_DEFAULT: u32 = 100;
 pub const VIDEO_DUBBING_ORIGINAL_VOLUME_DEFAULT: u32 = 20;
-pub const VIDEO_DUBBING_CHINESE_VOICES: &[&str] = &["serena", "vivian", "uncle_fu"];
-pub const VIDEO_DUBBING_ENGLISH_VOICES: &[&str] = &["ryan", "aiden"];
+pub const VIDEO_DUBBING_VOICES: &[&str] = &[
+    "serena", "vivian", "uncle_fu", "dylan", "eric", "ryan", "aiden", "ono_anna", "sohee",
+];
+pub const VIDEO_DUBBING_LANGUAGES: &[&str] =
+    &["zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"];
 
 /// 播放器弹幕描边只接受半像素步进；损坏或越界值回到当前默认值。
 ///
@@ -126,11 +129,8 @@ pub fn normalize_video_dubbing_preferences(settings: &mut AppSettings) {
     ) {
         settings.video_dubbing_provider = default_video_dubbing_provider();
     }
-    if !VIDEO_DUBBING_CHINESE_VOICES.contains(&settings.video_dubbing_chinese_voice.as_str()) {
-        settings.video_dubbing_chinese_voice = "serena".to_owned();
-    }
-    if !VIDEO_DUBBING_ENGLISH_VOICES.contains(&settings.video_dubbing_english_voice.as_str()) {
-        settings.video_dubbing_english_voice = "ryan".to_owned();
+    if !VIDEO_DUBBING_VOICES.contains(&settings.video_dubbing_voice.as_str()) {
+        settings.video_dubbing_voice = default_video_dubbing_voice();
     }
     settings.video_dubbing_volume = settings.video_dubbing_volume.min(100);
     settings.video_dubbing_original_volume = settings.video_dubbing_original_volume.min(100);
@@ -388,12 +388,10 @@ pub struct AppSettings {
     pub video_dubbing_model: String,
     #[serde(default = "default_video_dubbing_provider")]
     pub video_dubbing_provider: String,
-    /// AI 配音的中文音色：`serena`、`vivian` 或 `uncle_fu`。
-    #[serde(default = "default_video_dubbing_chinese_voice")]
-    pub video_dubbing_chinese_voice: String,
-    /// AI 配音的英语音色：`ryan` 或 `aiden`。
-    #[serde(default = "default_video_dubbing_english_voice")]
-    pub video_dubbing_english_voice: String,
+    #[serde(default)]
+    pub video_dubbing_voice_clone: bool,
+    #[serde(default = "default_video_dubbing_voice")]
+    pub video_dubbing_voice: String,
     /// AI 配音音量，百分比 0 ..= 100。
     #[serde(default = "default_video_dubbing_volume")]
     pub video_dubbing_volume: u32,
@@ -486,12 +484,8 @@ fn default_video_dubbing_provider() -> String {
     "auto".into()
 }
 
-fn default_video_dubbing_chinese_voice() -> String {
+fn default_video_dubbing_voice() -> String {
     "serena".into()
-}
-
-fn default_video_dubbing_english_voice() -> String {
-    "ryan".into()
 }
 
 fn default_video_dubbing_volume() -> u32 {
@@ -552,8 +546,8 @@ impl Default for AppSettings {
             asr_translation_to: "zh-CN".into(),
             video_dubbing_model: default_video_dubbing_model(),
             video_dubbing_provider: default_video_dubbing_provider(),
-            video_dubbing_chinese_voice: default_video_dubbing_chinese_voice(),
-            video_dubbing_english_voice: default_video_dubbing_english_voice(),
+            video_dubbing_voice_clone: false,
+            video_dubbing_voice: default_video_dubbing_voice(),
             video_dubbing_volume: default_video_dubbing_volume(),
             video_dubbing_original_volume: default_video_dubbing_original_volume(),
             video_dubbing_auto_translate: default_video_dubbing_auto_translate(),
@@ -609,8 +603,8 @@ mod tests {
         for field in [
             "video_dubbing_model",
             "video_dubbing_provider",
-            "video_dubbing_chinese_voice",
-            "video_dubbing_english_voice",
+            "video_dubbing_voice_clone",
+            "video_dubbing_voice",
             "video_dubbing_volume",
             "video_dubbing_original_volume",
             "video_dubbing_auto_translate",
@@ -620,8 +614,8 @@ mod tests {
         let settings = crate::decode_saved_settings(&legacy.to_string()).unwrap();
         assert_eq!(settings.video_dubbing_model, VIDEO_DUBBING_MODEL_06B);
         assert_eq!(settings.video_dubbing_provider, "auto");
-        assert_eq!(settings.video_dubbing_chinese_voice, "serena");
-        assert_eq!(settings.video_dubbing_english_voice, "ryan");
+        assert!(!settings.video_dubbing_voice_clone);
+        assert_eq!(settings.video_dubbing_voice, "serena");
         assert_eq!(settings.video_dubbing_volume, 100);
         assert_eq!(settings.video_dubbing_original_volume, 20);
         assert!(settings.video_dubbing_auto_translate);
@@ -629,15 +623,13 @@ mod tests {
         let mut invalid = settings;
         invalid.video_dubbing_model = "unknown".into();
         invalid.video_dubbing_provider = "unknown".into();
-        invalid.video_dubbing_chinese_voice = "unknown".into();
-        invalid.video_dubbing_english_voice = "unknown".into();
+        invalid.video_dubbing_voice = "unknown".into();
         invalid.video_dubbing_volume = 101;
         invalid.video_dubbing_original_volume = 101;
         normalize_video_dubbing_preferences(&mut invalid);
         assert_eq!(invalid.video_dubbing_model, VIDEO_DUBBING_MODEL_06B);
         assert_eq!(invalid.video_dubbing_provider, "auto");
-        assert_eq!(invalid.video_dubbing_chinese_voice, "serena");
-        assert_eq!(invalid.video_dubbing_english_voice, "ryan");
+        assert_eq!(invalid.video_dubbing_voice, "serena");
         assert_eq!(invalid.video_dubbing_volume, 100);
         assert_eq!(invalid.video_dubbing_original_volume, 100);
     }

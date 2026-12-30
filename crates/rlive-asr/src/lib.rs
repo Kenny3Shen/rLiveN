@@ -1,5 +1,5 @@
 //! 基于 CrispASR 的本地语音模型生命周期与推理服务，包括流式字幕识别和
-//! Qwen3-TTS CustomVoice 文字朗读。
+//! Qwen3-TTS Base 文字朗读与视频原声音色克隆。
 //!
 //! 不在应用启动时下载或加载模型。开启语音字幕后，ASR 接收 16 kHz 单声道
 //! f32 PCM；开启视频配音后，TTS 独立加载并生成 24 kHz 单声道 f32 PCM。
@@ -1210,8 +1210,6 @@ impl AsrManager {
             runtime::remove_stale_entries(package, &runtime_root);
         })
         .await;
-        drop(runtime_assets);
-
         tokio::fs::create_dir_all(&self.inner.model_dir)
             .await
             .map_err(|_| AppError::new("asr_model_dir", "无法创建模型目录"))?;
@@ -1245,6 +1243,7 @@ impl AsrManager {
         if !self.required_assets_complete(options) {
             return Err(AppError::new("asr_model_download", "字幕模型文件不完整"));
         }
+        drop(runtime_assets);
         Ok(self.request_is_current(generation))
     }
 

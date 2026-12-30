@@ -27,7 +27,7 @@ import { videoPageUrl, type VideoRoute, type VideoWorkKind } from "./routes";
 import { useVideoFavorites } from "./videoFavorites";
 import { isVideoFinished, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 import { isMobile } from "../shell/device";
-import { createVideoDubbing } from "./videoDubbing";
+import { createVideoDubbing, dubbingLanguages } from "./videoDubbing";
 
 export type WorkRoute = { kind: VideoWorkKind; id: string; partId?: string };
 
@@ -462,6 +462,8 @@ function VideoPartPlayback(props: {
     active: () => props.active,
     clock,
     volume: () => playerAudioMuted() ? 0 : playerAudioVolume(),
+    playbackSession: () => lease.state() === "ready" ? lease()?.sessionId ?? "" : "",
+    position: () => clock().advanced ? clock().position : resume(),
   });
   const timelinePreview = resource(
     () => work.siteId === "bilibili" && Boolean(part.cid) && Boolean(part.bvid || work.id) ? `${part.bvid ?? work.id}:${part.aid ?? work.id}:${part.cid}` : undefined,
@@ -751,9 +753,14 @@ function VideoPartPlayback(props: {
                   <If when={windowsCaptions && captions().length > 0}>
                     <MediaMenuSeparator />
                     <MediaMenuHeading label="AI 配音" />
-                    <CaptionOption label="关闭配音" checked={dubbing.language() === "off"} testID="video-dubbing-off" onSelect={() => captionAction(() => dubbing.language.set("off"))} />
-                    <CaptionOption label="中文配音" checked={dubbing.language() === "zh"} testID="video-dubbing-zh" onSelect={() => captionAction(() => dubbing.language.set("zh"))} />
-                    <CaptionOption label="英语配音" checked={dubbing.language() === "en"} testID="video-dubbing-en" onSelect={() => captionAction(() => dubbing.language.set("en"))} />
+                    <View class="flex-row items-center gap-2 px-2.5 py-1">
+                      <Text class="text-sm text-media-controls-foreground">语言</Text>
+                      <View class="min-w-0 flex-1">
+                        <MediaSelect fullWidth label="配音语言" testID="video-dubbing-language"
+                          onOpenChange={captionSelectOpen.set} items={dubbingLanguages}
+                          value={dubbing.language()} onChange={(value) => captionAction(() => dubbing.select(value))} />
+                      </View>
+                    </View>
                   </If>
               </CaptionPopup>
           </VideoOverlayActions>}

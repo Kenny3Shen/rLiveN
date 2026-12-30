@@ -853,7 +853,7 @@ test("手机热词面板关闭动画结束后可重开，返回先取消编辑",
 
 test("Windows 全局配音模型保存失败可重试，保留后端、音色、音量和翻译偏好", async () => {
   const initial: VideoDubbingPreferences = {
-    model: "qwen3-tts-0.6b", provider: "cpu", chineseVoice: "serena", englishVoice: "aiden", volume: 65, originalVolume: 10, autoTranslate: false,
+    model: "qwen3-tts-0.6b", provider: "cpu", voiceClone: false, voice: "serena", volume: 65, originalVolume: 10, autoTranslate: false,
   };
   const saved: VideoDubbingPreferences[] = [];
   const app = await open("./SettingsPage.test-entry.tsx", {
@@ -870,17 +870,69 @@ test("Windows 全局配音模型保存失败可重试，保留后端、音色、
   await app.press("id:settings-open-playback");
   await app.waitFor("id:settings-dubbing-model");
   await app.scroll("id:settings-playback-scroll", 640);
+  expect(app.shows("id:settings-dubbing-model-row >> text:TTS模型")).toBe(true);
   expect(app.shows("id:settings-dubbing-provider >> text:CPU")).toBe(true);
   await app.press("id:settings-dubbing-model");
-  await app.press("text:Qwen3-TTS 1.7B");
+  await app.press("text:Qwen3-TTS Base 1.7B");
   await app.waitFor("id:settings-dubbing-save-error");
   expect(saved[0]).toEqual({ ...initial, model: "qwen3-tts-1.7b" });
-  expect(app.shows("id:settings-dubbing-model >> text:Qwen3-TTS 0.6B")).toBe(true);
+  expect(app.shows("id:settings-dubbing-model >> text:Qwen3-TTS Base 0.6B")).toBe(true);
   await app.press("id:settings-dubbing-save-retry");
   await app.waitFor("id:settings-dubbing-save-error", { state: "gone" });
   expect(saved[1]).toEqual(saved[0]);
-  await app.waitFor("id:settings-dubbing-model >> text:Qwen3-TTS 1.7B");
+  await app.waitFor("id:settings-dubbing-model >> text:Qwen3-TTS Base 1.7B");
   expect(app.accessibility("id:settings-dubbing-translate")?.checked).toBe("false");
+}, 15_000);
+
+test("Windows 音色克隆开关保留并禁用统一预设，说明仅通过提示图标展示", async () => {
+  const initial: VideoDubbingPreferences = {
+    model: "qwen3-tts-0.6b", provider: "auto", voiceClone: false, voice: "vivian", volume: 100, originalVolume: 20, autoTranslate: true,
+  };
+  const saved: VideoDubbingPreferences[] = [];
+  const hint = "开启后，所有配音语言都从当前进度附近提取视频原声，仅本次配音有效。请只使用本人或获授权的声音。首次使用可能需下载约 168 MB 的识别模型。";
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 900,
+    modules: nativeModules({
+      "Settings.getVideoDubbingPreferences": async () => saved.at(-1) ?? initial,
+      "Settings.setVideoDubbingPreferences": async (preferences: VideoDubbingPreferences) => {
+        saved.push(preferences);
+        return preferences;
+      },
+    }),
+  });
+  await app.press("id:settings-open-playback");
+  await app.waitFor("id:settings-dubbing-model");
+  await app.scroll("id:settings-playback-scroll", 640);
+  const row = "id:settings-dubbing-clone-row";
+  const toggle = "id:settings-dubbing-clone";
+  const help = "role:button[查看音色克隆说明]";
+  await app.waitFor(help);
+  expect(app.layout(row)?.height).toBe(56);
+  expect(app.shows(`text:${hint}`)).toBe(false);
+  expect(app.accessibility(toggle)?.checked).toBe("false");
+  await app.hover(help);
+  await app.waitFor(`text:${hint}`);
+  expect(app.layout(row)?.height).toBe(56);
+  await app.hover("id:settings-dubbing-model");
+  expect(app.shows(`text:${hint}`)).toBe(false);
+
+  await app.press(toggle);
+  await app.waitUntil(() => saved.length === 1 && app.enabled(toggle));
+  expect(saved[0]).toEqual({ ...initial, voiceClone: true });
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  expect(app.enabled("id:settings-dubbing-voice")).toBe(false);
+  await app.press(toggle);
+  await app.waitUntil(() => saved.length === 2 && app.enabled("id:settings-dubbing-voice"));
+  expect(saved[1]).toEqual(initial);
+  expect(app.enabled("id:settings-dubbing-voice")).toBe(true);
+  expect(app.shows("id:settings-dubbing-voice >> text:Vivian（女）")).toBe(true);
+  await app.press("id:settings-dubbing-voice");
+  for (const title of ["Serena（女）", "Vivian（女）", "Uncle Fu（男）", "Dylan（男）", "Eric（男）", "Ryan（男）", "Aiden（男）", "Ono Anna（女）", "Sohee（女）"]) {
+    expect(app.shows(`role:option[${title}]`)).toBe(true);
+  }
+  await app.press("role:option[Sohee（女）]");
+  await app.waitUntil(() => saved.length === 3);
+  expect(saved[2]).toEqual({ ...initial, voice: "sohee" });
 }, 15_000);
 
 test("字幕设置自动保存，失败后可重试并应用原生返回值", async () => {

@@ -2,9 +2,13 @@ import { cleanup, computed, effect, resource, signal, untracked, type Accessor }
 import { Video, VideoDubbing } from "rlive-native";
 import type { PlaybackClock } from "../player/SeekablePlayer";
 import { dubbingPreferences, loadDubbingPreferences } from "../settings/videoDubbingPreferences";
-import { readCaptionCues } from "./videoCaptions";
+import { languageName, readCaptionCues } from "./videoCaptions";
 
-export type DubbingLanguage = "off" | "zh" | "en";
+const codes = ["off", "zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"] as const;
+export type DubbingLanguage = typeof codes[number];
+export const dubbingLanguages = codes.map((value) => ({
+  value, title: value === "off" ? "关闭配音" : languageName(value),
+}));
 export type DubbingStatus = { speaking: boolean; message: string; failed: boolean };
 type SubtitleTrack = { lan: string; label: string; url: string };
 
@@ -19,6 +23,8 @@ export function createVideoDubbing(options: {
   active: Accessor<boolean>;
   clock: Accessor<PlaybackClock>;
   volume: Accessor<number>;
+  playbackSession: Accessor<string>;
+  position: () => number;
 }) {
   const language = signal<DubbingLanguage>("off");
   const status = signal<DubbingStatus>({ speaking: false, message: "", failed: false });
@@ -43,15 +49,18 @@ export function createVideoDubbing(options: {
     const preferences = dubbingPreferences();
     if (!data || !preferences) return null;
     if (data.source !== data.target && !preferences.autoTranslate) return null;
+    const voice = preferences.voiceClone ? "custom" : preferences.voice;
     return {
-      voice: data.target === "zh" ? preferences.chineseVoice : preferences.englishVoice,
+      voice,
       model: preferences.model,
       provider: preferences.provider,
+      playbackSession: voice === "custom" ? options.playbackSession() : "",
     };
   }, {
     equals: (previous, next) => previous?.voice === next?.voice
       && previous?.model === next?.model
-      && previous?.provider === next?.provider,
+      && previous?.provider === next?.provider
+      && previous?.playbackSession === next?.playbackSession,
   });
 
   function publish(next: DubbingStatus) {
@@ -89,9 +98,20 @@ export function createVideoDubbing(options: {
         publish({ speaking: false, message: "正在准备配音字幕", failed: false });
       } else if (!config) {
         publish({ speaking: false, message: "没有目标语言字幕，请在设置中开启自动翻译字幕。", failed: true });
+      } else if (config.voice === "custom" && !config.playbackSession) {
+        publish({ speaking: false, message: "正在准备视频原声", failed: false });
       } else {
         try {
-          session = VideoDubbing.create(data.target, data.source, data.cues, config.voice, config.model, config.provider);
+          session = VideoDubbing.create(
+            data.target,
+            data.source,
+            data.cues,
+            config.voice,
+            config.model,
+            config.provider,
+            config.playbackSession,
+            options.position(),
+          );
           update();
         } catch (error) {
           publish({ speaking: false, message: errorText(error, "无法启动 AI 配音。"), failed: true });
@@ -104,7 +124,8 @@ export function createVideoDubbing(options: {
     const active = options.active();
     const target = language();
     const ready = source.state() === "ready";
-    if (!active || target === "off" || !ready || !source() || !synthesis()) {
+    const config = synthesis();
+    if (!active || target === "off" || !ready || !source() || !config || (config.voice === "custom" && !config.playbackSession)) {
       untracked(() => {
         update(false);
         gain.set(1);
@@ -139,6 +160,10 @@ export function createVideoDubbing(options: {
 
   return {
     language,
+    select: (value: string) => {
+      const next = codes.find((code) => code === value);
+      if (next) language.set(next);
+    },
     status,
     gain,
     update,

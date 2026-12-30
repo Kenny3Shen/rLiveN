@@ -52,7 +52,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-playback",
     tileClass: "bg-settings-playback/12",
     searchText:
-      "播放 播放质量 清晰度 B 站视频 推荐接口 App API Web API 屏蔽 UP 主 屏蔽UP主 解除屏蔽 作者 黑名单 直播卡片 卡片 悬停 预览 卡片悬停预览 直播间预取 提前加载 起播 弹幕 飘屏 轨道 区域 文字 透明度 字号 速度 过滤 屏蔽词 恢复默认 语音字幕 字幕 本机识别 Qwen3 Qwen3-ASR xASR 热词 VAD 分句 标点 说话人 CPU CUDA 计算后端 推理后端 AI 配音 配音模型 Qwen3-TTS TTS 中文音色 英语音色 朗读 语音合成 原声 音量 自动翻译 Google",
+      "播放 播放质量 清晰度 B 站视频 推荐接口 App API Web API 屏蔽 UP 主 屏蔽UP主 解除屏蔽 作者 黑名单 直播卡片 卡片 悬停 预览 卡片悬停预览 直播间预取 提前加载 起播 弹幕 飘屏 轨道 区域 文字 透明度 字号 速度 过滤 屏蔽词 恢复默认 语音字幕 字幕 本机识别 Qwen3 Qwen3-ASR xASR 热词 VAD 分句 标点 说话人 CPU CUDA 计算后端 推理后端 AI 配音 配音模型 Qwen3-TTS Base TTS模型 配音音色 预设音色 音色克隆 视频原声 本地识别 朗读 语音合成 原声 音量 自动翻译 Google",
   },
   platform: {
     key: "platform",

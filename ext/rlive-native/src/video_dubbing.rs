@@ -10,6 +10,8 @@ use rlive_video::dubbing::{self, Cue};
 use crate::dub_audio::DubAudio;
 use crate::video::VideoSubtitle;
 
+mod clip;
+
 const LOOKAHEAD: f64 = 60.0;
 const HISTORY: f64 = 30.0;
 const MAX_STALL: Duration = Duration::from_millis(500);
@@ -161,7 +163,7 @@ pub struct VideoDubbing;
 
 #[module]
 impl VideoDubbing {
-    #[doc = "选择中英文字幕，优先目标语言，同语言优先人工字幕。"]
+    #[doc = "选择配音字幕，优先目标语言，同语言优先人工字幕。"]
     pub fn select_track(target: String, tracks: Vec<VideoSubtitle>) -> Option<DubTrack> {
         dubbing::select_track(
             &target,
@@ -175,7 +177,7 @@ impl VideoDubbing {
         })
     }
 
-    #[doc = "从平台字幕创建配音，语言为 zh 或 en，时间单位为秒；voice 须匹配目标语言。"]
+    #[doc = "从平台字幕创建配音；音色克隆从 playbackSession 当前进度附近提取视频原声。"]
     pub fn create(
         target: String,
         source: String,
@@ -183,21 +185,32 @@ impl VideoDubbing {
         voice: String,
         model: String,
         provider: String,
+        playback_session: String,
+        position: f64,
     ) -> Result<String, String> {
         if !cfg!(windows) {
             return Err("AI 配音仅支持 Windows".into());
         }
-        let language = match target.as_str() {
-            "zh" => TtsLanguage::Chinese,
-            "en" => TtsLanguage::English,
-            _ => return Err("不支持的配音语言".into()),
+        let language = TtsLanguage::from_code(&target).ok_or("不支持的配音语言")?;
+        let source = TtsLanguage::from_code(&source).ok_or("不支持的字幕语言")?;
+        if !TtsManager::supports_voice(&voice) {
+            return Err("不支持的配音音色".into());
+        }
+        if cues.is_empty() {
+            return Err("当前视频没有可用的字幕".into());
+        }
+        let playback_url = if voice == "custom" {
+            let session_id = playback_session.trim();
+            if session_id.is_empty() {
+                return Err("当前视频尚未就绪，请稍后重试。".into());
+            }
+            Some(
+                crate::video::playback_audio_url(session_id)
+                    .ok_or_else(|| "视频播放会话已结束，请重新开启配音。".to_string())?,
+            )
+        } else {
+            None
         };
-        if !language.supports_voice(&voice) {
-            return Err("所选音色不支持目标语言".into());
-        }
-        if !matches!(source.as_str(), "zh" | "en") || cues.is_empty() {
-            return Err("当前视频没有可用的中英文字幕".into());
-        }
         let session = Session::default();
         session.message("正在准备配音模型…".into());
         session.spawn("rlive-dub-tts", move |session| {
@@ -218,9 +231,11 @@ impl VideoDubbing {
                 Arc::new(cues),
                 language,
                 voice,
-                source != target,
+                source,
                 &model,
                 &provider,
+                playback_url.as_deref(),
+                position,
             )
         })?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -262,26 +277,64 @@ impl VideoDubbing {
     }
 }
 
+fn translation_code(language: TtsLanguage) -> &'static str {
+    match language.code() {
+        "zh" => "zh-CN",
+        other => other,
+    }
+}
+
 fn synthesize(
     session: &Session,
     cues: Arc<Vec<Cue>>,
     language: TtsLanguage,
     voice: String,
-    translate: bool,
+    source: TtsLanguage,
     model: &str,
     provider: &str,
+    playback_url: Option<&str>,
+    position: f64,
 ) -> Result<(), String> {
     let runtime = crate::network::runtime()?;
+    let route =
+        crate::settings::configured_preserved_proxy_route().map_err(|error| error.to_string())?;
+    let reference = if let Some(playback_url) = playback_url {
+        session.message("正在提取视频原声…".into());
+        Some(
+            runtime.block_on(clip::extract(playback_url, position, &cues, || {
+                session.state().stopped
+            }))?,
+        )
+    } else {
+        None
+    };
     let mut manager = TtsManager::new(&crate::native_data_directory("asr", "nsh-asr")?);
     {
         let _prepare = PREPARE.lock().unwrap_or_else(|error| error.into_inner());
-        let route = crate::settings::configured_preserved_proxy_route()
-            .map_err(|error| error.to_string())?;
         runtime
             .block_on(manager.prepare(
                 &route,
                 model,
                 provider,
+                |message| session.message(message),
+                || session.state().stopped,
+            ))
+            .map_err(|error| error.message)?;
+    }
+    if let Some(reference) = reference {
+        runtime
+            .block_on(manager.set_video_voice(
+                &route,
+                reference,
+                |message| session.message(message),
+                || session.state().stopped,
+            ))
+            .map_err(|error| error.message)?;
+    } else {
+        runtime
+            .block_on(manager.prepare_preset(
+                &voice,
+                &route,
                 |message| session.message(message),
                 || session.state().stopped,
             ))
@@ -304,11 +357,7 @@ fn synthesize(
             thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if translate && !translations.contains_key(&index) {
-            let (from, to) = match language {
-                TtsLanguage::Chinese => ("en", "zh-CN"),
-                TtsLanguage::English => ("zh-CN", "en"),
-            };
+        if source != language && !translations.contains_key(&index) {
             let batch_end = (index + 1..end.min(index + 16))
                 .find(|next| translations.contains_key(next))
                 .unwrap_or(end.min(index + 16));
@@ -318,8 +367,8 @@ fn synthesize(
                 .collect();
             let translated = runtime.block_on(crate::caption_translation::translate_batch(
                 lines,
-                from.into(),
-                to.into(),
+                translation_code(source).into(),
+                translation_code(language).into(),
             ))?;
             translations.extend((index..).zip(translated));
             continue;
@@ -327,8 +376,16 @@ fn synthesize(
         let text = translations.get(&index).unwrap_or(&cues[index].text);
         let started = Instant::now();
         let pcm = manager
-            .synthesize(text, language, &voice)
-            .map_err(|error| error.message)?;
+            .synthesize_cue(text, language, &voice, || {
+                let state = session.state();
+                !state.stopped
+                    && state.clock.is_some_and(|clock| {
+                        clock.position < cues[index].end
+                            && cues[index].start <= clock.position + LOOKAHEAD
+                    })
+            })
+            .map_err(|error| error.message)?
+            .unwrap_or_default();
         let elapsed = started.elapsed().as_secs_f64();
         let samples: Arc<[f32]> = pcm.into();
         let mut state = session.state();
@@ -390,6 +447,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn all_dubbing_languages_map_to_supported_translation_codes() {
+        for &code in rlive_settings::model::VIDEO_DUBBING_LANGUAGES {
+            let translated = translation_code(TtsLanguage::from_code(code).unwrap());
+            assert!(crate::caption_translation::is_supported_language(
+                translated
+            ));
+            assert_eq!(translated, if code == "zh" { "zh-CN" } else { code });
+        }
+    }
+
+    #[test]
     fn dense_captions_prioritize_reachable_slots_and_reuse_on_seek() {
         let cues: Vec<_> = (0..200)
             .map(|second| Cue {
@@ -414,6 +482,13 @@ mod tests {
         assert_eq!(state.next_cue(&cues, 2.0), Some((14, 71)));
         state.clock.as_mut().unwrap().running = false;
         assert_eq!(state.next_cue(&cues, 2.0), Some((10, 71)));
+        state.audio.insert(10, Arc::from([]));
+        assert!(
+            cues[10]
+                .playback(10.0, 1.5, state.audio[&10].len())
+                .is_none()
+        );
+        assert_eq!(state.next_cue(&cues, 2.0), Some((11, 71)));
         state.clock.as_mut().unwrap().position = 13.0;
         assert_eq!(state.next_cue(&cues, 2.0), Some((14, 74)));
         state.clock.as_mut().unwrap().position = 105.0;
@@ -492,6 +567,10 @@ mod tests {
                 },
             ],
             voice.into(),
+            "qwen3-tts-0.6b".into(),
+            "auto".into(),
+            String::new(),
+            0.0,
         )
         .unwrap();
         let update = |position, running, rate, volume| {
