@@ -40,4 +40,5 @@ fi
 mkdir -p -- "$destination_root"
 remove_legacy_nsh_override
 rsync -rt --from0 --files-from="$file_list" -- "$source_root/" "$destination_root/"
+pwsh.exe -NoProfile -NonInteractive -File "$(wslpath -w "$destination_root/scripts/prepare-windows-video.ps1")"
 printf '已同步：%s → %s\n' "$source_root" "$destination_root"

@@ -16,10 +16,15 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ```powershell
 nsh --version
+& .\scripts\prepare-windows-video.ps1
 & .\scripts\prepare-windows-ffmpeg.ps1
 ```
 
 项目没有 npm 依赖，不需要安装或保留 `node_modules`。
+
+### Windows 后台视频
+
+首次启动前及更新 NSH 补丁后运行视频准备脚本，需 Git 和 Windows 自带的 `tar.exe`。WSL 同步和 `scripts/nsh-windows.ps1` 的构建入口会自动执行。脚本校验官方 `nsh-platform-windows 0.12.0` 源码，在 `.nsh/` 生成带 `.cargo/nsh-video.patch` 的构建副本，通过项目本地 `.cargo/config.toml` 使用它，不改 Cargo 缓存或已安装的 CLI。遇到自定义路径配置时先检查冲突。升级 NSH 时重新核对补丁、版本与源码校验值。
 
 ### FFmpeg 精简范围
 

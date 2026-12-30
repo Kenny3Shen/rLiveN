@@ -258,6 +258,9 @@ function Assert-ReleaseRunnerGraph(
             throw "release runner 依赖树缺少 $required：$treeLog"
         }
     }
+    if ($treeText -notmatch '(?m)^nsh-platform-windows v[^ ]+ \([^\r\n]*[\\/]\.nsh[\\/]nsh-platform-windows-[^)]+\)') {
+        throw "发行宿主未使用带后台视频修复的 NSH：$treeLog"
+    }
 
     $reportPath = Join-Path $EvidenceDir "release-runner-$Stamp.json"
     $report = [ordered]@{
@@ -612,6 +615,10 @@ Write-Host "NshPath:      $NshPath"
 Write-Host "OutDir:       $OutDir"
 Write-Host "EvidenceDir:  $EvidenceDir"
 Write-Host "NSH:          $nshVersion"
+
+if ($Mode -ne 'Verify') {
+    & (Join-Path $PSScriptRoot 'prepare-windows-video.ps1') -ProjectRoot $ProjectRoot
+}
 
 switch ($Mode) {
     "Run" {

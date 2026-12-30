@@ -40,7 +40,7 @@ export function holdDisplayAwake(active: () => boolean, onResume?: () => void) {
     const visible = win ? !!state?.visible && !state.minimized : lifecycle() !== "background";
     const resumed = wasVisible === false && visible;
     wasVisible = visible;
-    if (resumed && onResume) untracked(onResume);
+    if (resumed && platform.os !== "windows" && onResume) untracked(onResume);
     setPlaybackPerformance(token, playing);
     setAwake(token, playing && visible);
   });
