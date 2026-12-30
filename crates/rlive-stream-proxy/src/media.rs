@@ -313,12 +313,27 @@ impl MediaRelay {
     ///
     /// 只接受当前活动的本机直播 HLS 会话；未请求到可用分片时返回 `None`。
     pub fn live_segment_start_ms(&self, local_url: &str, since_ms: i64) -> Option<i64> {
+        self.live_timeline(local_url)?
+            .segment_start_ms_since(since_ms)
+    }
+
+    pub fn live_remux_time_ms(
+        &self,
+        local_url: &str,
+        since_ms: i64,
+        elapsed_ms: i64,
+    ) -> Option<i64> {
+        self.live_timeline(local_url)?
+            .remux_time_ms(since_ms, elapsed_ms)
+    }
+
+    fn live_timeline(&self, local_url: &str) -> Option<Arc<LiveTimeline>> {
         let prefix = live_hls_prefix(local_url)?;
         let entry = self.sessions.active_metadata(&prefix)?;
         if entry.local_url != local_url {
             return None;
         }
-        entry.live_timeline?.segment_start_ms_since(since_ms)
+        entry.live_timeline
     }
 
     /// 封口全部本机直播会话，并等待监听任务、FFmpeg 和临时目录释放。

@@ -100,6 +100,16 @@ pub async fn serve_file(
     let metadata = tokio::fs::metadata(path)
         .await
         .map_err(|error| error.to_string())?;
+    serve_file_with_metadata(socket, head_only, path, range, &metadata).await
+}
+
+pub(crate) async fn serve_file_with_metadata(
+    socket: &mut TcpStream,
+    head_only: bool,
+    path: &Path,
+    range: Option<&str>,
+    metadata: &std::fs::Metadata,
+) -> Result<(), String> {
     if !metadata.is_file() {
         return write_simple_response(socket, 404, "Not Found", "").await;
     }

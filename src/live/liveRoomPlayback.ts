@@ -5,6 +5,8 @@ import { createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } 
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoomTarget } from "./types";
 
+const MAX_DANMAKU_CATCH_UP_RATE = 1.25;
+
 type StreamRequest =
   | { kind: "open" }
   | { kind: "quality"; quality: string }
@@ -15,7 +17,7 @@ type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
 type PlaybackApi = Pick<LiveApi,
   "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
-  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveStage"
+  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveRemuxTimeMs" | "liveStage"
 >;
 type LiveStream = {
   id: number;
@@ -93,7 +95,9 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     const clock = createLiveMediaClock(request.kind === "reconnect" && request.automatic);
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
-    let originMs = 0;
+    let firstMediaMs = 0;
+    let mappedMs = 0;
+    let followRemux = false;
     let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
     let stopped = false;
     let stalledTimer: number | null = null;
@@ -144,14 +148,26 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         if (!current() || !Number.isFinite(event.currentTime) || event.currentTime < 0) return;
         mediaPosition.update((position) => nextLiveMediaPosition(position, event));
         const currentMs = event.currentTime * 1_000;
-        if (previousTime === null) api.liveStage?.("clock-first", Date.now() - streamStartedAt);
-        const reset = previousTime === null || currentMs < previousTime;
+        const priorMs = previousTime;
+        if (priorMs === null) api.liveStage?.("clock-first", Date.now() - streamStartedAt);
+        const reset = priorMs === null || currentMs < priorMs;
         if (reset) {
-          const segmentStart = next.playbackUrl && api.liveSegmentStartMs?.(next.playbackUrl, loadStartedAt);
-          originMs = (segmentStart || loadStartedAt) - currentMs;
+          firstMediaMs = currentMs;
+          const url = next.playbackUrl;
+          const remux = url ? api.liveRemuxTimeMs?.(url, loadStartedAt, 0) : null;
+          const start = remux ?? (url ? api.liveSegmentStartMs?.(url, loadStartedAt) : null);
+          mappedMs = start ?? loadStartedAt;
+          followRemux = remux != null || start == null;
+        } else if (currentMs > priorMs) {
+          const delta = currentMs - priorMs;
+          const remux = followRemux && next.playbackUrl
+            ? api.liveRemuxTimeMs?.(next.playbackUrl, loadStartedAt, Math.round(currentMs - firstMediaMs))
+            : null;
+          mappedMs = remux == null ? mappedMs + delta
+            : Math.max(mappedMs, Math.min(remux, mappedMs + delta * MAX_DANMAKU_CATCH_UP_RATE));
         }
         previousTime = currentMs;
-        progressListener?.(originMs + currentMs, reset);
+        progressListener?.(mappedMs, reset);
         if (!clock.advance(event.currentTime)) return;
         if (stalledTimer !== null) { clearTimeout(stalledTimer); stalledTimer = null; }
         if (!confirmedStageSent) {

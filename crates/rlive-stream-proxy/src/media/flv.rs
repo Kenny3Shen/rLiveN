@@ -856,10 +856,6 @@ async fn serve_file(
         return Ok(());
     }
 
-    if method == "GET" {
-        timeline.record_request(name, unix_ms_now());
-    }
-
     let range = head
         .lines()
         .skip(1)
@@ -868,16 +864,34 @@ async fn serve_file(
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("range").then(|| value.trim())
         });
-    let status = match diagnostic {
-        Some(_) => match tokio::fs::metadata(&path).await {
-            Ok(metadata) if metadata.is_file() => local_http::parse_range(range, metadata.len())
-                .map(|(status, _, _)| status)
-                .unwrap_or(416),
-            _ => 404,
-        },
-        None => 200,
+    let requested_at = unix_ms_now();
+    let Ok(metadata) = tokio::fs::metadata(&path).await else {
+        if let Some(diagnostic) = diagnostic
+            && let Some(sequence) = segment_sequence(name)
+        {
+            diagnostic.segment_response(sequence, method, 404, false);
+        }
+        return local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
     };
-    let result = local_http::serve_file(&mut socket, method == "HEAD", &path, range).await;
+    let status = local_http::parse_range(range, metadata.len())
+        .map(|(status, _, _)| status)
+        .unwrap_or(416);
+    if method == "GET" && status < 400 && metadata.is_file() {
+        let completed = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|duration| i64::try_from(duration.as_millis()).ok());
+        timeline.record_segment(name, requested_at, completed);
+    }
+    let result = local_http::serve_file_with_metadata(
+        &mut socket,
+        method == "HEAD",
+        &path,
+        range,
+        &metadata,
+    )
+    .await;
     if let Some(diagnostic) = diagnostic
         && let Some(sequence) = segment_sequence(name)
     {

@@ -25,23 +25,29 @@ struct TimelineState {
     estimates: HashMap<String, SegmentEstimate>,
     estimate_order: VecDeque<String>,
     requests: VecDeque<SegmentRequest>,
+    remux_origin: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Copy)]
 struct SegmentEstimate {
     start_ms: i64,
     from_program_date_time: bool,
+    media_ms: i64,
+    duration_ms: i64,
 }
 
 struct SegmentRequest {
     requested_at_ms: i64,
     start_ms: i64,
+    remux_media_ms: Option<i64>,
 }
 
 struct ObservedSegment {
     path: String,
     start_ms: i64,
     from_program_date_time: bool,
+    offset_ms: i64,
+    duration_ms: i64,
 }
 
 struct ManifestSegment {
@@ -72,6 +78,19 @@ impl LiveTimeline {
         }
 
         let mut state = self.state();
+        let window_start = observed
+            .iter()
+            .find_map(|segment| {
+                state
+                    .estimates
+                    .get(&segment.path)
+                    .map(|known| known.media_ms.saturating_sub(segment.offset_ms))
+            })
+            .or_else(|| {
+                let last = state.estimates.get(state.estimate_order.back()?)?;
+                Some(last.media_ms.saturating_add(last.duration_ms))
+            })
+            .unwrap_or(0);
         for segment in observed {
             if let Some(existing) = state.estimates.get_mut(&segment.path) {
                 if !existing.from_program_date_time && segment.from_program_date_time {
@@ -85,6 +104,8 @@ impl LiveTimeline {
                 SegmentEstimate {
                     start_ms: segment.start_ms,
                     from_program_date_time: segment.from_program_date_time,
+                    media_ms: window_start.saturating_add(segment.offset_ms),
+                    duration_ms: segment.duration_ms,
                 },
             );
             state.estimate_order.push_back(segment.path);
@@ -97,18 +118,59 @@ impl LiveTimeline {
     }
 
     pub(crate) fn record_request(&self, path: &str, requested_at_ms: i64) {
+        self.record_segment(path, requested_at_ms, None);
+    }
+
+    pub(crate) fn record_segment(
+        &self,
+        path: &str,
+        requested_at_ms: i64,
+        completed_ms: Option<i64>,
+    ) {
         let mut state = self.state();
-        let Some(estimate) = state.estimates.get(path) else {
+        let Some(&estimate) = state.estimates.get(path) else {
             return;
         };
-        let start_ms = estimate.start_ms;
+        let start_ms = match completed_ms {
+            Some(end) if !estimate.from_program_date_time => estimate
+                .start_ms
+                .min(end.saturating_sub(estimate.duration_ms)),
+            _ => estimate.start_ms,
+        };
         if state.requests.len() == MAX_SEGMENT_REQUESTS {
             state.requests.pop_front();
         }
         state.requests.push_back(SegmentRequest {
             requested_at_ms,
             start_ms,
+            remux_media_ms: completed_ms.map(|_| estimate.media_ms),
         });
+    }
+
+    pub(crate) fn remux_time_ms(&self, since_ms: i64, elapsed_ms: i64) -> Option<i64> {
+        let mut state = self.state();
+        let origin = match state.remux_origin {
+            Some((since, origin)) if since == since_ms => origin,
+            _ => {
+                let first = state
+                    .requests
+                    .iter()
+                    .find(|request| request.requested_at_ms >= since_ms)?;
+                let origin = first.remux_media_ms?;
+                state.remux_origin = Some((since_ms, origin));
+                origin
+            }
+        };
+        let position = origin.checked_add(elapsed_ms)?;
+        let (media_ms, start_ms) = state
+            .requests
+            .iter()
+            .rev()
+            .filter(|request| request.requested_at_ms >= since_ms)
+            .filter_map(|request| Some((request.remux_media_ms?, request.start_ms)))
+            .filter(|(media_ms, _)| (origin..=position).contains(media_ms))
+            .max_by_key(|(media_ms, _)| *media_ms)?;
+        start_ms.checked_add(position.checked_sub(media_ms)?)
     }
 
     pub(crate) fn segment_start_ms_since(&self, since_ms: i64) -> Option<i64> {
@@ -213,6 +275,8 @@ fn observed_segments(
                 path: segment.path.clone(),
                 start_ms,
                 from_program_date_time,
+                offset_ms: (elapsed_before * 1_000.0).round() as i64,
+                duration_ms: (segment.duration_seconds * 1_000.0).round() as i64,
             }
         })
         .collect()
@@ -327,6 +391,43 @@ mod tests {
         timeline.observe_manifest(&manifest, &manifest_url(), PREFIX, 50_000);
         timeline.record_request("segment-000000002.ts", 50_010);
         assert_eq!(timeline.segment_start_ms_since(50_000), Some(48_000));
+    }
+
+    #[test]
+    fn remux_uses_playing_segment_not_prefetch_or_retried_range() {
+        let timeline = LiveTimeline::default();
+        let first = live_manifest(&["a.ts", "b.ts"], 4.0);
+        timeline.observe_manifest(&first, &manifest_url(), PREFIX, 100_000);
+        assert_eq!(timeline.remux_time_ms(100_000, 0), None);
+        timeline.record_segment("a.ts", 100_010, Some(99_500));
+        timeline.record_segment("b.ts", 100_020, Some(100_000));
+        assert_eq!(timeline.remux_time_ms(100_000, 0), Some(92_000));
+        let next = "#EXTM3U\n#EXTINF:4,\nb.ts\n#EXTINF:3.5,\nc.ts\n#EXTINF:4,\nd.ts\n";
+        timeline.observe_manifest(next, &manifest_url(), PREFIX, 110_000);
+        timeline.record_segment("d.ts", 110_010, Some(104_500));
+        timeline.record_segment("c.ts", 110_020, Some(100_500));
+        timeline.record_segment("b.ts", 110_030, Some(100_000));
+        assert_eq!(timeline.remux_time_ms(100_000, 7_999), Some(99_999));
+        assert_eq!(timeline.remux_time_ms(100_000, 8_000), Some(97_000));
+        assert_eq!(timeline.remux_time_ms(100_000, 11_500), Some(100_500));
+        assert_eq!(timeline.remux_time_ms(110_000, 0), Some(100_500));
+    }
+
+    #[test]
+    fn remux_keeps_load_origin_after_both_history_windows_roll_over() {
+        let timeline = LiveTimeline::default();
+        for index in 0..300 {
+            let current = format!("{index}.ts");
+            let next = format!("{}.ts", index + 1);
+            let manifest = live_manifest(&[&current, &next], 2.0);
+            let now = 100_000 + index * 2_000;
+            timeline.observe_manifest(&manifest, &manifest_url(), PREFIX, now);
+            timeline.record_segment(&current, now, Some(now - 2_000));
+            assert_eq!(
+                timeline.remux_time_ms(100_000, index * 2_000),
+                Some(now - 4_000)
+            );
+        }
     }
 
     #[test]

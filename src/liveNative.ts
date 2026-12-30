@@ -159,6 +159,7 @@ export const liveApi: LiveApi = {
   liveStage: (phase, elapsedMs) => AppDiagnostics.liveStage(phase, Math.max(0, Math.round(elapsedMs))),
   playbackLink: Live.playbackLink,
   liveSegmentStartMs: Live.liveSegmentStartMs,
+  liveRemuxTimeMs: Live.liveRemuxTimeMs,
   closeRoomsForExit: Live.closeRoomsForExit,
   waitForRoomEnd: Live.waitForRoomEnd,
   roomPreview: {

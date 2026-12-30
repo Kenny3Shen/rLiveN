@@ -492,6 +492,11 @@ impl Live {
         RELAY.live_segment_start_ms(&playback_url, since_ms)
     }
 
+    /// 按本次加载以来的媒体进度，读取本机改封装分片对应的 Unix 毫秒。
+    pub fn live_remux_time_ms(playback_url: String, since_ms: i64, elapsed_ms: i64) -> Option<i64> {
+        RELAY.live_remux_time_ms(&playback_url, since_ms, elapsed_ms)
+    }
+
     /// 封口全部本机媒体会话，并等待监听任务、FFmpeg 和临时目录释放。
     ///
     /// 返回 `true` 表示等待预算内全部结束；`false` 表示关闭信号已发出，

@@ -76,6 +76,45 @@ test("直播飘屏和醒目留言只在起播后接收，按实际媒体进度�
   playback.stop();
 });
 
+test("续流时按在播分片校时，时钟不倒退、不抢发，重新加载从新锚开始", async () => {
+  const anchor = Date.now() - 60_000;
+  let correction = 0;
+  const { playback } = setup({
+    liveRemuxTimeMs: (_url, _since, elapsed) => anchor + elapsed + correction,
+  });
+  const timeline = createLiveDanmakuTimeline({ playback, enabled: () => true, superChatSupported: () => true });
+  await playback.open(target);
+  const stream = playback.stream()!;
+  stream.onLoadStart();
+  stream.onProgress(position(10));
+  stream.onProgress(position(11));
+  const message = { ...chat, ts: anchor + 2_000 };
+  timeline.enqueue([message]);
+  correction = -3_000;
+  stream.onProgress(position(12));
+  timeline.enqueue([{ ...chat, id: 3, ts: anchor + 950 }]);
+  stream.onProgress(position(14.9));
+  expect(timeline.messages()).toEqual([]);
+  stream.onProgress(position(15));
+  expect(timeline.messages()).toEqual([message]);
+  const paid = { ...superChat, ts: anchor + 3_000 };
+  timeline.enqueue([paid]);
+  correction = 0;
+  stream.onProgress(position(15));
+  stream.onProgress(position(15.25));
+  expect(timeline.superChatMessages()).toEqual([]);
+  stream.onProgress(position(16));
+  expect(timeline.superChatMessages()).toEqual([paid]);
+  const times: number[] = [];
+  playback.onMediaProgress((time) => times.push(time));
+  correction = 20_000;
+  stream.onLoadStart();
+  stream.onProgress(position(8));
+  stream.onProgress(position(9));
+  expect(times).toEqual([anchor + 20_000, anchor + 21_000]);
+  playback.stop();
+});
+
 test("直播飘屏在暂停、缓冲、关闭、仅播声音和换流后不补发旧消息", async () => {
   const { playback, stream, timeline, enabled } = await setupTimeline();
   stream.onProgress(position(0));

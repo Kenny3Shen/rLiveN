@@ -102,6 +102,7 @@ export type LiveApi = {
   closeRoom: (playbackUrl: string) => void;
   playbackLink?: (playbackUrl: string) => string | null;
   liveSegmentStartMs?: Native.LiveModule["liveSegmentStartMs"];
+  liveRemuxTimeMs?: Native.LiveModule["liveRemuxTimeMs"];
   closeRoomsForExit?: () => Promise<boolean>;
   /** 等待已登记的本机直播中继结束；未知或已移除的地址返回 false。 */
   waitForRoomEnd?: (playbackUrl: string) => Promise<boolean>;
