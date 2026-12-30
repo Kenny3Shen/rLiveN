@@ -267,7 +267,10 @@ test("更新弹窗可稍后关闭，从主题按钮上方重新打开并下载�
       "rlive-native": baseNativeModules,
       "nsh/updater": {
         checkForPackage: async () => null,
-        checkForUpdate: async () => ({ version: "1.3.0", url: "https://example.test/rLiveN.zip", canInstall: true, shell: false }),
+        checkForUpdate: async () => ({
+          version: "1.3.0", url: "https://example.test/rLiveN.zip", canInstall: true, shell: false,
+          notes: "## 播放改进\n\n[详情](https://example.test)\n\n" + "- **修复**直播播放问题\n".repeat(30) + "\n公告末尾",
+        }),
         downloadUpdate: async () => {
           if (++downloads === 1) throw new Error("测试下载失败");
         },
@@ -278,7 +281,14 @@ test("更新弹窗可稍后关闭，从主题按钮上方重新打开并下载�
 
   await app.waitFor(updateDialog);
   await app.waitFor("text:可更新至 1.3.0。");
-  expect(app.layout("id:update-dialog-status")).toMatchObject({ x: 289, width: 382, clipped: false });
+  await app.waitFor("text:更新公告");
+  await app.waitFor("text:播放改进");
+  const scroll = app.layout("id:update-notes")!;
+  expect(scroll.height).toBeGreaterThan(0);
+  expect(scroll.height).toBeLessThanOrEqual(256);
+  expect(app.layout(later)?.clipped).toBe(false);
+  await app.scroll("id:update-notes", 2000);
+  await app.waitFor("text:公告末尾");
   await app.press(later);
   await app.waitFor(updateDialog, { state: "gone" });
   expect(app.storage()["updates.skippedNotice"]).toBe(undefined);
@@ -294,6 +304,7 @@ test("更新弹窗可稍后关闭，从主题按钮上方重新打开并下载�
   await app.press(updateButton);
   await app.press("role:button[下载更新]");
   await app.waitFor("text:测试下载失败");
+  expect(app.shows("id:update-notes")).toBe(true);
   await app.press("role:button[下载更新]");
   await app.waitFor("role:button[重启安装]");
   expect(restarts).toBe(0);
@@ -308,11 +319,15 @@ test("更新跳过偏好跨启动生效，仍可手动打开，同版本较新�
     reducedMotion: true,
     modules: {
       "rlive-native": baseNativeModules,
-      "nsh/updater": { checkForPackage: async () => ({ version: "1.3.0", build }) },
+      "nsh/updater": { checkForPackage: async () => ({
+        version: "1.3.0", build, notes: build === 7 ? "  \n" : "**优化窗口背景**",
+      }) },
     },
   });
   const first = await start(7);
   await first.waitFor(updateDialog);
+  expect(first.shows("id:update-notes")).toBe(false);
+  expect(first.layout("id:update-dialog-status")).toMatchObject({ x: 289, width: 382, clipped: false });
   await first.press(skipUpdate);
   await first.waitFor(updateDialog, { state: "gone" });
   const saved = first.storage();
@@ -327,6 +342,7 @@ test("更新跳过偏好跨启动生效，仍可手动打开，同版本较新�
 
   const newer = await start(8, saved);
   await newer.waitFor(updateDialog);
+  await newer.waitFor("text:优化窗口背景");
   expect(newer.shows(skipUpdate)).toBe(true);
 }, 15_000);
 

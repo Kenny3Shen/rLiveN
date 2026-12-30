@@ -1,5 +1,6 @@
-import { signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog } from "../ui";
+import { MarkdownNotice } from "../ui/ReadingDocument";
 import {
   applyReadyUpdate,
   downloadFoundUpdate,
@@ -25,6 +26,7 @@ export function UpdateDialog(props: { open: boolean; onClose: () => void; record
     return found?.kind === "app" && found.update.canInstall;
   };
   const title = () => isPackage() ? "发现界面更新" : "发现新版本";
+  const notes = () => updateCandidate()?.update.notes?.trim();
   const action = () => {
     if (pending() === "restart") return "正在重启";
     if (downloading()) return "正在下载";
@@ -83,7 +85,7 @@ export function UpdateDialog(props: { open: boolean; onClose: () => void; record
       accessibilityLabel={title()}
       closeOnBackdropPress={false}
       closeOnEscape={!pending()}
-      class="m-auto w-[416px] max-w-full overflow-hidden rounded-2xl"
+      class={`m-auto max-h-[90%] max-w-full overflow-hidden rounded-2xl ${notes() ? "w-[512px]" : "w-[416px]"}`}
       onOpenChange={({ open }) => { if (!open) close(); }}
     >
       <View class="gap-2 p-4">
@@ -99,7 +101,19 @@ export function UpdateDialog(props: { open: boolean; onClose: () => void; record
           </Text>
         </If>
       </View>
-      <View class="flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4">
+      <If when={notes()}>
+        {(markdown) => (
+          <View class="min-h-0 shrink gap-2 border-t border-border p-4">
+            <Text role="header" accessibilityLevel={3} class="text-sm font-medium leading-5 text-foreground">
+              更新公告
+            </Text>
+            <Scroll testID="update-notes" accessibilityLabel="更新公告" class="max-h-64 min-h-0 shrink" contentClass="pr-3">
+              <MarkdownNotice markdown={markdown()} />
+            </Scroll>
+          </View>
+        )}
+      </If>
+      <View class="shrink-0 flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4">
         <Button label="稍后" size="sm" disabled={pending() !== null} onPress={close} />
         <If when={available() && !isUpdateNoticeSkipped()}>
           <Button label="此版本不再提示" size="sm" loading={pending() === "skip"} onPress={() => void skip()} />
