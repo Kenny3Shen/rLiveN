@@ -2247,6 +2247,7 @@ test("视频搜索联想支持键盘选词和点击，最近搜索独立保存�
   await app.press("id:video-search-clear");
   await app.waitFor("label:复用最近搜索 动画电影");
   await app.press("label:删除最近搜索 纪录片");
+  await app.waitFor("label:复用最近搜索 纪录片", { state: "gone" });
   await app.press("label:复用最近搜索 电影");
   await app.waitFor("id:video-search-empty");
   expect(searches).toEqual(["动画电影", "电影"]);

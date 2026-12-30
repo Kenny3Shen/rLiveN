@@ -37,11 +37,17 @@ export function SearchPopup(props: {
   });
 
   function remove(keyword: string) {
+    const history = props.history;
+    if (!history) return;
     const index = props.items.indexOf(keyword);
-    props.history?.remove(keyword);
-    const next = props.items[index] ?? props.items[index - 1];
-    if (next) rows.get(next)?.focus();
-    else props.onClose(true);
+    const next = props.items[index + 1] ?? props.items[index - 1];
+    if (!next) {
+      history.remove(keyword);
+      props.onClose(true);
+      return;
+    }
+    rows.get(next)?.focus();
+    requestAnimationFrame(() => history.remove(keyword));
   }
 
   return (

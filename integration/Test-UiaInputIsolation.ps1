@@ -380,15 +380,15 @@ function Find-RunningApp {
 
 function Find-Nsh {
     $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'nsh\bin\nsh.exe'),
-        (Get-Command 'nsh.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+        (Get-Command 'nsh.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+        (Join-Path $env:LOCALAPPDATA 'nsh\bin\nsh.exe')
     )
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             return $candidate
         }
     }
-    throw '找不到 Windows 侧 NSH 0.11；请先安装 nsh.exe，或改用 -Attach/-ProcessId。'
+    throw '找不到 Windows 侧 NSH 0.12；请先安装 nsh.exe，或改用 -Attach/-ProcessId。'
 }
 
 function Wait-BackgroundHost([string[]] $ProcessName, [int[]] $ExistingIds) {

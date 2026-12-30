@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:
-      NSH_VERSION: '0.11.1'
+      NSH_VERSION: '0.12.0'
       CARGO_BUILD_JOBS: '3'
     steps:
       - uses: actions/checkout@v6
