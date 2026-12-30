@@ -1,6 +1,7 @@
-import { List, signal, Text, View, type ListRef } from "nsh";
+import { effect, List, signal, Text, View, type ListRef } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { currentWindow, Window } from "nsh/desktop";
+import { hasWindowBackdrop, windowBackdrop } from "../settings/windowBackdrop";
 import { Button, EmptyState, Icon, WindowTitleBar } from "../ui";
 import { captionTranscript, clearCaptionTranscript } from "./liveCaptionTranscript";
 
@@ -15,6 +16,7 @@ export function openLiveCaptionWindow() {
     id: "live-captions",
     title: "语音字幕",
     parent: "main",
+    backdrop: windowBackdrop(),
     defaultSize: { width: 640, height: 520 },
     minSize: { width: 400, height: 300 },
     titleBar: { style: "hidden", height: 36 },
@@ -24,6 +26,7 @@ export function openLiveCaptionWindow() {
 
 function LiveCaptionWindow() {
   const hostWindow = currentWindow();
+  effect(() => hostWindow.set({ backdrop: windowBackdrop() }));
   const following = signal(true);
   const clearing = signal(false);
   let list: ListRef | undefined;
@@ -48,7 +51,7 @@ function LiveCaptionWindow() {
   }
 
   return (
-    <View class="min-h-0 flex-1 bg-background">
+    <View class={`min-h-0 flex-1 ${hasWindowBackdrop() ? "bg-background/20" : "bg-background"}`}>
       <WindowTitleBar accessibilityLabel="字幕窗口标题栏">
         <Text class="min-w-0 flex-1 truncate px-3 text-sm font-medium text-foreground">语音字幕</Text>
       </WindowTitleBar>

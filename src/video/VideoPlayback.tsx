@@ -168,7 +168,7 @@ export function VideoPlayback(props: {
       testID="video-playback"
     >
       <If when={!currentPart().length}>
-        <View class="min-h-0 flex-1 bg-background">
+        <View class="min-h-0 flex-1 bg-player-page">
           <View class={mobilePortrait() ? "min-h-0 flex-1 flex-col" : "min-h-0 flex-1 flex-row"}>
             <VideoStageFrame stacked={sidebarVisible() && mobilePortrait() && detail.state() !== "errored"}>
               <SeekablePlayer
@@ -614,7 +614,7 @@ function VideoPartPlayback(props: {
   });
 
   return (
-    <View class="min-h-0 flex-1 bg-background">
+    <View class="min-h-0 flex-1 bg-player-page">
       <View class={mobilePortrait() ? "relative min-h-0 flex-1 flex-col" : "relative min-h-0 flex-1 flex-row"}>
         <VideoStageFrame stacked={mobilePortrait() && props.sidebar}>
         <SeekablePlayer

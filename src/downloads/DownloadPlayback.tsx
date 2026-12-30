@@ -82,7 +82,7 @@ export function DownloadPlayback(props: {
   });
 
   return (
-    <View class="min-h-0 flex-1 bg-background">
+    <View class="min-h-0 flex-1 bg-player-page">
       <SeekablePlayer
         controls="offline"
         title={props.item.title}

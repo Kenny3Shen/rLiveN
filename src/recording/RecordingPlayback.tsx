@@ -302,7 +302,7 @@ export function RecordingPlayback(props: {
   const sidebarTabTransition = createTabTransition(showTrack);
 
   return (
-    <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-background">
+    <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-player-page">
       <View class="relative min-h-0 flex-1 flex-row">
         <View
           class="relative min-w-0 flex-1 overflow-hidden bg-media-stage"

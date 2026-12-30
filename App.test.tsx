@@ -370,12 +370,13 @@ test("没有更新时不增加升级入口，Android 发现更新仍使用通知
   expect(mobileApp.shows(updateDialog)).toBe(false);
 }, 15_000);
 
-function openRoomTransitions(reducedMotion = false, cover = transitionCover) {
+function openRoomTransitions(reducedMotion = false, cover = transitionCover, storage?: Record<string, string>) {
   const room = { siteId: "bilibili", roomId: "123", title: "共享过渡", userName: "测试主播", online: 1, cover, liveStatus: true };
   const otherRoom = { ...room, roomId: "456", userName: "另一位主播" };
   return open("./App.tsx", {
     ...desktop,
     reducedMotion,
+    storage,
     modules: {
       "rlive-native": {
         ...baseNativeModules,
@@ -2011,6 +2012,31 @@ test("设置页可重试读取，保存时同时提交模式与地址且不泄�
   expect(saveCalls).toHaveLength(4);
 }, 25_000);
 
+function backgroundAlpha(app: Awaited<ReturnType<typeof open>>, selector: string) {
+  const color = app.viewStyle(selector)?.backgroundColor;
+  return Number.parseInt(color?.slice(7) ?? "", 16);
+}
+
+test("窗口背景材质覆盖直播卡片和二级页，播放器画面保持不透明", async () => {
+  const app = await openRoomTransitions(false, transitionCover, { "appearance.windowBackground": "mica" });
+  const card = "id:live-room-card-bilibili-123";
+  await app.waitFor(card);
+  expect(backgroundAlpha(app, card)).toBeLessThan(255);
+  await app.press(card);
+  await app.waitFor("id:live-room-offline");
+  await app.clock!.runFor(400);
+  expect(app.shows("id:live-room")).toBe(true);
+  expect(app.viewStyle("id:live-room")?.backgroundColor).toBe(undefined);
+  expect(backgroundAlpha(app, "id:live-player-stage")).toBe(255);
+  for (const panel of ["id:live-room-sidebar", "id:live-room-link-bar"]) {
+    expect(backgroundAlpha(app, panel)).toBeGreaterThan(0);
+    expect(backgroundAlpha(app, panel)).toBeLessThan(255);
+  }
+  await app.press("id:live-back");
+  await app.waitFor(card);
+  expect(backgroundAlpha(app, card)).toBeLessThan(255);
+});
+
 test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗模式", async () => {
   const start = async (storage: Record<string, string>) => {
     const app = await open("./App.tsx", {
@@ -2024,18 +2050,26 @@ test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗�
   const key = "appearance.windowBackground";
   const app = await start({ [key]: "invalid" });
   expect(app.accessibility("id:window-background-solid")?.selected).toBe(true);
-  const solid = app.viewStyle("id:app-sidebar")?.backgroundColor;
+  const solidCard = app.viewStyle("id:theme-settings")?.backgroundColor;
+  const solidAlpha = backgroundAlpha(app, "id:theme-settings");
+  expect(backgroundAlpha(app, "id:app-sidebar")).toBe(255);
   for (const [value, label] of [["mica", "Mica"], ["mica-alt", "Mica Alt"], ["acrylic", "亚克力"]]) {
     await app.press(`role:button[${label}]`);
     expect(app.accessibility(`id:window-background-${value}`)?.selected).toBe(true);
-    expect(app.viewStyle("id:app-sidebar")?.backgroundColor).not.toBe(solid);
+    expect(backgroundAlpha(app, "id:app-sidebar")).toBeLessThan(255);
+    expect(backgroundAlpha(app, "id:theme-settings")).toBeLessThan(solidAlpha);
     await app.waitUntil(() => app.storage()[key] === value);
   }
   const restored = await start(app.storage());
   expect(restored.accessibility("id:window-background-acrylic")?.selected).toBe(true);
   expect(restored.accessibility("id:theme-system")?.selected).toBe(true);
+  for (const mode of ["dark", "light"]) {
+    await restored.press(`id:theme-${mode}`);
+    expect(backgroundAlpha(restored, "id:theme-settings")).toBeLessThan(solidAlpha);
+  }
   await restored.press("role:button[纯色]");
-  expect(restored.viewStyle("id:app-sidebar")?.backgroundColor).toBe(solid);
+  expect(backgroundAlpha(restored, "id:app-sidebar")).toBe(255);
+  expect(restored.viewStyle("id:theme-settings")?.backgroundColor).toBe(solidCard);
   await restored.waitUntil(() => restored.storage()[key] === "solid");
 }, 25_000);
 

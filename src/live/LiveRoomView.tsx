@@ -36,6 +36,7 @@ import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createStageTap } from "../player/touch";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController, RecordingTarget } from "../recording/recordingController";
+import { hasWindowBackdrop } from "../settings/windowBackdrop";
 import {
   playerAudioMuted,
   playerAudioVolume,
@@ -1094,7 +1095,7 @@ export function LiveRoomView(props: {
   );
 
   const content = (
-    <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-background">
+    <View testID="live-room" class="min-h-0 min-w-0 flex-1 bg-player-page">
       {stageWithSidebar}
       <If when={!mobile && !immersive()}>
         <LiveRoomLinkBar links={links} />
@@ -1119,18 +1120,21 @@ export function LiveRoomView(props: {
   );
 
   if (!props.inStack) return content;
+  const entering = signal(!reduceMotion());
   return (
     <NavPage
       testID="live-room-page"
       title="直播间"
       headerVisible={false}
+      contentBackground={!hasWindowBackdrop() || entering()}
+      onTransitionEnd={({ closing }) => { if (!closing) entering.set(false); }}
       animation={reduceMotion() ? "none" : transition?.current() ? "shared" : "fade"}
       popOnBack={false}
       onBackPress={() => {
         if (disposed || popupOpen() || sidebarOverlay()) return;
         handlePlayerBack();
       }}
-      class="flex-1 bg-background"
+      class="flex-1"
     >
       {content}
     </NavPage>

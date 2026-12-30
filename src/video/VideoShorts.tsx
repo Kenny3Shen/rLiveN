@@ -259,7 +259,7 @@ export function VideoShorts(props: {
   return (
     <View
       testID="video-shorts"
-      class="min-h-0 flex-1 flex-row bg-media-stage"
+      class="min-h-0 flex-1 flex-row bg-player-frame"
       style={{ display: props.active ? "flex" : "none" }}
       accessibilityElementsHidden={!props.active}
     >

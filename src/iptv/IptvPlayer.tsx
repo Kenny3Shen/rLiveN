@@ -328,9 +328,9 @@ export function IptvPlayer(props: {
       testID={playerTestIDRoot()}
       role="region"
       accessibilityLabel={direct() ? "直链播放页" : "IPTV 播放页"}
-      class="min-h-0 flex-1 flex-col bg-background"
+      class="min-h-0 flex-1 flex-col bg-player-page"
     >
-      <View class="min-h-0 flex-1 flex-col bg-media-stage lg:flex-row">
+      <View class="min-h-0 flex-1 flex-col bg-player-frame lg:flex-row">
         <View
           testID={playerTestID("stage")}
           accessibilityLabel={direct() ? "直链播放器" : `${channelName()} 播放器`}

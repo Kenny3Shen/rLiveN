@@ -14,7 +14,6 @@ import { IconButton, indicatorCountLabel, layout } from "../ui";
 import { NavigationButton } from "../ui/NavigationButton";
 import { motionDuration } from "../ui/motion";
 import { setThemePreference } from "../settings/themePreference";
-import { hasWindowBackdrop } from "../settings/windowBackdrop";
 import {
   footerNavigation,
   historyNavigation,
@@ -159,7 +158,7 @@ export function Sidebar(props: {
     <View
       testID="app-sidebar"
       style={{ width: layout.sidebarWidth }}
-      class={`h-full shrink-0 flex-col items-center border-r border-border-subtle py-3 ${hasWindowBackdrop() ? "bg-sidebar/20" : "bg-sidebar"}`}
+      class="h-full shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-3"
     >
       <View
         role="navigation"
