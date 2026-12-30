@@ -300,11 +300,10 @@ fn synthesize(
         crate::settings::configured_preserved_proxy_route().map_err(|error| error.to_string())?;
     let reference = if let Some(playback_url) = playback_url {
         session.message("正在提取视频原声…".into());
-        Some(
-            runtime.block_on(clip::extract(playback_url, position, &cues, || {
-                session.state().stopped
-            }))?,
-        )
+        let session = session.clone();
+        Some(clip::extract(playback_url, position, &cues, move || {
+            session.state().stopped
+        })?)
     } else {
         None
     };

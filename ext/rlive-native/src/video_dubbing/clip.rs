@@ -1,24 +1,11 @@
-use std::path::Path;
-use std::process::Stdio;
-use std::time::Duration;
-
+use rlive_stream_proxy::reference_audio::{self, ReadError, SAMPLE_RATE};
 use rlive_video::dubbing::Cue;
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
-const SAMPLE_RATE: usize = 24_000;
-const SAMPLE_BYTES: usize = std::mem::size_of::<f32>();
 const MIN_SAMPLES: usize = 3 * SAMPLE_RATE;
-const MAX_SAMPLES: usize = 9 * SAMPLE_RATE;
-const MAX_BYTES: usize = MAX_SAMPLES * SAMPLE_BYTES;
 const SILENCE_RMS: f64 = 0.002;
 const LEAD_IN: f64 = 0.35;
 const GAP: f64 = 0.65;
 const NEARBY: f64 = 8.0;
-const EXTRACT_TIMEOUT: Duration = Duration::from_secs(25);
-const CANCEL_POLL: Duration = Duration::from_millis(75);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq)]
 enum ClipError {
@@ -26,7 +13,6 @@ enum ClipError {
     Timeout,
     TooShort,
     Silent,
-    TooLong,
     Decode,
 }
 
@@ -37,30 +23,27 @@ impl ClipError {
             Self::Timeout => "读取视频原声超时，请稍后重试",
             Self::TooShort => "当前进度附近没有足够长的原声，请跳到有对话的位置后重试",
             Self::Silent => "当前进度附近没有清晰的人声，请跳到有对话的位置后重试",
-            Self::TooLong => "读取到的视频原声长度异常，请稍后重试",
             Self::Decode => "无法读取当前视频的原声，请稍后重试",
         }
         .to_owned()
     }
 }
 
-pub(super) async fn extract(
+pub(super) fn extract(
     playback_url: &str,
     position: f64,
     cues: &[Cue],
-    cancelled: impl Fn() -> bool,
+    cancelled: impl Fn() -> bool + Clone + Send + 'static,
 ) -> Result<Vec<f32>, String> {
-    let ffmpeg = rlive_stream_proxy::ffmpeg_path()
-        .map_err(|_| "音色克隆需要 FFmpeg，请安装 FFmpeg 后重试。".to_owned())?;
     let position = position
         .is_finite()
         .then_some(position.max(0.0))
         .unwrap_or(0.0);
     let (start, duration) = choose_window(position, cues);
-    match decode(&ffmpeg, playback_url, start, duration, &cancelled).await {
+    match decode(playback_url, start, duration, cancelled.clone()) {
         Err(ClipError::TooShort | ClipError::Silent) if start > 0.0 => {
             let earlier = (start - 3.0).max(0.0);
-            decode(&ffmpeg, playback_url, earlier, 7.0, &cancelled).await
+            decode(playback_url, earlier, 7.0, cancelled)
         }
         result => result,
     }
@@ -97,81 +80,27 @@ fn choose_window(position: f64, cues: &[Cue]) -> (f64, f64) {
     }
 }
 
-async fn decode(
-    ffmpeg: &Path,
+fn decode(
     playback_url: &str,
     start: f64,
     duration: f64,
-    cancelled: &impl Fn() -> bool,
+    cancelled: impl Fn() -> bool + Clone + Send + 'static,
 ) -> Result<Vec<f32>, ClipError> {
-    if cancelled() {
-        return Err(ClipError::Cancelled);
-    }
-    let mut command = Command::new(ffmpeg);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-    for name in ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] {
-        command
-            .env_remove(name)
-            .env_remove(name.to_ascii_uppercase());
-    }
-    let start = format!("{:.3}", start);
-    let duration = format!("{:.3}", duration);
-    command.args(["-nostdin", "-nostats", "-hide_banner", "-loglevel", "error"]);
-    command.args(["-protocol_whitelist", "http,tcp,crypto"]);
-    command.args(["-fflags", "+genpts", "-ss", &start]);
-    command.args(["-i", playback_url, "-t", &duration, "-vn"]);
-    command.args(["-ac", "1", "-ar", "24000"]);
-    command.args(["-acodec", "pcm_f32le", "-f", "f32le", "pipe:1"]);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|_| ClipError::Decode)?;
-    let stdout = child.stdout.take().ok_or(ClipError::Decode)?;
-    let read = async move {
-        let mut bytes = Vec::with_capacity(MAX_BYTES + 1);
-        let mut limited = stdout.take(MAX_BYTES as u64 + 1);
-        limited
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| ClipError::Decode)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(ClipError::TooLong);
-        }
-        if !child.wait().await.map_err(|_| ClipError::Decode)?.success() {
-            return Err(ClipError::Decode);
-        }
-        Ok(bytes)
-    };
-    let bytes = tokio::select! {
-        biased;
-        _ = wait_cancelled(cancelled) => return Err(ClipError::Cancelled),
-        result = tokio::time::timeout(EXTRACT_TIMEOUT, read) => result.map_err(|_| ClipError::Timeout)??,
-    };
-    parse_samples(&bytes)
+    let pcm =
+        reference_audio::read(playback_url, start, duration, cancelled).map_err(
+            |error| match error {
+                ReadError::Cancelled => ClipError::Cancelled,
+                ReadError::Timeout => ClipError::Timeout,
+                ReadError::Decode => ClipError::Decode,
+            },
+        )?;
+    validate_samples(&pcm)?;
+    Ok(pcm)
 }
 
-async fn wait_cancelled(cancelled: &impl Fn() -> bool) {
-    while !cancelled() {
-        tokio::time::sleep(CANCEL_POLL).await;
-    }
-}
-
-fn parse_samples(bytes: &[u8]) -> Result<Vec<f32>, ClipError> {
-    if bytes.len() % SAMPLE_BYTES != 0 {
-        return Err(ClipError::Decode);
-    }
-    let pcm: Vec<f32> = bytes
-        .chunks_exact(SAMPLE_BYTES)
-        .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
-        .collect();
+fn validate_samples(pcm: &[f32]) -> Result<(), ClipError> {
     if pcm.len() < MIN_SAMPLES {
         return Err(ClipError::TooShort);
-    }
-    if pcm.len() > MAX_SAMPLES {
-        return Err(ClipError::TooLong);
     }
     if pcm.iter().any(|sample| !sample.is_finite()) {
         return Err(ClipError::Decode);
@@ -181,18 +110,22 @@ fn parse_samples(bytes: &[u8]) -> Result<Vec<f32>, ClipError> {
     if !rms.is_finite() || rms < SILENCE_RMS {
         return Err(ClipError::Silent);
     }
-    Ok(pcm)
+    Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use std::collections::HashMap;
+    use std::path::Path;
+    use std::process::Stdio;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     use super::*;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::process::Command;
 
     fn cue(start: f64, end: f64) -> Cue {
         Cue {
@@ -221,21 +154,18 @@ mod tests {
     #[test]
     fn validates_sample_bounds_and_silence() {
         assert_eq!(
-            parse_samples(&vec![0; MIN_SAMPLES * SAMPLE_BYTES]),
+            validate_samples(&vec![0.0; MIN_SAMPLES]),
             Err(ClipError::Silent)
         );
         assert_eq!(
-            parse_samples(&vec![0; (MIN_SAMPLES - 1) * SAMPLE_BYTES]),
+            validate_samples(&vec![0.0; MIN_SAMPLES - 1]),
             Err(ClipError::TooShort)
         );
         assert_eq!(
-            parse_samples(&vec![0; MAX_BYTES + SAMPLE_BYTES]),
-            Err(ClipError::TooLong)
+            validate_samples(&vec![f32::NAN; MIN_SAMPLES]),
+            Err(ClipError::Decode)
         );
-        let audible: Vec<_> = (0..MIN_SAMPLES)
-            .flat_map(|index| if index % 2 == 0 { 0.1_f32 } else { -0.1_f32 }.to_le_bytes())
-            .collect();
-        assert_eq!(parse_samples(&audible).unwrap().len(), MIN_SAMPLES);
+        assert_eq!(validate_samples(&vec![0.1; MIN_SAMPLES]), Ok(()));
     }
 
     fn generate_audio_hls(ffmpeg: &Path, directory: &Path) -> bool {
@@ -248,7 +178,9 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=440:sample_rate=24000:duration=12",
+                r"aevalsrc=if(lt(t\,5)\,0\,0.1*sin(2*PI*440*t)):sample_rate=44100:duration=20",
+                "-ac",
+                "2",
                 "-c:a",
                 "aac",
                 "-b:a",
@@ -318,6 +250,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn extracts_aac_without_external_decoder() {
+        const AAC_750_HZ_48_KHZ: [u8; 59] = [
+            255, 241, 76, 64, 7, 127, 252, 0, 238, 43, 10, 197, 239, 237, 235, 250, 127, 253, 201,
+            255, 231, 254, 127, 95, 189, 39, 241, 63, 210, 79, 254, 7, 203, 229, 197, 41, 116, 231,
+            49, 161, 16, 128, 243, 207, 60, 247, 59, 192, 230, 1, 231, 158, 121, 231, 158, 121,
+            224, 2, 120,
+        ];
+        let directory = tempfile::tempdir().unwrap();
+        tokio::fs::write(
+            directory.path().join("tone.aac"),
+            AAC_750_HZ_48_KHZ.repeat(200),
+        )
+        .await
+        .unwrap();
+        let (origin, server) = serve(directory.path()).await;
+        let url = format!("{origin}/tone.aac");
+        let pcm =
+            tokio::task::spawn_blocking(move || extract(&url, 0.0, &[cue(0.0, 3.0)], || false))
+                .await
+                .unwrap()
+                .unwrap();
+        server.abort();
+        assert_eq!(pcm.len(), MIN_SAMPLES);
+        assert!(pcm.iter().any(|sample| sample.abs() > 0.01));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn decodes_local_hls_audio() {
         let Some(ffmpeg) = rlive_stream_proxy::ffmpeg_path().ok() else {
             return;
@@ -330,11 +289,30 @@ mod tests {
         assert!(generated, "FFmpeg 未能生成 fMP4 HLS 测试音轨");
         let (origin, server) = serve(directory.path()).await;
         let url = format!("{origin}/audio.m3u8");
-        let pcm = extract(&url, 5.0, &[cue(4.5, 9.0)], || false)
-            .await
-            .unwrap();
+        let position = if cfg!(windows) { 12.0 } else { 6.0 };
+        let pcm = tokio::task::spawn_blocking(move || {
+            extract(
+                &url,
+                position,
+                &[cue(position - 0.5, position + 4.0)],
+                || false,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
         server.abort();
-        assert!((MIN_SAMPLES..=MAX_SAMPLES).contains(&pcm.len()));
+        assert!(
+            pcm.len()
+                .abs_diff((4.35 * SAMPLE_RATE as f64).round() as usize)
+                < 8
+        );
+        assert!(
+            pcm[..SAMPLE_RATE / 4]
+                .iter()
+                .copied()
+                .any(|sample| sample.abs() > 0.01)
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -369,7 +347,12 @@ mod tests {
         )
         .await
         .unwrap();
-        let pcm = extract(&url, 0.0, &[cue(0.0, 4.4)], || false).await;
+        let relay_url = url.clone();
+        let pcm = tokio::task::spawn_blocking(move || {
+            extract(&relay_url, 0.0, &[cue(0.0, 4.4)], || false)
+        })
+        .await
+        .unwrap();
         crate::network::close_media(&url);
         server.abort();
         let pcm = pcm.unwrap();
@@ -402,9 +385,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn cancellation_stops_a_waiting_decode() {
-        if rlive_stream_proxy::ffmpeg_path().is_err() {
-            return;
-        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -422,7 +402,11 @@ mod tests {
         });
         let started = tokio::time::Instant::now();
         let url = format!("http://{address}/audio.m3u8");
-        let result = extract(&url, 5.0, &[], move || cancelled.load(Ordering::Relaxed)).await;
+        let result = tokio::task::spawn_blocking(move || {
+            extract(&url, 5.0, &[], move || cancelled.load(Ordering::Relaxed))
+        })
+        .await
+        .unwrap();
         trigger.await.unwrap();
         server.abort();
         assert_eq!(result.unwrap_err(), ClipError::Cancelled.message());

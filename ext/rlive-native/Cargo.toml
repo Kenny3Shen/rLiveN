@@ -38,7 +38,7 @@ rlive-live = { path = "../../crates/rlive-live" }
 rlive-profile = { path = "../../crates/rlive-profile" }
 rlive-recording = { path = "../../crates/rlive-recording" }
 rlive-settings = { path = "../../crates/rlive-settings" }
-rlive-stream-proxy = { path = "../../crates/rlive-stream-proxy", features = ["flv-remux"] }
+rlive-stream-proxy = { path = "../../crates/rlive-stream-proxy", features = ["flv-remux", "reference-audio"] }
 rlive-video = { path = "../../crates/rlive-video" }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }

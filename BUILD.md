@@ -6,7 +6,7 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 - Windows 10 1809 或更新版本（x86_64）、PowerShell 7、[NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)、Rust/Cargo（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows SDK。将 `nsh` 加入 `PATH`，CLI 与两个扩展的 `nsh-core` 版本须一致。Bun 仅用于本地测试包装脚本。
 - 录制、回放需要 MSYS2 和 LLVM/Clang。可设置 `MSYS2_ROOT` 到 MSYS2 根目录，`LIBCLANG_PATH` 到同时含 `clang.exe`、`libclang.dll` 的目录。首次准备时脚本会通过 `pacman` 补齐 MinGW-w64 工具，并下载、校验和编译 FFmpeg 9.0.2 官方源码。
-- FLV 直播中继和语音字幕另需要可执行的 `ffmpeg.exe`。放进 `PATH`，或设置 `RLIVE_FFMPEG_PATH`；CI 便携包只带录制的 FFmpeg 动态库，不带此工具。
+- FLV 直播中继和旧版 Windows 的语音字幕兼容路径另需可执行的 `ffmpeg.exe`，放进 `PATH` 或设置 `RLIVE_FFMPEG_PATH`。CI 便携包只带 FFmpeg 动态库，不带此工具。音色克隆直接使用随包动态库，无需额外配置。
 
 ## 准备构建环境
 
@@ -25,7 +25,7 @@ nsh --version
 
 准备脚本默认使用自编译 SDK，按源码版本和配置缓存到 `%LOCALAPPDATA%\rLiveN\build`。脚本覆盖当前会话的 `FFMPEG_DIR`，不修改系统环境变量。若仅在本地调试时要用自备 SDK，先设置 `FFMPEG_DIR`，再运行 `& .\scripts\prepare-windows-ffmpeg.ps1 -UseExternalSdk`。自备 SDK 须提供 FFmpeg 9 头文件、导入库、DLL、许可和 `aac_adtstoasc` 等重封装组件。
 
-录制和回放以重封装为主。保留 FLV、HLS、MPEG-TS、MOV/MP4 和 HTTP(S) 代理等依赖，以及 Windows Schannel 所需的 DTLS 和 UDP。H.264、HEVC、AAC、AAC LATM 解码器用于探测参数。启用 `--enable-small`，关闭独立 x86 汇编、编码器、滤镜、缩放、重采样和命令行程序。构建时比对完整模块清单，托管 SDK 的 `avcodec`、`avformat`、`avutil` 三个 DLL 未压缩合计超过 4 MiB 时中止。调整清单前应复验录制和回放。
+录制和回放以重封装为主。保留 FLV、HLS、MPEG-TS、MOV/MP4 和 HTTP(S) 代理等依赖，以及 Windows Schannel 所需的 DTLS 和 UDP。H.264、HEVC、AAC、AAC LATM 解码器用于探测参数，音色克隆还用 AAC 解码器提取视频原声，由 Rust 混音并重采样为 24 kHz 单声道。启用 `--enable-small`，关闭独立 x86 汇编、编码器、滤镜、缩放、FFmpeg 重采样库和命令行程序。构建时比对完整模块清单，托管 SDK 的 `avcodec`、`avformat`、`avutil` 三个 DLL 未压缩合计超过 4 MiB 时中止。调整清单前应复验录制和回放。
 
 ## 启动 Debug
 

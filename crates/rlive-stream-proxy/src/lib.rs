@@ -4,6 +4,8 @@ pub mod flv;
 pub mod hls;
 pub mod local_http;
 mod media;
+#[cfg(feature = "reference-audio")]
+pub mod reference_audio;
 mod sessions;
 mod storage;
 mod timeline;
