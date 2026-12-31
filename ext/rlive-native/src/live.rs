@@ -1142,6 +1142,7 @@ impl Provider {
                     let (phase, elapsed_ms) = match event {
                         FlvStartupEvent::Headers { .. } => ("flv-headers", elapsed_ms),
                         FlvStartupEvent::FirstInputWrite => ("flv-first-input", elapsed_ms),
+                        FlvStartupEvent::FirstVideoWrite => ("flv-first-video-input", elapsed_ms),
                         FlvStartupEvent::StartWindow { ready: true, .. } => {
                             ("flv-window-ready", elapsed_ms)
                         }

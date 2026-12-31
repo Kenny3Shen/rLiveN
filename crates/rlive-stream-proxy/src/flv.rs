@@ -31,6 +31,8 @@ pub struct FlvSplicer {
     audio_config: Option<Vec<u8>>,
     video_config: Option<Vec<u8>>,
     last_audio_dts: Option<i64>,
+    #[cfg(feature = "flv-remux")]
+    first_video_dts: Option<i64>,
     last_video_dts: Option<i64>,
     rebase: RebaseState,
 }
@@ -59,6 +61,11 @@ impl FlvSplicer {
         self.pending.clear();
         self.header_seen = false;
         self.rebase = RebaseState::WaitingForKeyframe;
+    }
+
+    #[cfg(feature = "flv-remux")]
+    pub(crate) fn video_dts(&self) -> Option<(i64, i64)> {
+        self.first_video_dts.zip(self.last_video_dts)
     }
 
     /// 推入新连接字节，返回当前可安全写往下游的完整 tag。
@@ -220,6 +227,8 @@ impl FlvSplicer {
                     cursor = tag_end;
                     continue;
                 }
+                #[cfg(feature = "flv-remux")]
+                self.first_video_dts.get_or_insert(timestamp);
                 self.last_video_dts = Some(timestamp);
                 extend_shifted_tag(output, tag, self.pending.len(), rebase, timestamp);
                 cursor = tag_end;
@@ -557,6 +566,7 @@ mod tests {
         let mut expected = input.clone();
         input.extend(tag(FLV_TAG_AUDIO, 950, b"\xaf\x01early"));
         input.extend(tag(FLV_TAG_VIDEO, 970, b"\x27\x01early"));
+        let keyframe_offset = input.len();
         for packet in [
             tag(FLV_TAG_VIDEO, 1000, b"\x17\x01key"),
             tag(FLV_TAG_AUDIO, 1010, b"\xaf\x01audio"),
@@ -568,9 +578,14 @@ mod tests {
         let mut splicer = FlvSplicer::default();
         splicer.begin_rebased_connection();
         let mut output = Vec::new();
-        for chunk in input.chunks(7) {
+        output.extend(splicer.push(&input[..keyframe_offset], true).unwrap());
+        #[cfg(feature = "flv-remux")]
+        assert_eq!(splicer.video_dts(), None);
+        for chunk in input[keyframe_offset..].chunks(7) {
             output.extend(splicer.push(chunk, true).unwrap());
         }
+        #[cfg(feature = "flv-remux")]
+        assert_eq!(splicer.video_dts(), Some((1_000, 1_030)));
         assert_eq!(output, expected);
     }
 
@@ -622,6 +637,8 @@ mod tests {
         );
         assert_eq!(tags[0].1 - 10, tags[1].1 - 20);
         assert_eq!(tags[0].1 - 10, tags[2].1 - 30);
+        #[cfg(feature = "flv-remux")]
+        assert_eq!(relay.video_dts(), Some((1_010, 1_031)));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant};
 
-use reqwest::{Client, Url, header};
+use reqwest::{Client, RequestBuilder, Response, Url, header};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -32,6 +32,7 @@ const MAX_RETRIES: u32 = 3;
 const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_FLV_DIAGNOSTIC_LOG";
 const DIAGNOSTIC_MAX_EVENTS: usize = 1024;
 const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024;
+const INPUT_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const MIN_START_BUFFER: Duration = Duration::from_secs(8);
 const PLAYLIST_REFRESH_GRACE: Duration = Duration::from_millis(500);
 
@@ -46,9 +47,12 @@ pub enum FlvStartPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlvStartupEvent {
     /// 上游已返回可取流响应，尚未交给改封装器。
-    Headers { attempt: u32 },
+    Headers {
+        attempt: u32,
+    },
     /// 第一段有效 FLV 数据已写入改封装器。
     FirstInputWrite,
+    FirstVideoWrite,
     /// 改封装器当前清单中的完整分片窗口。
     StartWindow {
         segments: usize,
@@ -65,6 +69,142 @@ pub type FlvStartupObserver = Arc<dyn Fn(FlvStartupEvent) + Send + Sync>;
 /// JSONL；未设置时不创建文件，也不增加请求路径上的文件读取。
 struct FlvDiagnostic {
     log: DiagnosticLog,
+    last_observed_segment: Mutex<Option<u64>>,
+}
+
+#[derive(Default)]
+struct FlvInputObserver<'a> {
+    startup: Option<&'a FlvStartupObserver>,
+    log: Option<&'a DiagnosticLog>,
+    request_id: u64,
+    bytes_written: u64,
+    write_await: Duration,
+    last_sample_ms: Option<u128>,
+    video_reported: bool,
+}
+
+impl FlvInputObserver<'_> {
+    async fn request_headers(
+        &mut self,
+        request: RequestBuilder,
+        attempts: u32,
+        wait: Duration,
+    ) -> Option<Response> {
+        let started = self
+            .log
+            .and_then(|log| self.headers_request_started(log, attempts, log.elapsed_ms()));
+        let (response, outcome, status) = match timeout(wait, request.send()).await {
+            Ok(Ok(response)) if response.status().is_success() => {
+                let status = response.status().as_u16();
+                (Some(response), "ok", Some(status))
+            }
+            Ok(Ok(response)) => {
+                let status = response.status().as_u16();
+                tracing::warn!(target: "rlive_flv", status, attempts, "FLV 上游未返回成功状态");
+                (None, "http_error", Some(status))
+            }
+            Ok(Err(error)) => {
+                let connect = error.is_connect();
+                let timeout = error.is_timeout();
+                tracing::warn!(target: "rlive_flv", connect, timeout, attempts, "FLV 上游请求失败");
+                let outcome = if timeout {
+                    "timeout"
+                } else if connect {
+                    "connect_error"
+                } else {
+                    "request_error"
+                };
+                (None, outcome, None)
+            }
+            Err(_) => {
+                tracing::warn!(target: "rlive_flv", attempts, "等待 FLV 上游响应超时");
+                (None, "timeout", None)
+            }
+        };
+        if let Some((log, request_id)) = started {
+            log.write_line(&format!(
+                concat!(
+                    "{{\"event\":\"upstream_headers_end\",\"atMs\":{},\"requestId\":{},",
+                    "\"attempt\":{},\"outcome\":\"{}\",\"status\":{}}}\n",
+                ),
+                log.elapsed_ms(),
+                request_id,
+                attempts,
+                outcome,
+                number(status),
+            ));
+        }
+        response
+    }
+
+    fn headers_request_started<'a>(
+        &mut self,
+        log: &'a DiagnosticLog,
+        attempts: u32,
+        elapsed: u128,
+    ) -> Option<(&'a DiagnosticLog, u64)> {
+        if elapsed >= STARTUP_TIMEOUT.as_millis() {
+            return None;
+        }
+        self.request_id += 1;
+        log.write_line(&format!(
+            "{{\"event\":\"upstream_headers_start\",\"atMs\":{elapsed},\"requestId\":{},\"attempt\":{attempts}}}\n",
+            self.request_id,
+        ));
+        Some((log, self.request_id))
+    }
+
+    fn written(
+        &mut self,
+        bytes: usize,
+        video: Option<(i64, i64)>,
+        timing: Option<(u128, Duration)>,
+    ) {
+        let first_input = self.bytes_written == 0;
+        let first_video = !self.video_reported && video.is_some();
+        self.video_reported |= first_video;
+        self.bytes_written += bytes as u64;
+        if let Some((elapsed, wait)) = timing {
+            self.write_await += wait;
+            self.sample(elapsed, video, first_video);
+        }
+        if let Some(observer) = self.startup {
+            if first_input {
+                observer(FlvStartupEvent::FirstInputWrite);
+            }
+            if first_video {
+                observer(FlvStartupEvent::FirstVideoWrite);
+            }
+        }
+    }
+
+    fn sample(&mut self, elapsed: u128, video: Option<(i64, i64)>, first_video: bool) {
+        let Some(log) = self.log else { return };
+        if elapsed > STARTUP_TIMEOUT.as_millis() {
+            self.log = None;
+            return;
+        }
+        if !first_video
+            && self.last_sample_ms.is_some_and(|last| {
+                elapsed.saturating_sub(last) < INPUT_SAMPLE_INTERVAL.as_millis()
+            })
+        {
+            return;
+        }
+        self.last_sample_ms = Some(elapsed);
+        log.write_line(&format!(
+            concat!(
+                "{{\"event\":\"input_written\",\"atMs\":{},\"writtenUnixMs\":{},",
+                "\"bytesWritten\":{},\"firstVideoDtsMs\":{},\"lastVideoDtsMs\":{},\"writeAwaitMs\":{}}}\n",
+            ),
+            elapsed,
+            log.unix_ms(elapsed),
+            self.bytes_written,
+            number(video.map(|(first, _)| first)),
+            number(video.map(|(_, last)| last)),
+            self.write_await.as_millis(),
+        ));
+    }
 }
 
 enum FlvResponseKind {
@@ -88,6 +228,7 @@ impl FlvDiagnostic {
                 DIAGNOSTIC_MAX_EVENTS,
                 DIAGNOSTIC_MAX_BYTES,
             )?,
+            last_observed_segment: Mutex::default(),
         }))
     }
 
@@ -96,6 +237,27 @@ impl FlvDiagnostic {
             "{{\"event\":\"playlist_url\",\"atMs\":{},\"url\":\"{url}\"}}\n",
             self.log.elapsed_ms()
         ));
+    }
+
+    fn observe_playlist(&self, playlist: &str) -> Option<ManifestWindow> {
+        let mut last = self.last_observed_segment.lock().unwrap();
+        let elapsed = self.log.elapsed_ms();
+        let observed_at = self.log.unix_ms(elapsed);
+        ManifestWindow::scan(playlist, |name, sequence| {
+            if sequence.is_some()
+                && let Some(segment) = segment_sequence(name)
+                && last.is_none_or(|last| segment > last)
+            {
+                *last = Some(segment);
+                self.log.write_line(&format!(
+                    concat!(
+                        "{{\"event\":\"segment_observed\",\"atMs\":{},",
+                        "\"observedUnixMs\":{},\"segmentSequence\":{}}}\n",
+                    ),
+                    elapsed, observed_at, segment,
+                ));
+            }
+        })
     }
 
     fn response(
@@ -235,6 +397,11 @@ impl MediaRelay {
                 if let Some(diagnostic) = &diagnostic {
                     diagnostic.playlist_url(&diagnostic_url);
                 }
+                let input_observer = FlvInputObserver {
+                    startup: observer.as_ref(),
+                    log: diagnostic.as_ref().map(|diagnostic| &diagnostic.log),
+                    ..Default::default()
+                };
                 #[cfg(not(target_os = "android"))]
                 {
                     let mut child = match spawn_remux(&ffmpeg, directory.path(), policy) {
@@ -244,6 +411,12 @@ impl MediaRelay {
                             return;
                         }
                     };
+                    if let Some(diagnostic) = &diagnostic {
+                        diagnostic.log.write_line(&format!(
+                            "{{\"event\":\"ffmpeg_spawned\",\"atMs\":{}}}\n",
+                            diagnostic.log.elapsed_ms(),
+                        ));
+                    }
                     let Some(input) = child.stdin.take() else {
                         let _ = child.kill().await;
                         let _ = ready.send(Err("无法打开 FFmpeg 输入".into()));
@@ -254,7 +427,7 @@ impl MediaRelay {
                         directory,
                         child,
                         policy,
-                        diagnostic,
+                        diagnostic: diagnostic.clone(),
                         observer: observer.clone(),
                         manifest_url,
                         timeline,
@@ -270,7 +443,7 @@ impl MediaRelay {
                             upstream,
                             source,
                             refresh,
-                            observer.clone(),
+                            input_observer,
                         ),
                     )
                     .await;
@@ -293,7 +466,7 @@ impl MediaRelay {
                         buffer,
                         task,
                         result,
-                        diagnostic,
+                        diagnostic: diagnostic.clone(),
                         observer: observer.clone(),
                         manifest_url,
                         timeline,
@@ -309,7 +482,7 @@ impl MediaRelay {
                             upstream,
                             source,
                             refresh,
-                            observer.clone(),
+                            input_observer,
                         ),
                     )
                     .await;
@@ -413,7 +586,7 @@ impl RemuxSession {
                     _ = self.child.wait() => break "FFmpeg 无法继续改封装该直播流".into(),
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path(), self.policy, self.observer.as_ref()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), self.policy, self.observer.as_ref(), self.diagnostic.as_deref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -477,7 +650,7 @@ impl InProcessRemuxSession {
                     },
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path(), FlvStartPolicy::Conservative, self.observer.as_ref()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), FlvStartPolicy::Conservative, self.observer.as_ref(), self.diagnostic.as_deref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -636,7 +809,7 @@ async fn feed_flv<Refresh, Refreshed>(
     upstream: Url,
     shareable_source: Option<ShareableSource>,
     refresh: Refresh,
-    observer: Option<FlvStartupObserver>,
+    mut observer: FlvInputObserver<'_>,
 ) -> String
 where
     Refresh: Fn() -> Refreshed,
@@ -645,7 +818,6 @@ where
     let mut initial_url = Some(upstream);
     let mut splicer = FlvSplicer::default();
     let mut started = false;
-    let mut input_reported = false;
     let mut attempts = 0;
     loop {
         let reconnecting = initial_url.is_none();
@@ -663,23 +835,11 @@ where
             let request = client
                 .get(url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");
-            let response = match timeout(UPSTREAM_TIMEOUT, request.send()).await {
-                Ok(Ok(response)) if response.status().is_success() => Some(response),
-                Ok(Ok(response)) => {
-                    tracing::warn!(target: "rlive_flv", status = response.status().as_u16(), attempts, "FLV 上游未返回成功状态");
-                    None
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(target: "rlive_flv", connect = error.is_connect(), timeout = error.is_timeout(), attempts, "FLV 上游请求失败");
-                    None
-                }
-                Err(_) => {
-                    tracing::warn!(target: "rlive_flv", attempts, "等待 FLV 上游响应超时");
-                    None
-                }
-            };
-            if let Some(mut response) = response {
-                if let Some(observer) = &observer {
+            if let Some(mut response) = observer
+                .request_headers(request, attempts, UPSTREAM_TIMEOUT)
+                .await
+            {
+                if let Some(observer) = observer.startup {
                     observer(FlvStartupEvent::Headers { attempt: attempts });
                 }
                 if !started {
@@ -702,6 +862,7 @@ where
                         }
                     };
                     if !output.is_empty() {
+                        let write_started = observer.log.map(|log| (log, StdInstant::now()));
                         if !timeout(UPSTREAM_TIMEOUT, input.write_all(&output))
                             .await
                             .is_ok_and(|result| result.is_ok())
@@ -712,11 +873,13 @@ where
                             return "FFmpeg 无法读取直播流".into();
                         }
                         started = true;
-                        if !input_reported {
-                            input_reported = true;
-                            if let Some(observer) = &observer {
-                                observer(FlvStartupEvent::FirstInputWrite);
-                            }
+                        if write_started.is_some() || !observer.video_reported {
+                            observer.written(
+                                output.len(),
+                                splicer.video_dts(),
+                                write_started
+                                    .map(|(log, start)| (log.elapsed_ms(), start.elapsed())),
+                            );
                         }
                         if reconnecting && first_write.is_none() {
                             if let Some(source) = shareable_source.as_ref() {
@@ -754,13 +917,21 @@ async fn wait_for_playlist(
     directory: &Path,
     policy: FlvStartPolicy,
     observer: Option<&FlvStartupObserver>,
+    diagnostic: Option<&FlvDiagnostic>,
 ) {
     let path = directory.join(PLAYLIST);
     let mut reported = None;
+    let mut diagnostic_snapshot = None;
     loop {
         if let Ok(playlist) = tokio::fs::read_to_string(&path).await
             && let Some(window) = start_window(&playlist)
         {
+            if let Some(diagnostic) = diagnostic
+                && diagnostic_snapshot.as_ref() != Some(&playlist)
+            {
+                diagnostic.observe_playlist(&playlist);
+                diagnostic_snapshot = Some(playlist);
+            }
             let ready = window_ready(window, policy);
             let current = (window.segments, window.available_ms, window.target_seconds);
             if reported != Some(current) {
@@ -952,14 +1123,13 @@ async fn serve_file(
             }
             return result;
         };
-        if method == "GET" {
-            timeline.observe_manifest(
-                &String::from_utf8_lossy(&body),
-                manifest_url,
-                prefix,
-                unix_ms_now(),
-            );
-        }
+        let window = if method == "GET" {
+            let playlist = String::from_utf8_lossy(&body);
+            timeline.observe_manifest(&playlist, manifest_url, prefix, unix_ms_now());
+            diagnostic.and_then(|diagnostic| diagnostic.observe_playlist(&playlist))
+        } else {
+            None
+        };
         let result = async {
             local_http::write_media_headers(
                 &mut socket,
@@ -981,11 +1151,6 @@ async fn serve_file(
         }
         .await;
         if let (Some(diagnostic), Some(requested_at)) = (diagnostic, requested_at) {
-            let window = if method == "GET" {
-                ManifestWindow::scan(&String::from_utf8_lossy(&body), |_, _| {})
-            } else {
-                None
-            };
             diagnostic.response(
                 FlvResponseKind::Playlist(window),
                 method,
@@ -1111,6 +1276,129 @@ mod tests {
         FlvStartPolicy, FlvStartupEvent, PlaylistRefresh, has_start_window, read_playlist,
         start_window, wait_for_playlist, window_ready,
     };
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn upstream_diagnostics_classify_headers_without_request_secrets() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("diagnostic.jsonl");
+        let log = super::DiagnosticLog::open(&log_path, "rlive-test", 20, 10_000).unwrap();
+        let mut observer = super::FlvInputObserver {
+            log: Some(&log),
+            ..Default::default()
+        };
+        let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = super::Client::builder().no_proxy().build().unwrap();
+        let request = client
+            .get(format!(
+                "http://{}/private-media?token=fixture-secret",
+                listener.local_addr().unwrap()
+            ))
+            .header("Cookie", "account=fixture-secret")
+            .header("Authorization", "Bearer fixture-secret");
+        for response in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 403 fixture-secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "fixture-secret invalid response\r\n\r\n",
+        ] {
+            let serve = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert!(
+                    super::local_http::read_request_head(&mut socket, 1024)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            };
+            let (headers, ()) = tokio::join!(
+                observer.request_headers(request.try_clone().unwrap(), 0, super::UPSTREAM_TIMEOUT),
+                serve,
+            );
+            assert_eq!(headers.is_some(), response.starts_with("HTTP/1.1 200"));
+        }
+
+        let unused = tokio::net::TcpSocket::new_v4().unwrap();
+        unused.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let refused = client.get(format!("http://{}/", unused.local_addr().unwrap()));
+        assert!(
+            observer
+                .request_headers(refused, 1, super::UPSTREAM_TIMEOUT)
+                .await
+                .is_none()
+        );
+        assert!(
+            observer
+                .request_headers(request, 2, super::Duration::ZERO)
+                .await
+                .is_none()
+        );
+
+        let contents = std::fs::read_to_string(log_path).unwrap();
+        assert!(!contents.contains("fixture-secret"));
+        assert!(!contents.contains("private-media"));
+        assert!(!contents.contains("127.0.0.1"));
+        let lines = contents.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 10);
+        for (index, (attempt, outcome, status)) in [
+            (0, "ok", "200"),
+            (0, "http_error", "403"),
+            (0, "request_error", "null"),
+            (1, "connect_error", "null"),
+            (2, "timeout", "null"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request_id = index + 1;
+            let start = lines[index * 2];
+            let end = lines[index * 2 + 1];
+            assert!(start.starts_with("{\"event\":\"upstream_headers_start\",\"atMs\":"));
+            assert!(start.ends_with(&format!(
+                ",\"requestId\":{request_id},\"attempt\":{attempt}}}"
+            )));
+            assert!(end.starts_with("{\"event\":\"upstream_headers_end\",\"atMs\":"));
+            assert!(end.ends_with(&format!(
+                ",\"requestId\":{request_id},\"attempt\":{attempt},\"outcome\":\"{outcome}\",\"status\":{status}}}"
+            )));
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_diagnostics_do_not_invent_an_end_or_start_after_the_window() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("diagnostic.jsonl");
+        let log = super::DiagnosticLog::open(&log_path, "rlive-test", 20, 10_000).unwrap();
+        let mut observer = super::FlvInputObserver {
+            log: Some(&log),
+            ..Default::default()
+        };
+        let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = super::Client::builder().no_proxy().build().unwrap();
+        let request = client.get(format!("http://{}/", listener.local_addr().unwrap()));
+        tokio::select! {
+            _ = observer.request_headers(request, 0, super::UPSTREAM_TIMEOUT) => {
+                panic!("上游尚未发送响应头");
+            }
+            accepted = listener.accept() => {
+                accepted.unwrap();
+            }
+        }
+        let end_of_window = super::STARTUP_TIMEOUT.as_millis();
+        assert!(
+            observer
+                .headers_request_started(&log, 1, end_of_window)
+                .is_none()
+        );
+        assert!(
+            observer
+                .headers_request_started(&log, 1, end_of_window + 1)
+                .is_none()
+        );
+        let contents = std::fs::read_to_string(log_path).unwrap();
+        assert_eq!(contents.lines().count(), 1);
+        assert!(contents.contains("\"event\":\"upstream_headers_start\""));
+    }
 
     #[test]
     fn fragmented_start_requires_three_segments_and_sufficient_media() {
@@ -1187,6 +1475,7 @@ mod tests {
         let log_path = directory.path().join("diagnostic.jsonl");
         let diagnostic = super::FlvDiagnostic {
             log: super::DiagnosticLog::open(&log_path, "rlive-test", 20, 10_000).unwrap(),
+            last_observed_segment: Mutex::default(),
         };
         let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/test/", listener.local_addr().unwrap());
@@ -1237,7 +1526,11 @@ mod tests {
         }
         drop(diagnostic);
         let contents = std::fs::read_to_string(log_path).unwrap();
-        let lines = contents.lines().collect::<Vec<_>>();
+        let mut lines = contents.lines();
+        let observed = lines.next().unwrap();
+        assert!(observed.contains("\"segment_observed\""));
+        assert!(observed.ends_with(",\"segmentSequence\":12}"));
+        let lines = lines.collect::<Vec<_>>();
         assert_eq!(lines.len(), 7);
         assert!(lines[0].contains(
             "\"manifestMediaSequence\":12,\"manifestLastSequence\":12,\"manifestDurationMs\":1500"
@@ -1358,6 +1651,7 @@ mod tests {
             directory.path(),
             FlvStartPolicy::Conservative,
             Some(&observer),
+            None,
         )
         .await;
         assert_eq!(
@@ -1368,6 +1662,110 @@ mod tests {
                 target_seconds: 9,
                 ready: true,
             }]
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_diagnostics_observe_only_published_segments() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("diagnostic.jsonl");
+        let diagnostic = super::FlvDiagnostic {
+            log: super::DiagnosticLog::open(&log_path, "rlive-test", 20, 10_000).unwrap(),
+            last_observed_segment: Mutex::default(),
+        };
+        let path = directory.path().join(super::PLAYLIST);
+        let first = concat!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n",
+            "#EXTINF:1,\nsegment-000000000.m4s\n",
+        );
+        let ready = concat!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:8\n",
+            "#EXTINF:1,\nsegment-000000008.m4s\n",
+            "#EXTINF:1,\nsegment-000000009.m4s\n",
+            "#EXTINF:1,\nsegment-000000010.m4s\n",
+        );
+        std::fs::write(&path, first).unwrap();
+        let observer: super::FlvStartupObserver = Arc::new(move |event| {
+            if matches!(event, FlvStartupEvent::StartWindow { ready: false, .. }) {
+                std::fs::write(&path, ready).unwrap();
+            }
+        });
+        wait_for_playlist(
+            directory.path(),
+            FlvStartPolicy::FragmentedMp4,
+            Some(&observer),
+            Some(&diagnostic),
+        )
+        .await;
+        diagnostic.observe_playlist(ready);
+        diagnostic.observe_playlist(first);
+        drop(diagnostic);
+        let contents = std::fs::read_to_string(log_path).unwrap();
+        let lines = contents.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 4);
+        for (line, segment) in lines.into_iter().zip([0, 8, 9, 10]) {
+            assert!(line.starts_with("{\"event\":\"segment_observed\",\"atMs\":"));
+            assert!(line.contains(",\"observedUnixMs\":"));
+            assert!(line.ends_with(&format!(",\"segmentSequence\":{segment}}}")));
+            assert!(!line.contains(".mp4"));
+            assert!(!line.contains(".m4s"));
+        }
+    }
+
+    #[test]
+    fn input_diagnostics_report_first_video_and_bounded_cumulative_progress() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("diagnostic.jsonl");
+        let log = super::DiagnosticLog::open(&path, "rlive-test", 20, 10_000).unwrap();
+        let mut input = super::FlvInputObserver {
+            log: Some(&log),
+            ..Default::default()
+        };
+        let timing = |elapsed| Some((elapsed, super::Duration::from_micros(1_500)));
+        input.written(13, None, timing(1));
+        input.written(30, None, timing(50));
+        input.written(60, Some((900, 930)), timing(100));
+        input.written(20, Some((900, 950)), timing(599));
+        input.written(70, Some((900, 990)), timing(600));
+        input.written(40, Some((900, 1_000)), timing(30_001));
+        assert!(input.log.is_none());
+        let contents = std::fs::read_to_string(path).unwrap();
+        let records = contents.lines().collect::<Vec<_>>();
+        assert_eq!(records.len(), 3);
+        for (line, elapsed, bytes, first, last, wait) in [
+            (records[0], 1, 13, "null", "null", 1),
+            (records[1], 100, 103, "900", "930", 4),
+            (records[2], 600, 193, "900", "990", 7),
+        ] {
+            assert_eq!(
+                line,
+                format!(
+                    "{{\"event\":\"input_written\",\"atMs\":{elapsed},\"writtenUnixMs\":{},\"bytesWritten\":{bytes},\"firstVideoDtsMs\":{first},\"lastVideoDtsMs\":{last},\"writeAwaitMs\":{wait}}}",
+                    log.unix_ms(elapsed)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn first_video_in_first_write_reports_both_events_once_without_diagnostics() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let startup: super::FlvStartupObserver = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        let mut input = super::FlvInputObserver {
+            startup: Some(&startup),
+            ..Default::default()
+        };
+        input.written(100, Some((1_000, 1_100)), None);
+        input.written(120, Some((1_000, 1_200)), None);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                FlvStartupEvent::FirstInputWrite,
+                FlvStartupEvent::FirstVideoWrite
+            ]
         );
     }
 }
