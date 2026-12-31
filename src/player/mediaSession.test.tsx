@@ -17,7 +17,7 @@ async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<Sess
   return JSON.parse(raw) as SessionSnapshot;
 }
 
-test("Android 视频可见时失焦仍保持亮屏，后台或最后一路暂停、卸载后释放", async () => {
+test("Android 视频失焦仍保持亮屏，后台释放，回到前台恢复亮屏但不重建播放器", async () => {
   const requests: boolean[] = [];
   const app = await open("./mediaSession.test-entry.tsx", {
     platform: "android",
@@ -39,6 +39,7 @@ test("Android 视频可见时失焦仍保持亮屏，后台或最后一路暂停
   expect(requests).toEqual([true, false]);
   await app.setLifecycle("active");
   expect(requests).toEqual([true, false, true]);
+  expect(app.texts("id:media-action-log").join("")).toBe("");
   await app.press("id:toggle-secondary");
   await app.press("id:toggle-pause-primary");
   expect(requests).toEqual([true, false, true]);

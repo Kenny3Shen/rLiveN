@@ -2,6 +2,7 @@ package com.shenss.rliven;
 
 import android.content.Context;
 import android.graphics.Matrix;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.TextureView;
@@ -15,20 +16,27 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.VideoSize;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistTracker;
 
 import org.json.JSONObject;
 
 public final class Media3Video extends FrameLayout {
     private static final int MIB = 1024 * 1024;
     private static final float DEFAULT_PROGRESS_INTERVAL = 250;
+    private static final double RELAY_STUCK_TARGET_DURATIONS = 14;
+    private static final long LIVE_BUFFER_TIMEOUT_MS = 30000;
+    private static final long LIVE_RECOVERY_STABLE_MS = 5000;
 
     private final long handle;
     private final TextureView texture;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable prepare = this::prepare;
     private final Runnable progress = this::progress;
+    private final Runnable liveTimeout = this::liveTimeout;
     private final Timeline.Window window = new Timeline.Window();
     private ExoPlayer player;
     private String mode = "vod";
@@ -42,6 +50,8 @@ public final class Media3Video extends FrameLayout {
     private boolean sizeReportedZero;
     private long duration;
     private long pendingSeek = C.TIME_UNSET;
+    private boolean recoveringLive;
+    private long recoveryStartMs = C.TIME_UNSET;
     private float volume = 1;
     private float rate = 1;
     private float progressInterval = DEFAULT_PROGRESS_INTERVAL;
@@ -51,6 +61,20 @@ public final class Media3Video extends FrameLayout {
     private float pixelRatio = 1;
 
     private final Player.Listener listener = new Player.Listener() {
+        @Override
+        public void onEvents(Player current, Player.Events events) {
+            if (current != player) return;
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) {
+                main.removeCallbacks(liveTimeout);
+                if (waitingForLive(current)) main.postDelayed(liveTimeout, LIVE_BUFFER_TIMEOUT_MS);
+            }
+            if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)
+                    && current.isPlaying() && isSlidingLive(current) && current.getCurrentPosition() < 0) {
+                catchUpLive(current);
+            }
+        }
+
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY) {
@@ -110,6 +134,14 @@ public final class Media3Video extends FrameLayout {
         @Override
         public void onPlayerError(PlaybackException error) {
             main.removeCallbacks(progress);
+            ExoPlayer current = player;
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                    && current != null && loaded && catchUpLive(current)) {
+                loaded = false;
+                send("loadStart", "{}");
+                current.prepare();
+                return;
+            }
             emitBuffer(false);
             String code = JSONObject.quote(error.getErrorCodeName());
             send("error", "{\"code\":" + code + ",\"message\":" + code + "}");
@@ -158,7 +190,16 @@ public final class Media3Video extends FrameLayout {
         applyRate(player);
         applyRepeat(player);
         send("loadStart", "{}");
-        player.setMediaItem(MediaItem.fromUri(source));
+        Uri uri = Uri.parse(source);
+        MediaItem item = MediaItem.fromUri(uri);
+        if ("127.0.0.1".equals(uri.getHost()) && "index.m3u8".equals(uri.getLastPathSegment())) {
+            HlsMediaSource.Factory factory = new HlsMediaSource.Factory(new DefaultDataSource.Factory(getContext()))
+                    .setPlaylistTrackerFactory((dataSource, policy, parser, cmcd) ->
+                            new DefaultHlsPlaylistTracker(dataSource, policy, parser, cmcd, RELAY_STUCK_TARGET_DURATIONS));
+            player.setMediaSource(factory.createMediaSource(item));
+        } else {
+            player.setMediaItem(item);
+        }
         player.setPlayWhenReady(!paused);
         player.prepare();
     }
@@ -252,6 +293,7 @@ public final class Media3Video extends FrameLayout {
 
     public void destroy() {
         main.removeCallbacks(prepare);
+        main.removeCallbacks(liveTimeout);
         main.removeCallbacks(progress);
         ExoPlayer current = player;
         if (current != null) {
@@ -283,6 +325,7 @@ public final class Media3Video extends FrameLayout {
         videoWidth = 0;
         videoHeight = 0;
         pendingSeek = C.TIME_UNSET;
+        recoveringLive = false;
         if (source != null) {
             main.post(prepare);
         }
@@ -341,6 +384,33 @@ public final class Media3Video extends FrameLayout {
         current.setAudioAttributes(attributes, "playback".equals(audioSession));
     }
 
+    private static boolean isSlidingLive(Player current) {
+        return current.isCurrentMediaItemLive() && current.isCurrentMediaItemDynamic();
+    }
+
+    private boolean waitingForLive(Player current) {
+        return (recoveringLive || (loaded && isSlidingLive(current)))
+                && current.getPlaybackState() == Player.STATE_BUFFERING && current.getPlayWhenReady()
+                && current.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+    }
+
+    private void liveTimeout() {
+        ExoPlayer current = player;
+        if (current == null || !waitingForLive(current)) return;
+        current.stop();
+        emitBuffer(false);
+        send("error", "{\"code\":\"ERROR_CODE_TIMEOUT\",\"message\":\"直播缓冲超时\"}");
+    }
+
+    private boolean catchUpLive(Player current) {
+        if (recoveringLive || paused || !current.getPlayWhenReady()
+                || current.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return false;
+        recoveringLive = true;
+        recoveryStartMs = C.TIME_UNSET;
+        current.seekToDefaultPosition();
+        return true;
+    }
+
     private void scheduleProgress() {
         main.removeCallbacks(progress);
         main.post(progress);
@@ -383,6 +453,11 @@ public final class Media3Video extends FrameLayout {
         if (current.isCurrentMediaItemLive()) {
             current.getCurrentTimeline().getWindow(current.getCurrentMediaItemIndex(), window);
             position += window.getPositionInFirstPeriodMs();
+        }
+        if (recoveringLive) {
+            if (recoveryStartMs == C.TIME_UNSET) recoveryStartMs = position;
+            if (position <= recoveryStartMs) return;
+            if (position - recoveryStartMs >= LIVE_RECOVERY_STABLE_MS) recoveringLive = false;
         }
         send("progress", "{\"currentTime\":" + number(position / 1000.0)
                 + ",\"duration\":" + number(usableDuration() / 1000.0) + "}");

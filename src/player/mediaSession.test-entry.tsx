@@ -13,7 +13,7 @@ function ChildPlayer(props: {
   const active = signal(true);
   const paused = signal(false);
 
-  holdDisplayAwake(() => active() && !paused());
+  holdDisplayAwake(() => active() && !paused(), () => props.onAction(`${props.id}:recreate`));
   bindPlayerMediaSession({
     active,
     paused,
