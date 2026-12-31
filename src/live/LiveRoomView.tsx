@@ -618,6 +618,7 @@ export function LiveRoomView(props: {
                 accessibilityElementsHidden={audioOnly()}
                 src={url}
                 progressUpdateInterval={playbackConfirmed() ? 250 : 50}
+                rate={playback.rate()}
                 poster={audioOnly() ? undefined : (coverSource() ?? undefined)}
                 controls={false}
                 paused={paused()}

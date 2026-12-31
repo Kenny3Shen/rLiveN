@@ -106,13 +106,13 @@ export const liveApi: LiveApi = {
     const result = await diagnose("live-browse", Live.categoryRooms(siteId, category, page));
     return { items: result.items.map(toRoomItem), hasMore: result.hasMore };
   },
-  async openRoom(target, quality, sourceId) {
+  async openRoom(target, quality, sourceId, preferFmp4) {
     const startedAt = Date.now();
     void AppDiagnostics.liveStage("prepare-start", 0);
     let session: LiveRoomSession;
     try {
       session = toRoomSession(
-        await diagnose("live-source", Live.openRoom(target.siteId, target.roomId, quality, sourceId ?? null)),
+        await diagnose("live-source", Live.openRoom(target.siteId, target.roomId, quality, sourceId ?? null, preferFmp4)),
       );
     } catch (error) {
       void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
@@ -160,6 +160,7 @@ export const liveApi: LiveApi = {
   playbackLink: Live.playbackLink,
   liveSegmentStartMs: Live.liveSegmentStartMs,
   liveRemuxTimeMs: Live.liveRemuxTimeMs,
+  liveRemuxAheadMs: Live.liveRemuxAheadMs,
   closeRoomsForExit: Live.closeRoomsForExit,
   waitForRoomEnd: Live.waitForRoomEnd,
   roomPreview: {

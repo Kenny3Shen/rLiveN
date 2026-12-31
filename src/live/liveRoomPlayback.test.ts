@@ -6,6 +6,7 @@ import type { LiveApi, LivePreparedRoom, LiveRoomSession, LiveRoomTarget } from 
 
 const target: LiveRoomTarget = { siteId: "twitch", roomId: "100" };
 const alternate = { ...target, roomId: "200" };
+const bilibili: LiveRoomTarget = { siteId: "bilibili", roomId: "300" };
 
 function sessionFor(room: LiveRoomTarget, sourceId = "first"): LiveRoomSession {
   return {
@@ -38,6 +39,29 @@ function setup(overrides: Partial<LiveApi> = {}) {
 
 const loaded = { duration: 0, size: { width: 1920, height: 1080 } };
 const position = (currentTime: number) => ({ currentTime, duration: 0 });
+
+async function setupStartupFallback(overrides: Partial<LiveApi> = {}, initialRoom = bilibili) {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const result = setup({
+    roomPreparation: {
+      prepare: async (room) => ({ room: sessionFor(room).room, playbackToken: "prepared" }),
+      play: async (_token, room) => ({
+        ...sessionFor(room, room.siteId === "bilibili" ? "fmp4" : "second"),
+        startupFallback: true,
+      }),
+      discard: () => {},
+    },
+    openRoom: async (...args) => {
+      requests.push(args);
+      return sessionFor(args[0], args[2] ?? "ts");
+    },
+    ...overrides,
+  });
+  await result.playback.open(initialRoom);
+  const first = result.playback.stream()!;
+  first.onLoadStart();
+  return { ...result, first, requests };
+}
 
 const chat = { id: 1, ts: 0, kind: "chat", userName: "观众", text: "进球", isSelf: false };
 const superChat = { ...chat, id: 2, kind: "super_chat" };
@@ -188,6 +212,262 @@ test("手动换线仅在新时钟推进后记忆一次，旧流回调全部失�
   expect(remembered).toEqual(["second"]);
   playback.stop();
   expect(closed).toEqual([old.session.playbackUrl, current.session.playbackUrl]);
+});
+
+test("自动线路起播失败按同画质回退一次，不记忆且不占用起播后的自然重连", async () => {
+  const { playback, first, requests, remembered, closed } = await setupStartupFallback();
+  first.onLoad(loaded);
+  first.onProgress(position(1));
+  first.onProgress(position(1));
+  first.onError({ message: "解码失败" });
+  first.onEnd();
+  expect(playback.pendingKind()).toBe("reconnect");
+  expect(playback.playerError()).toBe(null);
+  expect(requests).toEqual([[bilibili, "高清", null]]);
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  await Promise.resolve();
+  const fallback = playback.stream()!;
+  expect(fallback.session.selectedSourceId).toBe("ts");
+  expect(closed).toEqual([first.session.playbackUrl]);
+  first.onProgress(position(2));
+  expect(playback.playbackConfirmed()).toBe(false);
+  fallback.onProgress(position(0));
+  fallback.onProgress(position(0.1));
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(remembered).toEqual([]);
+  fallback.onEnd();
+  expect(requests).toEqual([[bilibili, "高清", null], [bilibili, "高清", "ts"]]);
+  playback.stop();
+});
+
+test("切画质延续 fMP4，起播失败时回退新画质，后续切换不强制 fMP4", async () => {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const { playback, remembered } = setup({
+    openRoom: async (...args) => {
+      requests.push(args);
+      const [room, quality, , preferFmp4] = args;
+      const fmp4 = !quality || preferFmp4 === true;
+      return {
+        ...sessionFor(room, fmp4 ? "fmp4" : "ts"),
+        selectedQuality: quality ?? "原画",
+        preferFmp4: fmp4,
+        startupFallback: fmp4,
+      };
+    },
+  });
+  await playback.open(bilibili);
+  await playback.chooseQuality("超清");
+  const switched = playback.stream()!;
+  expect(switched.session.selectedSourceId).toBe("fmp4");
+  switched.onLoadStart();
+  switched.onError({ message: "解码失败" });
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(playback.session()?.selectedSourceId).toBe("ts");
+  expect(playback.session()?.selectedQuality).toBe("超清");
+  await playback.chooseQuality("高清");
+  expect(requests).toEqual([
+    [bilibili, null],
+    [bilibili, "超清", null, true],
+    [bilibili, "超清", null],
+    [bilibili, "高清"],
+  ]);
+  expect(remembered).toEqual([]);
+  playback.stop();
+});
+
+test("首选线路中继提前结束时回退，备用线路仍未起播则提示而不循环", async () => {
+  let finishRelay: (ended: boolean) => void;
+  const { playback, requests } = await setupStartupFallback({
+    waitForRoomEnd: () => new Promise((resolve) => { finishRelay = resolve; }),
+  });
+  finishRelay!(true);
+  await Promise.resolve();
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  playback.stream()!.onEnd();
+  expect(requests).toEqual([[bilibili, "高清", null]]);
+  expect(playback.playerError()).toBe("直播播放已结束。");
+  playback.stop();
+});
+
+test("起播超时不抢占暂停、手动切换或离房，回退取流失败正常提示", async () => {
+  const { playback, first } = await setupStartupFallback({
+    openRoom: async () => { throw new Error("备用线路不可用"); },
+  });
+  playback.togglePause();
+  first.onStartupTimeout!();
+  expect(playback.pendingKind()).toBe(null);
+  expect(playback.playerError()).toBe(null);
+  playback.togglePause();
+  first.onStartupTimeout!();
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(playback.playerError()).toBe("备用线路不可用");
+  playback.stop();
+
+  const switching = await setupStartupFallback();
+  const pending = switching.playback.chooseSource("second");
+  switching.first.onStartupTimeout!();
+  switching.first.onEnd();
+  await pending;
+  expect(switching.playback.session()?.selectedSourceId).toBe("second");
+  expect(switching.requests).toEqual([[bilibili, "高清", "second"]]);
+  switching.playback.stop();
+
+  const detached = await setupStartupFallback();
+  detached.playback.stop();
+  detached.first.onStartupTimeout!();
+  detached.first.onEnd();
+  expect(detached.requests).toEqual([]);
+});
+
+test("首选线路起播确认后忽略超时并按原线路重连", async () => {
+  const { playback, first, requests } = await setupStartupFallback();
+  first.onProgress(position(1));
+  first.onProgress(position(2));
+  first.onStartupTimeout!();
+  expect(first.onStallTimeout).toBe(undefined);
+  expect(requests).toEqual([]);
+  first.onEnd();
+  expect(requests).toEqual([[bilibili, "高清", "fmp4"]]);
+  playback.stop();
+});
+
+test("斗鱼和虎牙短窗未起播只回退一次，保持画质与线路且不改线路记忆", async () => {
+  for (const siteId of ["douyu", "huya"] as const) {
+    const room = { ...target, siteId };
+    const { playback, first, requests, remembered } = await setupStartupFallback({}, room);
+    first.onProgress(position(1));
+    first.onProgress(position(1));
+    first.onStallTimeout!();
+    expect(requests).toEqual([]);
+    first.onStartupTimeout!();
+    first.onError({ message: "旧流错误" });
+    expect(requests).toEqual([[room, "高清", "second"]]);
+    for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+    const fallback = playback.stream()!;
+    expect(fallback.onStartupTimeout).toBe(undefined);
+    expect(fallback.onStallTimeout).toBe(undefined);
+    fallback.onEnd();
+    expect(playback.playerError()).toBe("直播播放已结束。");
+    expect(requests).toHaveLength(1);
+    expect(remembered).toEqual([]);
+    playback.stop();
+  }
+});
+
+test("同流再次加载后按本次时钟判断超时，恢复失败仍按原线路自动重连一次", async () => {
+  const huya: LiveRoomTarget = { siteId: "huya", roomId: "998" };
+  for (const room of [huya, bilibili]) {
+    const stages: string[] = [];
+    const { playback, first, requests } = await setupStartupFallback({
+      liveStage: (phase) => stages.push(phase),
+    }, room);
+    first.onProgress(position(0));
+    first.onProgress(position(1));
+    first.onLoadStart();
+    first.onProgress(position(0));
+    first.onProgress(position(1));
+    first.onStartupTimeout!();
+    expect(requests).toEqual([]);
+    expect(stages.filter((phase) => phase === "clock-advanced")).toHaveLength(1);
+
+    first.onLoadStart();
+    first.onProgress(position(0));
+    first.onStallTimeout?.();
+    expect(playback.playbackConfirmed()).toBe(false);
+    expect(requests).toEqual([]);
+    first.onStartupTimeout!();
+    first.onEnd();
+    expect(requests).toEqual([[room, "高清", first.session.selectedSourceId]]);
+    for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+    const replacement = playback.stream()!;
+    replacement.onProgress(position(0));
+    replacement.onProgress(position(1));
+    replacement.onEnd();
+    expect(requests).toHaveLength(1);
+    expect(playback.playerError()).toBe("直播播放已结束。");
+    playback.stop();
+  }
+});
+
+test("短窗只在连续请求余量充足时追赶，缓冲、暂停、换线即恢复正常速度", async () => {
+  const room: LiveRoomTarget = { siteId: "huya", roomId: "998" };
+  let ahead: number | null = 6000;
+  const api = { liveRemuxAheadMs: () => ahead };
+  const { first, playback } = await setupStartupFallback(api, room);
+  first.onLoad(loaded);
+  first.onProgress(position(0));
+  expect(playback.rate()).toBe(1);
+  first.onProgress(position(0.1));
+  expect(playback.rate()).toBe(1.05);
+  ahead = 4200;
+  first.onProgress(position(0.2));
+  expect(playback.rate()).toBe(1.05);
+  ahead = 3400;
+  first.onProgress(position(0.3));
+  expect(playback.rate()).toBe(1);
+  ahead = 7000;
+  first.onProgress(position(0.4));
+  expect(playback.rate()).toBe(1.05);
+  first.onBuffer({ isBuffering: true });
+  expect(playback.rate()).toBe(1);
+  first.onBuffer({ isBuffering: false });
+  first.onProgress(position(0.5));
+  playback.togglePause();
+  playback.togglePause();
+  expect(playback.rate()).toBe(1);
+  first.onProgress(position(0.6));
+  ahead = null;
+  first.onProgress(position(0.7));
+  expect(playback.rate()).toBe(1);
+  ahead = 8000;
+  first.onProgress(position(0.8));
+  await playback.chooseSource("first");
+  first.onProgress(position(0.9));
+  expect(playback.rate()).toBe(1);
+  playback.stop();
+
+  const regular = await setupStartupFallback(api);
+  regular.first.onLoad(loaded);
+  regular.first.onProgress(position(0));
+  regular.first.onProgress(position(1));
+  expect(regular.playback.rate()).toBe(1);
+  regular.playback.stop();
+});
+
+
+test("短窗起播后停钟走原线路自动重连，暂停、切线和旧流超时不抢占", async () => {
+  const room: LiveRoomTarget = { siteId: "huya", roomId: "998" };
+  const { playback, first, requests } = await setupStartupFallback({}, room);
+  first.onProgress(position(0));
+  first.onProgress(position(0.1));
+  first.onStartupTimeout!();
+  playback.togglePause();
+  first.onStallTimeout!();
+  expect(requests).toEqual([]);
+  playback.togglePause();
+  first.onBuffer({ isBuffering: true });
+  first.onStallTimeout!();
+  expect(requests).toEqual([[room, "高清", "second"]]);
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  const fallback = playback.stream()!;
+  fallback.onProgress(position(0));
+  fallback.onProgress(position(1));
+  first.onStallTimeout!();
+  expect(playback.playbackConfirmed()).toBe(true);
+  fallback.onEnd();
+  expect(requests).toHaveLength(1);
+  expect(playback.playerError()).toBe("直播播放已结束。");
+  playback.stop();
+
+  const switching = await setupStartupFallback({}, room);
+  switching.first.onProgress(position(1));
+  switching.first.onProgress(position(2));
+  const pending = switching.playback.chooseSource("first");
+  switching.first.onStallTimeout!();
+  await pending;
+  expect(switching.requests).toEqual([[room, "高清", "first"]]);
+  expect(switching.playback.playerError()).toBe(null);
+  switching.playback.stop();
 });
 
 test("未起播的中继结束不自动重连，同一地址重试后旧事件不影响新流", async () => {

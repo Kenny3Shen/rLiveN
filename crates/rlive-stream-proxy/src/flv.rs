@@ -548,6 +548,33 @@ mod tests {
     }
 
     #[test]
+    fn first_keyframe_start_keeps_headers_and_drops_leading_inter_frames() {
+        let headers = [
+            tag(FLV_TAG_AUDIO, 0, b"\xaf\x00config"),
+            tag(FLV_TAG_VIDEO, 0, b"\x17\x00config"),
+        ];
+        let mut input = stream(&headers);
+        let mut expected = input.clone();
+        input.extend(tag(FLV_TAG_AUDIO, 950, b"\xaf\x01early"));
+        input.extend(tag(FLV_TAG_VIDEO, 970, b"\x27\x01early"));
+        for packet in [
+            tag(FLV_TAG_VIDEO, 1000, b"\x17\x01key"),
+            tag(FLV_TAG_AUDIO, 1010, b"\xaf\x01audio"),
+            tag(FLV_TAG_VIDEO, 1030, b"\x27\x01video"),
+        ] {
+            expected.extend_from_slice(&packet);
+            input.extend(packet);
+        }
+        let mut splicer = FlvSplicer::default();
+        splicer.begin_rebased_connection();
+        let mut output = Vec::new();
+        for chunk in input.chunks(7) {
+            output.extend(splicer.push(chunk, true).unwrap());
+        }
+        assert_eq!(output, expected);
+    }
+
+    #[test]
     fn rebased_connection_waits_for_keyframe_and_shifts_av_together() {
         let audio_config = b"\xaf\x00\x12\x10";
         let video_config = b"\x17\x00config";

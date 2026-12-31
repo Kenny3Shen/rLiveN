@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant as StdInstant;
 
 use reqwest::{RequestBuilder, Response, Url};
@@ -358,6 +358,103 @@ pub(crate) fn manifest_kind(manifest: &str) -> Option<HlsDiagnosticKind> {
     media.then_some(HlsDiagnosticKind::Media)
 }
 
+#[derive(Default)]
+pub(crate) struct BilibiliStart {
+    first_sequence: OnceLock<Option<u64>>,
+}
+
+impl BilibiliStart {
+    pub(crate) fn trim(&self, manifest: &str) -> Option<String> {
+        if self.first_sequence.get() == Some(&None) {
+            return None;
+        }
+        let parsed = BilibiliWindow::parse(manifest);
+        let floor = (*self.first_sequence.get_or_init(|| parsed.as_ref()?.start()))?;
+        let window = parsed?;
+        if window.sequence >= floor {
+            return None;
+        }
+        let skip = usize::try_from(floor - window.sequence).ok()?;
+        let suffix = window.segments.get(skip..)?;
+        if !suffix.first()?.key {
+            return None;
+        }
+        Some(format!(
+            "{}#EXT-X-MEDIA-SEQUENCE:{floor}\n{}{}",
+            window.before, window.after, suffix[0].rest
+        ))
+    }
+}
+
+struct BilibiliWindow<'a> {
+    before: &'a str,
+    after: &'a str,
+    sequence: u64,
+    segments: Vec<BilibiliSegment<'a>>,
+}
+
+struct BilibiliSegment<'a> {
+    rest: &'a str,
+    key: bool,
+    seconds: f64,
+}
+
+impl<'a> BilibiliWindow<'a> {
+    fn parse(manifest: &'a str) -> Option<Self> {
+        let (header, _) = manifest.split_once("#EXT-BILI-AUX:")?;
+        let (before, sequence) = header.split_once("#EXT-X-MEDIA-SEQUENCE:")?;
+        let (number, after) = sequence.split_once('\n')?;
+        let sequence = number.trim().parse::<u64>().ok()?;
+        let mut lines = header.lines();
+        if lines.next()? != "#EXTM3U"
+            || lines.next()? != "#EXT-X-VERSION:7"
+            || lines.next()? != "#EXT-X-START:TIME-OFFSET=0"
+            || !lines.next()?.starts_with("#EXT-X-MEDIA-SEQUENCE:")
+            || lines.next()? != "#EXT-X-TARGETDURATION:1"
+            || !lines.next()?.starts_with("#EXT-X-MAP:URI=\"")
+            || lines.next().is_some()
+        {
+            return None;
+        }
+        let mut rest = &manifest[header.len()..];
+        let mut segments = Vec::new();
+        while !rest.is_empty() {
+            let (aux, following) = rest.split_once('\n')?;
+            let key = match aux.strip_prefix("#EXT-BILI-AUX:")?.split('|').nth(1)? {
+                "K" => true,
+                "N" => false,
+                _ => return None,
+            };
+            let (info, following) = following.split_once('\n')?;
+            let duration = info.strip_prefix("#EXTINF:")?.split_once(',')?.0;
+            let seconds = duration.parse::<f64>().ok()?;
+            let (uri, next) = following.split_once('\n').unwrap_or((following, ""));
+            if !(seconds > 0.0 && seconds < 1.5) || uri.trim().is_empty() || uri.starts_with('#') {
+                return None;
+            }
+            segments.push(BilibiliSegment { rest, key, seconds });
+            rest = next;
+        }
+        Some(Self {
+            before,
+            after,
+            sequence,
+            segments,
+        })
+    }
+
+    fn start(&self) -> Option<u64> {
+        let mut retained_seconds = 0.0;
+        for (skip, segment) in self.segments.iter().enumerate().skip(1).rev() {
+            retained_seconds += segment.seconds;
+            if segment.key && retained_seconds >= 1.5 {
+                return self.sequence.checked_add(skip as u64);
+            }
+        }
+        None
+    }
+}
+
 pub(crate) fn first_static_segment(manifest: &str) -> Option<&str> {
     let mut complete = false;
     let mut have_duration = false;
@@ -623,6 +720,69 @@ pub fn hls_path_extension(url: &Url) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bili_window(sequence: u64, flags: &str) -> String {
+        let mut manifest = format!(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-START:TIME-OFFSET=0\n#EXT-X-MEDIA-SEQUENCE:{sequence}\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+        );
+        for (index, flag) in flags.chars().enumerate() {
+            let id = sequence + index as u64;
+            manifest.push_str(&format!(
+                "#EXT-BILI-AUX:0|{flag}|1|2\n#EXTINF:1.00,1|2\n{id}.m4s\n"
+            ));
+        }
+        manifest
+    }
+
+    #[test]
+    fn bilibili_start_uses_one_fixed_keyframe_without_skipping_refreshes() {
+        let start = BilibiliStart::default();
+        assert_eq!(
+            start.trim(&bili_window(20, "KNNKNNK")),
+            Some(bili_window(23, "KNNK"))
+        );
+        assert_eq!(
+            start.trim(&bili_window(20, "KNNKNNKN")),
+            Some(bili_window(23, "KNNKN"))
+        );
+        assert_eq!(start.trim(&bili_window(23, "KNNKNN")), None);
+        assert_eq!(start.trim(&bili_window(26, "KNNKNN")), None);
+    }
+
+    #[test]
+    fn bilibili_start_counts_actual_duration_for_short_segments() {
+        let manifest = bili_window(20, "KNKNKN")
+            .replacen("#EXTINF:1.00", "#EXTINF:0.99", 2)
+            .replace("1.00,1|2\n25.m4s", "0.56,1|2\n25.m4s");
+        assert_eq!(
+            BilibiliStart::default().trim(&manifest),
+            Some(bili_window(24, "KN").replace("1.00,1|2\n25.m4s", "0.56,1|2\n25.m4s"))
+        );
+        let shorter = manifest.replace("0.56", "0.20");
+        assert_eq!(
+            BilibiliStart::default().trim(&shorter),
+            Some(bili_window(22, "KNKN").replace("1.00,1|2\n25.m4s", "0.20,1|2\n25.m4s"))
+        );
+    }
+
+    #[test]
+    fn bilibili_start_leaves_short_or_unrecognized_first_playlist_alone() {
+        let valid = bili_window(20, "KNNKN");
+        for playlist in [
+            bili_window(20, "KNNK"),
+            bili_window(20, "KNNXN"),
+            valid.replace("#EXTINF:1.00", "#EXTINF:2.00"),
+            valid.replace("#EXTINF:1.00", "#EXTINF:NaN"),
+            valid.replace("#EXTINF:1.00", "#EXTINF:0"),
+            valid.replace("#EXT-X-MAP:", "#EXT-X-KEY:"),
+            valid.replace("#EXTINF:", "#EXT-X-DISCONTINUITY\n#EXTINF:"),
+            format!("{valid}#EXT-X-ENDLIST\n"),
+        ] {
+            let start = BilibiliStart::default();
+            assert_eq!(start.trim(&playlist), None);
+            assert_eq!(start.trim(&valid), None);
+        }
+    }
 
     #[test]
     fn native_manifest_uses_only_local_urls_and_hides_upstream_query() {

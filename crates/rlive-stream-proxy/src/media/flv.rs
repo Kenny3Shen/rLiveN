@@ -34,6 +34,14 @@ const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_FLV_DIAGNOSTIC_LOG";
 const DIAGNOSTIC_MAX_EVENTS: usize = 1024;
 const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024;
 const MIN_START_BUFFER: Duration = Duration::from_secs(8);
+const PLAYLIST_REFRESH_GRACE: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlvStartPolicy {
+    Conservative,
+    LowLatency,
+    FragmentedMp4,
+}
 
 /// FLV 起播过程中可观测的脱敏阶段。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +55,7 @@ pub enum FlvStartupEvent {
         segments: usize,
         available_ms: u64,
         target_seconds: u32,
+        ready: bool,
     },
 }
 
@@ -168,8 +177,15 @@ impl MediaRelay {
         Refresh: Fn() -> Refreshed + Send + Sync + 'static,
         Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
     {
-        self.open_flv_with_observer(client, upstream, share_source, None, refresh)
-            .await
+        self.open_flv_with_observer(
+            client,
+            upstream,
+            share_source,
+            FlvStartPolicy::Conservative,
+            None,
+            refresh,
+        )
+        .await
     }
 
     /// 与 `open_flv_with_shareable_source` 相同，并在起播阶段同步通知观察者。
@@ -178,6 +194,7 @@ impl MediaRelay {
         client: Client,
         upstream: Url,
         share_source: bool,
+        policy: FlvStartPolicy,
         observer: Option<FlvStartupObserver>,
         refresh: Refresh,
     ) -> Result<String, String>
@@ -225,7 +242,7 @@ impl MediaRelay {
                 }
                 #[cfg(not(target_os = "android"))]
                 {
-                    let mut child = match spawn_remux(&ffmpeg, directory.path()) {
+                    let mut child = match spawn_remux(&ffmpeg, directory.path(), policy) {
                         Ok(child) => child,
                         Err(error) => {
                             let _ = ready.send(Err(error));
@@ -241,6 +258,7 @@ impl MediaRelay {
                         prefix: session_prefix,
                         directory,
                         child,
+                        policy,
                         diagnostic,
                         observer: observer.clone(),
                         manifest_url,
@@ -252,6 +270,7 @@ impl MediaRelay {
                         ready,
                         feed_flv(
                             RemuxInput::Process(input),
+                            policy,
                             client,
                             upstream,
                             source,
@@ -290,6 +309,7 @@ impl MediaRelay {
                         ready,
                         feed_flv(
                             RemuxInput::InProcess(input),
+                            FlvStartPolicy::Conservative,
                             client,
                             upstream,
                             source,
@@ -362,6 +382,7 @@ struct RemuxSession {
     prefix: String,
     directory: TempDir,
     child: Child,
+    policy: FlvStartPolicy,
     diagnostic: Option<Arc<FlvDiagnostic>>,
     observer: Option<FlvStartupObserver>,
     manifest_url: Url,
@@ -386,6 +407,7 @@ impl RemuxSession {
                 &self.prefix,
                 self.directory.path(),
                 self.diagnostic.clone(),
+                self.policy,
                 &self.timeline,
                 &self.manifest_url,
             );
@@ -396,7 +418,7 @@ impl RemuxSession {
                     _ = self.child.wait() => break "FFmpeg 无法继续改封装该直播流".into(),
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path(), self.observer.as_ref()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), self.policy, self.observer.as_ref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -445,6 +467,7 @@ impl InProcessRemuxSession {
                 &self.prefix,
                 self.directory.path(),
                 self.diagnostic.clone(),
+                FlvStartPolicy::Conservative,
                 &self.timeline,
                 &self.manifest_url,
             );
@@ -459,7 +482,7 @@ impl InProcessRemuxSession {
                     },
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path(), self.observer.as_ref()), if ready.is_some() => {
+                    _ = wait_for_playlist(self.directory.path(), FlvStartPolicy::Conservative, self.observer.as_ref()), if ready.is_some() => {
                         if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
                             break "直播播放已关闭".into();
                         }
@@ -483,9 +506,16 @@ async fn serve_hls(
     prefix: &str,
     directory: &Path,
     diagnostic: Option<Arc<FlvDiagnostic>>,
+    policy: FlvStartPolicy,
     timeline: &Arc<LiveTimeline>,
     manifest_url: &Url,
 ) {
+    let refresh = (policy != FlvStartPolicy::Conservative).then(|| {
+        Arc::new(PlaylistRefresh {
+            fragmented: policy == FlvStartPolicy::FragmentedMp4,
+            ..Default::default()
+        })
+    });
     loop {
         tokio::select! {
             result = listener.accept(), if handlers.len() < 16 => {
@@ -493,6 +523,7 @@ async fn serve_hls(
                 let prefix = prefix.to_owned();
                 let directory = directory.to_owned();
                 let diagnostic = diagnostic.clone();
+                let refresh = refresh.clone();
                 let timeline = Arc::clone(timeline);
                 let manifest_url = manifest_url.clone();
                 handlers.spawn(async move {
@@ -503,6 +534,7 @@ async fn serve_hls(
                             &prefix,
                             &directory,
                             diagnostic.as_deref(),
+                            refresh.as_deref(),
                             &timeline,
                             &manifest_url,
                         ),
@@ -543,8 +575,9 @@ pub fn ffmpeg_path() -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
+fn spawn_remux(ffmpeg: &Path, directory: &Path, policy: FlvStartPolicy) -> Result<Child, String> {
     let mut command = Command::new(ffmpeg);
+    let fragmented = policy == FlvStartPolicy::FragmentedMp4;
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -571,16 +604,26 @@ fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
             "copy",
             "-f",
             "hls",
+            "-hls_segment_type",
+            if fragmented { "fmp4" } else { "mpegts" },
             "-hls_time",
-            "2",
+            if fragmented { "1" } else { "2" },
             "-hls_list_size",
-            "8",
+            if fragmented { "16" } else { "8" },
             "-hls_delete_threshold",
             "3",
             "-hls_flags",
-            "delete_segments+omit_endlist+temp_file",
+            if fragmented {
+                "delete_segments+omit_endlist+temp_file+split_by_time"
+            } else {
+                "delete_segments+omit_endlist+temp_file"
+            },
             "-hls_segment_filename",
-            "segment-%09d.ts",
+            if fragmented {
+                "segment-%09d.m4s"
+            } else {
+                "segment-%09d.ts"
+            },
             PLAYLIST,
         ])
         .stdin(Stdio::piped())
@@ -593,6 +636,7 @@ fn spawn_remux(ffmpeg: &Path, directory: &Path) -> Result<Child, String> {
 
 async fn feed_flv<Refresh, Refreshed>(
     mut input: RemuxInput,
+    policy: FlvStartPolicy,
     client: Client,
     upstream: Url,
     shareable_source: Option<ShareableSource>,
@@ -643,10 +687,11 @@ where
                 if let Some(observer) = &observer {
                     observer(FlvStartupEvent::Headers { attempt: attempts });
                 }
-                if started {
-                    splicer.begin_rebased_connection();
-                } else {
+                if !started {
                     splicer = FlvSplicer::default();
+                }
+                if started || policy == FlvStartPolicy::FragmentedMp4 {
+                    splicer.begin_rebased_connection();
                 }
                 let first = !started;
                 let mut first_write = None;
@@ -710,13 +755,18 @@ fn is_http(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
 }
 
-async fn wait_for_playlist(directory: &Path, observer: Option<&FlvStartupObserver>) {
+async fn wait_for_playlist(
+    directory: &Path,
+    policy: FlvStartPolicy,
+    observer: Option<&FlvStartupObserver>,
+) {
     let path = directory.join(PLAYLIST);
     let mut reported = None;
     loop {
         if let Ok(playlist) = tokio::fs::read_to_string(&path).await
             && let Some(window) = start_window(&playlist)
         {
+            let ready = window_ready(window, policy);
             let current = (window.segments, window.available_ms, window.target_seconds);
             if reported != Some(current) {
                 reported = Some(current);
@@ -725,14 +775,22 @@ async fn wait_for_playlist(directory: &Path, observer: Option<&FlvStartupObserve
                         segments: window.segments,
                         available_ms: window.available_ms,
                         target_seconds: window.target_seconds,
+                        ready,
                     });
                 }
             }
-            if window_ready(window) {
+            if ready {
                 return;
             }
         }
-        sleep(Duration::from_millis(125)).await;
+        sleep(Duration::from_millis(
+            if policy == FlvStartPolicy::FragmentedMp4 {
+                35
+            } else {
+                125
+            },
+        ))
+        .await;
     }
 }
 
@@ -745,11 +803,17 @@ struct StartWindow {
 
 #[cfg(test)]
 fn has_start_window(playlist: &str) -> bool {
-    start_window(playlist).is_some_and(window_ready)
+    start_window(playlist).is_some_and(|window| window_ready(window, FlvStartPolicy::Conservative))
 }
 
-fn window_ready(window: StartWindow) -> bool {
-    window.available_ms >= MIN_START_BUFFER.as_millis() as u64
+fn window_ready(window: StartWindow, policy: FlvStartPolicy) -> bool {
+    if policy == FlvStartPolicy::FragmentedMp4 {
+        return window.segments >= 3 && window.available_ms >= 2_500;
+    }
+    (policy == FlvStartPolicy::LowLatency
+        && window.target_seconds <= 4
+        && window.available_ms >= 4_000)
+        || window.available_ms >= MIN_START_BUFFER.as_millis() as u64
         || window.segments >= 8
         || (window.segments >= 3
             && window.available_ms >= 3 * u64::from(window.target_seconds) * 1_000)
@@ -785,11 +849,68 @@ fn start_window(playlist: &str) -> Option<StartWindow> {
     })
 }
 
+#[derive(Default)]
+struct PlaylistRefresh {
+    fragmented: bool,
+    latest: Mutex<Option<(u64, Vec<u8>)>>,
+}
+
+impl PlaylistRefresh {
+    fn observe(&self, sequence: u64, body: Vec<u8>) -> Option<Vec<u8>> {
+        let mut latest = self.latest.lock().unwrap();
+        if let Some((known, snapshot)) = latest.as_ref() {
+            if sequence < *known {
+                return Some(snapshot.clone());
+            }
+            if sequence == *known {
+                return None;
+            }
+        }
+        *latest = Some((sequence, body.clone()));
+        Some(body)
+    }
+}
+
+async fn read_playlist(path: &Path, refresh: Option<&PlaylistRefresh>) -> std::io::Result<Vec<u8>> {
+    let body = tokio::fs::read(path).await?;
+    let Some(refresh) = refresh else {
+        return Ok(body);
+    };
+    let sequence = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .ok()?
+            .lines()
+            .rev()
+            .find_map(segment_sequence)
+    };
+    let Some(current) = sequence(&body) else {
+        return Ok(body);
+    };
+    if let Some(snapshot) = refresh.observe(current, body) {
+        return Ok(snapshot);
+    }
+    let _ = timeout(PLAYLIST_REFRESH_GRACE, async {
+        loop {
+            sleep(Duration::from_millis(25)).await;
+            if let Ok(next) = tokio::fs::read(path).await
+                && let Some(latest) = sequence(&next)
+                && latest > current
+            {
+                refresh.observe(latest, next);
+                return;
+            }
+        }
+    })
+    .await;
+    Ok(refresh.latest.lock().unwrap().as_ref().unwrap().1.clone())
+}
+
 async fn serve_file(
     mut socket: TcpStream,
     prefix: &str,
     directory: &Path,
     diagnostic: Option<&FlvDiagnostic>,
+    refresh: Option<&PlaylistRefresh>,
     timeline: &LiveTimeline,
     manifest_url: &Url,
 ) -> Result<(), String> {
@@ -806,7 +927,8 @@ async fn serve_file(
         .strip_prefix(prefix)
         .and_then(|path| path.strip_prefix('/'))
         .unwrap_or_default();
-    if name != PLAYLIST && !is_segment(name) {
+    let fragmented = refresh.is_some_and(|state| state.fragmented);
+    if name != PLAYLIST && !allowed_media(name, fragmented) {
         return local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
     }
     if local_http::answer_method_preflight(&mut socket, method)
@@ -817,7 +939,7 @@ async fn serve_file(
     }
     let path = directory.join(name);
     if name == PLAYLIST {
-        let Ok(body) = tokio::fs::read(path).await else {
+        let Ok(body) = read_playlist(&path, refresh.filter(|_| method == "GET")).await else {
             let result =
                 local_http::write_simple_response(&mut socket, 503, "Service Unavailable", "")
                     .await;
@@ -876,7 +998,7 @@ async fn serve_file(
     let status = local_http::parse_range(range, metadata.len())
         .map(|(status, _, _)| status)
         .unwrap_or(416);
-    if method == "GET" && status < 400 && metadata.is_file() {
+    if method == "GET" && status < 400 && metadata.is_file() && name != "init.mp4" {
         let completed = metadata
             .modified()
             .ok()
@@ -904,23 +1026,144 @@ async fn serve_file(
 }
 
 fn segment_sequence(name: &str) -> Option<u64> {
-    name.strip_prefix("segment-")?
-        .strip_suffix(".ts")?
-        .parse()
-        .ok()
+    let digits = name.strip_prefix("segment-")?;
+    let digits = digits
+        .strip_suffix(".ts")
+        .or_else(|| digits.strip_suffix(".m4s"))?;
+    if digits.len() != 9 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
-fn is_segment(name: &str) -> bool {
-    name.strip_prefix("segment-")
-        .and_then(|name| name.strip_suffix(".ts"))
-        .is_some_and(|number| number.len() == 9 && number.bytes().all(|byte| byte.is_ascii_digit()))
+fn allowed_media(name: &str, fragmented: bool) -> bool {
+    if fragmented {
+        name == "init.mp4" || (name.ends_with(".m4s") && segment_sequence(name).is_some())
+    } else {
+        name.ends_with(".ts") && segment_sequence(name).is_some()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::{FlvStartupEvent, has_start_window, start_window, wait_for_playlist};
+    use super::{
+        FlvStartPolicy, FlvStartupEvent, PlaylistRefresh, has_start_window, read_playlist,
+        start_window, wait_for_playlist, window_ready,
+    };
+
+    #[test]
+    fn fragmented_start_requires_three_segments_and_sufficient_media() {
+        for (durations, ready) in [
+            (vec![2.0], false),
+            (vec![1.3, 1.2], false),
+            (vec![0.9, 0.9, 0.699], false),
+            (vec![0.9, 0.9, 0.7], true),
+        ] {
+            let mut body = String::from("#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"init.mp4\"\n");
+            for (index, duration) in durations.iter().enumerate() {
+                body.push_str(&format!("#EXTINF:{duration},\nsegment-{index:09}.m4s\n"));
+            }
+            let window = start_window(&body).unwrap();
+            assert_eq!(window_ready(window, FlvStartPolicy::FragmentedMp4), ready);
+            assert!(!window_ready(window, FlvStartPolicy::LowLatency));
+        }
+    }
+
+    #[tokio::test]
+    async fn fragmented_requests_use_range_and_only_media_anchors_the_clock() {
+        let directory = tempfile::tempdir().unwrap();
+        let body = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1,\nsegment-000000000.m4s\n";
+        let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/test/", listener.local_addr().unwrap());
+        let manifest = super::Url::parse(&format!("{base}index.m3u8")).unwrap();
+        let timeline = super::LiveTimeline::default();
+        timeline.observe_manifest(body, &manifest, "/test", 10_000);
+        let fragmented = PlaylistRefresh {
+            fragmented: true,
+            ..Default::default()
+        };
+        let client = super::Client::builder().no_proxy().build().unwrap();
+        for (name, enabled, status) in [
+            ("init.mp4", false, 404),
+            ("segment-000000000.m4s", false, 404),
+            ("segment-000000000.ts", true, 404),
+            ("segment-1.m4s", true, 404),
+            ("init.mp4", true, 206),
+            ("segment-000000000.m4s", true, 206),
+        ] {
+            std::fs::write(directory.path().join(name), b"abcd").unwrap();
+            let request = client
+                .get(format!("{base}{name}"))
+                .header("Range", "bytes=1-2");
+            let serve = async {
+                let (socket, _) = listener.accept().await.unwrap();
+                super::serve_file(
+                    socket,
+                    "/test",
+                    directory.path(),
+                    None,
+                    enabled.then_some(&fragmented),
+                    &timeline,
+                    &manifest,
+                )
+                .await
+                .unwrap();
+            };
+            let (response, ()) = tokio::join!(request.send(), serve);
+            let response = response.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            if status == 206 {
+                assert_eq!(response.text().await.unwrap(), "bc");
+            }
+            let expected = (status == 206 && name.ends_with(".m4s")).then_some(1_000);
+            assert_eq!(timeline.remux_ahead_ms(0, 0), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_duplicate_low_latency_playlists_wait_for_a_new_complete_segment() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(super::PLAYLIST);
+        let first = b"#EXTINF:4.133,\nsegment-000000000.ts\n";
+        let second = b"#EXTINF:4.167,\nsegment-000000001.ts\n";
+        std::fs::write(&path, first).unwrap();
+        let last = PlaylistRefresh::default();
+        assert_eq!(read_playlist(&path, Some(&last)).await.unwrap(), first);
+        assert_eq!(read_playlist(&path, None).await.unwrap(), first);
+        let publish = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            std::fs::write(&path, second).unwrap();
+        };
+        let (response, ()) = tokio::join!(read_playlist(&path, Some(&last)), publish);
+        assert_eq!(response.unwrap(), second);
+        std::fs::write(&path, first).unwrap();
+        assert_eq!(read_playlist(&path, Some(&last)).await.unwrap(), second);
+        std::fs::write(&path, second).unwrap();
+        assert_eq!(read_playlist(&path, Some(&last)).await.unwrap(), second);
+    }
+
+    #[test]
+    fn low_latency_only_shortens_short_gop_windows() {
+        for (target, durations, expected) in [
+            (2, vec![2.0, 1.999], false),
+            (2, vec![2.0, 2.0], true),
+            (3, vec![2.778], false),
+            (3, vec![2.778, 2.933], true),
+            (4, vec![4.167], true),
+            (5, vec![5.0], false),
+            (9, vec![8.334], true),
+        ] {
+            let mut playlist = format!("#EXT-X-TARGETDURATION:{target}\n");
+            for duration in durations {
+                playlist.push_str(&format!("#EXTINF:{duration},\n"));
+            }
+            let window = start_window(&playlist).unwrap();
+            assert_eq!(window_ready(window, FlvStartPolicy::LowLatency), expected);
+            assert_eq!(has_start_window(&playlist), window.available_ms >= 8_000);
+        }
+    }
 
     #[test]
     fn variable_segments_need_eight_seconds_of_media() {
@@ -959,6 +1202,7 @@ mod tests {
                 segments: 1,
                 available_ms: 8_334,
                 target_seconds: 9,
+                ready: true,
             },
             FlvStartupEvent::StartWindow { .. }
         ));
@@ -977,13 +1221,19 @@ mod tests {
         let observer: super::FlvStartupObserver = Arc::new(move |event| {
             report.lock().unwrap().push(event);
         });
-        wait_for_playlist(directory.path(), Some(&observer)).await;
+        wait_for_playlist(
+            directory.path(),
+            FlvStartPolicy::Conservative,
+            Some(&observer),
+        )
+        .await;
         assert_eq!(
             *events.lock().unwrap(),
             [FlvStartupEvent::StartWindow {
                 segments: 1,
                 available_ms: 8_334,
                 target_seconds: 9,
+                ready: true,
             }]
         );
     }

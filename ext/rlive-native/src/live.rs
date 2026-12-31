@@ -22,7 +22,7 @@ use rlive_live::sites::{
     youtube::YoutubeSite,
 };
 use rlive_settings::proxy::ProxyRoute;
-use rlive_stream_proxy::{FlvStartupEvent, MediaFormat};
+use rlive_stream_proxy::{FlvStartPolicy, FlvStartupEvent, MediaFormat};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinHandle;
 
@@ -145,6 +145,8 @@ pub struct LiveRoomSession {
     pub selected_source_id: Option<String>,
     pub playback_url: Option<String>,
     pub can_copy_playback_url: bool,
+    pub startup_fallback: Option<bool>,
+    pub prefer_fmp4: Option<bool>,
 }
 
 /// 两阶段进房的第一阶段结果。
@@ -291,6 +293,7 @@ impl Live {
         room_id: String,
         quality: Option<String>,
         source_id: Option<String>,
+        prefer_fmp4: Option<bool>,
     ) -> Result<LiveRoomSession, String> {
         let room_id = room_id.trim().to_owned();
         if room_id.is_empty() {
@@ -305,9 +308,14 @@ impl Live {
                 resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
             build_room_session(
                 &prepared,
+                RoomPlaybackMode::Room,
                 quality.as_deref(),
                 requested_source_id.as_deref(),
-                None,
+                PreparedSourcePreference::for_quality(
+                    prepared.provider.is_windows_bilibili(),
+                    requested_source_id.as_deref(),
+                    prefer_fmp4,
+                ),
             )
             .await
         })
@@ -331,7 +339,8 @@ impl Live {
         run_network(async move {
             let prepared =
                 resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
-            let session = build_room_session(&prepared, None, None, None).await?;
+            let session =
+                build_room_session(&prepared, RoomPlaybackMode::Preview, None, None, None).await?;
             Ok(session.playback_url)
         })
         .await
@@ -457,6 +466,7 @@ impl Live {
             };
             build_room_session_from_resolution(
                 &prepared,
+                RoomPlaybackMode::Room,
                 resolved,
                 None,
                 Some(PreparedSourcePreference {
@@ -497,6 +507,15 @@ impl Live {
         RELAY.live_remux_time_ms(&playback_url, since_ms, elapsed_ms)
     }
 
+    /// 读取本次加载中播放点之后已连续请求的本机改封装分片覆盖时长，单位为毫秒。
+    pub fn live_remux_ahead_ms(
+        playback_url: String,
+        since_ms: i64,
+        elapsed_ms: i64,
+    ) -> Option<i64> {
+        RELAY.live_remux_ahead_ms(&playback_url, since_ms, elapsed_ms)
+    }
+
     /// 封口全部本机媒体会话，并等待监听任务、FFmpeg 和临时目录释放。
     ///
     /// 返回 `true` 表示等待预算内全部结束；`false` 表示关闭信号已发出，
@@ -528,6 +547,22 @@ enum RoomDetailMode {
 }
 
 impl RoomPlaybackMode {
+    fn flv_start_policy(
+        self,
+        windows: bool,
+        site: &SiteId,
+        source_id: Option<&str>,
+    ) -> FlvStartPolicy {
+        if !windows || !matches!(self, Self::Room) || source_id.is_some() {
+            return FlvStartPolicy::Conservative;
+        }
+        match site {
+            SiteId::Huya => FlvStartPolicy::FragmentedMp4,
+            SiteId::Douyu => FlvStartPolicy::LowLatency,
+            _ => FlvStartPolicy::Conservative,
+        }
+    }
+
     fn account_site(self, site_id: &str) -> Option<SiteId> {
         match (self, SiteId::from_str_loose(site_id)) {
             (
@@ -597,6 +632,7 @@ async fn resolve_room_playback(
 
 async fn build_room_session(
     prepared: &PreparedRoom,
+    mode: RoomPlaybackMode,
     quality: Option<&str>,
     requested_source_id: Option<&str>,
     preferred_source: Option<PreparedSourcePreference<'_>>,
@@ -606,8 +642,14 @@ async fn build_room_session(
         return Ok(session);
     }
     let resolved = resolve_room_playback_sources(prepared, quality).await?;
-    build_room_session_from_resolution(prepared, resolved, requested_source_id, preferred_source)
-        .await
+    build_room_session_from_resolution(
+        prepared,
+        mode,
+        resolved,
+        requested_source_id,
+        preferred_source,
+    )
+    .await
 }
 
 fn room_session(detail: &LiveRoomDetail) -> LiveRoomSession {
@@ -622,6 +664,8 @@ fn room_session(detail: &LiveRoomDetail) -> LiveRoomSession {
         selected_source_id: None,
         playback_url: None,
         can_copy_playback_url: false,
+        startup_fallback: None,
+        prefer_fmp4: None,
     }
 }
 
@@ -701,6 +745,7 @@ async fn resolve_room_playback_sources(
 
 async fn build_room_session_from_resolution(
     prepared: &PreparedRoom,
+    mode: RoomPlaybackMode,
     resolved: ResolvedRoomPlayback,
     requested_source_id: Option<&str>,
     preferred_source: Option<PreparedSourcePreference<'_>>,
@@ -723,26 +768,47 @@ async fn build_room_session_from_resolution(
             label: source.label.clone(),
         })
         .collect();
-    let (source, fallback_source) = if let Some(requested_source_id) = requested_source_id {
-        (select_source(&sources, Some(requested_source_id))?, None)
+    let selection = if requested_source_id.is_some() {
+        SourceSelection {
+            selected: select_source(&sources, requested_source_id)?,
+            ..Default::default()
+        }
+    } else if provider.is_windows_bilibili() {
+        bilibili_room_selection(&sources, preferred_source)
     } else {
-        let selection = prepared_source_selection(&sources, preferred_source);
-        (selection.selected, selection.fallback)
+        prepared_source_selection(&sources, preferred_source)
     };
-    let Some(mut source) = source else {
+    let Some(mut source) = selection.selected else {
         return Ok(session);
     };
+    let policy = mode.flv_start_policy(cfg!(windows), &detail.site_id, requested_source_id);
     let playback_url = match provider
-        .open_media(route, detail, &quality, source.source.clone())
+        .open_media(route, detail, &quality, source.source.clone(), policy)
         .await
     {
-        Ok(playback_url) => playback_url,
+        Ok(playback_url) => {
+            let short_window = policy != FlvStartPolicy::Conservative
+                && source.source.protocol == PlaybackProtocol::Flv;
+            session.startup_fallback = (selection.startup_fallback || short_window).then_some(true);
+            playback_url
+        }
         Err(preferred_error) => {
-            let Some(fallback) = fallback_source else {
+            let fallback = if policy == FlvStartPolicy::FragmentedMp4 {
+                Some(source)
+            } else {
+                selection.fallback
+            };
+            let Some(fallback) = fallback else {
                 return Err(preferred_error);
             };
             match provider
-                .open_media(route, detail, &quality, fallback.source.clone())
+                .open_media(
+                    route,
+                    detail,
+                    &quality,
+                    fallback.source.clone(),
+                    FlvStartPolicy::Conservative,
+                )
                 .await
             {
                 Ok(playback_url) => {
@@ -757,6 +823,8 @@ async fn build_room_session_from_resolution(
     session.playback_url = Some(playback_url);
     session.selected_quality = Some(quality.quality);
     session.selected_source_id = Some(source.id.clone());
+    session.prefer_fmp4 =
+        (provider.is_windows_bilibili() && source.is_bilibili_fmp4()).then_some(true);
     Ok(session)
 }
 
@@ -931,6 +999,10 @@ enum Provider {
 }
 
 impl Provider {
+    fn is_windows_bilibili(&self) -> bool {
+        cfg!(windows) && matches!(self, Self::Bilibili(_))
+    }
+
     fn with_playback_cookie(self, route: &ProxyRoute, cookie: String) -> Result<Self, String> {
         match self {
             Self::Bilibili(_) => BilibiliSite::new_with_play_cookie(route, &cookie)
@@ -1002,14 +1074,20 @@ impl Provider {
         detail: &LiveRoomDetail,
         quality: &LivePlayQuality,
         source: PlayUrl,
+        policy: FlvStartPolicy,
     ) -> Result<String, String> {
         let upstream = Url::parse(&source.url).map_err(|_| "直播流地址无效")?;
         let headers = source_headers(&source)?;
         let share_source = self.can_share_source(&headers);
         let client = media_client(route, headers)?;
         if source.protocol == PlaybackProtocol::Hls {
+            let format = if self.is_windows_bilibili() {
+                MediaFormat::BilibiliLiveHls
+            } else {
+                MediaFormat::Hls
+            };
             return RELAY
-                .open_playback(client, upstream, MediaFormat::Hls, share_source)
+                .open_playback(client, upstream, format, share_source)
                 .await;
         }
         let refresh = match self {
@@ -1037,20 +1115,19 @@ impl Provider {
                 client,
                 upstream,
                 share_source,
+                policy,
                 Some(Arc::new(move |event| {
-                    let elapsed_ms = startup_started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+                    let elapsed_ms = startup_started
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64;
                     let (phase, elapsed_ms) = match event {
                         FlvStartupEvent::Headers { .. } => ("flv-headers", elapsed_ms),
                         FlvStartupEvent::FirstInputWrite => ("flv-first-input", elapsed_ms),
-                        FlvStartupEvent::StartWindow { segments, available_ms, target_seconds } => {
-                            if available_ms < 8000
-                                && !(segments >= 3 && available_ms >= u64::from(target_seconds) * 3000)
-                                && segments < 8
-                            {
-                                return;
-                            }
+                        FlvStartupEvent::StartWindow { ready: true, .. } => {
                             ("flv-window-ready", elapsed_ms)
                         }
+                        FlvStartupEvent::StartWindow { ready: false, .. } => return,
                     };
                     crate::diagnostics::enqueue_live_start_stage(phase, elapsed_ms);
                 })),
@@ -1246,16 +1323,36 @@ struct PlayableSource {
     source: PlayUrl,
 }
 
+impl PlayableSource {
+    fn is_bilibili_fmp4(&self) -> bool {
+        self.source.source_id.starts_with("bilibili:fmp4:")
+    }
+}
+
 #[derive(Clone, Copy)]
 struct PreparedSourcePreference<'a> {
     id: Option<&'a str>,
     index: Option<u32>,
 }
 
-#[derive(Clone, Copy)]
+impl PreparedSourcePreference<'_> {
+    fn for_quality(
+        windows_bilibili: bool,
+        source_id: Option<&str>,
+        prefer_fmp4: Option<bool>,
+    ) -> Option<Self> {
+        (windows_bilibili && source_id.is_none() && prefer_fmp4 == Some(true)).then_some(Self {
+            id: None,
+            index: None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 struct SourceSelection<'a> {
     selected: Option<&'a PlayableSource>,
     fallback: Option<&'a PlayableSource>,
+    startup_fallback: bool,
 }
 
 #[derive(Clone)]
@@ -1623,6 +1720,25 @@ fn default_source<'a>(sources: &'a [PlayableSource]) -> Option<&'a PlayableSourc
     sources.iter().min_by_key(|source| source.source.priority)
 }
 
+fn bilibili_room_selection<'a>(
+    sources: &'a [PlayableSource],
+    preference: Option<PreparedSourcePreference<'_>>,
+) -> SourceSelection<'a> {
+    if preference.is_some_and(|saved| saved.id.is_none() && saved.index.is_none())
+        && let Some(fmp4) = sources.iter().find(|item| item.is_bilibili_fmp4())
+    {
+        let fallback = sources
+            .iter()
+            .find(|item| item.source.source_id.starts_with("bilibili:ts:"));
+        return SourceSelection {
+            selected: Some(fmp4),
+            fallback,
+            startup_fallback: fallback.is_some(),
+        };
+    }
+    prepared_source_selection(sources, preference)
+}
+
 fn prepared_source_selection<'a>(
     sources: &'a [PlayableSource],
     preference: Option<PreparedSourcePreference<'_>>,
@@ -1639,20 +1755,40 @@ fn prepared_source_selection<'a>(
             })
     });
     let Some(selected) = preferred.or(default) else {
-        return SourceSelection {
-            selected: None,
-            fallback: None,
-        };
+        return SourceSelection::default();
     };
     SourceSelection {
         selected: Some(selected),
         fallback: default.filter(|default| default.id != selected.id),
+        startup_fallback: false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_automatic_windows_douyu_and_huya_use_short_flv_windows() {
+        let room = RoomPlaybackMode::Room;
+        for (site, expected) in [
+            (SiteId::Douyu, FlvStartPolicy::LowLatency),
+            (SiteId::Huya, FlvStartPolicy::FragmentedMp4),
+        ] {
+            assert_eq!(room.flv_start_policy(true, &site, None), expected);
+            for policy in [
+                room.flv_start_policy(true, &site, Some("line")),
+                room.flv_start_policy(false, &site, None),
+                RoomPlaybackMode::Preview.flv_start_policy(true, &site, None),
+            ] {
+                assert_eq!(policy, FlvStartPolicy::Conservative);
+            }
+        }
+        assert_eq!(
+            room.flv_start_policy(true, &SiteId::Acfun, None),
+            FlvStartPolicy::Conservative
+        );
+    }
 
     fn candidate(id: &str, priority: u32, url: &str) -> PlayUrl {
         PlayUrl::inferred(id, id, priority, url.to_owned(), Default::default())
@@ -2132,6 +2268,79 @@ mod tests {
                 .source_id,
             "primary"
         );
+    }
+
+    #[test]
+    fn bilibili_only_offers_ts_startup_fallback_for_automatic_fmp4_entry() {
+        let sources = playable_sources(
+            vec![
+                candidate(
+                    "bilibili:ts:https://cdn.test",
+                    0,
+                    "https://cdn.test/ts.m3u8",
+                ),
+                candidate(
+                    "bilibili:fmp4:https://cdn.test",
+                    1,
+                    "https://cdn.test/mp4.m3u8",
+                ),
+            ],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        let automatic = Some(PreparedSourcePreference {
+            id: None,
+            index: None,
+        });
+        let entry = bilibili_room_selection(&sources, automatic);
+        assert_eq!(entry.selected.unwrap().id, sources[1].id);
+        assert_eq!(entry.fallback.unwrap().id, sources[0].id);
+        assert!(entry.startup_fallback);
+
+        let switch = PreparedSourcePreference::for_quality(true, None, Some(true));
+        let changed = bilibili_room_selection(&sources, switch);
+        assert!(changed.selected.unwrap().is_bilibili_fmp4());
+        assert!(!changed.fallback.unwrap().is_bilibili_fmp4());
+        assert!(changed.startup_fallback);
+
+        let retry = bilibili_room_selection(&sources, None);
+        assert_eq!(retry.selected.unwrap().id, sources[0].id);
+        assert!(retry.fallback.is_none());
+        assert!(!retry.startup_fallback);
+
+        for single in sources.chunks(1) {
+            let only = bilibili_room_selection(single, automatic);
+            assert_eq!(only.selected.unwrap().id, single[0].id);
+            assert!(only.fallback.is_none());
+            assert!(!only.startup_fallback);
+        }
+
+        for (id, index, expected) in [
+            (Some(sources[0].id.as_str()), Some(1), 0),
+            (Some(sources[1].id.as_str()), None, 1),
+            (None, Some(0), 0),
+            (Some("removed"), Some(1), 1),
+        ] {
+            let saved =
+                bilibili_room_selection(&sources, Some(PreparedSourcePreference { id, index }));
+            assert_eq!(saved.selected.unwrap().id, sources[expected].id);
+            assert_eq!(saved.selected.unwrap().is_bilibili_fmp4(), expected == 1);
+            assert!(!saved.startup_fallback);
+        }
+    }
+
+    #[test]
+    fn quality_switch_only_keeps_fmp4_on_opted_in_windows_bilibili_without_a_line() {
+        for (windows_bilibili, source_id, prefer_fmp4) in [
+            (false, None, Some(true)),
+            (true, Some("chosen"), Some(true)),
+            (true, None, Some(false)),
+            (true, None, None),
+        ] {
+            let preference =
+                PreparedSourcePreference::for_quality(windows_bilibili, source_id, prefer_fmp4);
+            assert!(preference.is_none());
+        }
     }
 
     #[test]

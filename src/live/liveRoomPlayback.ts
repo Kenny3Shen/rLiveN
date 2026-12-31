@@ -1,4 +1,4 @@
-import { batch, cleanup, signal } from "nsh";
+import { batch, cleanup, effect, signal } from "nsh";
 import type { PixelSize, VideoHostProps } from "nsh";
 import { reportFailure } from "../diagnostics";
 import { createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
@@ -6,6 +6,10 @@ import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoomTarget } from "./types";
 
 const MAX_DANMAKU_CATCH_UP_RATE = 1.25;
+const STARTUP_FALLBACK_TIMEOUT_MS = 20_000;
+const FLV_STALL_TIMEOUT_MS = 12_000;
+const FLV_CATCH_UP_START_MS = 6_000;
+const FLV_CATCH_UP_STOP_MS = 3_500;
 
 type StreamRequest =
   | { kind: "open" }
@@ -17,11 +21,13 @@ type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
 type PlaybackApi = Pick<LiveApi,
   "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
-  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveRemuxTimeMs" | "liveStage"
+  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveRemuxTimeMs" | "liveRemuxAheadMs" | "liveStage"
 >;
 type LiveStream = {
   id: number;
   session: LiveRoomSession;
+  onStartupTimeout?: () => void;
+  onStallTimeout?: () => void;
 } & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onProgress" | "onBuffer" | "onEnd" | "onError">>;
 
 export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: LiveRoomPrefetch }) {
@@ -50,12 +56,30 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   const mediaSize = signal<PixelSize | null>(null);
   const playbackConfirmed = signal(false);
   const mediaPosition = signal<number | null>(null);
+  const progressRevision = signal(0);
+  const catchingUp = signal(false);
 
   let disposed = false;
   let requestSequence = 0;
   let nextStreamId = 0;
   let watchRecorded = false;
   let progressListener: ((unixMs: number, reset: boolean) => void) | undefined;
+
+  effect(() => {
+    const confirmed = playbackConfirmed();
+    const onTimeout = confirmed ? stream()?.onStallTimeout : stream()?.onStartupTimeout;
+    if (!onTimeout || !playableUrl() || paused() || pendingKind() || playerError()) return;
+    if (confirmed) progressRevision();
+    const timer = setTimeout(onTimeout, confirmed ? FLV_STALL_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  });
+
+  effect(() => {
+    if (!api.liveStage || !mediaLoaded() || playbackConfirmed() || paused() || pendingKind() || playerError()) return;
+    const loadedAt = Date.now();
+    const timer = setTimeout(() => api.liveStage?.("clock-stalled", Date.now() - loadedAt), 5000);
+    return () => clearTimeout(timer);
+  });
 
   function onMediaProgress(listener: (unixMs: number, reset: boolean) => void) {
     progressListener = listener;
@@ -75,6 +99,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   }
 
   function resetMedia(loading = false) {
+    catchingUp.set(false);
     playbackConfirmed.set(false);
     mediaLoaded.set(false);
     if (!loading) mediaSize.set(null);
@@ -93,6 +118,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
 
   function createStream(target: LiveRoomTarget, next: LiveRoomSession, request: StreamRequest): LiveStream {
     const clock = createLiveMediaClock(request.kind === "reconnect" && request.automatic);
+    const startupFallback = (request.kind === "open" || request.kind === "quality") && next.startupFallback;
+    const shortFlv = startupFallback && (target.siteId === "douyu" || target.siteId === "huya");
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
     let firstMediaMs = 0;
@@ -100,21 +127,26 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     let followRemux = false;
     let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
     let stopped = false;
-    let stalledTimer: number | null = null;
-    let loadedAt: number | null = null;
-    let confirmedStageSent = false;
+    let everConfirmed = false;
     const streamStartedAt = Date.now();
     const current = () => !disposed && !stopped && stream() === media;
 
     function stop(message: string, decodeError = false) {
       if (!current()) return;
       stopped = true;
-      if (stalledTimer !== null) clearTimeout(stalledTimer);
       if (decodeError) reportFailure("live-render");
-      const recover = clock.canReconnect() && pendingKind() === null && playableUrl() !== null;
+      const canReplace = pendingKind() === null && playableUrl() !== null;
+      const failedLoad = canReplace && startupFallback && !playbackConfirmed() && !paused();
       batch(() => {
         resetMedia();
-        if (recover) reconnect(true);
+        if (failedLoad && !everConfirmed) {
+          void requestStream({
+            kind: "reconnect",
+            quality: next.selectedQuality,
+            sourceId: shortFlv ? next.selectedSourceId : null,
+            automatic: false,
+          });
+        } else if (failedLoad || (canReplace && clock.canReconnect())) reconnect(true);
         else playerError.set(message);
       });
     }
@@ -122,11 +154,15 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     const media: LiveStream = {
       id: ++nextStreamId,
       session: next,
+      onStartupTimeout: startupFallback ? () => {
+        if (!playbackConfirmed() && !paused() && pendingKind() === null) stop("等待直播起播超时。");
+      } : undefined,
+      onStallTimeout: shortFlv ? () => {
+        if (playbackConfirmed() && !paused() && pendingKind() === null) stop("直播播放进度长时间未更新。");
+      } : undefined,
       onLoadStart() {
         if (!current()) return;
         loadStartedAt = Date.now();
-        loadedAt = null;
-        if (stalledTimer !== null) clearTimeout(stalledTimer);
         previousTime = null;
         clock.reset();
         resetMedia(true);
@@ -136,13 +172,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         mediaSize.set(size);
         mediaLoaded.set(true);
         buffering.set(false);
-        loadedAt = Date.now();
-        api.liveStage?.("player-loaded", loadedAt - streamStartedAt);
-        stalledTimer = setTimeout(() => {
-          if (current() && loadedAt !== null && !playbackConfirmed()) {
-            api.liveStage?.("clock-stalled", Date.now() - loadedAt);
-          }
-        }, 5000);
+        api.liveStage?.("player-loaded", Date.now() - streamStartedAt);
       },
       onProgress(event) {
         if (!current() || !Number.isFinite(event.currentTime) || event.currentTime < 0) return;
@@ -152,6 +182,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         if (priorMs === null) api.liveStage?.("clock-first", Date.now() - streamStartedAt);
         const reset = priorMs === null || currentMs < priorMs;
         if (reset) {
+          catchingUp.set(false);
           firstMediaMs = currentMs;
           const url = next.playbackUrl;
           const remux = url ? api.liveRemuxTimeMs?.(url, loadStartedAt, 0) : null;
@@ -160,18 +191,24 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
           followRemux = remux != null || start == null;
         } else if (currentMs > priorMs) {
           const delta = currentMs - priorMs;
-          const remux = followRemux && next.playbackUrl
-            ? api.liveRemuxTimeMs?.(next.playbackUrl, loadStartedAt, Math.round(currentMs - firstMediaMs))
+          const remuxTime = followRemux && next.playbackUrl
+            ? api.liveRemuxTimeMs?.(next.playbackUrl, loadStartedAt, Math.round(currentMs - firstMediaMs)) ?? null
             : null;
-          mappedMs = remux == null ? mappedMs + delta
-            : Math.max(mappedMs, Math.min(remux, mappedMs + delta * MAX_DANMAKU_CATCH_UP_RATE));
+          mappedMs = remuxTime == null ? mappedMs + delta
+            : Math.max(mappedMs, Math.min(remuxTime, mappedMs + delta * MAX_DANMAKU_CATCH_UP_RATE));
         }
         previousTime = currentMs;
         progressListener?.(mappedMs, reset);
         if (!clock.advance(event.currentTime)) return;
-        if (stalledTimer !== null) { clearTimeout(stalledTimer); stalledTimer = null; }
-        if (!confirmedStageSent) {
-          confirmedStageSent = true;
+        if (shortFlv) {
+          progressRevision.update((revision) => revision + 1);
+          const ahead = !reset && !paused() && !buffering() && !pendingKind() && next.playbackUrl
+            ? api.liveRemuxAheadMs?.(next.playbackUrl, loadStartedAt, Math.round(currentMs - firstMediaMs))
+            : null;
+          catchingUp.set(ahead != null && ahead >= (catchingUp() ? FLV_CATCH_UP_STOP_MS : FLV_CATCH_UP_START_MS));
+        }
+        if (!everConfirmed) {
+          everConfirmed = true;
           api.liveStage?.("clock-advanced", Date.now() - streamStartedAt);
         }
         playbackConfirmed.set(true);
@@ -182,7 +219,9 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         }
       },
       onBuffer({ isBuffering }) {
-        if (current()) buffering.set(isBuffering);
+        if (!current()) return;
+        if (isBuffering) catchingUp.set(false);
+        buffering.set(isBuffering);
       },
       onEnd: () => stop("直播播放已结束。"),
       onError: ({ message }) => stop(message.trim() || "播放器无法播放此直播流。", true),
@@ -223,7 +262,10 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     const preparation = request.kind === "open" ? api.roomPreparation : undefined;
     if (!preparation) {
       const quality = request.kind === "open" ? null : request.quality;
-      return "sourceId" in request && request.sourceId !== null
+      if (request.kind === "quality" && session()?.preferFmp4) {
+        return api.openRoom(target, quality, null, true);
+      }
+      return "sourceId" in request
         ? api.openRoom(target, quality, request.sourceId)
         : api.openRoom(target, quality);
     }
@@ -419,6 +461,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     mediaSize: () => mediaSize(),
     playbackConfirmed: () => playbackConfirmed(),
     mediaPosition: () => mediaPosition(),
+    rate: () => catchingUp() && !paused() && !pendingKind() ? 1.05 : 1,
     onMediaProgress,
     isCurrentTarget,
     open,
@@ -431,7 +474,10 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     retryRequest,
     reconnect: () => reconnect(false),
     dismissFailure: () => failureDismissed.set(true),
-    togglePause: () => paused.update((value) => !value),
+    togglePause: () => {
+      catchingUp.set(false);
+      paused.update((value) => !value);
+    },
     toggleAudioOnly: () => audioOnly.update((value) => !value),
   };
 }

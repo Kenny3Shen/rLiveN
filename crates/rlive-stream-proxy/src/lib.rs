@@ -14,6 +14,6 @@ mod timeline;
 pub use media::ffmpeg_path;
 pub use media::{DashTrack, MediaFormat, MediaRelay};
 #[cfg(feature = "flv-remux")]
-pub use media::{FlvStartupEvent, FlvStartupObserver};
+pub use media::{FlvStartPolicy, FlvStartupEvent, FlvStartupObserver};
 pub use sessions::{PendingListener, RelaySessions};
 pub use storage::{configure_temp_directory, media_temp_directory};

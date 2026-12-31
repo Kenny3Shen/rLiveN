@@ -21,7 +21,7 @@ mod flv;
 pub use self::dash::DashTrack;
 
 #[cfg(feature = "flv-remux")]
-pub use self::flv::{FlvStartupEvent, FlvStartupObserver, ffmpeg_path};
+pub use self::flv::{FlvStartPolicy, FlvStartupEvent, FlvStartupObserver, ffmpeg_path};
 
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
 const MANIFEST_CLAIM_WINDOW: Duration = Duration::from_secs(1);
@@ -35,6 +35,7 @@ enum RelayUse {
 pub enum MediaFormat {
     Mp4,
     Hls,
+    BilibiliLiveHls,
     Raw,
 }
 
@@ -100,6 +101,7 @@ fn shareable_url(url: &Url) -> bool {
 }
 
 struct HlsState {
+    bilibili_start: Option<hls::BilibiliStart>,
     first_manifest: Mutex<Option<oneshot::Receiver<PrefetchedManifest>>>,
     first_segment: Mutex<Option<FirstSegment>>,
     resources: HlsResources,
@@ -215,24 +217,27 @@ impl MediaRelay {
             .bind(&prefix)
             .await
             .map_err(|_| "本机媒体端口无法打开")?;
-        let (sender, receiver) =
-            if format == MediaFormat::Hls && matches!(usage, RelayUse::Playback { .. }) {
-                let (sender, receiver) = oneshot::channel();
-                (Some(sender), Some(receiver))
-            } else {
-                (None, None)
-            };
+        let is_hls = matches!(format, MediaFormat::Hls | MediaFormat::BilibiliLiveHls);
+        let (sender, receiver) = if is_hls && matches!(usage, RelayUse::Playback { .. }) {
+            let (sender, receiver) = oneshot::channel();
+            (Some(sender), Some(receiver))
+        } else {
+            (None, None)
+        };
         let (entry, content_type) = match format {
             MediaFormat::Mp4 => ("/preview.mp4", "video/mp4"),
             MediaFormat::Raw => ("/recording-media", "application/octet-stream"),
-            MediaFormat::Hls => ("/index.m3u8", "application/octet-stream"),
+            MediaFormat::Hls | MediaFormat::BilibiliLiveHls => {
+                ("/index.m3u8", "application/octet-stream")
+            }
         };
         let local_base = format!("{}{prefix}", pending.origin());
         let local_url = format!("{local_base}{entry}");
-        let (hls, live_timeline) = if format == MediaFormat::Hls {
+        let (hls, live_timeline) = if is_hls {
             let timeline = Arc::new(LiveTimeline::default());
             (
                 Some(HlsState {
+                    bilibili_start: (format == MediaFormat::BilibiliLiveHls).then(Default::default),
                     first_manifest: Mutex::new(receiver),
                     first_segment: Mutex::new(None),
                     resources: HlsResources::default(),
@@ -325,6 +330,16 @@ impl MediaRelay {
     ) -> Option<i64> {
         self.live_timeline(local_url)?
             .remux_time_ms(since_ms, elapsed_ms)
+    }
+
+    pub fn live_remux_ahead_ms(
+        &self,
+        local_url: &str,
+        since_ms: i64,
+        elapsed_ms: i64,
+    ) -> Option<i64> {
+        self.live_timeline(local_url)?
+            .remux_ahead_ms(since_ms, elapsed_ms)
     }
 
     fn live_timeline(&self, local_url: &str) -> Option<Arc<LiveTimeline>> {
@@ -638,6 +653,14 @@ impl Preview {
                     hls.pin.remember(response.url());
                 }
                 let missing = format!("{}/unavailable", self.local_base);
+                let body = if primary
+                    && method == "GET"
+                    && let Some(start) = &hls.bilibili_start
+                {
+                    start.trim(&body).unwrap_or(body)
+                } else {
+                    body
+                };
                 let body = hls::rewrite_hls_manifest(
                     &body,
                     response.url(),
@@ -751,6 +774,12 @@ mod tests {
     use tokio::time::timeout;
 
     async fn playback() -> (MediaRelay, Client, TcpListener, String) {
+        playback_with_format(MediaFormat::Hls).await
+    }
+
+    async fn playback_with_format(
+        format: MediaFormat,
+    ) -> (MediaRelay, Client, TcpListener, String) {
         let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!(
             "http://{}/index.m3u8",
@@ -764,7 +793,7 @@ mod tests {
             .unwrap();
         let relay = MediaRelay::default();
         let local = relay
-            .open_playback(client.clone(), url, MediaFormat::Hls, false)
+            .open_playback(client.clone(), url, format, false)
             .await
             .unwrap();
         (relay, client, origin, local)
@@ -882,6 +911,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bilibili_playback_starts_timeline_at_the_retained_keyframe() {
+        let manifest = concat!(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-START:TIME-OFFSET=0\n",
+            "#EXT-X-MEDIA-SEQUENCE:41\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n",
+            "#EXT-BILI-AUX:0|K|1|2\n#EXTINF:1.00,\n41.m4s\n",
+            "#EXT-BILI-AUX:1|N|1|2\n#EXTINF:1.00,\n42.m4s\n",
+            "#EXT-BILI-AUX:2|K|1|2\n#EXTINF:1.00,\n43.m4s\n",
+            "#EXT-BILI-AUX:3|N|1|2\n#EXTINF:1.00,\n44.m4s\n",
+        );
+        let since = unix_ms_now();
+        let (relay, client, origin, local) =
+            playback_with_format(MediaFormat::BilibiliLiveHls).await;
+        let segments = fetch_live_manifest(&origin, &client, &local, manifest).await;
+        let received = unix_ms_now();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(relay.live_segment_start_ms(&local, since), None);
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /43.m4s ").await;
+            write_media_response(&mut socket, "200 OK", "video/mp4", b"key").await;
+        };
+        let (response, ()) = tokio::join!(client.get(&segments[0]).send(), upstream);
+        assert_eq!(response.unwrap().text().await.unwrap(), "key");
+        let anchor = relay.live_segment_start_ms(&local, since).unwrap();
+        assert!((since..=received).contains(&(anchor + 2_000)));
+        let refreshed = format!("{manifest}#EXT-BILI-AUX:4|K|1|2\n#EXTINF:1.00,\n45.m4s\n");
+        let next = fetch_live_manifest(&origin, &client, &local, &refreshed).await;
+        assert_eq!(next.len(), 3);
+        assert!(next.starts_with(&segments));
+        assert_eq!(relay.live_segment_start_ms(&local, since), Some(anchor));
+        assert!(relay.close_all_and_wait().await);
+
+        let (relay, client, origin, local) = playback().await;
+        let original = fetch_live_manifest(&origin, &client, &local, manifest).await;
+        assert_eq!(original.len(), 4);
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
     async fn live_segment_start_uses_first_actual_get_and_keeps_first_observation() {
         let (relay, client, origin, local) = playback().await;
         let since = unix_ms_now();
@@ -920,6 +987,7 @@ mod tests {
         let (response, ()) = tokio::join!(request, upstream);
         assert_eq!(response.unwrap().text().await.unwrap(), "second");
         let second_start = relay.live_segment_start_ms(&local, since).unwrap();
+        assert_eq!(relay.live_remux_ahead_ms(&local, since, 0), None);
 
         let since_first_segment = unix_ms_now().saturating_add(1);
         tokio::time::sleep(Duration::from_millis(2)).await;
@@ -939,6 +1007,24 @@ mod tests {
         );
         assert!(relay.close_all_and_wait().await);
         assert_eq!(relay.live_segment_start_ms(&local, 0), None);
+    }
+
+    #[tokio::test]
+    async fn remux_ahead_requires_the_active_playback_url() {
+        let (relay, _client, _origin, local) = playback().await;
+        let timeline = relay.live_timeline(&local).unwrap();
+        timeline.observe_manifest(
+            "#EXTM3U\n#EXTINF:4,\nsegment-000000001.ts\n",
+            &Url::parse(&local).unwrap(),
+            &live_hls_prefix(&local).unwrap(),
+            100_000,
+        );
+        timeline.record_segment("segment-000000001.ts", 100_010, Some(100_000));
+        assert_eq!(relay.live_remux_ahead_ms(&local, 0, 500), Some(3_500));
+        let other = local.replace("index.m3u8", "other.m3u8");
+        assert_eq!(relay.live_remux_ahead_ms(&other, 0, 500), None);
+        relay.close(&local);
+        assert_eq!(relay.live_remux_ahead_ms(&local, 0, 500), None);
     }
 
     #[tokio::test]
