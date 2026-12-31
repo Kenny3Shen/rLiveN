@@ -3,6 +3,7 @@ import { ProfileQr, type ImportedProfileSummary } from "rlive-native";
 import { siteLabel } from "../shared/siteId";
 import { isMobile } from "../shell/device";
 import { Button, Dialog, Switch } from "../ui";
+import { dialogFooterClass } from "../ui/styles";
 import type { SecureLanSource } from "./LanSyncSettingsSection";
 import { settingsSwitchStyle } from "./SettingsSectionFrame";
 
@@ -214,7 +215,7 @@ export function ProfileQrDialog(props: {
       <If when={isMobile} else={body}>
         <Scroll class="min-h-0 flex-1">{body}</Scroll>
       </If>
-      <View class="flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4">
+      <View class={dialogFooterClass}>
         <Button label={confirming() ? "取消" : "关闭"} size="sm" disabled={phase() === "importing"} testID="qr-profile-close" onPress={close} />
         <If when={!manual && editable()}>
           <Button

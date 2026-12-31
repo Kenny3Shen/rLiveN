@@ -658,13 +658,16 @@ test("删除与清空都调用真实命令，取消确认时不改动数据", as
   await waitForGone(app, "text:猫猫直播间");
   expect(calls.historyRemove).toEqual([["bilibili", "room-cat"]]);
 
-  app.onDialog(() => "取消");
   await app.press("label:清空观看历史");
+  await app.press("id:history-clear-dialog-cancel");
+  await app.press("label:清空观看历史");
+  await app.keyboard.press("escape");
+  await waitForGone(app, "id:history-clear-dialog");
   expect(calls.historyClear).toBe(0);
   expect(app.shows("text:游戏直播间")).toBe(true);
 
-  app.onDialog(() => "清空");
   await app.press("label:清空观看历史");
+  await app.press("id:history-clear-dialog-confirm");
   await app.waitFor("text:已清空观看历史");
   expect(calls.historyClear).toBe(1);
   expect(app.shows("text:游戏直播间")).toBe(false);
@@ -688,16 +691,16 @@ test("视频和弹幕历史各自删除、清空，不调用其他视图命令",
   await waitForGone(app, "text:视频一号");
   expect(calls.videoHistoryRemove).toEqual([["ugc", "BV1"]]);
 
-  app.onDialog(() => "清空");
   await app.press("label:清空视频历史");
+  await app.press("id:history-clear-dialog-confirm");
   await app.waitFor("text:已清空视频历史");
   expect(calls.videoHistoryClear).toBe(1);
   expect(app.shows("text:视频二号")).toBe(false);
 
   await app.press("id:history-tab-danmaku");
   await app.waitFor("text:这是一条已发送弹幕");
-  app.onDialog(() => "清空");
   await app.press("label:清空弹幕历史");
+  await app.press("id:history-clear-dialog-confirm");
   await app.waitFor("text:已清空弹幕历史");
   expect(calls.danmakuSendHistoryClearAll).toBe(1);
   expect(calls.historyClear).toBe(0);

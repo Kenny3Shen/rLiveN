@@ -1,10 +1,11 @@
-import { cleanup, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
-import { Dialog, Input, Radio, RadioGroup, Switch } from "nsh/base";
+import { Input, Radio, RadioGroup, Switch } from "nsh/base";
 import type { ScrollbarTheme } from "nsh/base";
 import { Recording, type NativeAssPreferences, type NativeRecordingItem } from "rlive-native";
 import { SettingsSectionFrame, settingsSwitchStyle } from "../settings/SettingsSectionFrame";
-import { Button, Icon, LoadingIndicator } from "../ui";
+import { Button, Dialog, Icon, LoadingIndicator } from "../ui";
+import { fieldSurfaceClass } from "../ui/styles";
 import { recordingMessage } from "./recordingController";
 
 type AssOverflowPolicy = NativeAssPreferences["overflowPolicy"];
@@ -129,9 +130,9 @@ export function AssExportDialog(props: {
       role="dialog"
       accessibilityLabel="ASS 导出样式"
       accessibilityDescription="设置录制弹幕导出为 ASS 字幕时的画布、字体、排版和过滤选项。"
-      animation={reduceMotion() ? "none" : "fade"}
-      backdropClass="bg-overlay backdrop-blur-xs"
-      class="absolute left-1/2 top-1/2 flex-col h-[540px] max-h-[92%] w-[680px] max-w-[92%] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
+      animation="fade"
+      backdropClass="backdrop-blur-xs"
+      class="absolute left-1/2 top-1/2 flex-col h-[540px] max-h-[92%] w-[680px] max-w-[92%] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px]"
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
       onOpenChange={({ open }) => {
@@ -293,7 +294,7 @@ export function AssExportDialog(props: {
                         <Radio
                           checked={current().overflowPolicy === option().value}
                           onChange={() => update({ overflowPolicy: option().value })}
-                          class="h-8 flex-1 items-center justify-center rounded-lg border border-border bg-background checked:border-primary checked:bg-primary/10 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                          class={`${fieldSurfaceClass} h-8 flex-1 items-center justify-center rounded-lg checked:border-primary checked:bg-selection hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-ring`}
                         >
                           <Text class="text-xs font-medium text-foreground">{option().label}</Text>
                         </Radio>
@@ -447,7 +448,7 @@ export function AssExportDialog(props: {
 }
 
 const inputClass =
-  "h-8 rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  `${fieldSurfaceClass} h-8 rounded-(--radius) px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring`;
 
 function Field(props: { label: string; children: JSX.Element; class?: string }) {
   return (
@@ -489,7 +490,7 @@ function AssNumberField(props: {
   return (
     <View class="w-[136px] gap-1.5">
       <Text class="text-sm font-medium text-foreground">{props.label}</Text>
-      <View class="h-8 flex-row items-center rounded-(--radius) border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring">
+      <View class={`${fieldSurfaceClass} h-8 flex-row items-center rounded-(--radius) px-2.5 focus-within:ring-2 focus-within:ring-ring`}>
         <Input
           value={displayedText()}
           keyboardType="decimal-pad"
@@ -524,7 +525,7 @@ function SwitchRow(props: {
 }) {
   return (
     <View
-      class={`${props.class ?? "w-[300px]"} min-h-10 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border-subtle bg-background/60 px-3 py-2`}
+      class={`${props.class ?? "w-[300px]"} min-h-10 flex-row items-center justify-between gap-3 rounded-(--radius) border border-border-subtle bg-field/60 px-3 py-2`}
     >
       <View class="min-w-0 flex-1">
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>

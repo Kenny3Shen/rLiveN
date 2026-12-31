@@ -53,7 +53,7 @@ export function LiveRoomSettingsPanel(props: {
           role="group"
           accessibilityLabel={field === "shieldWords" ? "管理屏蔽词" : "管理屏蔽用户"}
           focusable={false}
-          class="absolute inset-0 z-30 bg-popover"
+          class="absolute inset-0 z-30"
           onPress={() => undefined}
         >
           <DanmakuFilterRuleEditor field={field} state={filter} onClose={closeRuleEditor} />

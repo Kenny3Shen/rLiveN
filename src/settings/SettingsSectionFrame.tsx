@@ -149,7 +149,7 @@ function SettingsHelp(props: { title: string; hint?: string; compact?: boolean }
           icon="info"
           iconSize={isMobile ? (props.compact ? 14 : 16) : 14}
           size="iconXs"
-          class={isMobile ? "rounded-full hover:bg-transparent" : "size-4 rounded-full hover:bg-transparent"}
+          class={isMobile ? "rounded-full" : "size-4 rounded-full"}
           onPress={isMobile ? () => void AlertDialog.show({
             title: props.title,
             description: hint(),

@@ -1,8 +1,9 @@
-import { cleanup, reduceMotion, resource, signal, Text, View } from "nsh";
-import { Dialog, Input, Select } from "nsh/base";
+import { cleanup, resource, signal, Text, View } from "nsh";
+import { Input, Select } from "nsh/base";
 import { UnfollowDialog } from "../follow/UnfollowDialog";
 import type { AnchorFollowApi } from "../follow/types";
-import { Button, Icon } from "../ui";
+import { Button, Dialog, Icon } from "../ui";
+import { backdropClass, dialogFooterClass, fieldSurfaceClass, popupClass, selectItemClass, selectTriggerClass } from "../ui/styles";
 
 const UNGROUPED = "__ungrouped";
 
@@ -56,9 +57,8 @@ export function LiveRoomFollowDialog(props: {
           role="dialog"
           accessibilityLabel={title()}
           testID="live-room-follow-dialog"
-          animation={reduceMotion() ? "none" : "fade"}
-          backdropClass="bg-overlay"
-          class="m-auto w-[416px] max-w-full overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+          animation="fade"
+          class="m-auto w-[416px] max-w-full overflow-hidden"
           closeOnEscape={!busy()}
           closeOnBackdropPress={!busy()}
           onOpenChange={({ open }) => { if (!open && !busy()) props.onCancel(); }}
@@ -74,10 +74,11 @@ export function LiveRoomFollowDialog(props: {
                 testID="live-room-follow-group"
                 disabled={busy() || groups.state() === "pending"}
                 onChange={({ value }) => selected.set(value ?? UNGROUPED)}
-                popupClass="rounded-lg border border-border bg-popover p-1 shadow-lg"
-                itemClass="rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-muted focus:bg-muted selected:bg-muted"
+                popupClass={`${popupClass} rounded-lg p-1`}
+                backdropClass={backdropClass}
+                itemClass={`${selectItemClass} px-2`}
                 trigger={
-                  <View class="min-h-8 flex-row items-center gap-2 rounded-lg border border-input bg-background px-3 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
+                  <View class={`${selectTriggerClass} min-h-8 flex-row items-center gap-2 rounded-lg px-3`}>
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{items().find((item) => item.value === selected())?.title ?? "未分组"}</Text>
                     <Icon name="chevron-down" size={14} tone="muted" />
                   </View>
@@ -97,7 +98,7 @@ export function LiveRoomFollowDialog(props: {
                   maxLength={32}
                   autoCorrect={false}
                   disabled={busy()}
-                  class="min-h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  class={`${fieldSurfaceClass} min-h-8 min-w-0 flex-1 rounded-lg px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
                   onChange={({ value }) => { name.set(value); createError.set(null); }}
                 />
                 <Button label="新建" size="sm" loading={creating()} disabled={busy() || !name().trim()} onPress={() => void createGroup()} />
@@ -107,7 +108,7 @@ export function LiveRoomFollowDialog(props: {
               {(error) => <Text role="alert" class="text-sm text-destructive">{error()}</Text>}
             </If>
           </View>
-          <View class="flex-row justify-end gap-2 border-t border-border bg-muted/50 p-4">
+          <View class={dialogFooterClass}>
             <Button label="取消" size="sm" disabled={busy()} onPress={props.onCancel} />
             <Button
               label="确认关注"

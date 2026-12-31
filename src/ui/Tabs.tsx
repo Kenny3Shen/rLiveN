@@ -12,7 +12,7 @@ export function Tabs(props: TabsProps) {
     <BaseTabs
       {...native}
       class={`relative min-w-0 ${props.orientation === "vertical" ? "flex-col" : "flex-row"} gap-1 rounded-(--radius) bg-muted p-1 ${own.class ?? ""}`}
-      indicatorClass={`${props.orientation === "vertical" ? "inset-x-1" : "inset-y-1"} rounded-lg bg-background shadow-sm ${own.indicatorClass ?? ""}`}
+      indicatorClass={`${props.orientation === "vertical" ? "inset-x-1" : "inset-y-1"} rounded-lg bg-selection shadow-sm ${own.indicatorClass ?? ""}`}
     />
   );
 }
@@ -23,7 +23,7 @@ export function Tab(props: TabProps) {
   return (
     <BaseTab
       {...native}
-      class={`group min-h-8 min-w-0 flex-row items-center justify-center gap-2 rounded-lg px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-background/50 hover:text-foreground active:bg-background/80 selected:text-foreground ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
+      class={`group min-h-8 min-w-0 flex-row items-center justify-center gap-2 rounded-lg px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground active:bg-interactive-pressed selected:text-selection-foreground ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
     />
   );
 }

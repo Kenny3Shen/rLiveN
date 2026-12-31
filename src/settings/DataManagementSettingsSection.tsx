@@ -294,7 +294,7 @@ export function DataManagementSettingsSection(props: {
             autoCorrect={false}
             placeholder={cacheLoading() ? "正在读取缓存目录…" : "缓存目录读取失败"}
             accessibilityLabel="缓存目录"
-            class={`mx-px mt-2.5 self-stretch rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground ${isMobile ? "h-10" : "h-8"}`}
+            class={`mx-px mt-2.5 self-stretch px-2.5 text-sm ${isMobile ? "h-10" : "h-8"}`}
           />
 
           <Text

@@ -11,10 +11,10 @@ import {
   type InputRef,
   type ListRef,
 } from "nsh";
-import { Input, Select, type ScrollbarTheme } from "nsh/base";
-import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Input, type ScrollbarTheme } from "nsh/base";
+import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList, Select } from "../ui";
 import { createTabTransition, skeletonMotion } from "../ui/motion";
-import { browseWidthClass } from "../ui/styles";
+import { browseWidthClass, filterTriggerClass, searchFrameClass } from "../ui/styles";
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
@@ -331,7 +331,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               triggerTestID="iptv-filters-toggle"
               summary={filterSummary()}
               search={
-                <View class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 flex-1" : "h-8"}`}>
+                <View class={`${searchFrameClass} gap-1 px-2 ${isMobile ? "min-h-12 flex-1" : "h-8"}`}>
                   <Icon name="search" size={16} />
                   <Input
                     testID="iptv-search"
@@ -367,11 +367,9 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                 accessibilityLabel="按可用状态筛选"
                 testID="iptv-availability-filter"
                 offset={4}
-                popupClass="rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-                backdropClass="bg-background/45"
-                itemClass="rounded-lg px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium"
+                itemClass="rounded-lg px-2.5 py-2"
                 trigger={
-                  <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input bg-background px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+                  <View class={filterTriggerClass}>
                     <Icon name="activity" size={14} tone="foreground" />
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{availabilityTitle()}</Text>
                     <Icon name="chevron-down" size={14} />

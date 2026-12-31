@@ -2,6 +2,7 @@ import { computed, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { filterIptvChannels } from "../features/iptv/filterChannels";
 import { Button, Icon, IconButton } from "../ui";
+import { searchFrameClass } from "../ui/styles";
 import { IptvChannelLogo } from "./IptvChannelLogo";
 import type { IptvChannel } from "./types";
 
@@ -33,7 +34,7 @@ export function IptvChannelSidebar(props: {
         testID="iptv-player-channel-search-frame"
         role="group"
         accessibilityLabel="频道搜索"
-        class="h-8 shrink-0 flex-row items-center rounded-(--radius) border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring"
+        class={`${searchFrameClass} h-8 shrink-0 px-2`}
       >
         <Icon name="search" size={16} tone="muted" />
         <Input

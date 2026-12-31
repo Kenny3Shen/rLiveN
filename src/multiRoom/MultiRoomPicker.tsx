@@ -5,12 +5,11 @@ import {
   linkedSignal,
   List,
   resource,
-  reduceMotion,
   signal,
   Text,
   View,
 } from "nsh";
-import { Dialog, Input, Select } from "nsh/base";
+import { Input, Select } from "nsh/base";
 import {
   anchorDisplayName,
   anchorFollowShortStatusLabel,
@@ -26,12 +25,14 @@ import { LIVE_SITE_IDS } from "../shared/siteId";
 import {
   Badge,
   Button,
+  Dialog,
   Icon,
   IconButton,
   LoadingIndicator,
   Separator,
 } from "../ui";
 import { SiteLogo } from "../ui/SiteLogo";
+import { backdropClass, fieldSurfaceClass, popupClass, selectItemClass, selectTriggerClass } from "../ui/styles";
 import type { AnchorFollowsApi } from "./multiRoomApi";
 import {
   liveRoomToCandidate,
@@ -57,7 +58,7 @@ const SITE_ITEMS = LIVE_SITE_IDS.map((siteId) => ({
 }));
 
 const inputClass =
-  "h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
+  `${fieldSurfaceClass} h-9 rounded-lg px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring`;
 
 type NativeFollow = AnchorFollowItem & { siteId: LiveSiteId };
 
@@ -165,11 +166,10 @@ export function MultiRoomPicker(props: {
     <Dialog
       testID="multi-room-picker"
       open={props.open()}
-      animation={reduceMotion() ? "none" : "fade"}
+      animation="fade"
       accessibilityLabel="添加直播间"
       accessibilityDescription="从关注列表选择主播，或输入平台房间号"
-      class="m-auto h-[460px] max-h-[84%] w-[720px] min-w-0 max-w-[92%] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
-      backdropClass="bg-overlay"
+      class="m-auto h-[460px] max-h-[84%] w-[720px] min-w-0 max-w-[92%] flex-col overflow-hidden rounded-2xl"
       onOpenChange={({ open }) => props.onOpenChange(open)}
     >
       <View class="min-h-0 min-w-0 flex-1 flex-col gap-4 p-4">
@@ -207,8 +207,9 @@ export function MultiRoomPicker(props: {
                 disabled={manualPending() || full()}
                 accessibilityLabel="添加直播间的平台"
                 testID="multi-room-picker-platform"
-                popupClass="min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-                itemClass="rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted"
+                popupClass={`${popupClass} min-w-40 p-1`}
+                backdropClass={backdropClass}
+                itemClass={`${selectItemClass} px-2.5 py-2`}
                 onChange={({ value }) => {
                   const next = LIVE_SITE_IDS.find((site) => site === value);
                   if (!next) return;
@@ -216,7 +217,7 @@ export function MultiRoomPicker(props: {
                   manualError.set(null);
                 }}
                 trigger={
-                  <View class="h-9 w-full flex-row items-center gap-2 rounded-lg border border-input bg-background px-2.5 outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
+                  <View class={`${selectTriggerClass} h-9 w-full flex-row items-center gap-2 rounded-lg px-2.5`}>
                     <SiteLogo siteId={siteId()} className="size-4" />
                     <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
                       {SITE_SHORT_LABELS[siteId()]}

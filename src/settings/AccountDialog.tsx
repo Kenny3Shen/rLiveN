@@ -2,6 +2,7 @@ import { cleanup, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Accounts, BilibiliTv } from "rlive-native";
 import { SITE_LABELS } from "../shared/siteId";
 import { Button, Dialog, Input } from "../ui";
+import { dialogFooterClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 import { QrLoginDialog } from "./QrLoginDialog";
 import type { AccountSite } from "./webAccountSession";
@@ -125,7 +126,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
           value={draft()}
           onChange={({ value }) => draft.set(value)}
           onSubmit={() => void submitCookie()}
-          class={`rounded-(--radius) border border-input bg-background px-2.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
+          class={`px-2.5 ${isMobile ? "min-h-12 text-base" : "h-8 text-sm"}`}
         />
       </If>
       <If when={mode === "clear"}>
@@ -151,7 +152,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
       testID={`account-${site}-${mode}-dialog`}
       role={mode === "clear" ? "alertdialog" : "dialog"}
       accessibilityLabel={title}
-      backdropClass="bg-overlay backdrop-blur-xs"
+      backdropClass="backdrop-blur-xs"
       class={compact()
         ? "mx-auto h-24 w-[640px] max-w-[86%] flex-row items-center overflow-hidden rounded-[16.8px]"
         : `m-auto w-[416px] max-w-full flex-col overflow-hidden rounded-[16.8px] ${isMobile ? "h-72 max-h-[90%] max-w-[92%]" : ""}`}
@@ -165,9 +166,7 @@ export function AccountDialog(props: { editor: AccountEditor; onClose: () => voi
       <If when={isMobile} else={body}>
         <Scroll class="min-h-0 min-w-0 flex-1 self-stretch">{body}</Scroll>
       </If>
-      <View
-        class={compact() ? "shrink-0 flex-row gap-2 pr-2" : "flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4"}
-      >
+      <View class={compact() ? "shrink-0 flex-row gap-2 pr-2" : dialogFooterClass}>
         <Button
           label="取消"
           size="sm"

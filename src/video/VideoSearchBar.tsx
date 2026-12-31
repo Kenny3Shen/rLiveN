@@ -4,6 +4,7 @@ import { isMobile } from "../shell/device";
 import { IconButton } from "../ui";
 import { SearchInput } from "../ui/SearchField";
 import { SearchPopup } from "../ui/SearchPopup";
+import { searchFrameClass } from "../ui/styles";
 import type { VideoSearchRoute } from "./routes";
 import { videoSearchHistory } from "./videoSearchHistory";
 
@@ -75,7 +76,7 @@ export function VideoSearchBar(props: {
       ref={(node) => anchor.set(node)}
       onLayout={({ bounds }) => width.set(bounds.size.width)}
       onFocusOut={() => close(false)}
-      class={`min-w-0 flex-row items-center gap-1 rounded-(--radius) border border-input bg-background pl-2.5 pr-1 focus-within:ring-2 focus-within:ring-ring ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}
+      class={`${searchFrameClass} gap-1 pl-2.5 pr-1 ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}
     >
       <SearchInput
         testID="video-search-input"

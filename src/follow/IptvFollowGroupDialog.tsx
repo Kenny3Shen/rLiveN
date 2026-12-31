@@ -134,7 +134,7 @@ export function FollowGroupManagerDialog(props: {
           <Text class="text-sm text-muted-foreground">{copy.description}</Text>
         </View>
 
-        <View class="gap-2 rounded-(--radius) border border-border bg-background/50 p-3">
+        <View class="gap-2 rounded-(--radius) border border-border bg-field/50 p-3">
           <Text class="text-sm font-medium text-foreground">
             {editing() === null ? `新建${noun}` : `重命名“${editing()?.name}”`}
           </Text>
@@ -212,7 +212,7 @@ export function FollowGroupManagerDialog(props: {
           </View>
 
           <If when={props.groups().length === 0}>
-            <View class="items-center gap-2 rounded-(--radius) border border-border bg-background/60 p-6">
+            <View class="items-center gap-2 rounded-(--radius) border border-border bg-field/60 p-6">
               <Text class="text-sm font-medium text-foreground">还没有自定义{noun}</Text>
               <Text class="text-center text-sm text-muted-foreground">
                 输入名称创建后，可在这里重命名或删除。

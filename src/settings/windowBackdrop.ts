@@ -22,6 +22,13 @@ export const backdropWriteFailed = () => writeFailed();
 function materialPalette(palette: typeof theme.cssVars.light) {
   return {
     ...palette,
+    field: palette["material-field"],
+    input: palette["material-input"],
+    popover: palette["material-popover"],
+    "popup-border": palette["material-input"],
+    overlay: palette["material-overlay"],
+    muted: palette["material-muted"],
+    secondary: palette["material-secondary"],
     card: palette["material-card"],
     "card-elevated": palette["material-card-elevated"],
     sidebar: palette["material-sidebar"],

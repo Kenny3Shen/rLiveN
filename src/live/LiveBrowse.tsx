@@ -25,7 +25,7 @@ import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, Pa
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
-import { browseWidthClass } from "../ui/styles";
+import { browseWidthClass, popupClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
@@ -351,7 +351,7 @@ function LiveRoomResults(props: {
       <If when={cardActions.notice()}>
         {(notice) => (
           <View
-            class={`absolute bottom-4 right-[46px] z-20 max-w-[28rem] rounded-(--radius) border bg-popover px-3 py-2 shadow-md ${notice().failed ? "border-destructive/45" : "border-border"}`}
+            class={`${popupClass} absolute bottom-4 right-[46px] z-20 max-w-[28rem] px-3 py-2 ${notice().failed ? "border-destructive/45" : ""}`}
             style={{ pointerEvents: "none" }}
           >
             <Text
@@ -562,7 +562,7 @@ export function LiveBrowse(props: {
           side="bottom"
           open={catalogOpen() && hasBrowsableSites()}
           accessibilityLabel="全部分类"
-          popupClass="h-[85%] flex-col overflow-hidden bg-popover pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          popupClass="h-[85%] flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
           closeOnSwipe
           grabber
           grabberAccessibilityLabel="下滑关闭全部分类"

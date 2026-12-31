@@ -10,7 +10,6 @@ import {
   View,
   type ListRef,
 } from "nsh";
-import { Select } from "nsh/base";
 import { Settings } from "rlive-native";
 import {
   ALL_FOLLOW_GROUP_ID,
@@ -26,8 +25,9 @@ import type { LiveRoomTarget } from "../live/types";
 import { anchorRecordingMenu } from "../recording/anchorRecordingMenu";
 import type { RecordingController } from "../recording/recordingController";
 import { formatFollowLiveDuration } from "../shared/formatFollowLiveDuration";
-import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
+import { Badge, Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Select, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { filterTriggerClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 import {
   anchorFollowBelongsToGroup,
@@ -63,10 +63,8 @@ const LOAD_FAILURE = "无法读取本机保存的主播关注，请确认 rLive 
 const CHECK_STATUSES_FAILURE =
   "无法完成开播状态检查，请确认网络可用后重试。";
 const PREFERENCES_FALLBACK = "平台偏好读取失败，已临时显示全部平台。";
-const SELECT_POPUP_CLASS =
-  "min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-(--radius) px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
+const SELECT_ITEM_CLASS = "rounded-(--radius) px-2.5 py-2";
+const SELECT_LABEL_CLASS = "text-sm text-popover-foreground group-selected:text-selection-foreground";
 const ALL_PLATFORMS_FILTER = "all";
 const STATUS_FILTERS: { value: AnchorFollowStatusFilter; title: string }[] = [
   { value: "all", title: "全部状态" },
@@ -565,18 +563,17 @@ export function AnchorFollowPage(props: {
               accessibilityLabel="按平台筛选主播关注"
               testID="anchor-follow-platform-filter"
               offset={4}
-              popupClass={SELECT_POPUP_CLASS}
-              backdropClass="bg-background/45"
+              popupClass="min-w-40"
               itemClass={SELECT_ITEM_CLASS}
               renderItem={(entry) => (
                 <View
                   testID={`anchor-follow-platform-filter-option:${entry.value}`}
                 >
-                  <Text class="text-sm text-popover-foreground">{entry.title}</Text>
+                  <Text class={SELECT_LABEL_CLASS}>{entry.title}</Text>
                 </View>
               )}
               trigger={
-                <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+                <View class={filterTriggerClass}>
                   <Icon name="list-filter" size={16} tone="foreground" />
                   <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{platformTitle()}</Text>
                   <Icon name="chevron-down" size={14} />
@@ -594,18 +591,17 @@ export function AnchorFollowPage(props: {
               accessibilityLabel="按直播状态筛选主播关注"
               testID="anchor-follow-status-filter"
               offset={4}
-              popupClass={SELECT_POPUP_CLASS}
-              backdropClass="bg-background/45"
+              popupClass="min-w-40"
               itemClass={SELECT_ITEM_CLASS}
               renderItem={(entry) => (
                 <View
                   testID={`anchor-follow-status-filter-option:${entry.value}`}
                 >
-                  <Text class="text-sm text-popover-foreground">{entry.title}</Text>
+                  <Text class={SELECT_LABEL_CLASS}>{entry.title}</Text>
                 </View>
               )}
               trigger={
-                <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+                <View class={filterTriggerClass}>
                   <Icon name="activity" size={16} tone="foreground" />
                   <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{statusTitle()}</Text>
                   <Icon name="chevron-down" size={14} />
@@ -989,12 +985,11 @@ function AnchorFollowRow(props: {
           accessibilityLabel={`移动 ${name()} 到分组`}
           testID={`anchor-follow-group-select:${itemID()}`}
           offset={4}
-          popupClass={SELECT_POPUP_CLASS}
-          backdropClass="bg-background/45"
+          popupClass="min-w-40"
           itemClass={SELECT_ITEM_CLASS}
           renderItem={(entry) => (
             <View testID={`anchor-follow-group-move-option:${itemID()}:${entry.value}`}>
-              <Text class="text-sm text-popover-foreground">{entry.title}</Text>
+              <Text class={SELECT_LABEL_CLASS}>{entry.title}</Text>
             </View>
           )}
           trigger={

@@ -63,7 +63,7 @@ export function MenuItem(props: MenuItemProps) {
   return (
     <BaseMenuItem
       {...native}
-      class={`group ${optionClass} checked:bg-secondary checked:text-secondary-foreground data-destructive:text-destructive data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10 data-destructive:active:bg-destructive/20 ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
+      class={`group ${optionClass} checked:bg-selection checked:focus:bg-selection checked:active:bg-primary/25 checked:text-selection-foreground data-destructive:text-destructive data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10 data-destructive:active:bg-destructive/20 ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
       indicatorClass={`size-4 shrink-0 items-center justify-center opacity-0 checked:opacity-100 ${colorMotion} ${own.indicatorClass ?? ""}`}
       indicator={own.indicator === undefined
         ? props.checked == null ? undefined : <Icon name="check" size={14} tone="popover" />
@@ -80,11 +80,11 @@ export function ContextMenuItem(props: Pick<MenuItemProps,
     <MenuItem
       {...native}
       accessibilityLabel={own.accessibilityLabel ?? own.label}
-      class="rounded-lg active:bg-interactive-pressed"
+      class="rounded-lg"
       indicator={null}
     >
       <Icon name={own.icon} size={isMobile ? 20 : 16} tone={props.destructive ? "destructive" : "popover"} />
-      <Text class={`min-w-0 flex-1 truncate text-left ${isMobile ? "text-base" : "text-sm"} ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>
+      <Text class={`min-w-0 flex-1 truncate text-left ${isMobile ? "text-base" : "text-sm"} ${props.destructive ? "text-destructive" : "text-popover-foreground group-checked:text-selection-foreground"}`}>
         {own.label}
       </Text>
       <If when={own.submenu}><Icon name="chevron-right" size={16} /></If>

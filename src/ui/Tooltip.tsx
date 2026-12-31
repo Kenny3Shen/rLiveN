@@ -2,6 +2,7 @@ import { reduceMotion, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { colorMotion } from "./motion";
 import { anchoredMotion } from "./overlayMotion";
+import { popupSurfaceClass } from "./styles";
 
 export type TooltipPlacement = "top" | "right" | "bottom" | "left";
 
@@ -21,7 +22,7 @@ export function TooltipHint(props: {
       startingStyle={reduceMotion() ? undefined : motion().startingStyle}
     >
       <View
-        class={`rounded-md border border-border bg-popover px-2 py-1 shadow-md ${colorMotion}`}
+        class={`${popupSurfaceClass} rounded-md px-2 py-1 shadow-md ${colorMotion}`}
       >
         <Text class="text-xs text-popover-foreground">{props.label}</Text>
       </View>

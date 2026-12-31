@@ -1,6 +1,6 @@
-import { reduceMotion, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
-import { Button, Icon } from "../ui";
+import { Text, View } from "nsh";
+import { Button, Dialog, Icon } from "../ui";
+import { dialogFooterClass, popupClass } from "../ui/styles";
 import type { RecordingController } from "./recordingController";
 
 export function RecordingWindowFeedback(props: {
@@ -24,7 +24,7 @@ export function RecordingWindowFeedback(props: {
     <>
       <If when={props.controller.notices()}>
         {(notice) => (
-          <View style={{ pointerEvents: "none" }} class="absolute bottom-4 right-4 z-40 max-w-[420px] rounded-xl border border-border bg-popover px-4 py-3 shadow-lg">
+          <View style={{ pointerEvents: "none" }} class={`${popupClass} absolute bottom-4 right-4 z-40 max-w-[420px] px-4 py-3`}>
             <Text role={notice().error ? "alert" : undefined} accessibilityLiveRegion="polite" class={notice().error ? "text-sm text-destructive" : "text-sm text-foreground"}>
               {notice().text}
             </Text>
@@ -37,9 +37,8 @@ export function RecordingWindowFeedback(props: {
         accessibilityLabel="录制仍在进行"
         accessibilityDescription={leaveMessage()}
         testID="recording-leave-dialog"
-        animation={reduceMotion() ? "none" : "fade"}
-        backdropClass="bg-overlay"
-        class="absolute left-1/2 top-1/2 w-80 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+        animation="fade"
+        class="absolute left-1/2 top-1/2 w-80 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden"
         closeOnEscape={!choice()}
         closeOnBackdropPress={false}
         onOpenChange={({ open }) => { if (!open) props.controller.cancelLeave(); }}
@@ -70,9 +69,8 @@ export function RecordingWindowFeedback(props: {
         role="alertdialog"
         accessibilityLabel="结束录制并退出"
         testID="recording-exit-dialog"
-        animation={reduceMotion() ? "none" : "fade"}
-        backdropClass="bg-overlay"
-        class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+        animation="fade"
+        class="absolute left-1/2 top-1/2 w-[416px] max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden"
         closeOnEscape={!props.closing}
         closeOnBackdropPress={false}
         onOpenChange={({ open }) => { if (!open && !props.closing) props.onCancelExit(); }}
@@ -81,7 +79,7 @@ export function RecordingWindowFeedback(props: {
           <Text role="header" accessibilityLevel={2} class="text-base font-semibold text-foreground">仍有录制任务</Text>
           <Text class="text-sm leading-5 text-muted-foreground">退出前会停止所有任务并保存已录制的内容。</Text>
         </View>
-        <View class="flex-row justify-end gap-2 border-t border-border bg-muted/50 p-4">
+        <View class={dialogFooterClass}>
           <Button label="继续录制" size="sm" disabled={props.closing} onPress={props.onCancelExit} />
           <Button label={props.closing ? "正在保存" : "结束录制并退出"} size="sm" variant="danger" loading={props.closing} onPress={props.onConfirmExit} />
         </View>

@@ -5,12 +5,13 @@ import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { Sheet } from "./Sheet";
 import { colorMotion } from "./motion";
+import { popupClass, selectTriggerClass } from "./styles";
 import { anchoredMotion } from "./overlayMotion";
 import { isMobile } from "../shell/device";
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const datePickerMotion = anchoredMotion("bottom", "end");
-const dateItemClass = `group flex-1 items-center justify-center rounded-lg hover:bg-muted active:bg-muted/80 selected:bg-selection data-range-preview-middle:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`;
+const dateItemClass = `group flex-1 items-center justify-center rounded-lg hover:bg-interactive-hover active:bg-interactive-pressed selected:bg-selection data-range-preview-middle:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`;
 
 function renderDate(entry: CalendarEntry) {
   switch (entry.kind) {
@@ -53,7 +54,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
           variant="secondary"
           accessibilityLabel={`${own.label}：${own.title}`}
           accessibilityState={{ expanded: !!native.open }}
-          class={`max-w-full grow gap-1.5 bg-background px-2.5 ${own.active ? "border-primary/45" : "border-input"}`}
+          class={`max-w-full grow gap-1.5 bg-field px-2.5 ${own.active ? "border-primary/45" : "border-input"}`}
           onPress={() => native.onOpenChange?.({ open: true, reason: "triggerPress" })}
         >
           <Icon name="calendar-days" size={16} tone={own.active ? "primary" : "muted"} />
@@ -107,7 +108,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
       align="end"
       offset={4}
       margin={12}
-      popupClass="w-72 gap-2 rounded-(--radius) border border-border bg-popover p-2 shadow-lg"
+      popupClass={`${popupClass} w-72 gap-2 p-2`}
       popupStyle={datePickerMotion.style}
       popupStartingStyle={reduceMotion() ? undefined : datePickerMotion.startingStyle}
       popupEndingStyle={reduceMotion() ? undefined : datePickerMotion.endingStyle}
@@ -122,7 +123,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
       trigger={
         <View
           testID={own.testID}
-          class={`h-7 shrink-0 flex-row items-center gap-1.5 rounded-lg border px-2.5 hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring ${own.active ? "border-primary/45" : "border-input"} ${native.open ? "bg-muted" : "bg-background"} ${colorMotion}`}
+          class={`${selectTriggerClass} h-7 shrink-0 flex-row items-center gap-1.5 rounded-lg px-2.5 ${own.active ? "border-primary/45" : ""} ${native.open ? "bg-interactive-hover" : ""}`}
         >
           <Icon name="calendar-days" size={14} tone={own.active ? "primary" : "muted"} />
           <Text class={own.active ? "text-sm text-primary" : "text-sm text-foreground"}>{own.title}</Text>

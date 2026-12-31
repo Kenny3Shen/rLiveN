@@ -40,7 +40,7 @@ export function LiveChatRow(props: {
           testID={`live-chat-row:${props.message.id}`}
           accessibilityLabel={props.message.isSelf ? "选择我发送的弹幕" : `选择 ${user()} 的弹幕`}
           accessibilityHint={props.message.text}
-          class={`w-full items-start rounded-md border ${props.message.isSelf ? "border-primary/60" : "border-transparent"} px-1.5 py-1 outline-none hover:bg-muted/50 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted`}
+          class={`w-full items-start rounded-md border ${props.message.isSelf ? "border-primary/60" : "border-transparent"} px-1.5 py-1 hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover`}
         >
           <Text class="w-full text-sm text-foreground">
             <Text class="text-primary" style={userColorStyle()}>

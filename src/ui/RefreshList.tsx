@@ -5,6 +5,7 @@ import {
 import { Icon } from "./Icon";
 import { isMobile } from "../shell/device";
 import { spinMotion } from "./motion";
+import { popupSurfaceClass } from "./styles";
 
 type RefreshProps = {
   refreshing?: boolean;
@@ -114,7 +115,7 @@ function createRefresh(props: RefreshProps, initialOffset = 0) {
         {content}
         <If when={showingProgress() || !!prompt()}>
           <View class="absolute inset-x-0 top-2 items-center" style={{ pointerEvents: "none" }}>
-            <View class="flex-row items-center gap-2 rounded-full border border-border bg-popover px-3 py-1 shadow-sm">
+            <View class={`${popupSurfaceClass} flex-row items-center gap-2 rounded-full px-3 py-1 shadow-sm`}>
               <Icon name="refresh-cw" size={14} tone="muted" class={showingProgress() ? spinMotion : undefined} />
               <Text accessibilityLiveRegion="polite" class="text-sm text-popover-foreground">
                 {showingProgress() ? "正在刷新" : prompt()}

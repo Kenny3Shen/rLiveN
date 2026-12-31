@@ -1,8 +1,7 @@
 import { effect, List, signal, Text, View, type ListRef } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { currentWindow, Window } from "nsh/desktop";
 import { hasWindowBackdrop, windowBackdrop } from "../settings/windowBackdrop";
-import { Button, EmptyState, Icon, WindowTitleBar } from "../ui";
+import { Button, ConfirmDialog, EmptyState, Icon, WindowTitleBar } from "../ui";
 import { captionTranscript, clearCaptionTranscript } from "./liveCaptionTranscript";
 
 function transcriptTime(at: number) {
@@ -28,27 +27,8 @@ function LiveCaptionWindow() {
   const hostWindow = currentWindow();
   effect(() => hostWindow.set({ backdrop: windowBackdrop() }));
   const following = signal(true);
-  const clearing = signal(false);
+  const confirmClear = signal(false);
   let list: ListRef | undefined;
-
-  async function clear() {
-    if (clearing()) return;
-    clearing.set(true);
-    try {
-      const result = await AlertDialog.show({
-        title: "清空转录？",
-        description: "本次运行的字幕记录会被清除，正在进行的识别将继续。",
-        closeOnEscape: true,
-        actions: [
-          { id: "cancel", label: "取消", role: "cancel" },
-          { id: "clear", label: "清空转录", role: "destructive" },
-        ],
-      });
-      if (result.action === "clear") clearCaptionTranscript();
-    } finally {
-      clearing.set(false);
-    }
-  }
 
   return (
     <View class={`min-h-0 flex-1 ${hasWindowBackdrop() ? "bg-background/20" : "bg-background"}`}>
@@ -63,9 +43,22 @@ function LiveCaptionWindow() {
             {captionTranscript.notice() ?? (captionTranscript.active() ? "正在识别" : "字幕已关闭")}
           </Text>
         </View>
-        <Button label="清空转录…" size="sm" disabled={clearing() || captionTranscript.entries().length === 0}
-          testID="caption-transcript-clear" onPress={() => void clear()} />
+        <Button label="清空转录…" size="sm" disabled={captionTranscript.entries().length === 0}
+          testID="caption-transcript-clear" onPress={() => confirmClear.set(true)} />
       </View>
+      <ConfirmDialog
+        open={confirmClear()}
+        testID="caption-transcript-clear-dialog"
+        title="清空转录？"
+        description="本次运行的字幕记录会被清除，正在进行的识别将继续。"
+        icon="trash"
+        confirmLabel="清空转录"
+        onCancel={() => confirmClear.set(false)}
+        onConfirm={() => {
+          confirmClear.set(false);
+          clearCaptionTranscript();
+        }}
+      />
       <List
         ref={(node) => { list = node; }}
         testID="caption-transcript-list"

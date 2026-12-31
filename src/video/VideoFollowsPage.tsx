@@ -6,7 +6,6 @@ import {
   Text,
   View,
 } from "nsh";
-import { Select } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import {
   followCardFooter,
@@ -38,6 +37,7 @@ import {
   IconButton,
   RefreshEmpty,
   RefreshList,
+  Select,
 } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion, spinMotion } from "../ui/motion";
@@ -63,10 +63,6 @@ const EMPTY_GROUPS: VideoFollowGroupItem[] = [];
 const CARD_RADIUS = "rounded-[16.8px]";
 const LOAD_FAILURE =
   "无法读取本机保存的视频关注，请确认 rLive 数据库可用后重试。";
-const SELECT_POPUP_CLASS =
-  "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 
 export type VideoFollowsPageProps = {
   onOpenAuthor: (mid: string, name: string) => void;
@@ -642,9 +638,8 @@ function VideoFollowCard(props: {
           accessibilityLabel={`移动 ${name()} 到分组`}
           testID={`video-follow-move:${identity()}`}
           offset={4}
-          popupClass={SELECT_POPUP_CLASS}
-          backdropClass="bg-background/45"
-          itemClass={SELECT_ITEM_CLASS}
+          popupClass="min-w-48"
+          itemClass="px-2.5 py-2"
           trigger={
             <View class={followCardGroupTrigger}>
               <Text class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground">

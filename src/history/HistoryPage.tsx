@@ -22,7 +22,7 @@ import { createRoomSource, type RoomImage, type RoomSource } from "../live/roomT
 import type { LiveRoomPrefetch } from "../live/liveRoomPrefetch";
 import type { LiveRoomTarget } from "../live/types";
 import { createVideoSource, ImageTransition, type VideoImage, type VideoSource } from "../ui/imageTransition";
-import { Button, collectionScrollbar, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
+import { Button, collectionScrollbar, ConfirmDialog, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
 import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
@@ -119,6 +119,7 @@ export function HistoryPage(props: HistoryPageProps) {
   const notice = signal<Notice | null>(null);
   const removingKey = signal<string | null>(null);
   const clearing = signal(false);
+  const clearTarget = signal<HistoryView | null>(null);
   const failedWatchCovers = signal<ReadonlySet<string>>(new Set());
   const failedVideoCovers = signal<ReadonlySet<string>>(new Set());
   const creatingDatabase = signal(false);
@@ -413,19 +414,23 @@ export function HistoryPage(props: HistoryPageProps) {
     }
   }
 
-  async function clearActiveHistory() {
+  async function requestClear() {
+    if (activeCount() === 0 || clearing()) return;
     const view = activeView();
-    const label = VIEW_LABELS[view];
-    const copy = {
-      title: `清空${label}？`,
+    if (!isMobile) {
+      clearTarget.set(view);
+      return;
+    }
+    if (await confirmHistoryClear({
+      title: `清空${VIEW_LABELS[view]}？`,
       description: CLEAR_DESCRIPTIONS[view],
-      success: `已清空${label}`,
-      failure: `清空${label}失败，请稍后重试。`,
-    };
-    if (activeCount() === 0) return;
+    })) await clearHistory(view);
+  }
 
-    if (!(await confirmHistoryClear(copy))) return;
-
+  async function clearHistory(view: HistoryView) {
+    if (disposed || clearing()) return;
+    const label = VIEW_LABELS[view];
+    clearTarget.set(null);
     clearing.set(true);
     try {
       if (view === "video") {
@@ -438,9 +443,9 @@ export function HistoryPage(props: HistoryPageProps) {
         await History.historyClear();
         liveHistory.mutate([]);
       }
-      showNotice({ kind: "success", text: copy.success });
+      showNotice({ kind: "success", text: `已清空${label}` });
     } catch {
-      showNotice({ kind: "error", text: copy.failure });
+      showNotice({ kind: "error", text: `清空${label}失败，请稍后重试。` });
     } finally {
       clearing.set(false);
     }
@@ -505,17 +510,31 @@ export function HistoryPage(props: HistoryPageProps) {
 
   return (
     <View testID="history-page" class="relative min-h-0 flex-1 overflow-hidden">
+      <If when={clearTarget()}>
+        {(target) => (
+          <ConfirmDialog
+            open
+            testID="history-clear-dialog"
+            title={`清空${VIEW_LABELS[target()]}？`}
+            description={CLEAR_DESCRIPTIONS[target()]}
+            icon="trash"
+            confirmLabel="清空"
+            onCancel={() => clearTarget.set(null)}
+            onConfirm={() => void clearHistory(target())}
+          />
+        )}
+      </If>
       <If when={!compactSearch()}>
         <PageHeader leading={backButton()} trailing={
           <Button
             variant={isMobile ? "ghost" : "secondary"}
             size={isMobile ? "touchIcon" : "compact"}
-            class={isMobile ? undefined : "size-7 rounded-[9.6px] border-input bg-background p-0"}
+            class={isMobile ? undefined : "size-7 rounded-[9.6px] border-input bg-field p-0"}
             loading={clearing()}
             disabled={activeCount() === 0}
             accessibilityLabel={`清空${activeViewLabel()}`}
             testID="history-clear"
-            onPress={() => void clearActiveHistory()}
+            onPress={() => void requestClear()}
           >
             <Icon name="trash" size={isMobile ? 20 : 14} tone="muted" />
           </Button>
@@ -928,7 +947,7 @@ function ErrorState(props: {
         class="mt-2"
       />
       <If when={props.creationTarget !== null}>
-        <View class="mt-3 w-full max-w-md items-center gap-2 rounded-(--radius) border border-border bg-background px-4 py-3">
+        <View class="mt-3 w-full max-w-md items-center gap-2 rounded-(--radius) border border-input bg-field px-4 py-3">
           <Text class="text-sm font-medium text-foreground">将使用的位置</Text>
           <Text class="max-w-full text-center text-sm text-muted-foreground">
             {props.creationTarget ?? ""}

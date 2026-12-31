@@ -1,15 +1,15 @@
 import { cleanup, computed, Image, linkedSignal, resource, signal, Text, View } from "nsh";
-import { Select, Tab, Tabs } from "nsh/base";
+import { Tab, Tabs } from "nsh/base";
 import { Recording, type NativeRecordingItem } from "rlive-native";
 import { formatByteSize } from "../shared/formatByteSize";
 import { isSiteId, LIVE_SITE_IDS, SITE_LABELS, type SiteId } from "../shared/siteId";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { createLiveCoverSource } from "../live/liveCoverSource";
 import { PlayerActionButton } from "../player/PlayerActionBar";
-import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, ConfirmDialog, EmptyState, Icon, IconButton, RefreshList, Separator } from "../ui";
+import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, ConfirmDialog, EmptyState, Icon, IconButton, RefreshList, Select, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { colorMotion } from "../ui/motion";
-import { listCardTitleClass } from "../ui/styles";
+import { filterTriggerClass, listCardTitleClass } from "../ui/styles";
 import { AssExportDialog } from "./AssExportDialog";
 import { type RecordingController, recordingMessage, recordingSource, type RecordingTarget } from "./recordingController";
 import { formatRecordingDate, formatRecordingTime, recordingStatusLabel } from "./recordingFormat";
@@ -151,10 +151,10 @@ export function RecordingsPage(props: {
                 group.set(null);
               }}
               accessibilityLabel="按平台筛选录制"
-              popupClass="min-w-40 rounded-(--radius) border border-border bg-popover p-1 shadow-lg"
-              itemClass="rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted"
+              popupClass="min-w-40"
+              itemClass="px-2.5 py-2"
               trigger={
-                <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+                <View class={filterTriggerClass}>
                   <Icon name="list-filter" size={16} tone="foreground" />
                   <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{platforms.find((entry) => entry.value === platform())?.title}</Text>
                   <Icon name="chevron-down" size={14} />
@@ -164,12 +164,12 @@ export function RecordingsPage(props: {
             <Separator class="my-1" />
           </If>
           <Text class="mb-1 px-2 text-sm text-muted-foreground">范围</Text>
-          <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1" indicatorClass="inset-x-0 rounded-lg bg-secondary">
+          <Tabs orientation="vertical" accessibilityLabel="录制范围" class="gap-1" indicatorClass="inset-x-0 rounded-lg bg-selection">
             <Each of={scopes} key={(entry) => entry.value}>
               {(entry) => (
-                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class={`group ${isMobile ? "min-h-12" : "h-9"} flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}>
-                  <Icon name={entry().icon} size={16} tone={scope() === entry().value ? "foreground" : "muted"} />
-                  <Text class="text-sm font-medium text-muted-foreground group-selected:text-foreground">{entry().label}</Text>
+                <Tab selected={scope() === entry().value} onPress={() => { scope.set(entry().value); group.set(null); }} class={`group ${isMobile ? "min-h-12" : "h-9"} flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`}>
+                  <Icon name={entry().icon} size={16} tone={scope() === entry().value ? "selection-foreground" : "muted"} />
+                  <Text class="text-sm font-medium text-muted-foreground group-selected:text-selection-foreground">{entry().label}</Text>
                 </Tab>
               )}
             </Each>

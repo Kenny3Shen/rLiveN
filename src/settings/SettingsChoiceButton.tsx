@@ -1,5 +1,6 @@
 import { Text } from "nsh";
 import { Button } from "../ui";
+import { fieldSurfaceClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 
 export function SettingsChoiceButton(props: {
@@ -18,14 +19,14 @@ export function SettingsChoiceButton(props: {
       size="compact"
       class={`flex ${isMobile ? (props.compact ? "h-7 min-w-0 px-2" : "h-8 min-w-0 px-2.5") : "h-7 px-2.5"} ${
         props.grow ? "min-w-0 flex-1" : isMobile ? "shrink-0" : "min-w-7 shrink-0"
-      } flex-row items-center justify-center rounded-[9.6px] border border-input bg-transparent outline-none hover:bg-muted active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 selected:border-foreground/20 selected:bg-secondary selected:shadow-sm`}
+      } rounded-[9.6px] ${fieldSurfaceClass} disabled:pointer-events-none selected:border-foreground/20 selected:bg-selection selected:hover:bg-primary/20 selected:active:bg-primary/25 selected:shadow-sm`}
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       testID={props.testID}
       onPress={props.onPress}
     >
-      <Text class={`${isMobile && props.compact ? "text-xs leading-4" : "text-[12.8px] leading-[19.2px]"} font-medium ${props.selected ? "text-foreground" : "text-muted-foreground"}`}>
+      <Text class={`${isMobile && props.compact ? "text-xs leading-4" : "text-[12.8px] leading-[19.2px]"} font-medium ${props.selected ? "text-selection-foreground" : "text-muted-foreground"}`}>
         {props.label}
       </Text>
     </Button>

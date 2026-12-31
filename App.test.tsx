@@ -2037,6 +2037,71 @@ test("窗口背景材质覆盖直播卡片和二级页，播放器画面保持�
   expect(backgroundAlpha(app, card)).toBeLessThan(255);
 });
 
+test("窗口背景与亮暗模式同步更新搜索框和范围选择框", async () => {
+  const app = await open("./App.tsx", {
+    ...minimumWindow, colorScheme: "light", reducedMotion: true,
+    storage: { "appearance.windowBackground": "mica" },
+    modules: { "rlive-native": baseNativeModules },
+  });
+  await app.press("id:live-search-open");
+  const search = "id:live-search-frame";
+  const scope = "id:live-search-scope-trigger";
+  await app.waitFor(scope);
+  const light = app.viewStyle(search)!;
+  expect(backgroundAlpha(app, search)).toBeGreaterThan(0);
+  expect(backgroundAlpha(app, search)).toBeLessThan(255);
+  expect(app.viewStyle(scope)?.backgroundColor).toBe(light.backgroundColor);
+  expect(app.viewStyle(scope)?.borderColors).toEqual(light.borderColors);
+  await app.press("id:appearance-toggle");
+  const dark = app.viewStyle(search)!;
+  expect(dark.backgroundColor).not.toBe(light.backgroundColor);
+  expect(dark.borderColors).not.toEqual(light.borderColors);
+  expect(app.viewStyle(scope)?.backgroundColor).toBe(dark.backgroundColor);
+  expect(app.viewStyle(scope)?.borderColors).toEqual(dark.borderColors);
+  await app.hover(scope);
+  expect(app.viewStyle(scope)?.backgroundColor).not.toBe(dark.backgroundColor);
+  expect(backgroundAlpha(app, scope)).toBeLessThan(255);
+  await app.press("id:live-search-scope");
+  const selected = "role:option[全部]";
+  await app.waitFor(selected);
+  expect(app.accessibility(selected)?.selected).toBe(true);
+  expect(backgroundAlpha(app, selected)).toBeGreaterThan(190);
+  expect(backgroundAlpha(app, selected)).toBeLessThan(255);
+  await app.press("role:option[主播]");
+  await app.waitFor("id:live-search-scope >> text:主播");
+});
+
+test("窗口背景覆盖弹窗和嵌套字段，切换系统亮暗保留草稿", async () => {
+  const dialog = "id:iptv-custom-source-dialog";
+  const backdrop = "id:iptv-custom-source-backdrop";
+  const field = "id:iptv-custom-source-url";
+  for (const background of ["solid", "mica", "mica-alt", "acrylic"]) {
+    const app = await open("./App.tsx", {
+      ...minimumWindow, reducedMotion: true, colorScheme: "light",
+      storage: { "appearance.windowBackground": background },
+      modules: { "rlive-native": baseNativeModules },
+    });
+    await app.press("id:nav-iptv");
+    await app.press("id:iptv-edit-custom-source");
+    await app.waitFor(field);
+    await app.type(field, "draft");
+    const lightOverlay = backgroundAlpha(app, backdrop);
+    const lightField = app.viewStyle(field)?.backgroundColor;
+    await app.setColorScheme("dark");
+    expect(app.value(field)).toBe("draft");
+    expect(app.viewStyle(field)?.backgroundColor).not.toBe(lightField);
+    if (background === "solid") {
+      expect(backgroundAlpha(app, backdrop)).toBe(lightOverlay);
+      expect(backgroundAlpha(app, field)).toBe(255);
+    } else {
+      expect(backgroundAlpha(app, backdrop)).toBeGreaterThan(lightOverlay);
+      expect(backgroundAlpha(app, field)).toBeLessThan(255);
+    }
+    await app.keyboard.press("escape");
+    await app.waitFor(dialog, { state: "gone" });
+  }
+});
+
 test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗模式", async () => {
   const start = async (storage: Record<string, string>) => {
     const app = await open("./App.tsx", {
@@ -2052,12 +2117,14 @@ test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗�
   expect(app.accessibility("id:window-background-solid")?.selected).toBe(true);
   const solidCard = app.viewStyle("id:theme-settings")?.backgroundColor;
   const solidAlpha = backgroundAlpha(app, "id:theme-settings");
+  expect(backgroundAlpha(app, "id:theme-dark")).toBe(255);
   expect(backgroundAlpha(app, "id:app-sidebar")).toBe(255);
   for (const [value, label] of [["mica", "Mica"], ["mica-alt", "Mica Alt"], ["acrylic", "亚克力"]]) {
     await app.press(`role:button[${label}]`);
     expect(app.accessibility(`id:window-background-${value}`)?.selected).toBe(true);
     expect(backgroundAlpha(app, "id:app-sidebar")).toBeLessThan(255);
     expect(backgroundAlpha(app, "id:theme-settings")).toBeLessThan(solidAlpha);
+    expect(backgroundAlpha(app, "id:theme-dark")).toBeLessThan(255);
     await app.waitUntil(() => app.storage()[key] === value);
   }
   const restored = await start(app.storage());
@@ -2069,6 +2136,7 @@ test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗�
   }
   await restored.press("role:button[纯色]");
   expect(backgroundAlpha(restored, "id:app-sidebar")).toBe(255);
+  expect(backgroundAlpha(restored, "id:theme-dark")).toBe(255);
   expect(restored.viewStyle("id:theme-settings")?.backgroundColor).toBe(solidCard);
   await restored.waitUntil(() => restored.storage()[key] === "solid");
 }, 25_000);
@@ -2174,6 +2242,14 @@ test("主题读取失败时默认跟随系统，写入失败提示仅本次生�
   await app.waitFor("text:仅本次生效");
   expect(app.accessibility("id:theme-light")?.selected).toBe(true);
   expect(setCalls).toEqual(["light"]);
+
+  const toast = "id:theme-write-error";
+  expect(backgroundAlpha(app, toast)).toBe(255);
+  await app.press("id:window-background-acrylic");
+  expect(backgroundAlpha(app, toast)).toBeGreaterThan(230);
+  expect(backgroundAlpha(app, toast)).toBeLessThan(255);
+  await app.press("id:window-background-solid");
+  expect(backgroundAlpha(app, toast)).toBe(255);
 
   failWrites = false;
   await app.press("id:theme-dark");

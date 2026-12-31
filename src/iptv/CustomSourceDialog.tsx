@@ -1,7 +1,6 @@
-import { cleanup, reduceMotion, signal, Text, View } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import { cleanup, signal, Text, View } from "nsh";
 import { isHttpUrl } from "../features/iptv/playlistSource";
-import { Button } from "../ui";
+import { Button, Dialog, Input } from "../ui";
 
 export function CustomSourceDialog(props: {
   savedUrl: string | null;
@@ -40,10 +39,10 @@ export function CustomSourceDialog(props: {
   return (
     <Dialog
       testID="iptv-custom-source-dialog"
+      backdropTestID="iptv-custom-source-backdrop"
       accessibilityLabel="自定义频道源"
-      animation={reduceMotion() ? "none" : "fade"}
-      backdropClass="bg-background/65"
-      class="w-128 max-w-full rounded-xl border border-border bg-popover p-5 shadow-lg"
+      animation="fade"
+      class="w-128 max-w-full p-5"
       closeOnBackdropPress={!saving()}
       closeOnEscape={!saving()}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
@@ -65,7 +64,7 @@ export function CustomSourceDialog(props: {
             readonly={saving()}
             onChange={({ value }) => { draft.set(value); error.set(""); }}
             onSubmit={saveDraft}
-            class="h-9 min-w-0 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-9 min-h-0 py-0"
           />
           <If when={error()}>
             <Text role="alert" class="text-sm text-destructive">{error()}</Text>

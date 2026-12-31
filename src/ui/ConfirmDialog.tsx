@@ -2,6 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { Icon, type IconName } from "./Icon";
+import { dialogFooterClass } from "./styles";
 
 export type ConfirmDialogProps = {
   open: boolean;
@@ -46,7 +47,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           </If>
         </View>
       </Scroll>
-      <View class="shrink-0 flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 px-4 py-3">
+      <View class={`${dialogFooterClass} shrink-0 py-3`}>
         <Button
           label="取消"
           size="sm"

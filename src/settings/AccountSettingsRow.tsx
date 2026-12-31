@@ -110,7 +110,7 @@ export function AccountSettingsAction(props: {
     <Button
       size={isMobile ? "touch" : "compact"}
       variant={variant()}
-      class={isMobile ? "grow basis-2/5 px-2" : `rounded-[9.6px] ${variant() === "secondary" ? "bg-background" : ""}`}
+      class={isMobile ? "grow basis-2/5 px-2" : `rounded-[9.6px] ${variant() === "secondary" ? "bg-field" : ""}`}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.hint}

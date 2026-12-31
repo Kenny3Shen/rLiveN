@@ -1,7 +1,7 @@
 import { split, View, type JSX } from "nsh";
 import { Radio as BaseRadio, RadioGroup as BaseRadioGroup, type RadioProps, type RadioGroupProps } from "nsh/base";
 import { colorMotion, markMotion } from "./motion";
-import { disabledClass, focusClass } from "./styles";
+import { disabledClass, fieldSurfaceClass, focusClass } from "./styles";
 
 /** 原生 Radio props，加上 app-owned 圆点指示器的呈现扩展点。 */
 export type AppRadioProps = RadioProps & {
@@ -20,10 +20,10 @@ export function Radio(props: AppRadioProps) {
   return (
     <BaseRadio
       {...native}
-      class={`group min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-1 text-sm text-foreground hover:bg-muted active:bg-muted/80 ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
+      class={`group min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-1 text-sm text-foreground hover:bg-interactive-hover active:bg-interactive-pressed ${focusClass} ${disabledClass} ${colorMotion} ${own.class ?? ""}`}
     >
       {own.indicator !== undefined ? own.indicator : (
-        <View accessible={false} class={`size-4 shrink-0 items-center justify-center rounded-full border border-input group-checked:border-primary ${colorMotion} ${own.indicatorClass ?? ""}`}>
+        <View accessible={false} class={`size-4 shrink-0 items-center justify-center rounded-full ${fieldSurfaceClass} group-checked:border-primary ${colorMotion} ${own.indicatorClass ?? ""}`}>
           <View class={`size-2 rounded-full bg-primary opacity-0 group-checked:opacity-100 ${markMotion} ${own.dotClass ?? ""}`} />
         </View>
       )}

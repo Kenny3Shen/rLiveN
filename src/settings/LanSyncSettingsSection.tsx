@@ -20,6 +20,7 @@ import {
 } from "../features/settings/lanSync";
 import { Icon, IconButton, Input, Switch, useFeedback } from "../ui";
 import { spinMotion } from "../ui/motion";
+import { fieldSurfaceClass } from "../ui/styles";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsLabel, SettingsSectionFrame, settingsSwitchStyle } from "./SettingsSectionFrame";
@@ -80,7 +81,7 @@ function copiedFeedback(result: ClipboardWrite, label: string): Feedback {
 
 function InputShell(props: { children?: JSX.Element }) {
   return (
-    <View class={`${isMobile ? "h-10" : "h-8"} flex-row items-center rounded-(--radius) border border-input bg-background`}>
+    <View class={`${isMobile ? "h-10" : "h-8"} flex-row items-center rounded-(--radius) ${fieldSurfaceClass}`}>
       {props.children}
     </View>
   );
@@ -94,7 +95,7 @@ function SyncModeLabel() {
         icon="info"
         iconSize={14}
         size="iconXs"
-        class="size-4 rounded-full hover:bg-transparent"
+        class="size-4 rounded-full"
         label="查看同步方式说明"
         accessibilityHint={SYNC_HINT}
         tooltip={SYNC_HINT}

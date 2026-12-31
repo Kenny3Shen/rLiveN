@@ -1,6 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog } from "../ui";
 import { MarkdownNotice } from "../ui/ReadingDocument";
+import { dialogFooterClass } from "../ui/styles";
 import {
   applyReadyUpdate,
   downloadFoundUpdate,
@@ -113,7 +114,7 @@ export function UpdateDialog(props: { open: boolean; onClose: () => void; record
           </View>
         )}
       </If>
-      <View class="shrink-0 flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4">
+      <View class={`shrink-0 ${dialogFooterClass}`}>
         <Button label="稍后" size="sm" disabled={pending() !== null} onPress={close} />
         <If when={available() && !isUpdateNoticeSkipped()}>
           <Button label="此版本不再提示" size="sm" loading={pending() === "skip"} onPress={() => void skip()} />

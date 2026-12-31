@@ -5,6 +5,7 @@ import { DateRangePicker } from "../ui/DateRangePicker";
 import { Icon, type IconName } from "../ui/Icon";
 import { Select } from "../ui/Select";
 import { colorMotion, controlMotion, iconMotion } from "../ui/motion";
+import { searchFrameClass, selectTriggerClass } from "../ui/styles";
 import { DATE_OPTIONS, historyDateFilterLabel, localIsoDay, type HistoryDateFilter } from "./historyModel";
 import { isMobile } from "../shell/device";
 
@@ -19,10 +20,10 @@ const BUTTON_SIZE: Record<ButtonSize, string> = {
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-primary hover:bg-primary/90 active:bg-primary/80 disabled:opacity-45",
   outline:
-    "border border-border bg-background hover:bg-muted active:bg-muted/80 disabled:opacity-45",
-  ghost: "hover:bg-muted active:bg-muted/80 disabled:opacity-45",
+    "border border-border bg-field hover:bg-interactive-hover active:bg-interactive-pressed disabled:opacity-45",
+  ghost: "hover:bg-interactive-hover active:bg-interactive-pressed disabled:opacity-45",
   danger:
-    "border border-destructive/35 bg-background text-destructive hover:bg-destructive/10 active:bg-destructive/15 disabled:opacity-45",
+    "border border-destructive/35 bg-field text-destructive hover:bg-destructive/10 active:bg-destructive/15 disabled:opacity-45",
 };
 
 function buttonTextClass(variant: ButtonVariant): string {
@@ -76,7 +77,7 @@ export function HistoryIconButton(props: {
       onPress={props.onPress}
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`${size()} shrink-0 items-center justify-center rounded-(--radius) ${iconMotion} hover:bg-muted active:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 ${
+      class={`${size()} shrink-0 items-center justify-center rounded-(--radius) ${iconMotion} hover:bg-interactive-hover active:bg-interactive-pressed focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 ${
         props.destructive ? "text-destructive" : "text-muted-foreground"
       }`}
     >
@@ -157,7 +158,7 @@ export function HistoryCard(props: {
 
 export function HistorySearchField(props: { value: string; onChange: (value: string) => void; fullWidth: boolean }) {
   return (
-    <View class={`min-w-0 flex-row items-center rounded-(--radius) border border-input bg-background focus-within:ring-2 focus-within:ring-ring ${props.fullWidth ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2 pl-3 pr-1" : "h-8 gap-1 px-2"}`}>
+    <View class={`${searchFrameClass} ${props.fullWidth ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2 pl-3 pr-1" : "h-8 gap-1 px-2"}`}>
       <Icon name="search" size={isMobile ? 20 : 16} />
       <Input
         testID="history-search"
@@ -262,13 +263,13 @@ export function HistoryFilterSelect(props: {
       popupClass={isMobile ? "rounded-t-2xl rounded-b-none pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" : "min-w-44"}
       renderItem={(entry) => (
         <View testID={`${props.testID ?? "history-filter"}-option:${entry.value}`}>
-          <Text class={isMobile ? "text-base text-popover-foreground" : "text-sm text-popover-foreground"}>{entry.title}</Text>
+          <Text class={`text-popover-foreground group-selected:text-selection-foreground ${isMobile ? "text-base" : "text-sm"}`}>{entry.title}</Text>
         </View>
       )}
       trigger={
         <View
           style={{ minWidth: Math.ceil(64 + 56 * Math.max(1, fontScale())) }}
-          class={`${isMobile ? "min-h-12 rounded-(--radius)" : "h-7 rounded-lg"} flex-row items-center gap-1.5 border bg-background px-2.5 hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${active() ? "border-primary/45" : "border-input"}`}
+          class={`${selectTriggerClass} ${isMobile ? "min-h-12 rounded-(--radius)" : "h-7 rounded-lg"} flex-row items-center gap-1.5 px-2.5 ${active() ? "border-primary/45" : ""}`}
         >
           <If when={props.icon !== undefined}>
             <Icon

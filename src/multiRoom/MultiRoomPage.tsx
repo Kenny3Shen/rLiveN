@@ -374,8 +374,7 @@ export function MultiRoomPage(props: MultiRoomPageProps) {
         role="alertdialog"
         accessibilityLabel="清空多画面"
         accessibilityDescription={`将关闭全部 ${state.roomCount()} 路直播流。`}
-        class="absolute left-1/2 top-1/2 w-[360px] max-w-[92%] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-popover p-4 shadow-2xl"
-        backdropClass="bg-overlay"
+        class="absolute left-1/2 top-1/2 w-[360px] max-w-[92%] -translate-x-1/2 -translate-y-1/2 rounded-2xl p-4"
         onOpenChange={({ open }) => state.clearOpen.set(open)}
       >
         <View class="gap-3">

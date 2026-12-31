@@ -2,6 +2,7 @@ import { computed, platform, Text, View } from "nsh";
 import { Button, EmptyState, Icon, IndicatorBadge, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
 import { createEntrance } from "../ui/motion";
+import { searchFrameClass } from "../ui/styles";
 import { SettingsScroll } from "./SettingsSectionFrame";
 import { isMobile } from "../shell/device";
 import { updateCandidate } from "../updates/updateSession";
@@ -162,11 +163,7 @@ function SettingsOverviewRow(props: {
         accessibilityLabel={props.entry.label}
         accessibilityDescription={accessibilityDescription()}
         accessibilityHint={props.available ? undefined : props.reason}
-        class={`h-16 w-full flex-row items-center gap-3 rounded-none px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-45 ${
-          props.available
-            ? "hover:bg-muted/40 active:bg-muted/60"
-            : "cursor-default"
-        }`}
+        class={`h-16 w-full gap-3 rounded-none px-4 text-left focus-visible:ring-inset disabled:opacity-45 ${props.available ? "" : "cursor-default"}`}
       >
         <View
           class={`size-10 shrink-0 items-center justify-center rounded-lg ${props.entry.tileClass}`}
@@ -233,7 +230,7 @@ export function SettingsOverview(props: {
           >
             设置
           </Text>
-          <View class={`w-full max-w-2xl flex-row items-center gap-1.5 rounded-[16.8px] border border-border-subtle bg-card/80 px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring ${isMobile ? "h-12" : "h-11"}`}>
+          <View class={`${searchFrameClass} w-full max-w-2xl gap-1.5 rounded-[16.8px] px-3 shadow-sm ${isMobile ? "h-12" : "h-11"}`}>
             <Icon name="search" size={16} tone="muted" />
             <Input
               testID="settings-search"
@@ -282,7 +279,7 @@ export function SettingsOverview(props: {
                   >
                     {group().label}
                   </Text>
-                  <View class="overflow-hidden rounded-[16px] bg-card/85 ring-1 ring-border-subtle shadow-sm shadow-black/10">
+                  <View class="overflow-hidden rounded-[16px] bg-card/85 ring-1 ring-border-subtle shadow-sm shadow-card-shadow/10">
                     <Each of={group().entries} key={(entry) => entry.key}>
                       {(entry) => {
                         const last = () =>

@@ -1,5 +1,6 @@
 import { linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Icon, Select, Switch } from "../ui";
+import { dialogFooterClass, popupClass } from "../ui/styles";
 import { downloadsApi, downloadMessage } from "./api";
 import { Downloads } from "./session";
 import { DownloadCover } from "./DownloadCover";
@@ -90,7 +91,7 @@ export function DownloadDialog(props: {
         if (!open && !busy()) props.onOpenChange(false);
       }}
     >
-      <View class={`${isMobile ? "mx-4 w-full max-w-[460px]" : "w-[460px]"} overflow-hidden rounded-xl border border-border bg-popover shadow-lg`}>
+      <View class={`${popupClass} ${isMobile ? "mx-4 w-full max-w-[460px]" : "w-[460px]"} overflow-hidden`}>
         <View class="border-b border-border px-4 py-3.5">
           <Text role="header" class="text-base font-semibold text-foreground">
             下载当前集
@@ -170,7 +171,7 @@ export function DownloadDialog(props: {
           </If>
         </View>
 
-        <View class="flex-row justify-end gap-2 border-t border-border p-4">
+        <View class={dialogFooterClass}>
           <Button
             label="取消"
             variant="ghost"

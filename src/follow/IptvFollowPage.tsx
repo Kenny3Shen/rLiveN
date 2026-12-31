@@ -1,5 +1,4 @@
 import { cleanup, computed, resource, signal, Text, View } from "nsh";
-import { Select } from "nsh/base";
 import {
   IPTV_FOLLOW_UNGROUPED_ID,
   IPTV_FOLLOW_UNGROUPED_NAME,
@@ -16,8 +15,9 @@ import { IptvPlayer } from "../iptv/IptvPlayer";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import type { RecordingController } from "../recording/recordingController";
 import type { IptvChannel, IptvPageProps } from "../iptv/types";
-import { Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Separator } from "../ui";
+import { Button, collectionColumns, CollectionLayout, CollectionOption, collectionScrollbar, EmptyState, Icon, IconButton, RefreshEmpty, RefreshList, Select, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { filterTriggerClass } from "../ui/styles";
 import { FollowCard, followCardGroupTrigger, followCardHeight, followCardListClass, followCardListContentStyle } from "./FollowCard";
 import { FollowSkeleton } from "./FollowSkeleton";
 import { IptvFollowFeedback, type IptvFollowFeedbackState } from "./IptvFollowFeedback";
@@ -29,10 +29,6 @@ import type { IptvFavorite, IptvFavoriteGroup, IptvFollowLibraryApi } from "./ty
 const EMPTY_FAVORITES: IptvFavorite[] = [];
 const EMPTY_GROUPS: IptvFavoriteGroup[] = [];
 const ALL_SOURCES = "__iptv_follow_all_sources__";
-const SELECT_POPUP_CLASS =
-  "min-w-48 rounded-(--radius) border border-border bg-popover p-1 shadow-lg";
-const SELECT_ITEM_CLASS =
-  "rounded-md px-2.5 py-2 text-sm text-popover-foreground hover:bg-muted focus:bg-muted selected:bg-muted selected:font-medium";
 const LOAD_FAILURE = "无法读取本机保存的关注频道，请确认 rLive 数据库可用后重试。";
 
 function favoriteKey(favorite: Pick<IptvFavorite, "source_id" | "url">): string {
@@ -570,11 +566,10 @@ function FilterSelect(props: {
       accessibilityLabel={props.label}
       testID={props.testID}
       offset={4}
-      popupClass={SELECT_POPUP_CLASS}
-      backdropClass="bg-background/45"
-      itemClass={SELECT_ITEM_CLASS}
+      popupClass="min-w-48"
+      itemClass="px-2.5 py-2"
       trigger={
-        <View class={`w-full flex-row items-center gap-1.5 rounded-[9.6px] border border-input px-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-12" : "h-7"}`}>
+        <View class={filterTriggerClass}>
           <Icon name="iptv" size={16} tone="foreground" />
           <Text class="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{props.title}</Text>
           <Icon name="chevron-down" size={14} />
@@ -645,9 +640,8 @@ function IptvFollowRow(props: {
         accessibilityLabel={`移动 ${name()} 到分组`}
         testID={favoriteTestID("iptv-follow-move", favorite())}
         offset={4}
-        popupClass={SELECT_POPUP_CLASS}
-        backdropClass="bg-background/45"
-        itemClass={SELECT_ITEM_CLASS}
+        popupClass="min-w-48"
+        itemClass="px-2.5 py-2"
         trigger={
           <View class={followCardGroupTrigger}>
             <Text class="min-w-0 shrink truncate text-xs font-medium text-muted-foreground">

@@ -5,6 +5,7 @@ import {
   PROJECT_HOMEPAGE_URL,
 } from "../shared/about";
 import { Badge, Button, Dialog, Icon, useFeedback } from "../ui";
+import { dialogFooterClass } from "../ui/styles";
 import { AppLogDrawer } from "./AppLogDrawer";
 import { SettingsActionButton } from "./SettingsActionButton";
 import { SettingsLabel, SettingsRow, SettingsSectionFrame } from "./SettingsSectionFrame";
@@ -153,10 +154,10 @@ export function AboutSettingsSection(props: {
         open={dialog() === "disclaimer"}
         accessibilityLabel="免责声明"
         accessibilityDescription={DISCLAIMER_SUMMARY}
-        backdropClass="bg-overlay backdrop-blur-xs"
+        backdropClass="backdrop-blur-xs"
         class={isMobile
-          ? "m-auto h-[448px] flex-col max-h-[90%] w-[352px] max-w-[92%] overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"
-          : "absolute left-1/2 top-1/2 flex-col w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px] border border-border bg-popover shadow-lg"}
+          ? "m-auto h-[448px] flex-col max-h-[90%] w-[352px] max-w-[92%] overflow-hidden rounded-[16.8px]"
+          : "absolute left-1/2 top-1/2 flex-col w-96 max-w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16.8px]"}
         closeOnBackdropPress={false}
         closeOnEscape
         onOpenChange={({ open }) => {
@@ -183,14 +184,12 @@ export function AboutSettingsSection(props: {
             </Each>
           </View>
         </Scroll>
-        <View
-          class="flex-row justify-end border-t border-border bg-muted/50 p-4"
-        >
+        <View class={dialogFooterClass}>
           <Button
             testID="about-disclaimer-close"
             label="我已了解"
             size="sm"
-            class="rounded-(--radius) bg-background px-2.5"
+            class="rounded-(--radius) bg-field px-2.5"
             onPress={() => setDialog(null)}
           />
         </View>

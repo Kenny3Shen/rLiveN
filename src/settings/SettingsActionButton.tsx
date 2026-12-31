@@ -23,7 +23,7 @@ export function SettingsActionButton(props: {
       size={compact() ? "compact" : "sm"}
       variant={primary() ? "commit" : "secondary"}
       class={`${compact() ? "gap-1 rounded-[9.6px] pl-1.5 pr-2.5" : "gap-1.5 rounded-(--radius) pl-2 pr-2.5"} ${
-        primary() ? "border border-transparent" : "bg-background"
+        primary() ? "border border-transparent" : "bg-field"
       } ${props.class ?? ""}`}
       testID={props.testID}
       disabled={props.disabled}

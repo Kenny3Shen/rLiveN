@@ -18,7 +18,7 @@ import {
 import type { LiveSiteId } from "./types";
 import { Button, Icon, IconButton, Select } from "../ui";
 import { SearchPopup } from "../ui/SearchPopup";
-import { colorMotion } from "../ui/motion";
+import { searchFrameClass, selectTriggerClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 
 function isSearchScope(value: string): value is SearchScope {
@@ -62,6 +62,8 @@ export function LiveSearchBar(props: {
   const statusItems = () =>
     SEARCH_STATUS_FILTERS.map((filter) => ({ value: filter.value, title: filter.label }));
   const phoneLayout = () => isMobile && windowSize().width < (props.compact ? 500 : 600);
+  const filterClass = () =>
+    `${selectTriggerClass} flex-row items-center gap-2 rounded-(--radius) px-3 text-foreground ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`;
   let input: InputRef | null = null;
   let suppressHistoryFocus = false;
 
@@ -95,10 +97,11 @@ export function LiveSearchBar(props: {
       class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2"
     >
       <View
+        testID="live-search-frame"
         ref={(node) => anchor.set(node)}
         onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
         onFocusOut={() => closeHistory(false)}
-        class={`min-w-0 flex-row items-center rounded-(--radius) border border-input bg-background pl-3 pr-1 focus-within:ring-2 focus-within:ring-ring ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2" : "h-8 gap-1"}`}
+        class={`${searchFrameClass} pl-3 pr-1 ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2" : "h-8 gap-1"}`}
       >
         <SearchInput
           testID="live-search-input"
@@ -185,7 +188,8 @@ export function LiveSearchBar(props: {
             itemClass={isMobile ? "text-base" : undefined}
             trigger={
               <View
-                class={`flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-3 text-foreground outline-none hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}
+                testID="live-search-scope-trigger"
+                class={filterClass()}
                 style={isMobile && !phoneLayout() ? { minWidth: Math.ceil(72 + 48 * fontScale()) } : undefined}
               >
                 <Icon name="list-filter" size={isMobile ? 16 : 14} tone="foreground" />
@@ -213,7 +217,7 @@ export function LiveSearchBar(props: {
             itemClass={isMobile ? "text-base" : undefined}
             trigger={
               <View
-                class={`flex-row items-center gap-2 rounded-(--radius) border border-input bg-background px-3 text-foreground outline-none hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`}
+                class={filterClass()}
               >
                 <Icon name="radio" size={isMobile ? 16 : 14} tone="foreground" />
                 <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>

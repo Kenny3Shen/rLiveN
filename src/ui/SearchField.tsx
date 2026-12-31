@@ -1,5 +1,6 @@
 import { Input, type InputProps } from "nsh/base";
 import { isMobile } from "../shell/device";
+import { Input as Field } from "./Input";
 
 export function SearchInput(props: InputProps) {
   return (
@@ -18,14 +19,14 @@ export function SearchField(props: {
   testID?: string;
 }) {
   return (
-    <Input
+    <Field
       accessibilityLabel={props.label}
       placeholder={props.label}
       testID={props.testID}
       value={props.value}
       maxLength={300}
       autoCorrect={false}
-      class="h-8 min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+      class="h-8 flex-1"
       onChange={({ value }) => props.onChange(value)}
       onSubmit={props.onSubmit}
     />

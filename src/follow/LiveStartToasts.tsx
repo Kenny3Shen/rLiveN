@@ -4,6 +4,7 @@ import { currentWindow } from "nsh/desktop";
 import type { LiveRoomTarget } from "../live/types";
 import { Button, Icon, IconButton } from "../ui";
 import { toastMotion, toastStackMotion } from "../ui/overlayMotion";
+import { popupClass } from "../ui/styles";
 import type { LiveStartNotice } from "./liveStartNotifications";
 
 const DESCRIPTION = "你关注的主播正在直播。";
@@ -128,7 +129,7 @@ export function LiveStartToasts(props: {
                   endingClass={reduceMotion() ? undefined : toastMotion.ending}
                   swipingClass={toastMotion.swiping}
                   accessibilityLabel={accessibilityLabel()}
-                  class={`w-full flex-row items-start gap-3 rounded-xl border border-border bg-popover p-3.5 shadow-lg ${toastMotion.base}`}
+                  class={`${popupClass} w-full flex-row items-start gap-3 p-3.5 ${toastMotion.base}`}
                   onDismissRequest={dismiss}
                 >
                   <Icon

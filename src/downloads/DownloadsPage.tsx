@@ -205,7 +205,7 @@ export function DownloadsPage(props: {
                     orientation="vertical"
                     accessibilityLabel="下载范围"
                     class="bg-transparent p-0"
-                    indicatorClass="inset-x-0 bg-secondary shadow-none"
+                    indicatorClass="inset-x-0 bg-selection shadow-none"
                   >
                     <Each of={scopeOptions()} key={(entry) => entry.value}>
                       {(entry) => (
@@ -214,18 +214,18 @@ export function DownloadsPage(props: {
                           accessibilityLabel={entry().label}
                           accessibilityDescription={`${entry().count} 个下载任务`}
                           onPress={() => scope.set(entry().value)}
-                          class="h-9 px-2.5 hover:bg-muted/60 active:bg-muted"
+                          class="h-9 px-2.5 hover:bg-interactive-hover active:bg-interactive-pressed"
                         >
                           <Icon
                             name={entry().icon}
                             size={16}
                             tone={
                               scope() === entry().value
-                                ? "foreground"
+                                ? "selection-foreground"
                                 : "muted"
                             }
                           />
-                          <Text class="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground group-selected:text-foreground">
+                          <Text class="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground group-selected:text-selection-foreground">
                             {entry().label}
                           </Text>
                           <Text class="text-xs tabular-nums text-muted-foreground">

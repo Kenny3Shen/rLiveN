@@ -3,6 +3,7 @@ import type { JSX, ViewRef } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { Button, Icon, Input, Sheet, type IconName } from "../ui";
 import { createEntrance } from "../ui/motion";
+import { fieldSurfaceClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 
 export function SettingsEntryListManageButton(props: {
@@ -16,7 +17,7 @@ export function SettingsEntryListManageButton(props: {
   return (
     <Button
       size="compact"
-      class={`${isMobile ? (props.compact ? "h-7 min-w-11 px-2" : "min-w-12 px-2.5") : "w-[47.6px] px-0"} rounded-[9.6px] bg-background`}
+      class={`${isMobile ? (props.compact ? "h-7 min-w-11 px-2" : "min-w-12 px-2.5") : "w-[47.6px] px-0"} rounded-[9.6px] bg-field`}
       testID={`${props.id}-manage`}
       accessibilityLabel={`管理${props.title}`}
       disabled={props.disabled}
@@ -61,7 +62,7 @@ function EntryInput(props: {
   children?: JSX.Element;
 }) {
   return (
-    <View testID={`${props.id}-group`} class={`${isMobile ? "min-h-12" : "h-8"} min-w-0 flex-row items-center rounded-(--radius) border border-border bg-background pr-1`}>
+    <View testID={`${props.id}-group`} class={`${isMobile ? "min-h-12" : "h-8"} min-w-0 flex-row items-center rounded-(--radius) ${fieldSurfaceClass} pr-1`}>
       <Input
         testID={props.id} accessibilityLabel={props.label} value={props.value} placeholder={props.placeholder}
         readonly={props.pending} autoFocus={props.editing || props.autoFocus} selectTextOnFocus={props.editing}
@@ -234,9 +235,8 @@ export function SettingsEntryListEditor(props: {
       detents={isMobile ? [{ fraction: 0.72 }, "large"] : undefined}
       accessibilityLabel={config.title}
       popupClass={isMobile
-        ? "max-h-full overflow-hidden rounded-t-[21.6px] border border-border bg-popover"
-        : "w-[448px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover"}
-      backdropClass="bg-overlay"
+        ? "overflow-hidden rounded-t-[21.6px]"
+        : "w-[448px] max-w-[90%] overflow-hidden rounded-l-[21.6px]"}
       closeOnEscape={editing() === null}
       onCancel={cancelEdit}
       onOpenChange={({ open }) => { if (!open) close(); }}

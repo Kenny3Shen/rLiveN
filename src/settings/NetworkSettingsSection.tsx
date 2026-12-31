@@ -3,6 +3,7 @@ import { Settings } from "rlive-native";
 import { isHttpUrl } from "../features/iptv/playlistSource";
 import { directMediaProtocol } from "../iptv/playback";
 import { Button, Icon, Input, useFeedback } from "../ui";
+import { fieldSurfaceClass } from "../ui/styles";
 import { githubProxyOptions, normalizeGithubProxy, type GithubProxy } from "./githubProxy";
 import { PreferenceSelect } from "./PreferenceSelect";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
@@ -45,7 +46,7 @@ function SettingsUrlField(props: {
   return (
     <View class="gap-[7.25px]">
       <SettingsLabel title={props.label} hint={props.hint} />
-      <View class={`flex-row items-center rounded-(--radius) border border-input bg-background ${isMobile ? "h-10" : "h-8"}`}>
+      <View class={`${fieldSurfaceClass} flex-row items-center rounded-(--radius) ${isMobile ? "h-10" : "h-8"}`}>
         <Input
           testID={props.inputTestID}
           value={props.value}
@@ -266,7 +267,7 @@ function ProxySettingsSection(props: {
               readonly={saving()}
               maxLength={2048}
               accessibilityLabel="代理地址"
-              class={`w-full rounded-(--radius) border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring ${isMobile ? "h-10" : "h-8"}`}
+              class={`w-full px-2.5 text-sm ${isMobile ? "h-10" : "h-8"}`}
             />
           </View>
         </If>

@@ -4,6 +4,7 @@ import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { toastMotion, toastStackMotion } from "./overlayMotion";
+import { popupClass } from "./styles";
 
 type Feedback = {
   kind: "success" | "error" | "info";
@@ -102,7 +103,7 @@ export function FeedbackToasts(props: { children?: JSX.Element }) {
                     endingClass={reduceMotion() ? undefined : toastMotion.ending}
                     swipingClass={toastMotion.swiping}
                     onDismissRequest={close}
-                    class={"w-full flex-row items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 shadow-lg " + toastMotion.base}
+                    class={`${popupClass} w-full flex-row items-center gap-2.5 px-3 py-2 ${toastMotion.base}`}
                   >
                     <Icon name={error() ? "circle-alert" : message().kind === "success" ? "check" : "info"}
                       size={16} tone={error() ? "destructive" : "foreground"} />

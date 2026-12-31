@@ -480,11 +480,11 @@ export function IptvPlayer(props: {
                 role="alert"
                 accessibilityLiveRegion="polite"
                 accessibilityLabel={message()}
-                class="absolute inset-x-[10.8px] bottom-[57.6px] z-10 flex-row items-start gap-[7.2px] rounded-(--radius) bg-background/90 p-[10.8px] shadow-lg backdrop-blur-sm"
+                class="absolute inset-x-[10.8px] bottom-[57.6px] z-10 flex-row items-start gap-[7.2px] rounded-(--radius) bg-popover/90 p-[10.8px] shadow-lg backdrop-blur-sm"
                 style={{ pointerEvents: "none" }}
               >
                 <Icon name="circle-alert" size={14.4} tone="destructive" class="mt-[1.8px]" />
-                <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{message()}</Text>
+                <Text class="min-w-0 flex-1 text-sm leading-5 text-popover-foreground">{message()}</Text>
               </View>
             )}
           </If>

@@ -22,7 +22,7 @@ export const followCardFrame = `relative min-w-0 shrink-0 gap-2 ${cardRadius} bg
 export const followCardHeader = `${isMobile ? "min-h-10" : "h-11"} min-w-0 shrink-0 flex-row gap-2.5`;
 export const followCardIdentity = `${isMobile ? "min-h-10" : "h-10"} pointer-events-none min-w-0 flex-1 flex-row items-center gap-2.5`;
 export const followCardFooter = `${isMobile ? "min-h-6" : "h-5"} min-w-0 shrink-0 flex-row items-center gap-1.5`;
-export const followCardGroupTrigger = `${isMobile ? "min-h-6" : "h-6"} min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 rounded-md hover:bg-muted active:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`;
+export const followCardGroupTrigger = `${isMobile ? "min-h-6" : "h-6"} min-w-0 max-w-32 shrink flex-row items-center gap-1 px-1 rounded-md hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${colorMotion}`;
 
 export function FollowCard(props: {
   kind: "anchor" | "iptv";

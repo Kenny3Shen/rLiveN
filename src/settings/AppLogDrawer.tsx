@@ -22,10 +22,9 @@ export function AppLogDrawer(props: { onClose: () => void }) {
     <Dialog
       testID="app-log-drawer"
       accessibilityLabel="运行日志"
-      backdropClass="bg-transparent"
       class={isMobile
-        ? "absolute inset-0 h-full w-full overflow-hidden border border-border bg-popover"
-        : "absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] border border-border bg-popover shadow-lg"}
+        ? "absolute inset-0 h-full w-full overflow-hidden rounded-none"
+        : "absolute inset-y-0 right-0 w-[768px] max-w-[90%] overflow-hidden rounded-l-[21.6px] rounded-r-none"}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
     >
       <FeedbackToasts>
@@ -124,13 +123,13 @@ function AppLogDrawerContent(props: { onClose: () => void }) {
               {(item) => (
                 <Button
                   size="compact"
-                  class="rounded-[9.6px] bg-background selected:bg-muted"
+                  class="rounded-[9.6px] bg-field selected:bg-selection"
                   accessibilityLabel={tabLabels[item()]}
                   testID={`app-log-tab-${item()}`}
                   selected={tab() === item()}
                   onPress={() => { resetCopied(); tab.set(item()); }}
                 >
-                  <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium text-foreground`}>{tabLabels[item()]}</Text>
+                  <Text class={`${isMobile ? "text-base" : "text-[12.8px] leading-[19.2px]"} font-medium ${tab() === item() ? "text-selection-foreground" : "text-foreground"}`}>{tabLabels[item()]}</Text>
                 </Button>
               )}
             </Each>

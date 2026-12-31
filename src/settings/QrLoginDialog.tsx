@@ -1,6 +1,7 @@
 import { cleanup, Image, Scroll, signal, Text, View } from "nsh";
 import type { WebAccountQr } from "rlive-native";
 import { Button, Dialog } from "../ui";
+import { dialogFooterClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 
 type QrPhase =
@@ -235,7 +236,7 @@ export function QrLoginDialog(props: {
       testID={props.dialogTestID}
       role="dialog"
       accessibilityLabel={props.title}
-      backdropClass="bg-overlay backdrop-blur-xs"
+      backdropClass="backdrop-blur-xs"
       class={`m-auto w-[416px] max-w-full flex-col overflow-hidden rounded-[16.8px] ${isMobile ? "h-[544px] max-h-[90%] max-w-[92%]" : ""}`}
       closeOnBackdropPress={false}
       closeOnEscape={!busy()}
@@ -246,9 +247,7 @@ export function QrLoginDialog(props: {
       <If when={isMobile} else={body}>
         <Scroll class="min-h-0 flex-1">{body}</Scroll>
       </If>
-      <View
-        class="flex-row flex-wrap justify-end gap-2 border-t border-border bg-muted/50 p-4"
-      >
+      <View class={dialogFooterClass}>
         <Button
           label="取消"
           size="sm"
