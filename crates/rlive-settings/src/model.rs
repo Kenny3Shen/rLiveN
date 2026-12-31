@@ -19,6 +19,7 @@ pub const BACKFILLED_SETTINGS_FIELDS: &[&str] = &[
     "video_blocked_uploaders",
     "video_blocked_uploader_names",
     "proxy_mode",
+    "github_proxy",
     "asr_model",
     "live_start_notifications_enabled",
     "video_dubbing_model",
@@ -228,6 +229,41 @@ pub enum ProxyMode {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GithubProxy {
+    #[default]
+    #[serde(rename = "gh-proxy.com")]
+    Com,
+    #[serde(rename = "gh-proxy.org")]
+    Org,
+    #[serde(rename = "off")]
+    Off,
+}
+
+impl GithubProxy {
+    fn hosts(self) -> &'static [&'static str] {
+        match self {
+            Self::Com => &["gh-proxy.com", "gh-proxy.org"],
+            Self::Org => &["gh-proxy.org", "gh-proxy.com"],
+            Self::Off => &[],
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.hosts().first().copied().unwrap_or("off")
+    }
+
+    pub fn fallbacks(self, url: &str) -> impl Iterator<Item = String> {
+        let release = url.strip_prefix("https://github.com/").is_some_and(|path| {
+            !path.contains(['?', '#']) && path.split('/').nth(2) == Some("releases")
+        });
+        self.hosts()
+            .iter()
+            .filter(move |_| release)
+            .map(move |host| format!("https://{host}/{url}"))
+    }
+}
+
 /// 视频点播推荐接口的全局偏好。
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -268,6 +304,8 @@ pub struct AppSettings {
     /// 出站请求的代理模式；旧记录按地址迁移，见 `backfill_proxy_mode`。
     #[serde(default)]
     pub proxy_mode: ProxyMode,
+    #[serde(default)]
+    pub github_proxy: GithubProxy,
     /// 自定义代理地址，例如 `http://127.0.0.1:7890`。
     ///
     /// 只在 `proxy_mode` 为 `custom` 时生效，但无论模式如何都原样保留。
@@ -511,6 +549,7 @@ impl Default for AppSettings {
             disabled_site_ids: Vec::new(),
             hidden_home_entry_ids: Vec::new(),
             proxy_mode: ProxyMode::default(),
+            github_proxy: GithubProxy::default(),
             proxy: None,
             danmaku_opacity: 0.8,
             danmaku_font_stroke: DANMAKU_FONT_STROKE_DEFAULT,
@@ -595,6 +634,28 @@ impl AppSettings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn github_fallbacks_only_wrap_release_urls_in_preference_order() {
+        let url = "https://github.com/org/repo/releases/download/v1/file.zip";
+        let com = format!("https://gh-proxy.com/{url}");
+        let org = format!("https://gh-proxy.org/{url}");
+        assert!(
+            GithubProxy::default()
+                .fallbacks(url)
+                .eq([com.as_str(), org.as_str()])
+        );
+        assert!(GithubProxy::Org.fallbacks(url).eq([org, com]));
+        assert_eq!(GithubProxy::Off.fallbacks(url).count(), 0);
+        for other in [
+            "https://github.com.example/org/repo/releases/file",
+            "https://huggingface.co/model",
+            "https://github.com/org/repo/issues",
+            "https://github.com/org/repo/releases/file?query",
+        ] {
+            assert_eq!(GithubProxy::Com.fallbacks(other).count(), 0);
+        }
+    }
 
     #[test]
     fn video_dubbing_defaults_backfill_and_normalize() {

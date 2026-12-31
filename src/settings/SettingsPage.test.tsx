@@ -622,6 +622,44 @@ test("960x600 下设置页可滚动，主题和代理仍可操作", async () => 
   expect(app.accessibility("id:proxy-save-success")?.name).toBe("代理设置已保存");
 }, 15_000);
 
+test("加速代理独立保存，失败时恢复原值并支持重试和关闭", async () => {
+  let preference = "gh-proxy.com";
+  let reads = 0;
+  const writes: string[] = [];
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 960, height: 600,
+    modules: nativeModules({
+      "Settings.getGithubProxy": async () => {
+        if (++reads === 1) throw new Error("读取失败");
+        return preference;
+      },
+      "Settings.setGithubProxy": async (value: string) => {
+        writes.push(value);
+        if (writes.length === 1) throw new Error("保存失败");
+        preference = value;
+      },
+    }),
+  });
+
+  await app.type("id:settings-search", "加速代理 gh-proxy.org");
+  await app.press("id:settings-open-network");
+  await app.press("label:重试读取加速代理");
+  await app.press("id:proxy-mode-off");
+  await app.press("id:github-proxy");
+  expect(app.accessibility("role:option[gh-proxy.com]")?.selected).toBe(true);
+  await app.press("role:option[gh-proxy.org]");
+  await app.waitFor("id:github-proxy-save-error");
+  await app.waitFor("text:gh-proxy.com");
+  await app.press("id:github-proxy-save-retry");
+  await app.waitUntil(() => preference === "gh-proxy.org");
+  await app.waitFor("text:gh-proxy.org");
+  expect(app.shows("id:proxy-save")).toBe(true);
+  await app.press("id:github-proxy");
+  await app.press("role:option[关闭]");
+  await app.waitUntil(() => preference === "off");
+  expect(writes).toEqual(["gh-proxy.org", "gh-proxy.org", "off"]);
+}, 15_000);
+
 test("UP 主屏蔽名单读取失败可重试，解除失败保留条目和同号作者", async () => {
   let reads = 0;
   let writes = 0;

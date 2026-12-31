@@ -45,6 +45,8 @@ mod settings;
 mod store;
 mod types;
 mod unicode;
+#[cfg(any(windows, test))]
+mod update_transport;
 mod video;
 mod video_download;
 mod video_dubbing;
@@ -201,6 +203,25 @@ impl Settings {
             store::write(None, |connection| {
                 settings::set_proxy_settings(connection, &mode, address)
             })
+        })
+        .await
+    }
+
+    /// 读取 GitHub 连接失败后首选的加速代理，关闭时返回 `off`。
+    pub async fn get_github_proxy() -> Result<String, String> {
+        run(|| {
+            Ok(settings::configured_preserved_settings()?
+                .github_proxy
+                .name()
+                .to_owned())
+        })
+        .await
+    }
+
+    /// 设置 GitHub 加速代理：`gh-proxy.com`、`gh-proxy.org` 或 `off`。
+    pub async fn set_github_proxy(value: String) -> Result<(), String> {
+        run(move || {
+            store::write_or_create(|connection| settings::set_github_proxy(connection, &value))
         })
         .await
     }
@@ -678,6 +699,8 @@ fn native_cache_directory(default: &str, isolated: &str) -> Result<PathBuf, Stri
 /// 本 crate 导出给 TSX 的 UI 集。
 #[native_module("rlive-native")]
 fn native(registry: &mut Registry) {
+    #[cfg(any(windows, test))]
+    nsh_core::runtime::set_updater_transport(update_transport::get);
     registry.module::<account::Accounts>();
     registry.module::<app_storage::AppStorage>();
     registry.module::<bilibili_tv::BilibiliTv>();

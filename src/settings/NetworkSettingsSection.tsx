@@ -3,6 +3,8 @@ import { Settings } from "rlive-native";
 import { isHttpUrl } from "../features/iptv/playlistSource";
 import { directMediaProtocol } from "../iptv/playback";
 import { Button, Icon, Input, useFeedback } from "../ui";
+import { githubProxyOptions, normalizeGithubProxy, type GithubProxy } from "./githubProxy";
+import { PreferenceSelect } from "./PreferenceSelect";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import {
   normalizeProxyMode,
@@ -77,6 +79,66 @@ function SettingsUrlField(props: {
   );
 }
 
+const githubProxyItems = githubProxyOptions.map(({ value, label }) => ({ value, title: label }));
+
+function GithubProxyRow() {
+  const loaded = resource(async () => normalizeGithubProxy(await Settings.getGithubProxy()));
+  const saving = signal(false);
+  const notify = useFeedback("github-proxy-save");
+
+  async function save(next: GithubProxy) {
+    const previous = loaded();
+    if (!previous || previous === next || saving()) return;
+    saving.set(true);
+    loaded.mutate(next);
+    notify(null);
+    try {
+      await Settings.setGithubProxy(next);
+    } catch {
+      loaded.mutate(previous);
+      notify({
+        kind: "error",
+        text: "加速代理保存失败，请重试。",
+        retryLabel: "重试保存加速代理",
+        retry: () => void save(next),
+      });
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  return (
+    <SettingsRow
+      title="加速代理"
+      hint="获取应用更新或语音资源时，如果无法连接 GitHub，会先尝试所选代理，再尝试另一个代理。选择「关闭」则不使用加速代理。"
+      last
+      wrap
+      control={
+        <>
+          <If when={loaded.loading() || loaded.state() === "unresolved"}>
+            <Text class="text-sm text-muted-foreground">正在读取</Text>
+          </If>
+          <If when={loaded.state() === "errored"}>
+            <Button label="读取失败，重试" size="sm" accessibilityLabel="重试读取加速代理" onPress={() => void loaded.refetch()} />
+          </If>
+          <If when={loaded()}>
+            {(current) => (
+              <PreferenceSelect
+                label="加速代理"
+                testID="github-proxy"
+                items={githubProxyItems}
+                value={current()}
+                disabled={saving()}
+                onChange={(value) => void save(normalizeGithubProxy(value))}
+              />
+            )}
+          </If>
+        </>
+      }
+    />
+  );
+}
+
 function ProxySettingsSection(props: {
   loadProxySettings: ProxySettingsApi["load"];
   saveProxySettings: ProxySettingsApi["save"];
@@ -134,11 +196,11 @@ function ProxySettingsSection(props: {
   return (
     <SettingsSectionFrame title="代理" testID="proxy-settings">
       <If when={loading()}>
-        <SettingsRow testID="settings-loading" title="正在读取代理设置" last />
+        <SettingsRow testID="settings-loading" title="正在读取代理设置" />
       </If>
 
       <If when={loadError()}>
-        <View testID="settings-load-error" class="gap-3 px-4 py-3">
+        <View testID="settings-load-error" class="gap-3 border-b border-border-subtle px-4 py-3">
           <View class="gap-0.5">
             <Text class="text-sm font-medium leading-5 text-foreground">代理设置读取失败</Text>
             <Text class="text-sm leading-[21px] text-muted-foreground">
@@ -161,7 +223,6 @@ function ProxySettingsSection(props: {
           hint={`${proxyModeDescription(mode(), address().trim().length > 0)}。保存后用于后续请求，已连接的播放需重新打开；切换模式不清除地址。`}
           status={edited() ? "有未保存的更改" : undefined}
           wrap={isMobile && (edited() || saving())}
-          last={mode() !== "custom"}
           control={
             <View class="flex-row flex-wrap items-center justify-end gap-1">
               {proxyModes.map(({ value, label }) => (
@@ -190,7 +251,7 @@ function ProxySettingsSection(props: {
         />
 
         <If when={mode() === "custom"}>
-          <View testID="proxy-address-row" class="gap-2 px-4 py-3">
+          <View testID="proxy-address-row" class="gap-2 border-b border-border-subtle px-4 py-3">
             <SettingsLabel title="代理地址" hint="支持 HTTP 或 HTTPS，可省略 http:// 前缀。" />
             <Input
               testID="proxy-address"
@@ -209,8 +270,8 @@ function ProxySettingsSection(props: {
             />
           </View>
         </If>
-
       </If>
+      <GithubProxyRow />
     </SettingsSectionFrame>
   );
 }

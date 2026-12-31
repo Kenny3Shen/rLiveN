@@ -947,25 +947,31 @@ pub fn configured_proxy_route() -> Result<rlive_settings::proxy::ProxyRoute> {
     Ok(configured_app_settings()?.proxy_route())
 }
 
-pub(crate) fn configured_preserved_proxy_route() -> Result<rlive_settings::proxy::ProxyRoute> {
+pub(crate) fn configured_preserved_settings() -> Result<AppSettings> {
     read_configured_settings(|connection| match connection {
-        Some(connection) => read_proxy_route(connection),
-        None => Ok(AppSettings::default().proxy_route()),
+        Some(connection) => read_preserved_settings(connection),
+        None => Ok(AppSettings::default()),
     })
 }
 
-pub(crate) fn configured_live_caption_preferences()
--> Result<(rlive_settings::proxy::ProxyRoute, LiveCaptionPreferences)> {
-    read_configured_settings(|connection| match connection {
-        Some(connection) => {
-            let settings = read_preserved_settings(connection)?;
-            Ok((settings.proxy_route(), settings.into()))
-        }
-        None => Ok((
-            AppSettings::default().proxy_route(),
-            LiveCaptionPreferences::default(),
-        )),
-    })
+pub(crate) fn set_github_proxy(connection: &Connection, value: &str) -> Result<()> {
+    let github_proxy = serde_json::from_value(serde_json::Value::String(value.to_owned()))
+        .map_err(|_| HistoryError::new("settings_invalid_github_proxy", "不支持的加速代理"))?;
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if let Some(raw) = saved(&transaction)? {
+        decode_for_preserved_update(&raw)?;
+        transaction.execute(
+            "UPDATE settings_kv SET value = json_set(value, '$.github_proxy', ?1) WHERE key = ?2",
+            params![value, SETTINGS_KEY],
+        )?;
+    } else {
+        let settings = AppSettings {
+            github_proxy,
+            ..AppSettings::default()
+        };
+        insert_settings(&transaction, &settings, "无法保存加速代理设置")?;
+    }
+    Ok(transaction.commit()?)
 }
 
 pub(crate) fn set_custom_url(connection: &Connection, url: Option<String>) -> Result<()> {
@@ -1865,6 +1871,45 @@ mod tests {
             assert!(set_custom_url(&connection, None).is_err());
             assert_eq!(saved(&connection).unwrap().as_deref(), Some(raw));
         }
+    }
+
+    #[test]
+    fn github_proxy_backfills_legacy_records_and_preserves_network_proxy() {
+        let connection = database();
+        let mut original = serde_json::to_value(AppSettings::default()).unwrap();
+        original.as_object_mut().unwrap().remove("github_proxy");
+        original["proxy_mode"] = "custom".into();
+        original["proxy"] = "http://127.0.0.1:7890".into();
+        connection
+            .execute(
+                "INSERT INTO settings_kv VALUES (?1,?2)",
+                params![SETTINGS_KEY, original.to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            read_preserved_settings(&connection)
+                .unwrap()
+                .github_proxy
+                .name(),
+            "gh-proxy.com"
+        );
+        for value in ["gh-proxy.org", "off", "gh-proxy.com"] {
+            set_github_proxy(&connection, value).unwrap();
+            original["github_proxy"] = value.into();
+            let saved: serde_json::Value =
+                serde_json::from_str(&saved(&connection).unwrap().unwrap()).unwrap();
+            assert_eq!(saved, original);
+            assert_eq!(
+                read_preserved_settings(&connection)
+                    .unwrap()
+                    .github_proxy
+                    .name(),
+                value
+            );
+        }
+        let before = saved(&connection).unwrap();
+        assert!(set_github_proxy(&connection, "other.example").is_err());
+        assert_eq!(saved(&connection).unwrap(), before);
     }
 
     #[test]

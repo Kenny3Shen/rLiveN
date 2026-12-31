@@ -468,6 +468,7 @@ pub fn merge_into_transaction(
     settings.disabled_site_ids = package.settings.disabled_site_ids.clone();
     settings.hidden_home_entry_ids = package.settings.hidden_home_entry_ids.clone();
     settings.proxy_mode = package.settings.proxy_mode;
+    settings.github_proxy = package.settings.github_proxy;
     settings.proxy = package.settings.proxy.clone();
     settings.danmaku_opacity = package.settings.danmaku_opacity;
     settings.danmaku_font_stroke = package.settings.danmaku_font_stroke;
@@ -781,6 +782,26 @@ CREATE TABLE settings_kv (
         let merged = store::get(&conn, TEST_SITE_IDS).unwrap();
         assert_eq!(merged.video_blocked_uploaders, ["本地用户", "包内用户"]);
         assert_eq!(merged.video_blocked_uploader_names["包内用户"], "作者名");
+    }
+
+    #[test]
+    fn github_proxy_backfills_legacy_profiles_and_merges_saved_choice() {
+        use rlive_settings::model::GithubProxy;
+        let mut legacy = portable_profile_value(&ProfilePackage::sample()).unwrap();
+        legacy["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("github_proxy");
+        let mut package = decode_package(&legacy.to_string()).unwrap();
+        assert_eq!(package.settings.github_proxy, GithubProxy::Com);
+        package.settings.github_proxy = GithubProxy::Org;
+        let decoded = decode_package(&encode_package(&package).unwrap()).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        merge_into_db(&mut conn, &decoded, TEST_SITE_IDS).unwrap();
+        assert_eq!(
+            store::get(&conn, TEST_SITE_IDS).unwrap().github_proxy,
+            GithubProxy::Org
+        );
     }
 
     /// 5.3.x 之前的配置包没有 `hidden_home_entry_ids`，导入时按空列表补齐。

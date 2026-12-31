@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use rlive_live::error::{AppError, AppResult};
+use rlive_settings::model::GithubProxy;
 
 /// 连续没有新数据的尝试达到这个次数就放弃；有进展的重试不计数。
 const MAX_STALLED_ATTEMPTS: u32 = 5;
@@ -43,7 +44,7 @@ pub enum Progress {
 enum Failure {
     /// 网络错误：保留 `.part`，稍后续传。
     Retry(AppError),
-    /// 本地错误或服务端拒绝：保留 `.part`，直接失败。
+    Rejected(AppError),
     Fatal(AppError),
     /// 服务端内容与预期不符：删除 `.part` 后失败。
     Discard(AppError),
@@ -53,16 +54,19 @@ enum Failure {
 /// 已写入的数据留在 `.part` 里。
 pub async fn download(
     client: &reqwest::Client,
+    proxy: GithubProxy,
     source: &Source<'_>,
     partial: &Path,
     is_current: &impl Fn() -> bool,
     report: &mut impl FnMut(Progress),
 ) -> AppResult<bool> {
     let resumed = partial_len(partial).await > 0;
-    let result = download_once(client, source, partial, is_current, report).await;
+    let fallbacks = proxy.fallbacks(source.url);
+    let result = download_once(client, source, partial, is_current, report, fallbacks).await;
     if resumed && result.is_err() && partial_len(partial).await == 0 {
         // 旧 `.part` 与服务端内容对不上，已被删除：从头再下一次。
-        return download_once(client, source, partial, is_current, report).await;
+        let fallbacks = proxy.fallbacks(source.url);
+        return download_once(client, source, partial, is_current, report, fallbacks).await;
     }
     result
 }
@@ -73,6 +77,7 @@ async fn download_once(
     partial: &Path,
     is_current: &impl Fn() -> bool,
     report: &mut impl FnMut(Progress),
+    mut fallbacks: impl Iterator<Item = String>,
 ) -> AppResult<bool> {
     let mut written = partial_len(partial).await;
     if written > source.size {
@@ -86,14 +91,18 @@ async fn download_once(
     }
 
     let mut stalled = 0;
+    let mut fallback = None;
     while written < source.size {
         if !is_current() {
             return Ok(false);
         }
         let before = written;
-        let error = match fetch(
+        let (error, retryable) = match fetch(
             client,
-            source,
+            &Source {
+                url: fallback.as_deref().unwrap_or(source.url),
+                ..*source
+            },
             partial,
             &mut written,
             &mut digest,
@@ -104,15 +113,21 @@ async fn download_once(
         {
             Ok(true) => break,
             Ok(false) => return Ok(false),
-            Err(Failure::Retry(error)) => error,
+            Err(Failure::Retry(error)) => (error, true),
+            Err(Failure::Rejected(error)) => (error, false),
             Err(Failure::Fatal(error)) => return Err(error),
             Err(Failure::Discard(error)) => {
                 remove_partial(partial).await?;
                 return Err(error);
             }
         };
+        if let Some(url) = fallbacks.next() {
+            fallback = Some(url);
+            report(Progress::Retrying(written));
+            continue;
+        }
         stalled = if written > before { 0 } else { stalled + 1 };
-        if stalled >= MAX_STALLED_ATTEMPTS {
+        if !retryable || stalled >= MAX_STALLED_ATTEMPTS {
             return Err(error);
         }
         report(Progress::Retrying(written));
@@ -164,7 +179,7 @@ async fn fetch(
         status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
             return Err(Failure::Retry(download_error("模型下载服务暂时不可用")));
         }
-        _ => return Err(Failure::Fatal(download_error("模型下载服务返回错误"))),
+        _ => return Err(Failure::Rejected(download_error("模型下载服务返回错误"))),
     };
     let remaining = source.size - if append { *written } else { 0 };
     if response
@@ -405,7 +420,49 @@ mod tests {
             size: data.len() as u64,
             sha256: &sha256,
         };
-        download(&client, &source, partial, &is_current, &mut |_| {}).await
+        download(
+            &client,
+            GithubProxy::default(),
+            &source,
+            partial,
+            &is_current,
+            &mut |_| {},
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn github_fallbacks_resume_after_interruption_and_http_error() {
+        let data = body();
+        let (url, direct) = serve(vec![ranged(data.clone(), true)]);
+        let (first, rejected) = serve(vec![Box::new(|_| {
+            b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".to_vec()
+        })]);
+        let (second, resumed) = serve(vec![ranged(data.clone(), false)]);
+        let partial = temp_partial();
+        let source = Source {
+            label: "测试运行库",
+            url: &url,
+            size: data.len() as u64,
+            sha256: &sha256_hex(&data),
+        };
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = download_once(
+            &client,
+            &source,
+            &partial,
+            &|| true,
+            &mut |_| {},
+            [first, second].into_iter(),
+        )
+        .await
+        .unwrap();
+        assert!(result);
+        assert_eq!(*direct.lock().unwrap(), [None]);
+        let expected = [Some(data.len() as u64 / 2)];
+        assert_eq!(*rejected.lock().unwrap(), expected);
+        assert_eq!(*resumed.lock().unwrap(), expected);
+        assert_eq!(std::fs::read(&partial).unwrap(), data);
     }
 
     #[tokio::test]
@@ -484,6 +541,7 @@ mod tests {
 
         let result = download(
             &client,
+            GithubProxy::default(),
             &source,
             &partial,
             &|| !cancelled.get(),

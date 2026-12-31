@@ -71,7 +71,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-network",
     tileClass: "bg-settings-network/12",
     searchText:
-      "网络 代理 iptv IPTV M3U 源 地址 直链 播放 媒体 HLS M3U8 FLV MPEG-TS MP4",
+      "网络 代理 加速代理 GitHub gh-proxy.com gh-proxy.org 应用更新 语音资源 iptv IPTV M3U 源 地址 直链 播放 媒体 HLS M3U8 FLV MPEG-TS MP4",
   },
   recording: {
     key: "recording",

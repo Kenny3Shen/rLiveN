@@ -9,7 +9,7 @@ use rlive_live::error::{AppError, AppResult};
 use rlive_settings::model::{
     VIDEO_DUBBING_LANGUAGES, VIDEO_DUBBING_MODEL_06B, VIDEO_DUBBING_MODEL_17B, VIDEO_DUBBING_VOICES,
 };
-use rlive_settings::proxy::ProxyRoute;
+use rlive_settings::{model::GithubProxy, proxy::ProxyRoute};
 
 use super::crispasr::{Session, TtsSession};
 use super::runtime::{self, RuntimePackage};
@@ -107,6 +107,7 @@ fn render_cue(
 
 /// 由后台语音线程独占；prepare 成功加载会话，后续 synthesize 复用该会话。
 pub struct TtsManager {
+    github_proxy: GithubProxy,
     model_dir: PathBuf,
     asr_model_dir: PathBuf,
     runtime_dir: PathBuf,
@@ -118,6 +119,7 @@ pub struct TtsManager {
 impl TtsManager {
     pub fn new(app_directory: &Path) -> Self {
         Self {
+            github_proxy: GithubProxy::default(),
             model_dir: app_directory.join(MODEL_DIR_NAME),
             asr_model_dir: app_directory.join("models").join("asr"),
             runtime_dir: app_directory.join(RUNTIME_DIR_NAME),
@@ -125,6 +127,11 @@ impl TtsManager {
             loaded_voice: None,
             use_gpu: false,
         }
+    }
+
+    pub fn with_github_proxy(mut self, proxy: GithubProxy) -> Self {
+        self.github_proxy = proxy;
+        self
     }
 
     /// 准备运行库、Qwen3-TTS 模型并加载会话。
@@ -429,31 +436,35 @@ impl TtsManager {
             .map(|metadata| metadata.len())
             .unwrap_or(0)
             .min(source.size);
-        let finished =
-            download::download(client, source, partial, &|| !cancelled(), &mut |progress| {
-                match progress {
-                    download::Progress::Downloading(value) => {
-                        written = value;
-                        on_update(download_message(source, written));
-                    }
-                    download::Progress::Retrying(value) => {
-                        written = value;
-                        on_update(format!(
-                            "网络中断，正在续传{}：{}",
-                            source.label,
-                            progress_percent(value, source.size)
-                        ));
-                    }
-                    download::Progress::Verifying => {
-                        on_update(format!(
-                            "正在校验已下载的{}：{}",
-                            source.label,
-                            progress_percent(written, source.size)
-                        ));
-                    }
+        let finished = download::download(
+            client,
+            self.github_proxy,
+            source,
+            partial,
+            &|| !cancelled(),
+            &mut |progress| match progress {
+                download::Progress::Downloading(value) => {
+                    written = value;
+                    on_update(download_message(source, written));
                 }
-            })
-            .await?;
+                download::Progress::Retrying(value) => {
+                    written = value;
+                    on_update(format!(
+                        "网络中断，正在续传{}：{}",
+                        source.label,
+                        progress_percent(value, source.size)
+                    ));
+                }
+                download::Progress::Verifying => {
+                    on_update(format!(
+                        "正在校验已下载的{}：{}",
+                        source.label,
+                        progress_percent(written, source.size)
+                    ));
+                }
+            },
+        )
+        .await?;
         if !finished || cancelled() {
             return Err(cancelled_error());
         }

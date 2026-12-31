@@ -296,8 +296,9 @@ fn synthesize(
     position: f64,
 ) -> Result<(), String> {
     let runtime = crate::network::runtime()?;
-    let route =
-        crate::settings::configured_preserved_proxy_route().map_err(|error| error.to_string())?;
+    let settings =
+        crate::settings::configured_preserved_settings().map_err(|error| error.to_string())?;
+    let route = settings.proxy_route();
     let reference = if let Some(playback_url) = playback_url {
         session.message("正在提取视频原声…".into());
         let session = session.clone();
@@ -307,7 +308,8 @@ fn synthesize(
     } else {
         None
     };
-    let mut manager = TtsManager::new(&crate::native_data_directory("asr", "nsh-asr")?);
+    let mut manager = TtsManager::new(&crate::native_data_directory("asr", "nsh-asr")?)
+        .with_github_proxy(settings.github_proxy);
     {
         let _prepare = PREPARE.lock().unwrap_or_else(|error| error.into_inner());
         runtime

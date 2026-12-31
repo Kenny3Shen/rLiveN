@@ -15,7 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::settings::{LiveCaptionPreferences, configured_live_caption_preferences};
+use crate::settings::{LiveCaptionPreferences, configured_preserved_settings};
 
 const SAMPLE_RATE: usize = 16_000;
 const SAMPLE_BYTES: usize = std::mem::size_of::<f32>();
@@ -79,12 +79,11 @@ impl LiveCaptions {
     /// 不探测 GPU、不下载或加载运行库与模型、不采集音频，也不创建数据库或目录。
     pub async fn resources_ready() -> Result<bool, String> {
         blocking(|| {
-            let (_, preferences) =
-                configured_live_caption_preferences().map_err(|error| error.to_string())?;
+            let settings = configured_preserved_settings().map_err(|error| error.to_string())?;
             let directory = crate::native_data_directory("asr", "nsh-asr")?;
             Ok(AsrManager::resources_ready(
                 &directory,
-                &runtime_options(preferences),
+                &runtime_options(settings.into()),
             ))
         })
         .await
@@ -160,13 +159,16 @@ async fn start_session(playback_url: String) -> Result<String, String> {
         })?)
     };
 
-    let (route, preferences) =
-        configured_live_caption_preferences().map_err(|error| error.to_string())?;
+    let settings = configured_preserved_settings().map_err(|error| error.to_string())?;
+    let route = settings.proxy_route();
+    let manager = asr_manager()?
+        .clone()
+        .with_github_proxy(settings.github_proxy);
+    let preferences = LiveCaptionPreferences::from(settings);
     let window_samples =
         (f64::from(preferences.window_seconds) * SAMPLE_RATE as f64).round() as usize;
     let font_size = preferences.font_size;
     let options = runtime_options(preferences);
-    let manager = asr_manager()?.clone();
 
     let _control = CONTROL.lock().await;
     if !crate::network::RELAY.is_active_live_hls(&playback_url) {

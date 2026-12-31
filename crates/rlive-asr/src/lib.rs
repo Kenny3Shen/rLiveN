@@ -25,7 +25,7 @@ use serde::Serialize;
 use tokio::runtime::Handle;
 
 use rlive_live::error::{AppError, AppResult};
-use rlive_settings::proxy::ProxyRoute;
+use rlive_settings::{model::GithubProxy, proxy::ProxyRoute};
 
 use self::runtime::RuntimePackage;
 use self::stream::{CaptionEngine, CaptionStream, FRAME_SAMPLES, SAMPLE_RATE, StreamConfig};
@@ -574,6 +574,7 @@ impl NativeAsrSession {
 #[derive(Clone)]
 pub struct AsrManager {
     inner: Arc<AsrInner>,
+    github_proxy: GithubProxy,
 }
 
 struct AsrInner {
@@ -625,6 +626,7 @@ impl AsrManager {
         );
 
         Self {
+            github_proxy: GithubProxy::default(),
             inner: Arc::new(AsrInner {
                 runtime,
                 model_dir,
@@ -643,6 +645,11 @@ impl AsrManager {
                 load_requested: std::sync::atomic::AtomicBool::new(false),
             }),
         }
+    }
+
+    pub fn with_github_proxy(mut self, proxy: GithubProxy) -> Self {
+        self.github_proxy = proxy;
+        self
     }
 
     pub fn status(&self) -> AppResult<AsrModelStatus> {
@@ -1259,6 +1266,7 @@ impl AsrManager {
     ) -> AppResult<bool> {
         let result = download::download(
             client,
+            self.github_proxy,
             source,
             partial,
             &|| self.request_is_current(generation),
