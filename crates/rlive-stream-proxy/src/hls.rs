@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use reqwest::{RequestBuilder, Response, Url};
 use tokio::io::AsyncWriteExt;
@@ -93,7 +94,7 @@ impl HlsDiagnostic {
         Self::open_path(PathBuf::from(path))
     }
 
-    fn open_path(path: PathBuf) -> Option<Arc<Self>> {
+    pub(crate) fn open_path(path: PathBuf) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
             log: DiagnosticLog::open(
                 &path,
@@ -180,6 +181,56 @@ impl HlsDiagnosticPhase {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HlsIoPhase {
+    UpstreamHeaders,
+    UpstreamBody,
+    DownstreamWrite,
+}
+
+impl HlsIoPhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::UpstreamHeaders => "upstream-headers",
+            Self::UpstreamBody => "upstream-body",
+            Self::DownstreamWrite => "downstream-write",
+        }
+    }
+}
+
+#[derive(Default)]
+struct HlsIoTiming {
+    elapsed: [Duration; 3],
+    pending: Option<(HlsIoPhase, Instant)>,
+}
+
+impl HlsIoTiming {
+    fn end_wait(&mut self) -> Option<HlsIoPhase> {
+        let (phase, started) = self.pending.take()?;
+        self.elapsed[phase as usize] += started.elapsed();
+        Some(phase)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HlsRequestOutcome {
+    Completed,
+    UpstreamError,
+    LocalError,
+    Cancelled,
+}
+
+impl HlsRequestOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::UpstreamError => "upstream-error",
+            Self::LocalError => "local-error",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 struct DiagnosticEvent {
     request_id: u64,
     phase: HlsDiagnosticPhase,
@@ -199,6 +250,9 @@ struct DiagnosticEvent {
     segment: Option<DiagnosticSegment>,
     manifest_window: Option<ManifestWindow>,
     delivery_complete: bool,
+    io_wait: Option<[Duration; 3]>,
+    outcome: Option<HlsRequestOutcome>,
+    cancelled_during: Option<HlsIoPhase>,
 }
 
 /// 一次 HLS 请求的时序诊断。请求开始时记录 `started`，`Drop` 保证早退、取消
@@ -227,6 +281,8 @@ pub(crate) struct HlsRequestLog {
     manifest_window: Option<ManifestWindow>,
     delivery_complete: bool,
     expected_resource_length: Option<Option<u64>>,
+    io_timing: HlsIoTiming,
+    upstream_error: bool,
 }
 
 impl HlsRequestLog {
@@ -254,6 +310,8 @@ impl HlsRequestLog {
             manifest_window: None,
             delivery_complete: false,
             expected_resource_length: None,
+            io_timing: HlsIoTiming::default(),
+            upstream_error: false,
         }
     }
 
@@ -292,8 +350,40 @@ impl HlsRequestLog {
                 segment: self.segment,
                 manifest_window: None,
                 delivery_complete: false,
+                io_wait: None,
+                outcome: None,
+                cancelled_during: None,
             });
         }
+    }
+
+    pub(crate) async fn wait<T>(
+        log: Option<&mut Self>,
+        phase: HlsIoPhase,
+        action: impl Future<Output = T>,
+    ) -> T {
+        let Some(log) = log.filter(|log| log.diagnostic.is_some()) else {
+            return action.await;
+        };
+        log.io_timing.pending = Some((phase, Instant::now()));
+        let output = action.await;
+        log.io_timing.end_wait();
+        output
+    }
+
+    pub(crate) fn upstream_error(&mut self) {
+        self.upstream_error = true;
+    }
+
+    pub(crate) fn finish(&mut self, result: &Result<(), String>) {
+        let outcome = if self.upstream_error {
+            HlsRequestOutcome::UpstreamError
+        } else if result.is_err() {
+            HlsRequestOutcome::LocalError
+        } else {
+            HlsRequestOutcome::Completed
+        };
+        self.emit_finish(outcome);
     }
 
     pub(crate) fn upstream(&mut self, status: u16) {
@@ -367,11 +457,9 @@ impl HlsRequestLog {
             }
         }
     }
-}
-
-impl Drop for HlsRequestLog {
-    fn drop(&mut self) {
-        if let Some(diagnostic) = &self.diagnostic {
+    fn emit_finish(&mut self, outcome: HlsRequestOutcome) {
+        if let Some(diagnostic) = self.diagnostic.take() {
+            let cancelled_during = self.io_timing.end_wait();
             let elapsed_ms = diagnostic.log.elapsed_ms();
             diagnostic.event(&DiagnosticEvent {
                 request_id: self.request_id.unwrap_or_default(),
@@ -394,8 +482,17 @@ impl Drop for HlsRequestLog {
                 segment: self.segment,
                 manifest_window: self.manifest_window,
                 delivery_complete: self.delivery_complete,
+                io_wait: Some(self.io_timing.elapsed),
+                outcome: Some(outcome),
+                cancelled_during,
             });
         }
+    }
+}
+
+impl Drop for HlsRequestLog {
+    fn drop(&mut self) {
+        self.emit_finish(HlsRequestOutcome::Cancelled);
     }
 }
 
@@ -427,7 +524,8 @@ fn format_event(event: &DiagnosticEvent) -> String {
             "{{\"requestId\":{},\"phase\":\"{}\",\"startedAtMs\":{},\"upstreamAtMs\":{},\"firstBodyAtMs\":{},\"finishedAtMs\":{},",
             "\"kind\":\"{}\",\"method\":\"{}\",\"upstreamStatus\":{},\"localStatus\":{},\"bytes\":{},\"writtenOrCompleted\":{},",
             "\"requestUnixMs\":{},\"finishedUnixMs\":{},\"resourceId\":{},\"mediaSegment\":{},\"segmentPlaylistId\":{},\"segmentSequence\":{},\"deliveryComplete\":{},",
-            "\"manifestMediaSequence\":{},\"manifestLastSequence\":{},\"manifestDurationMs\":{}}}\n",
+            "\"manifestMediaSequence\":{},\"manifestLastSequence\":{},\"manifestDurationMs\":{},",
+            "\"upstreamHeadersWaitMs\":{},\"upstreamBodyWaitMs\":{},\"downstreamWriteWaitMs\":{},\"outcome\":{},\"cancelledDuring\":{}}}\n",
         ),
         event.request_id,
         event.phase.as_str(),
@@ -451,7 +549,28 @@ fn format_event(event: &DiagnosticEvent) -> String {
         number(event.manifest_window.map(|window| window.media_sequence)),
         number(event.manifest_window.map(|window| window.last_sequence)),
         number(event.manifest_window.map(|window| window.duration_ms)),
+        number(
+            event
+                .io_wait
+                .map(|elapsed| elapsed[HlsIoPhase::UpstreamHeaders as usize].as_millis())
+        ),
+        number(
+            event
+                .io_wait
+                .map(|elapsed| elapsed[HlsIoPhase::UpstreamBody as usize].as_millis())
+        ),
+        number(
+            event
+                .io_wait
+                .map(|elapsed| elapsed[HlsIoPhase::DownstreamWrite as usize].as_millis())
+        ),
+        fixed_string(event.outcome.map(HlsRequestOutcome::as_str)),
+        fixed_string(event.cancelled_during.map(HlsIoPhase::as_str)),
     )
+}
+
+fn fixed_string(value: Option<&'static str>) -> String {
+    value.map_or_else(|| "null".into(), |value| format!("\"{value}\""))
 }
 
 /// 按实际清单内容区分 master/media；`None` 表示无法归类。
@@ -480,18 +599,24 @@ pub(crate) fn manifest_kind(manifest: &str) -> Option<HlsDiagnosticKind> {
     media.then_some(HlsDiagnosticKind::Media)
 }
 
-#[derive(Default)]
-pub(crate) struct BilibiliStart {
-    first_sequence: OnceLock<Option<u64>>,
+pub(crate) enum LiveStart {
+    Bilibili(OnceLock<Option<u64>>),
+    Twitch(OnceLock<Option<u64>>),
 }
 
-impl BilibiliStart {
+impl LiveStart {
     pub(crate) fn trim(&self, manifest: &str) -> Option<String> {
-        if self.first_sequence.get() == Some(&None) {
+        let first_sequence = match self {
+            Self::Bilibili(sequence) | Self::Twitch(sequence) => sequence,
+        };
+        if first_sequence.get() == Some(&None) {
             return None;
         }
-        let parsed = BilibiliWindow::parse(manifest);
-        let floor = (*self.first_sequence.get_or_init(|| parsed.as_ref()?.start()))?;
+        let parsed = match self {
+            Self::Bilibili(_) => LiveWindow::bilibili(manifest),
+            Self::Twitch(_) => LiveWindow::twitch(manifest),
+        };
+        let floor = (*first_sequence.get_or_init(|| parsed.as_ref()?.start()))?;
         let window = parsed?;
         if window.sequence >= floor {
             return None;
@@ -508,21 +633,22 @@ impl BilibiliStart {
     }
 }
 
-struct BilibiliWindow<'a> {
+struct LiveWindow<'a> {
+    minimum_seconds: f64,
     before: &'a str,
     after: &'a str,
     sequence: u64,
-    segments: Vec<BilibiliSegment<'a>>,
+    segments: Vec<LiveSegment<'a>>,
 }
 
-struct BilibiliSegment<'a> {
+struct LiveSegment<'a> {
     rest: &'a str,
     key: bool,
     seconds: f64,
 }
 
-impl<'a> BilibiliWindow<'a> {
-    fn parse(manifest: &'a str) -> Option<Self> {
+impl<'a> LiveWindow<'a> {
+    fn bilibili(manifest: &'a str) -> Option<Self> {
         let (header, _) = manifest.split_once("#EXT-BILI-AUX:")?;
         let (before, sequence) = header.split_once("#EXT-X-MEDIA-SEQUENCE:")?;
         let (number, after) = sequence.split_once('\n')?;
@@ -554,10 +680,82 @@ impl<'a> BilibiliWindow<'a> {
             if !(seconds > 0.0 && seconds < 1.5) || uri.trim().is_empty() || uri.starts_with('#') {
                 return None;
             }
-            segments.push(BilibiliSegment { rest, key, seconds });
+            segments.push(LiveSegment { rest, key, seconds });
             rest = next;
         }
         Some(Self {
+            minimum_seconds: 1.5,
+            before,
+            after,
+            sequence,
+            segments,
+        })
+    }
+
+    fn twitch(manifest: &'a str) -> Option<Self> {
+        let manifest = manifest
+            .strip_prefix('\u{feff}')
+            .unwrap_or(manifest)
+            .trim_ascii_start();
+        let (header, _) = manifest.split_once("#EXT-X-PROGRAM-DATE-TIME:")?;
+        let mut lines = header.lines();
+        if lines.next()? != "#EXTM3U" || !lines.next()?.starts_with("#EXT-X-VERSION:") {
+            return None;
+        }
+        let target = lines
+            .next()?
+            .strip_prefix("#EXT-X-TARGETDURATION:")?
+            .parse::<u32>()
+            .ok()?;
+        if target == 0 {
+            return None;
+        }
+        let sequence = lines
+            .next()?
+            .strip_prefix("#EXT-X-MEDIA-SEQUENCE:")?
+            .parse::<u64>()
+            .ok()?;
+        if !lines.next()?.starts_with("#EXT-X-TWITCH-LIVE-SEQUENCE:")
+            || !lines.next()?.starts_with("#EXT-X-TWITCH-ELAPSED-SECS:")
+            || !lines.next()?.starts_with("#EXT-X-TWITCH-TOTAL-SECS:")
+            || !lines.all(|line| line.starts_with("#EXT-X-DATERANGE:"))
+        {
+            return None;
+        }
+        let (before, tail) = header.split_once("#EXT-X-MEDIA-SEQUENCE:")?;
+        let (_, after) = tail.split_once('\n')?;
+        let mut rest = &manifest[header.len()..];
+        let mut segments = Vec::new();
+        while !rest.is_empty() {
+            let (date, following) = rest.split_once('\n')?;
+            let (info, following) = following.split_once('\n')?;
+            let (uri, next) = following.split_once('\n').unwrap_or((following, ""));
+            let seconds = info
+                .strip_prefix("#EXTINF:")?
+                .split_once(',')?
+                .0
+                .parse::<f64>()
+                .ok()?;
+            if date
+                .strip_prefix("#EXT-X-PROGRAM-DATE-TIME:")?
+                .trim()
+                .is_empty()
+                || !(seconds > 0.0 && seconds < 3.5)
+                || uri.trim().is_empty()
+                || uri.trim_start().starts_with('#')
+            {
+                return None;
+            }
+            segments.push(LiveSegment {
+                rest,
+                key: true,
+                seconds,
+            });
+            rest = next;
+        }
+        sequence.checked_add(segments.len().checked_sub(1)? as u64)?;
+        Some(Self {
+            minimum_seconds: (3.0 * f64::from(target)).max(10.0),
             before,
             after,
             sequence,
@@ -569,7 +767,7 @@ impl<'a> BilibiliWindow<'a> {
         let mut retained_seconds = 0.0;
         for (skip, segment) in self.segments.iter().enumerate().skip(1).rev() {
             retained_seconds += segment.seconds;
-            if segment.key && retained_seconds >= 1.5 {
+            if segment.key && retained_seconds >= self.minimum_seconds {
                 return self.sequence.checked_add(skip as u64);
             }
         }
@@ -723,8 +921,9 @@ impl ManifestPin {
         build(original).send().await
     }
 
-    pub fn remember(&self, url: &Url) {
-        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(url.to_string());
+    pub fn remember(&self, original: &Url, resolved: &Url) {
+        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) =
+            (resolved != original).then(|| resolved.to_string());
     }
 }
 
@@ -737,25 +936,51 @@ pub fn is_hls_manifest(url: &Url, content_type: &str) -> bool {
         || content_type.contains("audio/x-mpegurl")
 }
 
-pub fn looks_like_hls_manifest(bytes: &[u8]) -> bool {
-    bytes
-        .strip_prefix(b"\xef\xbb\xbf")
-        .unwrap_or(bytes)
-        .trim_ascii_start()
-        .starts_with(b"#EXTM3U")
+pub(crate) enum HlsManifestPrefix {
+    Manifest,
+    NeedMore,
+    Other,
 }
 
-pub async fn read_manifest(
+pub(crate) fn classify_manifest_prefix(bytes: &[u8]) -> HlsManifestPrefix {
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    const MARKER: &[u8] = b"#EXTM3U";
+    if bytes.len() < BOM.len() && BOM.starts_with(bytes) {
+        return HlsManifestPrefix::NeedMore;
+    }
+    let start = bytes.strip_prefix(BOM).unwrap_or(bytes).trim_ascii_start();
+    if start.starts_with(MARKER) {
+        HlsManifestPrefix::Manifest
+    } else if MARKER.starts_with(start) {
+        HlsManifestPrefix::NeedMore
+    } else {
+        HlsManifestPrefix::Other
+    }
+}
+
+pub fn looks_like_hls_manifest(bytes: &[u8]) -> bool {
+    matches!(classify_manifest_prefix(bytes), HlsManifestPrefix::Manifest)
+}
+
+pub async fn read_manifest(response: &mut Response, body: Vec<u8>) -> Result<String, &'static str> {
+    read_manifest_logged(response, body, None).await
+}
+
+pub(crate) async fn read_manifest_logged(
     response: &mut Response,
     mut body: Vec<u8>,
+    mut log: Option<&mut HlsRequestLog>,
 ) -> Result<String, &'static str> {
     if body.len() > MAX_HLS_MANIFEST_BYTES {
         return Err("HLS manifest exceeds size limit");
     }
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "read HLS manifest failed")?
+    while let Some(chunk) = HlsRequestLog::wait(
+        log.as_deref_mut(),
+        HlsIoPhase::UpstreamBody,
+        response.chunk(),
+    )
+    .await
+    .map_err(|_| "read HLS manifest failed")?
     {
         if body.len().saturating_add(chunk.len()) > MAX_HLS_MANIFEST_BYTES {
             return Err("HLS manifest exceeds size limit");
@@ -775,32 +1000,40 @@ pub async fn write_hls_manifest(
     resources: &HlsResources,
 ) -> Result<(), String> {
     let body = rewrite_hls_manifest(manifest, upstream_url, local_origin, resources, None);
-    write_manifest_response(socket, status, reason, &body, || {}).await
+    write_manifest_response(socket, status, reason, &body, None).await
 }
 
-/// `on_headers` 在响应头实际写成功后调用，供调用方记录本地状态。
 pub(crate) async fn write_manifest_response(
     socket: &mut TcpStream,
     status: u16,
     reason: &str,
     manifest: &str,
-    on_headers: impl FnOnce(),
+    mut log: Option<&mut HlsRequestLog>,
 ) -> Result<(), String> {
-    write_media_headers(
-        socket,
-        status,
-        reason,
-        HLS_CONTENT_TYPE,
-        Some(&manifest.len().to_string()),
-        None,
-        "no-store",
+    HlsRequestLog::wait(
+        log.as_deref_mut(),
+        HlsIoPhase::DownstreamWrite,
+        write_media_headers(
+            socket,
+            status,
+            reason,
+            HLS_CONTENT_TYPE,
+            Some(&manifest.len().to_string()),
+            None,
+            "no-store",
+        ),
     )
     .await?;
-    on_headers();
-    socket
-        .write_all(manifest.as_bytes())
-        .await
-        .map_err(|error| format!("write hls manifest: {error}"))?;
+    if let Some(log) = &mut log {
+        log.local(status);
+    }
+    HlsRequestLog::wait(
+        log,
+        HlsIoPhase::DownstreamWrite,
+        socket.write_all(manifest.as_bytes()),
+    )
+    .await
+    .map_err(|error| format!("write hls manifest: {error}"))?;
     let _ = socket.flush().await;
     Ok(())
 }
@@ -861,8 +1094,70 @@ mod tests {
     }
 
     #[test]
+    fn twitch_start_fixes_the_first_sequence_while_the_playlist_slides() {
+        let start = LiveStart::Twitch(Default::default());
+        let first = twitch_window(100, 115);
+        assert_eq!(start.trim(&first), Some(twitch_window(110, 115)));
+        assert_eq!(
+            start.trim(&twitch_window(103, 118)),
+            Some(twitch_window(110, 118))
+        );
+        assert_eq!(start.trim(&twitch_window(110, 125)), None);
+        assert_eq!(start.trim(&twitch_window(111, 126)), None);
+
+        let shorter = first.replace("#EXTINF:2.0,", "#EXTINF:1.9,");
+        let longer_target = first.replace("TARGETDURATION:2", "TARGETDURATION:5");
+        assert_eq!(
+            LiveStart::Twitch(Default::default()).trim(&longer_target),
+            Some(twitch_window(107, 115).replace("TARGETDURATION:2", "TARGETDURATION:5"))
+        );
+        assert_eq!(
+            LiveStart::Twitch(Default::default()).trim(&shorter),
+            Some(twitch_window(109, 115).replace("#EXTINF:2.0,", "#EXTINF:1.9,"))
+        );
+    }
+
+    fn twitch_window(first: u64, end: u64) -> String {
+        let mut playlist = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n\
+             #EXT-X-TWITCH-LIVE-SEQUENCE:90\n#EXT-X-TWITCH-ELAPSED-SECS:120\n#EXT-X-TWITCH-TOTAL-SECS:150\n\
+             #EXT-X-DATERANGE:ID=\"test\",START-DATE=\"2027-01-01T00:00:00Z\"\n"
+        );
+        for sequence in first..end {
+            let second = 2 * (sequence % 100);
+            playlist.push_str(&format!(
+                "#EXT-X-PROGRAM-DATE-TIME:2027-01-01T00:00:{second:02}Z\n#EXTINF:2.0,live\n{sequence}.ts\n"
+            ));
+        }
+        playlist
+    }
+
+    #[test]
+    fn twitch_start_does_not_reconsider_short_or_special_first_manifests() {
+        let valid = twitch_window(100, 115);
+        for manifest in [
+            twitch_window(100, 105),
+            valid.replace("#EXTINF:2.0,", "#EXTINF:NaN,"),
+            valid.replace("#EXT-X-TARGETDURATION:2", "#EXT-X-TARGETDURATION:10"),
+            valid.replace("#EXT-X-TWITCH-LIVE-SEQUENCE:", "#EXT-X-UNKNOWN:"),
+            valid.replace(
+                "MEDIA-SEQUENCE:100",
+                &format!("MEDIA-SEQUENCE:{}", u64::MAX),
+            ),
+            valid.replacen("#EXTINF:", "#EXT-X-DISCONTINUITY\n#EXTINF:", 1),
+            valid.replacen("#EXTINF:", "#EXT-X-KEY:METHOD=NONE\n#EXTINF:", 1),
+            valid.replacen("100.ts", "#EXT-X-BYTERANGE:100@0\n100.ts", 1),
+            format!("{valid}#EXT-X-ENDLIST\n"),
+        ] {
+            let start = LiveStart::Twitch(Default::default());
+            assert_eq!(start.trim(&manifest), None);
+            assert_eq!(start.trim(&valid), None);
+        }
+    }
+
+    #[test]
     fn bilibili_start_uses_one_fixed_keyframe_without_skipping_refreshes() {
-        let start = BilibiliStart::default();
+        let start = LiveStart::Bilibili(Default::default());
         assert_eq!(
             start.trim(&bili_window(20, "KNNKNNK")),
             Some(bili_window(23, "KNNK"))
@@ -881,12 +1176,12 @@ mod tests {
             .replacen("#EXTINF:1.00", "#EXTINF:0.99", 2)
             .replace("1.00,1|2\n25.m4s", "0.56,1|2\n25.m4s");
         assert_eq!(
-            BilibiliStart::default().trim(&manifest),
+            LiveStart::Bilibili(Default::default()).trim(&manifest),
             Some(bili_window(24, "KN").replace("1.00,1|2\n25.m4s", "0.56,1|2\n25.m4s"))
         );
         let shorter = manifest.replace("0.56", "0.20");
         assert_eq!(
-            BilibiliStart::default().trim(&shorter),
+            LiveStart::Bilibili(Default::default()).trim(&shorter),
             Some(bili_window(22, "KNKN").replace("1.00,1|2\n25.m4s", "0.20,1|2\n25.m4s"))
         );
     }
@@ -904,7 +1199,7 @@ mod tests {
             valid.replace("#EXTINF:", "#EXT-X-DISCONTINUITY\n#EXTINF:"),
             format!("{valid}#EXT-X-ENDLIST\n"),
         ] {
-            let start = BilibiliStart::default();
+            let start = LiveStart::Bilibili(Default::default());
             assert_eq!(start.trim(&playlist), None);
             assert_eq!(start.trim(&valid), None);
         }
@@ -1006,7 +1301,8 @@ mod tests {
                 "{\"requestId\":1,\"phase\":\"finished\",\"startedAtMs\":0,\"upstreamAtMs\":4,\"firstBodyAtMs\":6,\"finishedAtMs\":7,",
                 "\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true,",
                 "\"requestUnixMs\":1000,\"finishedUnixMs\":1007,\"resourceId\":null,\"mediaSegment\":false,\"segmentPlaylistId\":null,\"segmentSequence\":null,\"deliveryComplete\":false,",
-                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null}\n",
+                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null,",
+                "\"upstreamHeadersWaitMs\":4,\"upstreamBodyWaitMs\":2,\"downstreamWriteWaitMs\":1,\"outcome\":\"completed\",\"cancelledDuring\":null}\n",
             )
         );
         let mut failed = test_event(HlsDiagnosticPhase::Started, Some(8), None, None, None);
@@ -1016,13 +1312,16 @@ mod tests {
         failed.local_status = Some(502);
         failed.bytes = 0;
         failed.written_or_completed = false;
+        failed.io_wait = None;
+        failed.outcome = None;
         assert_eq!(
             format_event(&failed),
             concat!(
                 "{\"requestId\":1,\"phase\":\"started\",\"startedAtMs\":8,\"upstreamAtMs\":null,\"firstBodyAtMs\":null,\"finishedAtMs\":null,",
                 "\"kind\":\"entry\",\"method\":\"OTHER\",\"upstreamStatus\":null,\"localStatus\":502,\"bytes\":0,\"writtenOrCompleted\":false,",
                 "\"requestUnixMs\":1008,\"finishedUnixMs\":null,\"resourceId\":null,\"mediaSegment\":false,\"segmentPlaylistId\":null,\"segmentSequence\":null,\"deliveryComplete\":false,",
-                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null}\n",
+                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null,",
+                "\"upstreamHeadersWaitMs\":null,\"upstreamBodyWaitMs\":null,\"downstreamWriteWaitMs\":null,\"outcome\":null,\"cancelledDuring\":null}\n",
             )
         );
     }
@@ -1053,6 +1352,9 @@ mod tests {
             segment: None,
             manifest_window: None,
             delivery_complete: false,
+            io_wait: Some([4, 2, 1].map(Duration::from_millis)),
+            outcome: Some(HlsRequestOutcome::Completed),
+            cancelled_during: None,
         }
     }
 

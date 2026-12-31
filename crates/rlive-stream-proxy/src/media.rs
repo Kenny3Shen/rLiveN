@@ -8,7 +8,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::hls::{
-    self, HlsDiagnostic, HlsDiagnosticKind, HlsMethod, HlsRequestLog, HlsResources, ManifestPin,
+    self, HlsDiagnostic, HlsDiagnosticKind, HlsIoPhase, HlsManifestPrefix, HlsMethod,
+    HlsRequestLog, HlsResources, ManifestPin,
 };
 use crate::timeline::{LiveTimeline, unix_ms_now};
 use crate::{RelaySessions, local_http};
@@ -25,6 +26,7 @@ pub use self::flv::{FlvStartPolicy, FlvStartupEvent, FlvStartupObserver, ffmpeg_
 
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
 const MANIFEST_CLAIM_WINDOW: Duration = Duration::from_secs(1);
+const HLS_MANIFEST_PROBE_BYTES: usize = 1_024;
 
 enum RelayUse {
     OnDemand,
@@ -36,6 +38,7 @@ pub enum MediaFormat {
     Mp4,
     Hls,
     BilibiliLiveHls,
+    TwitchLiveHls,
     Raw,
 }
 
@@ -101,7 +104,7 @@ fn shareable_url(url: &Url) -> bool {
 }
 
 struct HlsState {
-    bilibili_start: Option<hls::BilibiliStart>,
+    live_start: Option<hls::LiveStart>,
     first_manifest: Mutex<Option<oneshot::Receiver<PrefetchedManifest>>>,
     first_segment: Mutex<Option<FirstSegment>>,
     resources: HlsResources,
@@ -217,7 +220,10 @@ impl MediaRelay {
             .bind(&prefix)
             .await
             .map_err(|_| "本机媒体端口无法打开")?;
-        let is_hls = matches!(format, MediaFormat::Hls | MediaFormat::BilibiliLiveHls);
+        let is_hls = matches!(
+            format,
+            MediaFormat::Hls | MediaFormat::BilibiliLiveHls | MediaFormat::TwitchLiveHls
+        );
         let (sender, receiver) = if is_hls && matches!(usage, RelayUse::Playback { .. }) {
             let (sender, receiver) = oneshot::channel();
             (Some(sender), Some(receiver))
@@ -227,7 +233,7 @@ impl MediaRelay {
         let (entry, content_type) = match format {
             MediaFormat::Mp4 => ("/preview.mp4", "video/mp4"),
             MediaFormat::Raw => ("/recording-media", "application/octet-stream"),
-            MediaFormat::Hls | MediaFormat::BilibiliLiveHls => {
+            MediaFormat::Hls | MediaFormat::BilibiliLiveHls | MediaFormat::TwitchLiveHls => {
                 ("/index.m3u8", "application/octet-stream")
             }
         };
@@ -237,7 +243,15 @@ impl MediaRelay {
             let timeline = Arc::new(LiveTimeline::default());
             (
                 Some(HlsState {
-                    bilibili_start: (format == MediaFormat::BilibiliLiveHls).then(Default::default),
+                    live_start: match format {
+                        MediaFormat::BilibiliLiveHls => {
+                            Some(hls::LiveStart::Bilibili(Default::default()))
+                        }
+                        MediaFormat::TwitchLiveHls => {
+                            Some(hls::LiveStart::Twitch(Default::default()))
+                        }
+                        _ => None,
+                    },
                     first_manifest: Mutex::new(receiver),
                     first_segment: Mutex::new(None),
                     resources: HlsResources::default(),
@@ -479,12 +493,22 @@ impl Preview {
         Ok(())
     }
 
-    async fn serve(self: Arc<Self>, mut socket: TcpStream) -> Result<(), String> {
+    async fn serve(self: Arc<Self>, socket: TcpStream) -> Result<(), String> {
         let mut diagnostic = HlsRequestLog::new(
             self.hls.as_ref().and_then(|hls| hls.diagnostic.clone()),
             HlsDiagnosticKind::Entry,
             HlsMethod::Other,
         );
+        let result = self.serve_response(socket, &mut diagnostic).await;
+        diagnostic.finish(&result);
+        result
+    }
+
+    async fn serve_response(
+        &self,
+        mut socket: TcpStream,
+        diagnostic: &mut HlsRequestLog,
+    ) -> Result<(), String> {
         let Some(bytes) = tokio::time::timeout(
             Duration::from_secs(5),
             local_http::read_request_head(&mut socket, local_http::MAX_REQUEST_HEAD_BYTES),
@@ -561,32 +585,40 @@ impl Preview {
             request
         };
         let mut first_playback = false;
-        let (response, manifest_observed_ms) = match &self.hls {
-            Some(hls) if primary => {
-                let first = if method == "GET" {
-                    hls.first_manifest.lock().unwrap().take()
-                } else {
-                    None
-                };
-                match first {
-                    Some(receiver) => {
-                        first_playback = true;
-                        let manifest = receiver.await.map_err(|_| "清单请求已取消")?;
-                        (manifest.response, manifest.observed_at_ms)
+        let upstream = HlsRequestLog::wait(Some(diagnostic), HlsIoPhase::UpstreamHeaders, async {
+            Ok::<_, &str>(match &self.hls {
+                Some(hls) if primary => {
+                    let first = if method == "GET" {
+                        hls.first_manifest.lock().unwrap().take()
+                    } else {
+                        None
+                    };
+                    match first {
+                        Some(receiver) => {
+                            first_playback = true;
+                            let manifest = receiver.await.map_err(|_| "清单请求已取消")?;
+                            (manifest.response, manifest.observed_at_ms)
+                        }
+                        None => (hls.pin.send(url.into(), build).await, unix_ms_now()),
                     }
-                    None => (hls.pin.send(url.into(), build).await, unix_ms_now()),
                 }
-            }
-            Some(hls) if cfg!(any(windows, test)) && method == "GET" && !known_manifest => {
-                let response = match hls.claim_segment(path, &head).await {
-                    Some(response) => Ok(response),
-                    None => build(url.into()).send().await,
-                };
-                (response, unix_ms_now())
-            }
-            _ => (build(url.into()).send().await, unix_ms_now()),
-        };
+                Some(hls) if cfg!(any(windows, test)) && method == "GET" && !known_manifest => {
+                    let response = match hls.claim_segment(path, &head).await {
+                        Some(response) => Ok(response),
+                        None => build(url.into()).send().await,
+                    };
+                    (response, unix_ms_now())
+                }
+                _ => (build(url.into()).send().await, unix_ms_now()),
+            })
+        })
+        .await;
+        let (response, manifest_observed_ms) = upstream.map_err(|error| {
+            diagnostic.upstream_error();
+            error
+        })?;
         let Ok(mut response) = response else {
+            diagnostic.upstream_error();
             let result =
                 local_http::write_simple_response(&mut socket, 502, "Bad Gateway", "").await;
             diagnostic.record_response(&result, 502, 0);
@@ -605,20 +637,28 @@ impl Preview {
                     response_header(&response, header::CONTENT_TYPE).unwrap_or_default(),
                 );
             if !manifest {
-                while prefix.len() < 1_024 {
-                    let Some(chunk) = response.chunk().await.map_err(|_| "媒体读取失败")?
-                    else {
-                        break;
-                    };
-                    prefix.extend_from_slice(&chunk);
-                }
-                manifest = hls::looks_like_hls_manifest(&prefix);
+                manifest = match probe_hls_manifest(&mut response, &mut prefix, diagnostic).await {
+                    Ok(manifest) => manifest,
+                    Err(_) => {
+                        diagnostic.upstream_error();
+                        let result = local_http::write_simple_response(
+                            &mut socket,
+                            502,
+                            "Bad Gateway",
+                            "无法读取上游媒体",
+                        )
+                        .await;
+                        diagnostic.record_response(&result, 502, 0);
+                        return result;
+                    }
+                };
             }
             if manifest {
-                let body = hls::read_manifest(&mut response, prefix).await;
+                let body = hls::read_manifest_logged(&mut response, prefix, Some(diagnostic)).await;
                 let body = match body {
                     Ok(body) => body,
                     Err(_) => {
+                        diagnostic.upstream_error();
                         let result = local_http::write_simple_response(
                             &mut socket,
                             502,
@@ -631,6 +671,7 @@ impl Preview {
                     }
                 };
                 if !hls::looks_like_hls_manifest(body.as_bytes()) {
+                    diagnostic.upstream_error();
                     let result = local_http::write_simple_response(
                         &mut socket,
                         502,
@@ -642,12 +683,12 @@ impl Preview {
                     return result;
                 }
                 if primary {
-                    hls.pin.remember(response.url());
+                    hls.pin.remember(&self.upstream, response.url());
                 }
                 let missing = format!("{}/unavailable", self.local_base);
                 let body = if primary
                     && method == "GET"
-                    && let Some(start) = &hls.bilibili_start
+                    && let Some(start) = &hls.live_start
                 {
                     start.trim(&body).unwrap_or(body)
                 } else {
@@ -679,12 +720,11 @@ impl Preview {
                 } else {
                     None
                 };
-                let result = hls::write_manifest_response(&mut socket, 200, "OK", &body, || {
-                    diagnostic.local(200);
-                })
-                .await;
+                let result =
+                    hls::write_manifest_response(&mut socket, 200, "OK", &body, Some(diagnostic))
+                        .await;
                 diagnostic.record_response(&result, 200, body.len() as u64);
-                drop(diagnostic);
+                diagnostic.finish(&result);
                 drop(socket);
                 if result.is_ok()
                     && let Some((url, sender)) = segment
@@ -704,14 +744,18 @@ impl Preview {
         let status_code = status.as_u16();
         let content_length = response_header(&response, header::CONTENT_LENGTH);
         let content_range = response_header(&response, header::CONTENT_RANGE);
-        let header_result = local_http::write_media_headers(
-            &mut socket,
-            status_code,
-            status.canonical_reason().unwrap_or(""),
-            response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
-            content_length,
-            content_range,
-            "no-store",
+        let header_result = HlsRequestLog::wait(
+            Some(diagnostic),
+            HlsIoPhase::DownstreamWrite,
+            local_http::write_media_headers(
+                &mut socket,
+                status_code,
+                status.canonical_reason().unwrap_or(""),
+                response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
+                content_length,
+                content_range,
+                "no-store",
+            ),
         )
         .await;
         if let Err(error) = header_result {
@@ -723,7 +767,14 @@ impl Preview {
         let mut written = 0_u64;
         if method == "GET" {
             if !prefix.is_empty() {
-                if socket.write_all(&prefix).await.is_err() {
+                if HlsRequestLog::wait(
+                    Some(diagnostic),
+                    HlsIoPhase::DownstreamWrite,
+                    socket.write_all(&prefix),
+                )
+                .await
+                .is_err()
+                {
                     diagnostic.failed(written);
                     return Err("播放连接已关闭".into());
                 }
@@ -731,15 +782,29 @@ impl Preview {
                 diagnostic.advance(written);
             }
             loop {
-                let chunk = match response.chunk().await {
+                let chunk = match HlsRequestLog::wait(
+                    Some(diagnostic),
+                    HlsIoPhase::UpstreamBody,
+                    response.chunk(),
+                )
+                .await
+                {
                     Ok(Some(chunk)) => chunk,
                     Ok(None) => break,
                     Err(_) => {
+                        diagnostic.upstream_error();
                         diagnostic.failed(written);
                         return Err("媒体读取失败".into());
                     }
                 };
-                if socket.write_all(&chunk).await.is_err() {
+                if HlsRequestLog::wait(
+                    Some(diagnostic),
+                    HlsIoPhase::DownstreamWrite,
+                    socket.write_all(&chunk),
+                )
+                .await
+                .is_err()
+                {
                     diagnostic.failed(written);
                     return Err("播放连接已关闭".into());
                 }
@@ -752,6 +817,28 @@ impl Preview {
     }
 }
 
+async fn probe_hls_manifest(
+    response: &mut Response,
+    prefix: &mut Vec<u8>,
+    diagnostic: &mut HlsRequestLog,
+) -> reqwest::Result<bool> {
+    while prefix.len() < HLS_MANIFEST_PROBE_BYTES {
+        let Some(chunk) =
+            HlsRequestLog::wait(Some(diagnostic), HlsIoPhase::UpstreamBody, response.chunk())
+                .await?
+        else {
+            break;
+        };
+        prefix.extend_from_slice(&chunk);
+        match hls::classify_manifest_prefix(prefix) {
+            HlsManifestPrefix::Manifest => return Ok(true),
+            HlsManifestPrefix::Other => return Ok(false),
+            HlsManifestPrefix::NeedMore => {}
+        }
+    }
+    Ok(false)
+}
+
 fn response_header(response: &Response, name: header::HeaderName) -> Option<&str> {
     response
         .headers()
@@ -762,12 +849,13 @@ fn response_header(response: &Response, name: header::HeaderName) -> Option<&str
 #[cfg(test)]
 mod tests {
     use super::{
-        Client, MediaFormat, MediaRelay, ShareableSource, Url, hls, live_hls_prefix, local_http,
-        reusable_first_segment_request, shareable_url, unix_ms_now,
+        Client, HLS_MANIFEST_PROBE_BYTES, MediaFormat, MediaRelay, ShareableSource, Url, hls,
+        live_hls_prefix, local_http, reusable_first_segment_request, shareable_url, unix_ms_now,
     };
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::oneshot;
     use tokio::time::timeout;
 
     async fn playback() -> (MediaRelay, Client, TcpListener, String) {
@@ -870,12 +958,318 @@ mod tests {
         "#EXT-X-ENDLIST\n",
     );
 
+    fn diagnostic_preview(
+        origin: &TcpListener,
+    ) -> (std::sync::Arc<super::Preview>, std::path::PathBuf) {
+        let path =
+            std::env::temp_dir().join(format!("rlive-hls-io-{}.jsonl", uuid::Uuid::new_v4()));
+        let upstream = Url::parse(&format!(
+            "http://{}/segment.ts",
+            origin.local_addr().unwrap()
+        ))
+        .unwrap();
+        let resources = hls::HlsResources::default();
+        assert_eq!(resources.register(upstream.to_string()), 1);
+        let local_base = "http://127.0.0.1/session".to_owned();
+        let preview = super::Preview {
+            client: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(8))
+                .build()
+                .unwrap(),
+            upstream,
+            prefix: "/session".to_owned(),
+            entry: "/index.m3u8",
+            content_type: "application/octet-stream",
+            hls: Some(super::HlsState {
+                live_start: None,
+                first_manifest: Default::default(),
+                first_segment: Default::default(),
+                resources,
+                pin: Default::default(),
+                diagnostic: hls::HlsDiagnostic::open_path(path.clone()),
+                manifest_url: Url::parse(&format!("{local_base}/index.m3u8")).unwrap(),
+                timeline: Default::default(),
+            }),
+            local_base,
+        };
+        (std::sync::Arc::new(preview), path)
+    }
+
+    async fn diagnostic_client() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        client
+            .write_all(b"GET /session/hls/1.ts HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        (client, server)
+    }
+
+    fn take_finished_diagnostic(path: std::path::PathBuf) -> String {
+        let contents = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let records = contents.lines().collect::<Vec<_>>();
+        assert_eq!(records.len(), 2, "{contents}");
+        assert!(records[0].contains("\"phase\":\"started\""));
+        assert!(records[1].contains("\"phase\":\"finished\""));
+        records[1].to_owned()
+    }
+
+    fn diagnostic_ms(line: &str, field: &str) -> u64 {
+        let (_, value) = line.split_once(&format!("\"{field}\":")).unwrap();
+        value.split([',', '}']).next().unwrap().parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn hls_diagnostics_separate_upstream_body_wait_and_failures() {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (preview, path) = diagnostic_preview(&origin);
+        let (mut client, server) = diagnostic_client().await;
+        let delay = Duration::from_millis(75);
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /segment.ts ").await;
+            tokio::time::sleep(delay).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(delay).await;
+            socket.write_all(b"media").await.unwrap();
+        };
+        let downstream = async {
+            let mut contents = Vec::new();
+            client.read_to_end(&mut contents).await.unwrap();
+        };
+        let (result, _, _) = tokio::join!(preview.serve(server), upstream, downstream);
+        assert!(result.is_err());
+        let line = take_finished_diagnostic(path);
+        assert!(line.contains("\"outcome\":\"upstream-error\""), "{line}");
+        assert!(line.contains("\"cancelledDuring\":null"), "{line}");
+        assert!(
+            diagnostic_ms(&line, "upstreamHeadersWaitMs") >= 70,
+            "{line}"
+        );
+        assert!(diagnostic_ms(&line, "upstreamBodyWaitMs") >= 70, "{line}");
+        assert!(
+            diagnostic_ms(&line, "downstreamWriteWaitMs")
+                < diagnostic_ms(&line, "upstreamBodyWaitMs"),
+            "{line}"
+        );
+    }
+
+    #[tokio::test]
+    async fn hls_diagnostics_attribute_cancelled_socket_backpressure() {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (preview, path) = diagnostic_preview(&origin);
+        let (mut client, server) = diagnostic_client().await;
+        let relay = tokio::spawn(preview.serve(server));
+        let upstream = tokio::spawn(async move {
+            let (mut socket, _) = accept_request(&origin, "get /segment.ts ").await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 67108864\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let block = vec![0x47; 64 * 1024];
+            for _ in 0..1024 {
+                socket.write_all(&block).await?;
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        timeout(
+            Duration::from_secs(2),
+            local_http::read_request_head(&mut client, 8192),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        relay.abort();
+        assert!(relay.await.unwrap_err().is_cancelled());
+        drop(client);
+        upstream.abort();
+        let _ = upstream.await;
+        let line = take_finished_diagnostic(path);
+        assert!(line.contains("\"outcome\":\"cancelled\""), "{line}");
+        assert!(
+            line.contains("\"cancelledDuring\":\"downstream-write\""),
+            "{line}"
+        );
+        assert!(
+            diagnostic_ms(&line, "downstreamWriteWaitMs") >= 150,
+            "{line}"
+        );
+        assert!(
+            diagnostic_ms(&line, "downstreamWriteWaitMs")
+                > diagnostic_ms(&line, "upstreamBodyWaitMs"),
+            "{line}"
+        );
+    }
+
+    const EXTENSIONLESS_VARIANT: &str = concat!(
+        "#EXTM3U\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000000\n",
+        "variant\n",
+    );
+
+    #[tokio::test]
+    async fn hls_probe_streams_binary_prefix_before_the_rest_of_the_range() {
+        let (relay, client, origin, local) = playback().await;
+        let resources = fetch_live_manifest(&origin, &client, &local, EXTENSIONLESS_VARIANT).await;
+        let first = b"\x00\x01\x02\x03binary";
+        let tail = [0x47; 2048];
+        let length = first.len() + tail.len();
+        let range = format!("bytes=10-{}", 9 + length);
+        let content_range = format!("bytes 10-{}/{}", 9 + length, 10 + length);
+        let (received, waiting) = oneshot::channel();
+        let downstream = async {
+            let mut response = client
+                .get(&resources[0])
+                .header("Range", &range)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 206);
+            assert_eq!(response.content_length(), Some(length as u64));
+            assert_eq!(response.headers()["content-range"], content_range);
+            let mut prefix = Vec::new();
+            while prefix.len() < first.len() {
+                prefix.extend(response.chunk().await.unwrap().unwrap());
+            }
+            assert_eq!(prefix, first);
+            received.send(()).unwrap();
+            assert_eq!(response.bytes().await.unwrap().as_ref(), tail);
+        };
+        let upstream = async {
+            let (mut socket, request) = accept_request(&origin, "get /variant ").await;
+            assert!(request.contains(&format!("range: {range}\r\n")));
+            socket
+                .write_all(
+                    format!("HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nContent-Range: {content_range}\r\nConnection: close\r\n\r\n").as_bytes(),
+                )
+                .await
+                .unwrap();
+            socket.write_all(first).await.unwrap();
+            waiting.await.unwrap();
+            socket.write_all(&tail).await.unwrap();
+        };
+        timeout(Duration::from_secs(2), async {
+            tokio::join!(downstream, upstream);
+        })
+        .await
+        .expect("首块二进制数据应在上游发送剩余正文前送达");
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn hls_probe_rewrites_extensionless_manifest_with_split_marker() {
+        let (relay, client, origin, local) = playback().await;
+        let resources = fetch_live_manifest(&origin, &client, &local, EXTENSIONLESS_VARIANT).await;
+        let leading_spaces = [b' '; HLS_MANIFEST_PROBE_BYTES - b"\xef\xbb\xbf \t#EXTM3U".len()];
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /variant ").await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            for chunk in [
+                b"\xef".as_slice(),
+                b"\xbb\xbf",
+                &leading_spaces,
+                b" \t#E",
+                b"XTM3U\n#EXTINF:4,\nsegment.ts?origin-only=1\n",
+            ] {
+                socket
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await
+                    .unwrap();
+                socket.write_all(chunk).await.unwrap();
+                socket.write_all(b"\r\n").await.unwrap();
+            }
+            socket.write_all(b"0\r\n\r\n").await.unwrap();
+        };
+        let (response, ()) = tokio::join!(client.get(&resources[0]).send(), upstream);
+        let response = response.unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/vnd.apple.mpegurl; charset=utf-8"
+        );
+        let body = response.text().await.unwrap();
+        assert!(body.trim_start().starts_with("#EXTM3U"));
+        assert!(
+            body.lines()
+                .any(|line| { line.starts_with("http://127.0.0.1:") && line.ends_with(".ts") })
+        );
+        assert!(!body.contains("origin-only"));
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn hls_probe_forwards_the_probe_window_before_a_late_upstream_error() {
+        let (relay, client, origin, local) = playback().await;
+        let resources = fetch_live_manifest(&origin, &client, &local, EXTENSIONLESS_VARIANT).await;
+        let mut first = [b' '; HLS_MANIFEST_PROBE_BYTES];
+        first[HLS_MANIFEST_PROBE_BYTES - 1] = b'#';
+        let (received, waiting) = oneshot::channel();
+        let downstream = async {
+            let mut response = client.get(&resources[0]).send().await.unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let mut prefix = Vec::new();
+            while prefix.len() < first.len() {
+                prefix.extend(response.chunk().await.unwrap().unwrap());
+            }
+            assert_eq!(prefix, first);
+            received.send(()).unwrap();
+            assert!(response.chunk().await.is_err());
+        };
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /variant ").await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            socket.write_all(&first).await.unwrap();
+            waiting.await.unwrap();
+        };
+        timeout(Duration::from_secs(2), async {
+            tokio::join!(downstream, upstream);
+        })
+        .await
+        .expect("达到探测窗口后应开始透传，不能等待分类");
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn hls_probe_returns_bad_gateway_when_body_fails_before_classification() {
+        let (relay, client, origin, local) = playback().await;
+        let resources = fetch_live_manifest(&origin, &client, &local, EXTENSIONLESS_VARIANT).await;
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /variant ").await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nConnection: close\r\n\r\n#EXT",
+                )
+                .await
+                .unwrap();
+        };
+        let (response, ()) = tokio::join!(client.get(&resources[0]).send(), upstream);
+        assert_eq!(response.unwrap().status().as_u16(), 502);
+        assert!(relay.close_all_and_wait().await);
+    }
+
     #[tokio::test]
     async fn playback_consumes_first_manifest_once_then_refreshes() {
         let (relay, client, origin, local) = playback().await;
         let mut first = accept_manifest(&origin).await;
         let body = "#EXTM3U\n#EXTINF:4,\nsecret.ts\n";
-        hls::write_manifest_response(&mut first, 200, "OK", body, || {})
+        hls::write_manifest_response(&mut first, 200, "OK", body, None)
             .await
             .unwrap();
         drop(first);
@@ -891,7 +1285,7 @@ mod tests {
         assert!(!result.contains("secret.ts"));
         let refresh = async {
             let mut next = accept_manifest(&origin).await;
-            hls::write_manifest_response(&mut next, 200, "OK", "#EXTM3U\n#EXT-X-ENDLIST\n", || {})
+            hls::write_manifest_response(&mut next, 200, "OK", "#EXTM3U\n#EXT-X-ENDLIST\n", None)
                 .await
                 .unwrap();
         };
@@ -904,6 +1298,95 @@ mod tests {
                 .unwrap()
                 .contains("#EXT-X-ENDLIST")
         );
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn hls_refresh_does_not_retry_the_same_entry_on_http_error() {
+        let (relay, client, origin, local) = playback().await;
+        fetch_live_manifest(&origin, &client, &local, "#EXTM3U\n").await;
+
+        let upstream = async move {
+            let mut entry = accept_manifest(&origin).await;
+            write_media_response(&mut entry, "503 Service Unavailable", "text/plain", b"busy")
+                .await;
+            drop(origin);
+        };
+        let (result, ()) = tokio::join!(client.get(&local).send(), upstream);
+        let response = result.unwrap();
+        assert_eq!(response.status(), 503);
+        assert_eq!(response.text().await.unwrap(), "busy");
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn hls_refresh_falls_back_from_redirect_then_stops_using_old_target() {
+        let (relay, client, origin, local) = playback().await;
+        let mut entry = accept_manifest(&origin).await;
+        entry
+            .write_all(b"HTTP/1.1 302 Found\r\nLocation: /redirect.m3u8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        drop(entry);
+        let manifest = "#EXTM3U\n";
+        let mut redirected = accept_request(&origin, "get /redirect.m3u8 ").await.0;
+        hls::write_manifest_response(&mut redirected, 200, "OK", manifest, None)
+            .await
+            .unwrap();
+        drop(redirected);
+        assert_eq!(client.get(&local).send().await.unwrap().status(), 200);
+
+        let upstream = async {
+            let mut redirected = accept_request(&origin, "get /redirect.m3u8 ").await.0;
+            write_media_response(&mut redirected, "404 Not Found", "text/plain", b"").await;
+            let mut entry = accept_manifest(&origin).await;
+            hls::write_manifest_response(&mut entry, 200, "OK", manifest, None)
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(client.get(&local).send(), upstream);
+        assert_eq!(result.unwrap().status(), 200);
+        fetch_live_manifest(&origin, &client, &local, manifest).await;
+        assert!(relay.close_all_and_wait().await);
+    }
+
+    #[tokio::test]
+    async fn twitch_start_keeps_the_next_segment_available_across_refreshes() {
+        let window = |first: u64| {
+            let mut body = format!(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:{first}\n\
+                 #EXT-X-TWITCH-LIVE-SEQUENCE:100\n#EXT-X-TWITCH-ELAPSED-SECS:30\n#EXT-X-TWITCH-TOTAL-SECS:60\n"
+            );
+            for sequence in first..first + 15 {
+                let second = (sequence - 100) * 2;
+                body.push_str(&format!(
+                    "#EXT-X-PROGRAM-DATE-TIME:2027-01-01T00:00:{second:02}Z\n#EXTINF:2,live\n{sequence}.ts\n"
+                ));
+            }
+            body
+        };
+        let (relay, client, origin, local) = playback_with_format(MediaFormat::TwitchLiveHls).await;
+        let since = unix_ms_now();
+        let segments = fetch_live_manifest(&origin, &client, &local, &window(100)).await;
+        assert_eq!(segments.len(), 9);
+        let upstream = async {
+            let (mut socket, _) = accept_request(&origin, "get /106.ts ").await;
+            let refreshed = fetch_live_manifest(&origin, &client, &local, &window(104)).await;
+            assert_eq!(refreshed.len(), 13);
+            assert!(refreshed.starts_with(&segments));
+            write_media_response(&mut socket, "200 OK", "video/mp2t", b"first").await;
+        };
+        let (response, ()) = tokio::join!(client.get(&segments[0]).send(), upstream);
+        assert_eq!(response.unwrap().text().await.unwrap(), "first");
+        let expected = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:12Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(relay.live_segment_start_ms(&local, since), Some(expected));
+        assert!(relay.close_all_and_wait().await);
+
+        let (relay, client, origin, local) = playback().await;
+        let segments = fetch_live_manifest(&origin, &client, &local, &window(100)).await;
+        assert_eq!(segments.len(), 15);
         assert!(relay.close_all_and_wait().await);
     }
 
@@ -1044,7 +1527,7 @@ mod tests {
     async fn static_playback() -> (MediaRelay, Client, TcpListener, String, TcpStream) {
         let (relay, client, origin, local) = playback().await;
         let mut entry = accept_manifest(&origin).await;
-        hls::write_manifest_response(&mut entry, 200, "OK", STATIC_MANIFEST, || {})
+        hls::write_manifest_response(&mut entry, 200, "OK", STATIC_MANIFEST, None)
             .await
             .unwrap();
         drop(entry);

@@ -548,6 +548,14 @@ enum RoomDetailMode {
 }
 
 impl RoomPlaybackMode {
+    fn hls_format(self, windows: bool, site: &SiteId) -> MediaFormat {
+        match (windows, self, site) {
+            (true, _, SiteId::Bilibili) => MediaFormat::BilibiliLiveHls,
+            (true, Self::Room, SiteId::Twitch) => MediaFormat::TwitchLiveHls,
+            _ => MediaFormat::Hls,
+        }
+    }
+
     fn uses_hls_watchdog(self, windows: bool, site: &SiteId, protocol: PlaybackProtocol) -> bool {
         windows
             && matches!(self, Self::Room)
@@ -792,7 +800,7 @@ async fn build_room_session_from_resolution(
     };
     let policy = mode.flv_start_policy(cfg!(windows), &detail.site_id, requested_source_id);
     let playback_url = match provider
-        .open_media(route, detail, &quality, source.source.clone(), policy)
+        .open_media(route, detail, &quality, source.source.clone(), policy, mode)
         .await
     {
         Ok(playback_url) => {
@@ -817,6 +825,7 @@ async fn build_room_session_from_resolution(
                     &quality,
                     fallback.source.clone(),
                     FlvStartPolicy::Conservative,
+                    mode,
                 )
                 .await
             {
@@ -1087,17 +1096,14 @@ impl Provider {
         quality: &LivePlayQuality,
         source: PlayUrl,
         policy: FlvStartPolicy,
+        mode: RoomPlaybackMode,
     ) -> Result<String, String> {
         let upstream = Url::parse(&source.url).map_err(|_| "直播流地址无效")?;
         let headers = source_headers(&source)?;
         let share_source = self.can_share_source(&headers);
         let client = media_client(route, headers)?;
         if source.protocol == PlaybackProtocol::Hls {
-            let format = if self.is_windows_bilibili() {
-                MediaFormat::BilibiliLiveHls
-            } else {
-                MediaFormat::Hls
-            };
+            let format = mode.hls_format(cfg!(windows), &detail.site_id);
             return RELAY
                 .open_playback(client, upstream, format, share_source)
                 .await;
@@ -1781,13 +1787,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn twitch_start_only_applies_to_windows_live_rooms() {
+        let room = RoomPlaybackMode::Room;
+        let preview = RoomPlaybackMode::Preview;
+        assert_eq!(
+            room.hls_format(true, &SiteId::Twitch),
+            MediaFormat::TwitchLiveHls
+        );
+        assert_eq!(room.hls_format(false, &SiteId::Twitch), MediaFormat::Hls);
+        assert_eq!(preview.hls_format(true, &SiteId::Twitch), MediaFormat::Hls);
+        assert_eq!(room.hls_format(true, &SiteId::Douyin), MediaFormat::Hls);
+        assert_eq!(
+            preview.hls_format(true, &SiteId::Bilibili),
+            MediaFormat::BilibiliLiveHls
+        );
+    }
+
+    #[test]
     fn hls_watchdog_only_applies_to_regular_windows_live_rooms() {
         let room = RoomPlaybackMode::Room;
         for site in [SiteId::Twitch, SiteId::Douyin, SiteId::Youtube] {
             assert!(room.uses_hls_watchdog(true, &site, PlaybackProtocol::Hls));
             assert!(!room.uses_hls_watchdog(false, &site, PlaybackProtocol::Hls));
             assert!(!room.uses_hls_watchdog(true, &site, PlaybackProtocol::Flv));
-            assert!(!RoomPlaybackMode::Preview.uses_hls_watchdog(true, &site, PlaybackProtocol::Hls));
+            assert!(!RoomPlaybackMode::Preview.uses_hls_watchdog(
+                true,
+                &site,
+                PlaybackProtocol::Hls
+            ));
         }
         assert!(!room.uses_hls_watchdog(true, &SiteId::Bilibili, PlaybackProtocol::Hls));
     }
