@@ -14,6 +14,7 @@ import {
 import { Input, Select, type ScrollbarTheme } from "nsh/base";
 import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { createTabTransition, skeletonMotion } from "../ui/motion";
+import { browseWidthClass } from "../ui/styles";
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
@@ -323,7 +324,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
             />
           </If>
 
-          <View style={sourceTransition} class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
+          <View style={sourceTransition} class={`${browseWidthClass} min-h-0 flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
             <CollectionFilters
               label="IPTV 筛选与分组"
               triggerTestID="iptv-filters-toggle"

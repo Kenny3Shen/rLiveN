@@ -4,6 +4,7 @@ import { Button } from "./Button";
 import { Sheet } from "./Sheet";
 import { Icon, type IconName } from "./Icon";
 import { layout } from "./tokens";
+import { browseWidthClass } from "./styles";
 import { isMobile } from "../shell/device";
 
 export const collectionListClass = `min-h-0 flex-1 ${isMobile ? "-mr-3" : "-mr-5"}`;
@@ -34,7 +35,7 @@ export const CollectionFilterHeader = context<CollectionFilterHeaderSlot | undef
 export function collectionColumns(minimumWidth = 272): number {
   const availableWidth = isMobile
     ? windowSize().width - safeArea().left - safeArea().right - 24
-    : Math.min(windowSize().width - layout.sidebarWidth, 1600) - 40 - 208 - 16;
+    : windowSize().width - layout.sidebarWidth - 40 - 208 - 16;
   return Math.max(1, Math.floor((availableWidth + 10) / (minimumWidth + 10)));
 }
 
@@ -128,7 +129,7 @@ export function CollectionLayout(props: {
 }) {
   if (isMobile) {
     return (
-      <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-2 px-3 pb-4 pt-2">
+      <View class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-2 px-3 pb-4 pt-2`}>
         <CollectionFilters label={props.sidebarLabel} testID={props.sidebarTestID} summary={props.filterSummary}>
           {props.sidebar}
         </CollectionFilters>
@@ -137,7 +138,7 @@ export function CollectionLayout(props: {
     );
   }
   return (
-    <View class="mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-row gap-4 px-5 pb-5 pt-5">
+    <View class={`${browseWidthClass} min-h-0 flex-1 flex-row gap-4 px-5 pb-5 pt-5`}>
       <Scroll
         smoothWheel
         class="mt-3 min-h-0 w-52 shrink-0"

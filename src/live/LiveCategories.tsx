@@ -4,7 +4,7 @@ import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicat
 import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 import { isMobile } from "../shell/device";
-import { coverTitleClass, coverTitleHeight } from "../ui/styles";
+import { browseWidthClass, coverTitleClass, coverTitleHeight } from "../ui/styles";
 
 type Props = {
   directory: CategoryDirectory;
@@ -19,7 +19,7 @@ export function LiveCategoryBar(props: Props & {
 }) {
   const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
-    <View testID="live-category-bar" class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 pl-4 pr-1" : "h-10 px-5"}`}>
+    <View testID="live-category-bar" class={`${browseWidthClass} shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 pl-4 pr-1" : "h-10 px-5"}`}>
       <ChipTabs label="直播分类" align="start" compact>
         <ChipTab
           label="推荐"
@@ -131,7 +131,7 @@ export function LiveCategoryCatalog(props: Props & {
   const groups = computed(() => props.directory.items.filter((item) => item.children.length > 0));
   const waiting = () => props.directory.status === "idle" || props.directory.status === "loading";
   return (
-    <View testID="live-category-catalog" class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 ${props.inSheet ? "pt-2 pb-[env(safe-area-inset-bottom)]" : "pt-4"} ${isMobile ? "px-4" : "px-5"}`}>
+    <View testID="live-category-catalog" class={`${browseWidthClass} min-h-0 flex-1 ${props.inSheet ? "pt-2 pb-[env(safe-area-inset-bottom)]" : "pt-4"} ${isMobile ? "px-4" : "px-5"}`}>
       <View class={`${props.inSheet ? "mb-3" : "mb-4"} flex-row items-center justify-between gap-2`}>
         <Text role="header" accessibilityLevel={1} class="text-base font-semibold text-foreground">全部分类</Text>
         <If when={props.onClose}>

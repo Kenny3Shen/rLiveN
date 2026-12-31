@@ -419,7 +419,7 @@ test("IPTV 频道列表滚动条贴右缘并避让最右列卡片", async () => 
     height: 800,
   });
 
-  for (const [width, height, columns] of [[1200, 800, 3], [960, 600, 2]]) {
+  for (const [width, height, columns] of [[1200, 800, 3], [1920, 600, 5], [960, 600, 2]]) {
     await app.setViewport(width, height);
     const card = `id:iptv-channel-card-batch-${columns}`;
     await app.waitFor(card);

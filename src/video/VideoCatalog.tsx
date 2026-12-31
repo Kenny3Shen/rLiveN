@@ -27,7 +27,7 @@ import { coverMotion, createPageTransition, createTabTransition, skeletonMotion 
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
-import { cardMetaClass } from "../ui/styles";
+import { browseWidthClass, cardMetaClass } from "../ui/styles";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
@@ -373,7 +373,7 @@ export function VideoCatalog(props: {
       <If when={view() === "browse"}>
         <View
           testID="video-category-bar"
-          class={`mx-auto w-full max-w-[1600px] shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 px-4" : "h-10 px-5"}`}
+          class={`${browseWidthClass} shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 px-4" : "h-10 px-5"}`}
         >
           <If when={!isMobile && catalog.site() === "bilibili" && catalog.section() === "recommend"}><View class="w-40 shrink-0" /></If>
           <ChipTabs label="视频分类" align={isMobile ? "start" : "center"} compact>
@@ -395,7 +395,7 @@ export function VideoCatalog(props: {
         </View>
       </If>
 
-      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden ${view() === "browse" ? (isMobile ? "pt-2" : "pt-3") : "pt-4"} ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
+      <View class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 overflow-hidden ${view() === "browse" ? (isMobile ? "pt-2" : "pt-3") : "pt-4"} ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
         <If when={view() === "search"}>
           <View
             testID="video-search-bar"
@@ -822,7 +822,7 @@ function VideoAuthorPage(props: {
         <IconButton icon="arrow-left" label="返回" onPress={props.onBack} />
         <Text class="min-w-0 flex-1 truncate text-base font-semibold text-foreground" role="header">{headerTitle()}</Text>
       </View>
-      <View class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 pt-4 ${isMobile ? "pb-4 pl-4" : "pb-5 pl-5"}`}>
+      <View class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 pt-4 ${isMobile ? "pb-4 pl-4" : "pb-5 pl-5"}`}>
         <If when={showSkeleton()}>
           <VideoCardSkeletonGrid />
         </If>

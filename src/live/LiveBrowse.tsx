@@ -23,6 +23,7 @@ import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, Pa
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
+import { browseWidthClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
@@ -578,7 +579,7 @@ export function LiveBrowse(props: {
       </If>
 
       <View
-        class={`mx-auto w-full max-w-[1600px] flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-2" : "pl-5 pr-[30px] pt-4"}`}
+        class={`${browseWidthClass} flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-2" : "pl-5 pr-[30px] pt-4"}`}
         classList={{ hidden: !isMobile && (catalogOpen() || (showCategoryBar() && !refreshWarning())) }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>
@@ -659,7 +660,7 @@ export function LiveBrowse(props: {
         {...siteSwipe}
         style={tabTransition}
         testID="live-swipe-area"
-        class={`mx-auto min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
+        class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
         classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}
       >
         <If when={!isMobile && hasBrowsableSites() && searchOpen() && !hasQuery()}>

@@ -718,6 +718,24 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   expect(calls).not.toContain("open:bilibili:https");
 }, 20_000);
 
+test("桌面窗口放大和还原后分类栏与直播卡片铺满浏览区", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
+  await app.waitFor("id:live-category-bar");
+  for (const [width, height, columns] of [[1200, 800, 5], [1920, 1080, 6], [960, 600, 4]]) {
+    await app.setViewport(width, height);
+    const card = `id:live-room-card-bilibili-bilibili-${columns}`;
+    await app.waitFor(card);
+    const page = app.layout("id:live-browse")!;
+    const list = app.layout("id:live-room-list")!;
+    const rightmost = app.layout(card)!;
+    const rightEdge = page.x + page.width;
+    expect(app.layout("id:live-category-bar")).toMatchObject({ x: page.x, width: page.width });
+    expect(list.x - page.x).toBe(20);
+    expect(list.x + list.width).toBe(rightEdge);
+    expect(Math.abs(rightEdge - rightmost.x - rightmost.width - 30)).toBeLessThanOrEqual(1);
+  }
+});
+
 test("推荐滚到末尾自动追加，切分类后续载失败可重试，刷新从首屏开始", async () => {
   const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { infinite: true });
   const calls = () => app.texts().join("\n");

@@ -1,6 +1,7 @@
 import { fontScale, platform } from "nsh";
 import { isMobile } from "../shell/device";
 
+export const browseWidthClass = isMobile ? "mx-auto w-full max-w-[1600px]" : "w-full";
 export const coverTitleClass = "text-(length:--text-cover-title) font-medium leading-snug";
 export const coverTitleHeight = () => isMobile ? 2 * Math.ceil(18 * fontScale()) : undefined;
 export const listCardTitleClass = isMobile ? coverTitleClass : "text-sm font-medium";

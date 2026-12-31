@@ -21,6 +21,7 @@ import {
 } from "../ui";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
 import { createTabTransition } from "../ui/motion";
+import { browseWidthClass } from "../ui/styles";
 import { AnchorFollowPage } from "./AnchorFollowPage";
 import type { AnchorFollowApi, AnchorFollowPageState, FollowView } from "./types";
 import { isMobile } from "../shell/device";
@@ -136,7 +137,7 @@ export function FollowPage(props: {
           </PageTabs>
         </PageHeader>
         <If when={categories().length > 1}>
-          <View testID="follow-category-bar" class={`mx-auto h-10 w-full max-w-[1600px] shrink-0 flex-row items-center border-b border-border-subtle ${isMobile ? "px-4" : "px-5"}`}>
+          <View testID="follow-category-bar" class={`${browseWidthClass} h-10 shrink-0 flex-row items-center border-b border-border-subtle ${isMobile ? "px-4" : "px-5"}`}>
             <ChipTabs label="关注分类" align={isMobile ? "start" : "center"} compact>
               <Each of={categories()}>
                 {(view) => (
