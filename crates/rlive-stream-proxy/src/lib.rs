@@ -1,5 +1,6 @@
 #[cfg(all(feature = "flv-remux", any(target_os = "android", test)))]
 mod android_remux;
+mod diagnostic;
 pub mod flv;
 pub mod hls;
 pub mod local_http;

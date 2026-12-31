@@ -502,7 +502,7 @@ impl Preview {
         let path = target.strip_prefix(&self.prefix).unwrap_or_default();
         let primary = path == self.entry;
         if !primary {
-            diagnostic.set_kind(HlsDiagnosticKind::Resource);
+            diagnostic.set_resource(path);
         }
         diagnostic.start();
         let url = if primary {
@@ -641,14 +641,6 @@ impl Preview {
                     diagnostic.record_response(&result, 502, 0);
                     return result;
                 }
-                diagnostic.set_manifest_kind(
-                    &body,
-                    if primary {
-                        HlsDiagnosticKind::Entry
-                    } else {
-                        HlsDiagnosticKind::Resource
-                    },
-                );
                 if primary {
                     hls.pin.remember(response.url());
                 }
@@ -668,6 +660,7 @@ impl Preview {
                     &hls.resources,
                     Some(&missing),
                 );
+                diagnostic.observe_manifest(&body, &self.local_base);
                 hls.timeline.observe_manifest(
                     &body,
                     &hls.manifest_url,
@@ -691,6 +684,7 @@ impl Preview {
                 })
                 .await;
                 diagnostic.record_response(&result, 200, body.len() as u64);
+                drop(diagnostic);
                 drop(socket);
                 if result.is_ok()
                     && let Some((url, sender)) = segment
@@ -708,13 +702,15 @@ impl Preview {
         };
         let status = response.status();
         let status_code = status.as_u16();
+        let content_length = response_header(&response, header::CONTENT_LENGTH);
+        let content_range = response_header(&response, header::CONTENT_RANGE);
         let header_result = local_http::write_media_headers(
             &mut socket,
             status_code,
             status.canonical_reason().unwrap_or(""),
             response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
-            response_header(&response, header::CONTENT_LENGTH),
-            response_header(&response, header::CONTENT_RANGE),
+            content_length,
+            content_range,
             "no-store",
         )
         .await;
@@ -723,6 +719,7 @@ impl Preview {
             return Err(error);
         }
         diagnostic.local(status_code);
+        diagnostic.expect_resource_body(content_length, content_range);
         let mut written = 0_u64;
         if method == "GET" {
             if !prefix.is_empty() {
@@ -750,7 +747,7 @@ impl Preview {
                 diagnostic.advance(written);
             }
         }
-        diagnostic.written(written);
+        diagnostic.finish_resource(written);
         Ok(())
     }
 }

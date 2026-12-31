@@ -147,6 +147,7 @@ pub struct LiveRoomSession {
     pub can_copy_playback_url: bool,
     pub startup_fallback: Option<bool>,
     pub prefer_fmp4: Option<bool>,
+    pub hls_watchdog: Option<bool>,
 }
 
 /// 两阶段进房的第一阶段结果。
@@ -547,6 +548,13 @@ enum RoomDetailMode {
 }
 
 impl RoomPlaybackMode {
+    fn uses_hls_watchdog(self, windows: bool, site: &SiteId, protocol: PlaybackProtocol) -> bool {
+        windows
+            && matches!(self, Self::Room)
+            && *site != SiteId::Bilibili
+            && protocol == PlaybackProtocol::Hls
+    }
+
     fn flv_start_policy(
         self,
         windows: bool,
@@ -666,6 +674,7 @@ fn room_session(detail: &LiveRoomDetail) -> LiveRoomSession {
         can_copy_playback_url: false,
         startup_fallback: None,
         prefer_fmp4: None,
+        hls_watchdog: None,
     }
 }
 
@@ -825,6 +834,9 @@ async fn build_room_session_from_resolution(
     session.selected_source_id = Some(source.id.clone());
     session.prefer_fmp4 =
         (provider.is_windows_bilibili() && source.is_bilibili_fmp4()).then_some(true);
+    session.hls_watchdog = mode
+        .uses_hls_watchdog(cfg!(windows), &detail.site_id, source.source.protocol)
+        .then_some(true);
     Ok(session)
 }
 
@@ -1767,6 +1779,18 @@ fn prepared_source_selection<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hls_watchdog_only_applies_to_regular_windows_live_rooms() {
+        let room = RoomPlaybackMode::Room;
+        for site in [SiteId::Twitch, SiteId::Douyin, SiteId::Youtube] {
+            assert!(room.uses_hls_watchdog(true, &site, PlaybackProtocol::Hls));
+            assert!(!room.uses_hls_watchdog(false, &site, PlaybackProtocol::Hls));
+            assert!(!room.uses_hls_watchdog(true, &site, PlaybackProtocol::Flv));
+            assert!(!RoomPlaybackMode::Preview.uses_hls_watchdog(true, &site, PlaybackProtocol::Hls));
+        }
+        assert!(!room.uses_hls_watchdog(true, &SiteId::Bilibili, PlaybackProtocol::Hls));
+    }
 
     #[test]
     fn only_automatic_windows_douyu_and_huya_use_short_flv_windows() {

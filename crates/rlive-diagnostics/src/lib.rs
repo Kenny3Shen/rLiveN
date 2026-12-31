@@ -59,9 +59,17 @@ impl AppLog {
         self.append(line.as_bytes())
     }
 
-    pub fn live_start_stage(&self, phase: &'static str, elapsed_ms: u64) -> io::Result<()> {
+    pub fn live_start_stage(
+        &self,
+        phase: &'static str,
+        elapsed_ms: u64,
+        load_started_at: Option<u64>,
+    ) -> io::Result<()> {
+        let load = load_started_at
+            .map(|unix_ms| format!("，加载起点 Unix 毫秒 {unix_ms}"))
+            .unwrap_or_default();
         let line = format!(
-            "{} INFO live-start: {phase}，相对耗时 {elapsed_ms} 毫秒\n",
+            "{} INFO live-start: {phase}，相对耗时 {elapsed_ms} 毫秒{load}\n",
             Local::now().format(LOG_TIME_FORMAT)
         );
         self.append(line.as_bytes())

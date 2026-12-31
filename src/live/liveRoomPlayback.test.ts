@@ -368,7 +368,7 @@ test("同流再次加载后按本次时钟判断超时，恢复失败仍按原�
     first.onProgress(position(1));
     first.onStartupTimeout!();
     expect(requests).toEqual([]);
-    expect(stages.filter((phase) => phase === "clock-advanced")).toHaveLength(1);
+    expect(stages.filter((phase) => phase === "clock-advanced")).toHaveLength(2);
 
     first.onLoadStart();
     first.onProgress(position(0));
@@ -468,6 +468,97 @@ test("短窗起播后停钟走原线路自动重连，暂停、切线和旧流�
   expect(switching.requests).toEqual([[room, "高清", "first"]]);
   expect(switching.playback.playerError()).toBe(null);
   switching.playback.stop();
+});
+
+function setupHlsWatchdog() {
+  const stages: [string, number, number][] = [];
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  return {
+    ...setup({
+      liveStage: (...stage) => stages.push(stage),
+      openRoom: async (...args) => {
+        requests.push(args);
+        return { ...sessionFor(args[0], args[2] ?? "first"), hlsWatchdog: true };
+      },
+    }),
+    stages,
+    requests,
+  };
+}
+
+test("普通 HLS 只加载未推进时同档同线路重新取流一次，仍未推进则提示", async () => {
+  const { playback, requests, remembered, stages } = setupHlsWatchdog();
+  await playback.open(target);
+  const first = playback.stream()!;
+  first.onLoadStart();
+  first.onLoad(loaded);
+  first.onProgress(position(0));
+  first.onProgress(position(0));
+  first.onClockDiagnostic!();
+  first.onClockDiagnostic!();
+  expect(playback.playbackConfirmed()).toBe(false);
+  expect(stages.map(([phase]) => phase)).toEqual(["player-load-start", "player-loaded", "clock-first", "clock-stalled"]);
+  expect(stages.every(([, elapsed, anchor]) => elapsed >= 0 && anchor === stages[0][2])).toBe(true);
+  first.onStartupTimeout!();
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  const retry = playback.stream()!;
+  expect(retry.id).not.toBe(first.id);
+  first.onStartupTimeout!();
+  first.onError({ message: "旧流错误" });
+  expect(playback.playerError()).toBe(null);
+  retry.onStartupTimeout!();
+  expect(playback.playerError()).toBe("等待直播起播超时。");
+  expect(requests).toEqual([[target, null], [target, "高清", "first"]]);
+  expect(remembered).toEqual([]);
+  playback.stop();
+});
+
+test("普通 HLS 停钟忽略暂停与切线，自动恢复后推进未满五秒不会再次重连", async () => {
+  const { playback, requests, remembered } = setupHlsWatchdog();
+  await playback.open(target);
+  const first = playback.stream()!;
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  playback.togglePause();
+  first.onStallTimeout!();
+  expect(requests).toHaveLength(1);
+  playback.togglePause();
+  const switching = playback.chooseSource("second");
+  first.onStallTimeout!();
+  await switching;
+  const switched = playback.stream()!;
+  switched.onProgress(position(0));
+  switched.onProgress(position(1));
+  switched.onStallTimeout!();
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  const retry = playback.stream()!;
+  retry.onProgress(position(0));
+  retry.onProgress(position(4));
+  retry.onLoadStart();
+  retry.onProgress(position(0));
+  retry.onStartupTimeout!();
+  expect(playback.playerError()).toBe("等待直播起播超时。");
+  expect(requests).toEqual([[target, null], [target, "高清", "second"], [target, "高清", "second"]]);
+  expect(remembered).toEqual(["second"]);
+  playback.stop();
+  retry.onStartupTimeout!();
+  expect(requests).toHaveLength(3);
+});
+
+test("普通 HLS 报错时重新取流，自动恢复稳定后才重新允许停钟恢复", async () => {
+  const { playback, requests } = setupHlsWatchdog();
+  await playback.open(target);
+  playback.stream()!.onError({ message: "分片请求失败" });
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  const retry = playback.stream()!;
+  retry.onProgress(position(0));
+  retry.onProgress(position(5));
+  retry.onLoadStart();
+  retry.onStartupTimeout!();
+  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([[target, null], [target, "高清", "first"], [target, "高清", "first"]]);
+  expect(playback.playerError()).toBe(null);
+  playback.stop();
 });
 
 test("未起播的中继结束不自动重连，同一地址重试后旧事件不影响新流", async () => {

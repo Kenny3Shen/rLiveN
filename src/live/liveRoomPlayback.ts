@@ -8,6 +8,7 @@ import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoom
 const MAX_DANMAKU_CATCH_UP_RATE = 1.25;
 const STARTUP_FALLBACK_TIMEOUT_MS = 20_000;
 const FLV_STALL_TIMEOUT_MS = 12_000;
+const HLS_STALL_TIMEOUT_MS = 20_000;
 const FLV_CATCH_UP_START_MS = 6_000;
 const FLV_CATCH_UP_STOP_MS = 3_500;
 
@@ -28,6 +29,7 @@ type LiveStream = {
   session: LiveRoomSession;
   onStartupTimeout?: () => void;
   onStallTimeout?: () => void;
+  onClockDiagnostic?: () => void;
 } & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onProgress" | "onBuffer" | "onEnd" | "onError">>;
 
 export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: LiveRoomPrefetch }) {
@@ -67,17 +69,19 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
 
   effect(() => {
     const confirmed = playbackConfirmed();
-    const onTimeout = confirmed ? stream()?.onStallTimeout : stream()?.onStartupTimeout;
+    const media = stream();
+    const onTimeout = confirmed ? media?.onStallTimeout : media?.onStartupTimeout;
     if (!onTimeout || !playableUrl() || paused() || pendingKind() || playerError()) return;
     if (confirmed) progressRevision();
-    const timer = setTimeout(onTimeout, confirmed ? FLV_STALL_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS);
+    const stallTimeout = media?.session.hlsWatchdog ? HLS_STALL_TIMEOUT_MS : FLV_STALL_TIMEOUT_MS;
+    const timer = setTimeout(onTimeout, confirmed ? stallTimeout : STARTUP_FALLBACK_TIMEOUT_MS);
     return () => clearTimeout(timer);
   });
 
   effect(() => {
-    if (!api.liveStage || !mediaLoaded() || playbackConfirmed() || paused() || pendingKind() || playerError()) return;
-    const loadedAt = Date.now();
-    const timer = setTimeout(() => api.liveStage?.("clock-stalled", Date.now() - loadedAt), 5000);
+    const onDiagnostic = stream()?.onClockDiagnostic;
+    if (!onDiagnostic || !mediaLoaded() || playbackConfirmed() || paused() || pendingKind() || playerError()) return;
+    const timer = setTimeout(onDiagnostic, 5000);
     return () => clearTimeout(timer);
   });
 
@@ -117,9 +121,11 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   }
 
   function createStream(target: LiveRoomTarget, next: LiveRoomSession, request: StreamRequest): LiveStream {
-    const clock = createLiveMediaClock(request.kind === "reconnect" && request.automatic);
+    const recovering = request.kind === "reconnect" && request.automatic;
+    const clock = createLiveMediaClock(recovering);
     const startupFallback = (request.kind === "open" || request.kind === "quality") && next.startupFallback;
     const shortFlv = startupFallback && (target.siteId === "douyu" || target.siteId === "huya");
+    const hlsWatchdog = next.hlsWatchdog === true;
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
     let firstMediaMs = 0;
@@ -128,8 +134,10 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     let rememberSource = request.kind === "source" && next.selectedSourceId === request.sourceId;
     let stopped = false;
     let everConfirmed = false;
-    const streamStartedAt = Date.now();
+    let hlsStableBeforeReload = false;
+    let clockStallReported = false;
     const current = () => !disposed && !stopped && stream() === media;
+    const stage = (phase: string) => api.liveStage?.(phase, Date.now() - loadStartedAt, loadStartedAt);
 
     function stop(message: string, decodeError = false) {
       if (!current()) return;
@@ -137,6 +145,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       if (decodeError) reportFailure("live-render");
       const canReplace = pendingKind() === null && playableUrl() !== null;
       const failedLoad = canReplace && startupFallback && !playbackConfirmed() && !paused();
+      const recoverHls = canReplace && hlsWatchdog && !paused() &&
+        ((!everConfirmed && !recovering) || hlsStableBeforeReload || clock.canReconnect());
       batch(() => {
         resetMedia();
         if (failedLoad && !everConfirmed) {
@@ -146,40 +156,54 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
             sourceId: shortFlv ? next.selectedSourceId : null,
             automatic: false,
           });
-        } else if (failedLoad || (canReplace && clock.canReconnect())) reconnect(true);
-        else playerError.set(message);
+        } else if (hlsWatchdog ? recoverHls : failedLoad || (canReplace && clock.canReconnect())) {
+          if (hlsWatchdog) stage("hls-reconnect");
+          reconnect(true);
+        } else playerError.set(message);
       });
     }
 
     const media: LiveStream = {
       id: ++nextStreamId,
       session: next,
-      onStartupTimeout: startupFallback ? () => {
-        if (!playbackConfirmed() && !paused() && pendingKind() === null) stop("等待直播起播超时。");
+      onStartupTimeout: startupFallback || hlsWatchdog ? () => {
+        if (!current() || playbackConfirmed() || paused() || pendingKind() !== null) return;
+        if (hlsWatchdog) stage("hls-startup-timeout");
+        stop("等待直播起播超时。");
       } : undefined,
-      onStallTimeout: shortFlv ? () => {
-        if (playbackConfirmed() && !paused() && pendingKind() === null) stop("直播播放进度长时间未更新。");
+      onStallTimeout: shortFlv || hlsWatchdog ? () => {
+        if (!current() || !playbackConfirmed() || paused() || pendingKind() !== null) return;
+        if (hlsWatchdog) stage("hls-stall-timeout");
+        stop("直播播放进度长时间未更新。");
+      } : undefined,
+      onClockDiagnostic: api.liveStage ? () => {
+        if (clockStallReported || !current() || !mediaLoaded() || playbackConfirmed() || paused() || pendingKind() !== null) return;
+        clockStallReported = true;
+        stage("clock-stalled");
       } : undefined,
       onLoadStart() {
         if (!current()) return;
         loadStartedAt = Date.now();
+        clockStallReported = false;
+        if (hlsWatchdog && clock.canReconnect()) hlsStableBeforeReload = true;
         previousTime = null;
         clock.reset();
         resetMedia(true);
+        stage("player-load-start");
       },
       onLoad({ size }) {
         if (!current()) return;
         mediaSize.set(size);
         mediaLoaded.set(true);
         buffering.set(false);
-        api.liveStage?.("player-loaded", Date.now() - streamStartedAt);
+        stage("player-loaded");
       },
       onProgress(event) {
         if (!current() || !Number.isFinite(event.currentTime) || event.currentTime < 0) return;
         mediaPosition.update((position) => nextLiveMediaPosition(position, event));
         const currentMs = event.currentTime * 1_000;
         const priorMs = previousTime;
-        if (priorMs === null) api.liveStage?.("clock-first", Date.now() - streamStartedAt);
+        if (priorMs === null) stage("clock-first");
         const reset = priorMs === null || currentMs < priorMs;
         if (reset) {
           catchingUp.set(false);
@@ -200,17 +224,15 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         previousTime = currentMs;
         progressListener?.(mappedMs, reset);
         if (!clock.advance(event.currentTime)) return;
+        if (shortFlv || hlsWatchdog) progressRevision.update((revision) => revision + 1);
         if (shortFlv) {
-          progressRevision.update((revision) => revision + 1);
           const ahead = !reset && !paused() && !buffering() && !pendingKind() && next.playbackUrl
             ? api.liveRemuxAheadMs?.(next.playbackUrl, loadStartedAt, Math.round(currentMs - firstMediaMs))
             : null;
           catchingUp.set(ahead != null && ahead >= (catchingUp() ? FLV_CATCH_UP_STOP_MS : FLV_CATCH_UP_START_MS));
         }
-        if (!everConfirmed) {
-          everConfirmed = true;
-          api.liveStage?.("clock-advanced", Date.now() - streamStartedAt);
-        }
+        if (!playbackConfirmed()) stage("clock-advanced");
+        everConfirmed = true;
         playbackConfirmed.set(true);
         buffering.set(false);
         if (rememberSource) {

@@ -85,7 +85,7 @@ export type LiveRoomPreviewApi = {
 };
 
 export type LiveApi = {
-  liveStage?: (phase: string, elapsedMs: number) => void;
+  liveStage?: (phase: string, elapsedMs: number, loadStartedAt: number) => void;
   browse: (siteId: LiveSiteId, keyword: string | null, page: number) => Promise<LiveRoomPage>;
   lookupRoom?: (target: LiveRoomTarget) => Promise<LiveRoomItem>;
   categories: (siteId: LiveSiteId) => Promise<Native.LiveCategory[]>;

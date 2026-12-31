@@ -100,7 +100,9 @@ pub async fn serve_file(
     let metadata = tokio::fs::metadata(path)
         .await
         .map_err(|error| error.to_string())?;
-    serve_file_with_metadata(socket, head_only, path, range, &metadata).await
+    serve_file_with_metadata(socket, head_only, path, range, &metadata)
+        .await
+        .map(|_| ())
 }
 
 pub(crate) async fn serve_file_with_metadata(
@@ -109,9 +111,11 @@ pub(crate) async fn serve_file_with_metadata(
     path: &Path,
     range: Option<&str>,
     metadata: &std::fs::Metadata,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     if !metadata.is_file() {
-        return write_simple_response(socket, 404, "Not Found", "").await;
+        return write_simple_response(socket, 404, "Not Found", "")
+            .await
+            .map(|()| 0);
     }
     let total = metadata.len();
     let (status, start, end) = match parse_range(range, total) {
@@ -124,7 +128,7 @@ pub(crate) async fn serve_file_with_metadata(
                 .write_all(response.as_bytes())
                 .await
                 .map_err(|error| error.to_string())?;
-            return Ok(());
+            return Ok(0);
         }
     };
     let length = if total == 0 {
@@ -147,7 +151,7 @@ pub(crate) async fn serve_file_with_metadata(
         .await
         .map_err(|error| error.to_string())?;
     if head_only || length == 0 {
-        return Ok(());
+        return Ok(0);
     }
     let mut file = tokio::fs::File::open(path)
         .await
@@ -172,7 +176,7 @@ pub(crate) async fn serve_file_with_metadata(
             .map_err(|error| error.to_string())?;
         remaining -= read as u64;
     }
-    Ok(())
+    Ok(length - remaining)
 }
 
 pub fn parse_range(value: Option<&str>, total: u64) -> Result<(u16, u64, u64), String> {

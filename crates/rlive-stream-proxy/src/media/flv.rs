@@ -1,5 +1,3 @@
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::Stdio;
@@ -20,6 +18,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::{MediaRelay, RelayEntry, ShareableSource};
 use crate::RelaySessions;
+use crate::diagnostic::{DiagnosticLog, ManifestWindow, number};
 use crate::flv::FlvSplicer;
 use crate::local_http;
 use crate::timeline::{LiveTimeline, unix_ms_now};
@@ -65,14 +64,15 @@ pub type FlvStartupObserver = Arc<dyn Fn(FlvStartupEvent) + Send + Sync>;
 /// 显式设置 `RLIVE_FLV_DIAGNOSTIC_LOG` 为尚不存在的文件时，按会话写入有界
 /// JSONL；未设置时不创建文件，也不增加请求路径上的文件读取。
 struct FlvDiagnostic {
-    state: Mutex<DiagnosticState>,
-    started: StdInstant,
+    log: DiagnosticLog,
 }
 
-struct DiagnosticState {
-    file: File,
-    events: usize,
-    bytes: u64,
+enum FlvResponseKind {
+    Playlist(Option<ManifestWindow>),
+    Segment {
+        sequence: u64,
+        delivery_complete: bool,
+    },
 }
 
 impl FlvDiagnostic {
@@ -81,70 +81,65 @@ impl FlvDiagnostic {
         if path.is_empty() {
             return None;
         }
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(PathBuf::from(path))
-            .ok()?;
         Some(Arc::new(Self {
-            state: Mutex::new(DiagnosticState {
-                file,
-                events: 0,
-                bytes: 0,
-            }),
-            started: StdInstant::now(),
+            log: DiagnosticLog::open(
+                &PathBuf::from(path),
+                "rlive-flv",
+                DIAGNOSTIC_MAX_EVENTS,
+                DIAGNOSTIC_MAX_BYTES,
+            )?,
         }))
     }
 
     fn playlist_url(&self, url: &str) {
-        self.write("playlist_url", &[("url", url.to_owned())]);
+        self.log.write_line(&format!(
+            "{{\"event\":\"playlist_url\",\"atMs\":{},\"url\":\"{url}\"}}\n",
+            self.log.elapsed_ms()
+        ));
     }
 
-    fn playlist_response(&self, method: &str, status: u16, ok: bool) {
-        self.response("playlist", None, method, status, ok);
-    }
-
-    fn segment_response(&self, sequence: u64, method: &str, status: u16, ok: bool) {
-        self.response("segment", Some(sequence), method, status, ok);
-    }
-
-    fn response(&self, kind: &str, sequence: Option<u64>, method: &str, status: u16, ok: bool) {
-        let mut fields = vec![
-            ("kind", kind.to_owned()),
-            ("method", method.to_owned()),
-            ("status", status.to_string()),
-            ("ok", ok.to_string()),
-        ];
-        if let Some(sequence) = sequence {
-            fields.push(("sequence", sequence.to_string()));
-        }
-        self.write("response", &fields);
-    }
-
-    fn write(&self, event: &str, fields: &[(&str, String)]) {
-        let mut line = format!(
-            "{{\"event\":\"{event}\",\"atMs\":{}",
-            self.started.elapsed().as_millis()
-        );
-        for (name, value) in fields {
-            line.push_str(&format!(",\"{name}\":\"{value}\""));
-        }
-        line.push_str("}\n");
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let line_bytes = line.len() as u64;
-        if state.events >= DIAGNOSTIC_MAX_EVENTS
-            || state.bytes.saturating_add(line_bytes) > DIAGNOSTIC_MAX_BYTES
-        {
-            return;
-        }
-        if state.file.write_all(line.as_bytes()).is_ok() {
-            state.events += 1;
-            state.bytes += line_bytes;
-            let _ = state.file.flush();
-        }
+    fn response(
+        &self,
+        kind: FlvResponseKind,
+        method: &str,
+        status: u16,
+        ok: bool,
+        requested_at_ms: i64,
+        bytes: Option<u64>,
+    ) {
+        let (kind, sequence, delivery_complete, manifest) = match kind {
+            FlvResponseKind::Playlist(manifest) => ("playlist", None, false, manifest),
+            FlvResponseKind::Segment {
+                sequence,
+                delivery_complete,
+            } => ("segment", Some(sequence), delivery_complete, None),
+        };
+        let elapsed = self.log.elapsed_ms();
+        let legacy_sequence = sequence.map_or_else(String::new, |sequence| {
+            format!(",\"sequence\":\"{sequence}\"")
+        });
+        self.log.write_line(&format!(
+            concat!(
+                "{{\"event\":\"response\",\"atMs\":{},\"kind\":\"{}\",\"method\":\"{}\",\"status\":\"{}\",\"ok\":\"{}\"{},",
+                "\"requestUnixMs\":{},\"finishedUnixMs\":{},\"bytes\":{},\"mediaSegment\":{},\"segmentSequence\":{},\"deliveryComplete\":{},",
+                "\"manifestMediaSequence\":{},\"manifestLastSequence\":{},\"manifestDurationMs\":{}}}\n",
+            ),
+            elapsed,
+            kind,
+            method,
+            status,
+            ok,
+            legacy_sequence,
+            requested_at_ms,
+            self.log.unix_ms(elapsed),
+            number(bytes),
+            sequence.is_some(),
+            number(sequence),
+            delivery_complete,
+            number(manifest.map(|window| window.media_sequence)),
+            number(manifest.map(|window| window.last_sequence)),
+            number(manifest.map(|window| window.duration_ms)),
+        ));
     }
 }
 
@@ -939,12 +934,21 @@ async fn serve_file(
     }
     let path = directory.join(name);
     if name == PLAYLIST {
+        let requested_at =
+            diagnostic.map(|diagnostic| diagnostic.log.unix_ms(diagnostic.log.elapsed_ms()));
         let Ok(body) = read_playlist(&path, refresh.filter(|_| method == "GET")).await else {
             let result =
                 local_http::write_simple_response(&mut socket, 503, "Service Unavailable", "")
                     .await;
-            if let Some(diagnostic) = diagnostic {
-                diagnostic.playlist_response(method, 503, result.is_ok());
+            if let (Some(diagnostic), Some(requested_at)) = (diagnostic, requested_at) {
+                diagnostic.response(
+                    FlvResponseKind::Playlist(None),
+                    method,
+                    503,
+                    result.is_ok(),
+                    requested_at,
+                    Some(0),
+                );
             }
             return result;
         };
@@ -956,26 +960,48 @@ async fn serve_file(
                 unix_ms_now(),
             );
         }
-        local_http::write_media_headers(
-            &mut socket,
-            200,
-            "OK",
-            "application/vnd.apple.mpegurl",
-            Some(&body.len().to_string()),
-            None,
-            "no-store",
-        )
-        .await?;
-        if method == "GET" {
-            socket
-                .write_all(&body)
-                .await
-                .map_err(|_| "播放连接已关闭")?;
+        let result = async {
+            local_http::write_media_headers(
+                &mut socket,
+                200,
+                "OK",
+                "application/vnd.apple.mpegurl",
+                Some(&body.len().to_string()),
+                None,
+                "no-store",
+            )
+            .await?;
+            if method == "GET" {
+                socket
+                    .write_all(&body)
+                    .await
+                    .map_err(|_| "播放连接已关闭")?;
+            }
+            Ok(())
         }
-        if let Some(diagnostic) = diagnostic {
-            diagnostic.playlist_response(method, 200, true);
+        .await;
+        if let (Some(diagnostic), Some(requested_at)) = (diagnostic, requested_at) {
+            let window = if method == "GET" {
+                ManifestWindow::scan(&String::from_utf8_lossy(&body), |_, _| {})
+            } else {
+                None
+            };
+            diagnostic.response(
+                FlvResponseKind::Playlist(window),
+                method,
+                200,
+                result.is_ok(),
+                requested_at,
+                result.as_ref().ok().map(|()| {
+                    if method == "GET" {
+                        body.len() as u64
+                    } else {
+                        0
+                    }
+                }),
+            );
         }
-        return Ok(());
+        return result;
     }
 
     let range = head
@@ -987,17 +1013,33 @@ async fn serve_file(
             name.eq_ignore_ascii_case("range").then(|| value.trim())
         });
     let requested_at = unix_ms_now();
+    let diagnostic_requested_at =
+        diagnostic.map(|diagnostic| diagnostic.log.unix_ms(diagnostic.log.elapsed_ms()));
     let Ok(metadata) = tokio::fs::metadata(&path).await else {
-        if let Some(diagnostic) = diagnostic
+        let result = local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
+        if let (Some(diagnostic), Some(requested_at)) = (diagnostic, diagnostic_requested_at)
             && let Some(sequence) = segment_sequence(name)
         {
-            diagnostic.segment_response(sequence, method, 404, false);
+            diagnostic.response(
+                FlvResponseKind::Segment {
+                    sequence,
+                    delivery_complete: false,
+                },
+                method,
+                404,
+                false,
+                requested_at,
+                Some(0),
+            );
         }
-        return local_http::write_simple_response(&mut socket, 404, "Not Found", "").await;
+        return result;
     };
-    let status = local_http::parse_range(range, metadata.len())
-        .map(|(status, _, _)| status)
-        .unwrap_or(416);
+    let span = local_http::parse_range(range, metadata.len()).ok();
+    let status = if metadata.is_file() {
+        span.map_or(416, |(status, _, _)| status)
+    } else {
+        404
+    };
     if method == "GET" && status < 400 && metadata.is_file() && name != "init.mp4" {
         let completed = metadata
             .modified()
@@ -1014,13 +1056,30 @@ async fn serve_file(
         &metadata,
     )
     .await;
-    if let Some(diagnostic) = diagnostic
+    if let (Some(diagnostic), Some(requested_at)) = (diagnostic, diagnostic_requested_at)
         && let Some(sequence) = segment_sequence(name)
     {
-        diagnostic.segment_response(sequence, method, status, result.is_ok() && status < 400);
+        let bytes = result.as_ref().ok().copied();
+        let total = metadata.len();
+        let delivery_complete = method == "GET"
+            && status < 400
+            && total > 0
+            && bytes == Some(total)
+            && span.is_some_and(|(_, start, end)| start == 0 && end == total - 1);
+        diagnostic.response(
+            FlvResponseKind::Segment {
+                sequence,
+                delivery_complete,
+            },
+            method,
+            status,
+            result.is_ok() && status < 400,
+            requested_at,
+            bytes,
+        );
     }
     match result {
-        Ok(()) => Ok(()),
+        Ok(_) => Ok(()),
         Err(_) => local_http::write_simple_response(&mut socket, 404, "Not Found", "").await,
     }
 }
@@ -1119,6 +1178,80 @@ mod tests {
             }
             let expected = (status == 206 && name.ends_with(".m4s")).then_some(1_000);
             assert_eq!(timeline.remux_ahead_ms(0, 0), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn remux_diagnostics_only_confirm_complete_segment_bodies() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("diagnostic.jsonl");
+        let diagnostic = super::FlvDiagnostic {
+            log: super::DiagnosticLog::open(&log_path, "rlive-test", 20, 10_000).unwrap(),
+        };
+        let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/test/", listener.local_addr().unwrap());
+        let manifest = super::Url::parse(&format!("{base}index.m3u8")).unwrap();
+        let timeline = super::LiveTimeline::default();
+        let segment = "segment-000000012.ts";
+        std::fs::write(directory.path().join(segment), b"abcd").unwrap();
+        std::fs::write(
+            directory.path().join(super::PLAYLIST),
+            format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:12\n#EXTINF:1.5,\n{segment}\n"),
+        )
+        .unwrap();
+        let client = super::Client::builder().no_proxy().build().unwrap();
+        for (name, head, range, expected_status) in [
+            (super::PLAYLIST, false, None, 200),
+            (segment, false, None, 200),
+            (segment, false, Some("bytes=0-"), 206),
+            (segment, false, Some("bytes=1-"), 206),
+            (segment, true, None, 200),
+            (segment, false, Some("bytes=5-"), 416),
+            ("segment-000000013.ts", false, None, 404),
+        ] {
+            let url = format!("{base}{name}");
+            let mut request = if head {
+                client.head(&url)
+            } else {
+                client.get(&url)
+            };
+            if let Some(range) = range {
+                request = request.header("Range", range);
+            }
+            let serve = async {
+                let (socket, _) = listener.accept().await.unwrap();
+                super::serve_file(
+                    socket,
+                    "/test",
+                    directory.path(),
+                    Some(&diagnostic),
+                    None,
+                    &timeline,
+                    &manifest,
+                )
+                .await
+                .unwrap();
+            };
+            let (response, ()) = tokio::join!(request.send(), serve);
+            assert_eq!(response.unwrap().status().as_u16(), expected_status);
+        }
+        drop(diagnostic);
+        let contents = std::fs::read_to_string(log_path).unwrap();
+        let lines = contents.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 7);
+        assert!(lines[0].contains(
+            "\"manifestMediaSequence\":12,\"manifestLastSequence\":12,\"manifestDurationMs\":1500"
+        ));
+        for (line, complete) in lines
+            .into_iter()
+            .zip([false, true, true, false, false, false, false])
+        {
+            assert!(
+                line.contains(&format!("\"deliveryComplete\":{complete}")),
+                "{line}"
+            );
+            assert!(line.contains("\"requestUnixMs\":"));
+            assert!(!line.contains(&base));
         }
     }
 
