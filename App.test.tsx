@@ -2073,6 +2073,30 @@ test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗�
   await restored.waitUntil(() => restored.storage()[key] === "solid");
 }, 25_000);
 
+test("Windows 页签默认滑动，可切换淡入并在重启后恢复", async () => {
+  const start = async (storage: Record<string, string>) => {
+    const app = await open("./App.tsx", {
+      ...minimumWindow, storage, modules: { "rlive-native": baseNativeModules },
+    });
+    await app.press("id:nav-settings");
+    await app.type("id:settings-search", "滑动");
+    await app.press("id:settings-open-appearance");
+    await app.waitFor("页签切换动画");
+    return app;
+  };
+  const key = "appearance.tabTransition";
+  const app = await start({});
+  expect(app.accessibility("id:tab-transition-slide")?.selected).toBe(true);
+  await app.press("role:button[淡入]");
+  expect(app.accessibility("id:tab-transition-fade")?.selected).toBe(true);
+  await app.waitUntil(() => app.storage()[key] === "fade");
+  const restored = await start(app.storage());
+  expect(restored.accessibility("id:tab-transition-fade")?.selected).toBe(true);
+  await restored.press("role:button[滑动]");
+  expect(restored.accessibility("id:tab-transition-slide")?.selected).toBe(true);
+  await restored.waitUntil(() => restored.storage()[key] === "slide");
+});
+
 test("主题偏好启动读取，设置页与侧栏同步并实时跟随系统", async () => {
   const setCalls: string[] = [];
   const app = await open("./App.tsx", {

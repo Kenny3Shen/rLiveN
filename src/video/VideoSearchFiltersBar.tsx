@@ -3,7 +3,7 @@ import { Video, type VideoSearchFilters } from "rlive-native";
 import { ChipTab, ChipTabs, Select } from "../ui";
 import { isMobile } from "../shell/device";
 
-const orders = [
+export const videoSearchOrders = [
   { value: "", label: "综合排序" },
   { value: "click", label: "最多点击" },
   { value: "pubdate", label: "最新发布" },
@@ -41,7 +41,7 @@ export function VideoSearchFiltersBar(props: {
     <View testID="video-search-filters" class={isMobile ? "shrink-0 gap-2" : "h-12 shrink-0 flex-row items-center gap-3"}>
       <View class={`h-12 min-w-0 flex-row items-center ${isMobile ? "shrink-0" : "flex-1"}`}>
         <ChipTabs label="排序方式" align="start">
-          <Each of={orders} key={(order) => order.value}>
+          <Each of={videoSearchOrders} key={(order) => order.value}>
             {(order) => (
               <ChipTab
                 compact

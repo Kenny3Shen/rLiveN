@@ -293,13 +293,14 @@ export function RecordingPlayback(props: {
   const face = () => props.item.userAvatar?.trim() || props.item.cover;
   const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;
   const danmakuCount = () => track.state() === "ready" ? String(track()?.length ?? 0) : undefined;
+  const sidebarTabIndex = () => (showTrack() ? 1 : 0);
   const sidebarSwipe = createHorizontalSwipe({
     enabled: () => isMobile && sidebarOpen(),
     count: () => 2,
-    index: () => (showTrack() ? 1 : 0),
+    index: sidebarTabIndex,
     onIndexChange: (index) => showTrack.set(index === 1),
   });
-  const sidebarTabTransition = createTabTransition(showTrack);
+  const sidebarTabTransition = createTabTransition(showTrack, sidebarTabIndex);
 
   return (
     <View testID="recording-playback" class="min-h-0 flex-1 flex-col bg-player-page">
@@ -495,7 +496,7 @@ export function RecordingPlayback(props: {
           <View testID="recording-playback-sidebar-backdrop" class="absolute inset-0 z-20 bg-media-stage/45" accessible={false} onPress={() => sidebarOpen.set(false)} />
         </If>
         <If when={sidebarOpen() && (!fullScreen() || isMobile)}>
-          <View role={isMobile ? "dialog" : "region"} accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border-subtle shadow-xl" : "w-80 shrink-0 border-l border-border-subtle xl:w-[340px]"}`}>
+          <View role={isMobile ? "dialog" : "region"} accessibilityLabel="录制回放侧栏" testID="recording-playback-sidebar" class={`min-h-0 flex-col overflow-hidden bg-sidebar ${isMobile ? "absolute inset-y-0 right-0 z-30 w-[88%] max-w-[360px] rounded-l-2xl border-l border-border-subtle shadow-xl" : "w-80 shrink-0 border-l border-border-subtle xl:w-[340px]"}`}>
             <View class={`relative shrink-0 flex-row items-stretch border-b border-border-subtle ${isMobile ? "h-12" : "h-11"}`} testID="recording-playback-sidebar-tabs">
               <View class="min-w-0 flex-1">
                 <PageTabs label="回放侧栏" equalWidth>
@@ -523,7 +524,7 @@ export function RecordingPlayback(props: {
                 </View>
               </If>
             </View>
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition} class="min-h-0 min-w-0 flex-1">
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition()} class="min-h-0 min-w-0 flex-1">
               <If when={!showTrack()}>
                 <Scroll testID="recording-info-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
                   <SidebarInfoCard testID="recording-info-card">

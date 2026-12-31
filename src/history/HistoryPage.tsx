@@ -487,23 +487,24 @@ export function HistoryPage(props: HistoryPageProps) {
 
   const activeViewLabel = () => VIEW_LABELS[activeView()];
   const historyViews = ["watch", "video", "danmaku"] as const;
+  const tabIndex = () => historyViews.indexOf(activeView());
   const tabSwipe = createHorizontalSwipe({
     enabled: () => isMobile && !compactSearch(),
     count: () => historyViews.length,
-    index: () => historyViews.indexOf(activeView()),
+    index: tabIndex,
     onIndexChange: (index) => {
       const target = historyViews[index];
       if (target && target !== activeView()) selectView(target);
     },
   });
-  const tabTransition = createTabTransition(activeView);
+  const tabTransition = createTabTransition(activeView, tabIndex);
 
   const backButton = () => props.onBack ? (
     <IconButton icon="arrow-left" label="返回" size="touchIcon" tone="foreground" testID="history-back" onPress={props.onBack} />
   ) : undefined;
 
   return (
-    <View testID="history-page" class="relative min-h-0 flex-1">
+    <View testID="history-page" class="relative min-h-0 flex-1 overflow-hidden">
       <If when={!compactSearch()}>
         <PageHeader leading={backButton()} trailing={
           <Button
@@ -520,7 +521,7 @@ export function HistoryPage(props: HistoryPageProps) {
           </Button>
         }>
           <PageTabs label="历史记录类型" equalWidth={isMobile}>
-            {(["watch", "video", "danmaku"] as const).map((view) => (
+            {historyViews.map((view) => (
               <PageTab
                 label={isMobile ? (view === "watch" ? "直播" : view === "video" ? "视频" : "弹幕") : VIEW_LABELS[view]}
                 accessibilityLabel={VIEW_LABELS[view]}
@@ -570,7 +571,7 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View {...tabSwipe} style={tabTransition} class={`min-h-0 w-full flex-1 ${isMobile ? "" : "pb-5"}`}>
+      <View {...tabSwipe} style={tabTransition()} class={`min-h-0 w-full flex-1 ${isMobile ? "" : "pb-5"}`}>
         <View
           role="tabpanel"
           accessibilityLabel="观看历史"

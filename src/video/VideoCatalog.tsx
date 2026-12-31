@@ -32,7 +32,7 @@ import { createVideoSource, ImageTransition, type VideoImage } from "../ui/image
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchBar } from "./VideoSearchBar";
-import { VideoSearchFiltersBar } from "./VideoSearchFiltersBar";
+import { VideoSearchFiltersBar, videoSearchOrders } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { videoCardKey as cardKey } from "./videoFavorites";
 import { createHorizontalSwipe } from "../ui/horizontalSwipe";
@@ -222,7 +222,15 @@ export function VideoCatalog(props: {
   const catalog = props.catalog;
   const view = () => catalog.view();
   const navigation = isMobile ? createPageTransition() : undefined;
-  const results = createTabTransition(() => `${catalog.site()}:${catalog.section()}:${catalog.query()}:${catalog.filters()}`);
+  const siteIndex = () => SITES.indexOf(catalog.site());
+  const results = createTabTransition(
+    () => `${catalog.site()}:${catalog.section()}:${catalog.query()}:${catalog.filters().order}`,
+    () => [
+      siteIndex(),
+      SECTIONS[catalog.site()].findIndex((entry) => entry.id === catalog.section()),
+      videoSearchOrders.findIndex((entry) => entry.value === catalog.filters().order),
+    ],
+  );
   const feed = () => catalog.feed();
   const state = () => feed().state();
   const items = () => state().items;
@@ -302,7 +310,7 @@ export function VideoCatalog(props: {
   const siteSwipe = createHorizontalSwipe({
     enabled: () => isMobile,
     count: () => SITES.length,
-    index: () => SITES.indexOf(catalog.site()),
+    index: siteIndex,
     onIndexChange: (index) => {
       const target = SITES[index];
       if (target && target !== catalog.site()) catalog.selectSite(target);
@@ -434,7 +442,7 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View {...siteSwipe} style={results} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "-mr-4" : "-mr-[30px]"}`}>
+        <View {...siteSwipe} style={results()} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "-mr-4" : "-mr-[30px]"}`}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"

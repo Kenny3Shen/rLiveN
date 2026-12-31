@@ -40,10 +40,11 @@ export function LiveRoomSidebar(props: {
     canSwipe: () => !overlayOpen() && props.tab === "chat",
     onClose: () => props.onClose?.(),
   }) : undefined;
+  const tabIndex = () => roomTabs.findIndex((tab) => tab.id === props.tab);
   const tabSwipe = createHorizontalSwipe({
     enabled: () => isMobile && props.visible && !overlayOpen(),
     count: () => roomTabs.length,
-    index: () => roomTabs.findIndex((tab) => tab.id === props.tab),
+    index: tabIndex,
     direction: () => (mode() === "drawer" && props.tab === "chat" ? "left" : undefined),
     onIndexChange: (index) => {
       const target = roomTabs[index];
@@ -51,7 +52,7 @@ export function LiveRoomSidebar(props: {
     },
   });
   const transition = RoomTransition();
-  const tabTransition = createTabTransition(() => props.tab);
+  const tabTransition = createTabTransition(() => props.tab, tabIndex);
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
 
   return (
@@ -124,7 +125,7 @@ export function LiveRoomSidebar(props: {
               />
             </If>
           </View>
-          <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+          <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition()} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
         </View>
         <If when={overlayOpen()}>
           {() => {

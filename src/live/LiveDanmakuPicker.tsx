@@ -74,7 +74,7 @@ export function LiveDanmakuPicker(props: {
   const favoritesApi = props.picker.favorites;
   const open = signal(false);
   const activeTab = signal<PickerTab>("emoji");
-  const tabTransition = createTabTransition(activeTab);
+  const tabTransition = createTabTransition(activeTab, () => PICKER_TABS.findIndex((tab) => tab.id === activeTab()));
   const favoriteBusy = signal(false);
   const clearing = signal(false);
   const clearArmed = signal(false);
@@ -349,7 +349,7 @@ export function LiveDanmakuPicker(props: {
           </Each>
         </Tabs>
 
-        <View style={tabTransition} class="min-h-0 flex-1 flex-col">
+        <View style={tabTransition()} class="min-h-0 flex-1 flex-col">
         <If when={activeTab() === "emoji"}>
           <View class="grid grid-cols-4 gap-1">
             <Each of={EMOJIS} key={(emoji) => emoji.value}>

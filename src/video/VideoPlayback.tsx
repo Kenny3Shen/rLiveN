@@ -309,7 +309,7 @@ function VideoSidebarFrame(props: { visible: boolean; children: JSX.Element; onC
           pan={motion?.pan()}
           panActivation={motion?.panActivation()}
           onPanEnd={motion?.onPanEnd()}
-          class={`min-h-0 border-border-subtle bg-sidebar ${drawer() ? "w-[88%] max-w-[360px] rounded-l-2xl border-l shadow-xl" : mobilePortrait() ? "w-full flex-1 border-t" : "w-80 flex-1 border-l xl:w-[340px]"}`}>
+          class={`min-h-0 overflow-hidden border-border-subtle bg-sidebar ${drawer() ? "w-[88%] max-w-[360px] rounded-l-2xl border-l shadow-xl" : mobilePortrait() ? "w-full flex-1 border-t" : "w-80 flex-1 border-l xl:w-[340px]"}`}>
           {props.children}
         </View>
       </View>
@@ -593,17 +593,18 @@ function VideoPartPlayback(props: {
   }
 
   const canDownload = () => kind !== "acfun" && lease.state() === "ready";
+  const sidebarTabIndex = () => SIDEBAR_TABS.findIndex((tab) => tab.id === props.panel);
   const sidebarSwipe = createHorizontalSwipe({
     enabled: () => isMobile && props.sidebar && !commentDialogOpen() && !filterOpen(),
     count: () => SIDEBAR_TABS.length,
-    index: () => SIDEBAR_TABS.findIndex((tab) => tab.id === props.panel),
+    index: sidebarTabIndex,
     direction: () => (isMobile && !mobilePortrait() && props.panel === "related" ? "left" : undefined),
     onIndexChange: (index) => {
       const target = SIDEBAR_TABS[index];
       if (target && target.id !== props.panel) props.onPanel(target.id);
     },
   });
-  const sidebarTabTransition = createTabTransition(() => props.panel);
+  const sidebarTabTransition = createTabTransition(() => props.panel, sidebarTabIndex);
 
   cleanup(() => {
     closed = true;
@@ -779,7 +780,7 @@ function VideoPartPlayback(props: {
         <If when={(isMobile && !mobilePortrait()) || props.sidebar}>
           <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"} canCloseSwipe={props.panel === "related"}>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition} class="min-h-0 flex-1 flex-col">
+            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition()} class="min-h-0 flex-1 flex-col">
               <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
                 <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
               </View>

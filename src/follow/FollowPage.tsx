@@ -83,16 +83,17 @@ export function FollowPage(props: {
   function selectTab(section: typeof sections[number]) {
     if (section !== current()) props.onViewChange(section.id);
   }
+  const tabIndex = () => tabs().indexOf(current());
   const tabSwipe = createHorizontalSwipe({
     enabled: () => isMobile && !playing(),
     count: () => tabs().length,
-    index: () => tabs().indexOf(current()),
+    index: tabIndex,
     onIndexChange: (index) => selectTab(tabs()[index]),
   });
-  const tabTransition = createTabTransition(() => props.view);
+  const tabTransition = createTabTransition(() => props.view, () => [tabIndex(), categories().indexOf(props.view)]);
 
   return (
-    <View testID="follow-page" class="min-h-0 flex-1 flex-col">
+    <View testID="follow-page" class="min-h-0 flex-1 flex-col overflow-hidden">
       <If when={!playing()}>
         <PageHeader
           trailing={isMobile && headerFilter() ? (
@@ -156,7 +157,7 @@ export function FollowPage(props: {
       </If>
 
       <CollectionFilterHeader.Provider value={isMobile ? filterHeaderSlot : undefined}>
-        <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition} class="min-h-0 flex-1 flex-col">
+        <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition()} class="min-h-0 flex-1 flex-col">
           <If when={props.view === "anchors"}>
             <AnchorFollowPage
               api={props.follows}

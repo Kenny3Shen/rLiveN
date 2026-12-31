@@ -38,6 +38,7 @@ import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
 import { Button, FeedbackToasts } from "./src/ui";
+import { initializeTabTransitionPreference } from "./src/ui/tabTransitionPreference";
 import { UpdateDialog } from "./src/updates/UpdateDialog";
 import { UpdateNotifier } from "./src/updates/UpdateNotifier";
 import { initializeUpdateCheck, updateCandidate, updateNotice } from "./src/updates/updateSession";
@@ -52,6 +53,7 @@ function App(props: { recording: RecordingController }) {
   const liveBrowse = createLiveBrowseSession(liveApi, startup);
   initializeThemePreference(startup);
   void initializeWindowBackdrop();
+  void initializeTabTransitionPreference();
   const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
   const toasts = createLiveStartToasts();
   const liveStartNotifications = createLiveStartNotifications(toasts, startup);

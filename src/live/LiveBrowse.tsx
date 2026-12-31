@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
@@ -9,6 +9,8 @@ import {
   LIVE_SITE_LABELS,
   coverKey,
   formatOnline,
+  liveCategoryChips,
+  liveCategoryKey,
   liveSiteCapabilities,
   roomKey,
   searchInputPlaceholder,
@@ -423,7 +425,20 @@ export function LiveBrowse(props: {
   onScroll: (site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) => void;
 }) {
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
-  const tabTransition = createTabTransition(() => `${props.view()}:${props.siteId()}:${props.selectedCategory()?.id ?? ""}`);
+  const siteIndex = () => orderedLiveSites(props.sites()).findIndex((site) => site.id === props.siteId());
+  const strip = computed(() => liveCategoryChips(props.directory().items, props.selectedCategory()));
+  const categoryKey = () => {
+    const selected = props.selectedCategory();
+    return selected ? liveCategoryKey(selected) : "";
+  };
+  const tabTransition = createTabTransition(
+    () => `${props.view()}:${props.siteId()}:${categoryKey()}`,
+    () => {
+      const key = categoryKey();
+      const categoryIndex = key ? strip().chips.findIndex(({ category }) => liveCategoryKey(category) === key) + 1 : 0;
+      return [siteIndex(), categoryIndex];
+    },
+  );
   const capabilities = () => liveSiteCapabilities(props.siteId());
   const hasBrowsableSites = () =>
     !props.sitesLoading() &&
@@ -487,7 +502,7 @@ export function LiveBrowse(props: {
   const siteSwipe = createHorizontalSwipe({
     enabled: () => isMobile && props.active() && hasBrowsableSites() && props.view() !== "catalog",
     count: () => orderedLiveSites(props.sites()).length,
-    index: () => orderedLiveSites(props.sites()).findIndex((site) => site.id === props.siteId()),
+    index: siteIndex,
     onIndexChange: (index) => {
       const target = orderedLiveSites(props.sites())[index];
       if (target && target.id !== props.siteId()) props.onSiteChange(target.id);
@@ -495,7 +510,7 @@ export function LiveBrowse(props: {
   });
 
   return (
-    <View testID="live-browse" class="relative min-h-0 flex-1">
+    <View testID="live-browse" class="relative min-h-0 flex-1 overflow-hidden">
       <If when={!compactSearch()}>
         <PageHeader
           leading={props.view() !== "browse" && !(isMobile && catalogOpen()) ? (
@@ -530,6 +545,7 @@ export function LiveBrowse(props: {
         <Each of={[props.siteId()]} key={(site) => site}>
           {() => (
             <LiveCategoryBar
+              strip={strip()}
               directory={props.directory()}
               selected={props.selectedCategory()}
               onSelect={props.onCategorySelect}
@@ -658,7 +674,7 @@ export function LiveBrowse(props: {
 
       <View
         {...siteSwipe}
-        style={tabTransition}
+        style={tabTransition()}
         testID="live-swipe-area"
         class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
         classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}

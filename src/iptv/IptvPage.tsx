@@ -94,7 +94,11 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const effectiveBrowseMode = computed<IptvBrowseMode>(() =>
     favoritesApi !== undefined && browseMode() === "favorites" ? "favorites" : "all",
   );
-  const sourceTransition = createTabTransition(() => source().id);
+  const sourceIndex = () => {
+    const current = source();
+    return sources().findIndex((item) => item.id === current.id && item.url === current.url);
+  };
+  const sourceTransition = createTabTransition(() => source().id, sourceIndex);
 
   let disposed = false;
   let searchInput: InputRef | null = null;
@@ -178,10 +182,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
   const channelSourceSwipe = createHorizontalSwipe({
     enabled: () => isMobile && activeChannel() === null && sources().length > 1,
     count: () => sources().length,
-    index: () => {
-      const current = source();
-      return sources().findIndex((item) => item.id === current.id && item.url === current.url);
-    },
+    index: sourceIndex,
     onIndexChange: (index) => {
       const next = sources()[index];
       if (next !== undefined) selectSource(next);
@@ -288,7 +289,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
       </If>
 
       <If when={!activeChannel()}>
-        <View class="relative min-h-0 flex-1 flex-col">
+        <View class="relative min-h-0 flex-1 flex-col overflow-hidden">
           <PageHeader trailing={props.getCustomM3uUrl && props.setCustomM3uUrl ? (
             <IconButton
               icon="pencil"
@@ -324,7 +325,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
             />
           </If>
 
-          <View style={sourceTransition} class={`${browseWidthClass} min-h-0 flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
+          <View style={sourceTransition()} class={`${browseWidthClass} min-h-0 flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
             <CollectionFilters
               label="IPTV 筛选与分组"
               triggerTestID="iptv-filters-toggle"

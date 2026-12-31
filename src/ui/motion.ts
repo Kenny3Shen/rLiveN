@@ -1,7 +1,8 @@
 import { computed, createAnimatedValue, createMotion, Easing, effect, reduceMotion, safeArea, signal, untracked, windowSize, type PanEvent, type ViewStyle } from "nsh";
+import { tabTransitionPreference } from "./tabTransitionPreference";
 
 export const motionDuration = { press: 80, instant: 120, fast: 180, base: 240, slow: 320 } as const;
-export const motionDistance = { small: 4, medium: 8, large: 16 } as const;
+export const motionDistance = { small: 4, medium: 8, large: 16, tab: 64 } as const;
 export const motionScale = { button: 0.97, icon: 0.95, glyph: 0.64 } as const;
 export const revealSpring = { stiffness: 720, damping: 53, mass: 1 } as const;
 
@@ -56,29 +57,38 @@ export function createPageTransition() {
   };
 }
 
-export function createTabTransition(active: () => unknown): ViewStyle {
-  const opacity = createAnimatedValue(1);
-  let initial = true;
-  let last: unknown;
-  effect(() => {
-    const current = active();
-    if (initial) {
-      initial = false;
-      last = current;
-      return;
-    }
-    if (current !== last) {
-      last = current;
-      untracked(() => {
-        if (reduceMotion()) opacity.set(1);
-        else {
-          opacity.set(0);
-          void opacity.timing(1, { duration: motionDuration.fast, easing: Easing.out(Easing.cubic) });
-        }
-      });
-    }
+export function createTabTransition(active: () => unknown, position: () => number | readonly number[]): () => ViewStyle {
+  const progress = createAnimatedValue(1);
+  const fromRight = progress.interpolate({ inputRange: [0, 1], outputRange: [motionDistance.tab, 0] });
+  const fromLeft = fromRight.mul(-1);
+  const slideOpacity = progress.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] });
+  type Change = { key: unknown; path: readonly number[]; direction: number; animate: boolean };
+  const change = computed<Change>((last: Change | undefined) => {
+    const key = active();
+    const index = position();
+    const path = typeof index === "number" ? [index] : index;
+    if (reduceMotion() || !last) return { key, path, direction: 0, animate: false };
+    if (key === last.key) return { ...last, path, animate: false };
+    const level = path.findIndex((value, depth) => value !== last.path[depth]);
+    const slide = level >= 0 && path[level] >= 0 && last.path[level] >= 0 && untracked(tabTransitionPreference) === "slide";
+    const direction = slide ? Math.sign(path[level] - last.path[level]) : 0;
+    return { key, path, direction, animate: true };
   });
-  return { opacity };
+  effect(() => {
+    const { animate, direction } = change();
+    if (reduceMotion()) return progress.set(1);
+    if (!animate) return;
+    progress.set(0);
+    void progress.timing(1, {
+      duration: direction ? motionDuration.base : motionDuration.fast,
+      easing: Easing.out(Easing.cubic),
+    });
+  });
+  return () => {
+    const { direction } = change();
+    if (!direction) return { opacity: progress };
+    return { opacity: slideOpacity, translate: [direction > 0 ? fromRight : fromLeft, 0] };
+  };
 }
 
 export function createSidebarReveal(visible: () => boolean): ViewStyle {

@@ -1,7 +1,7 @@
 import { computed, fontScale, Image, List, resource, safeArea, signal, Text, View, windowSize, type ViewRef } from "nsh";
 import { ImageCache } from "rlive-native";
 import { Button, ChipTab, ChipTabs, EmptyState, Icon, IconButton, LoadingIndicator, PageAction } from "../ui";
-import { liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
+import { type liveCategoryChips, liveCategoryKey, type CategoryDirectory } from "./liveModel";
 import type { LiveSubCategory } from "./types";
 import { isMobile } from "../shell/device";
 import { browseWidthClass, coverTitleClass, coverTitleHeight } from "../ui/styles";
@@ -14,10 +14,10 @@ type Props = {
 };
 
 export function LiveCategoryBar(props: Props & {
+  strip: ReturnType<typeof liveCategoryChips>;
   onOpenCatalog: () => void;
   catalogRef: (node: ViewRef | null) => void;
 }) {
-  const strip = computed(() => liveCategoryChips(props.directory.items, props.selected));
   return (
     <View testID="live-category-bar" class={`${browseWidthClass} shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "h-10 pl-4 pr-1" : "h-10 px-5"}`}>
       <ChipTabs label="直播分类" align="start" compact>
@@ -28,7 +28,7 @@ export function LiveCategoryBar(props: Props & {
           testID="live-category-recommend"
           onPress={() => props.onSelect(null)}
         />
-        <Each of={strip().chips} key={({ category }) => liveCategoryKey(category)}>
+        <Each of={props.strip.chips} key={({ category }) => liveCategoryKey(category)}>
           {(chip) => (
             <ChipTab
               label={chip().label}
@@ -46,7 +46,7 @@ export function LiveCategoryBar(props: Props & {
       <If when={props.directory.status === "error"}>
         <Button label="重试加载分类" size={isMobile ? "touch" : "sm"} variant="ghost" onPress={props.onRetry} />
       </If>
-      <If when={strip().hasCatalog}>
+      <If when={props.strip.hasCatalog}>
         {isMobile ? (
           <IconButton
             icon="layout-grid"

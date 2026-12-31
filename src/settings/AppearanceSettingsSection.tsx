@@ -1,5 +1,6 @@
 import { effect, platform, View } from "nsh";
 import { useFeedback } from "../ui";
+import { setTabTransitionPreference, tabTransitionPreference, tabTransitionWriteFailed } from "../ui/tabTransitionPreference";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { backdropWriteFailed, setWindowBackground, windowBackdrop, windowBackgrounds } from "./windowBackdrop";
 import {
@@ -19,14 +20,27 @@ const themeOptions = [
   { value: "dark", label: "深色", accessibilityLabel: "深色主题" },
 ] as const;
 
+const tabTransitionOptions = [
+  { value: "slide", label: "滑动" },
+  { value: "fade", label: "淡入" },
+] as const;
+
 export function AppearanceSettingsSection() {
   const notify = useFeedback("theme-write");
   const notifyBackdrop = useFeedback("backdrop-write");
+  const notifyTransition = useFeedback("tab-transition-write");
   effect(() => {
     notify(themeWriteFailed() ? { kind: "error", text: "仅本次生效" } : null);
   });
   effect(() => {
     notifyBackdrop(backdropWriteFailed() ? { kind: "error", text: "窗口背景仅本次生效" } : null);
+  });
+  effect(() => {
+    notifyTransition(tabTransitionWriteFailed() ? {
+      kind: "error",
+      text: "页签切换动画仅本次生效",
+      retry: () => void setTabTransitionPreference(tabTransitionPreference()),
+    } : null);
   });
 
   return (
@@ -60,6 +74,22 @@ export function AppearanceSettingsSection() {
                   selected={windowBackdrop() === option.backdrop}
                   testID={`window-background-${option.value}`}
                   onPress={() => void setWindowBackground(option)}
+                />
+              ))}
+            </View>
+          }
+        />
+        <SettingsRow
+          title="页签切换动画"
+          hint="系统开启减少动态效果时，页签会直接切换。"
+          control={
+            <View class="flex-row items-center gap-1">
+              {tabTransitionOptions.map(({ value, label }) => (
+                <SettingsChoiceButton
+                  label={label}
+                  selected={tabTransitionPreference() === value}
+                  testID={`tab-transition-${value}`}
+                  onPress={() => void setTabTransitionPreference(value)}
                 />
               ))}
             </View>

@@ -1,4 +1,4 @@
-import { computed, Text, View } from "nsh";
+import { computed, platform, Text, View } from "nsh";
 import { Button, EmptyState, Icon, IndicatorBadge, Input, type IconName } from "../ui";
 import type { SettingsIconTone } from "../ui/Icon";
 import { createEntrance } from "../ui/motion";
@@ -43,7 +43,8 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     iconTone: "settings-appearance",
     tileClass: "bg-settings-appearance/12",
     searchText:
-      "外观 配置 主题 深色 暗色 浅色 亮色 亮暗 明暗 模式 跟随系统 动态背景 窗口背景 材质 纯色 Mica Mica Alt 亚克力 Acrylic 控制栏",
+      "外观 配置 主题 深色 暗色 浅色 亮色 亮暗 明暗 模式 跟随系统 动态背景 窗口背景 材质 纯色 Mica Mica Alt 亚克力 Acrylic 控制栏" +
+      (platform.os === "windows" ? " 页签切换动画 Tab 滑动 淡入" : ""),
   },
   playback: {
     key: "playback",
