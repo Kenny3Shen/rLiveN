@@ -102,6 +102,49 @@ function Get-LiveObservationRounded($Value, [int] $Digits) {
     return [Math]::Round([double]$Value, $Digits)
 }
 
+function Get-LiveVideoEvidence([object[]] $Rows) {
+    $sampleCount = 0
+    $validCount = 0
+    $comparableCount = 0
+    $changedCount = 0
+    $previousValid = $false
+    $statusCounts = [ordered]@{}
+    foreach ($row in $Rows) {
+        $frame = $row.PSObject.Properties['video_frame']?.Value
+        if ($null -eq $frame) {
+            $previousValid = $false
+            continue
+        }
+        $sampleCount++
+        $status = [string]$frame.status
+        if ($statusCounts.Contains($status)) { $statusCounts[$status]++ }
+        else { $statusCounts[$status] = 1 }
+
+        $valid = $frame.valid -and $row.state -eq 'playing' -and $null -ne $row.media_seconds
+        if ($valid) {
+            $validCount++
+            if ($previousValid -and $frame.comparable -and $frame.change_known) {
+                $comparableCount++
+                if ($frame.changed) { $changedCount++ }
+            }
+        }
+        $previousValid = $valid
+    }
+
+    $status = if ($sampleCount -eq 0) { 'not_observed' }
+        elseif ($comparableCount -eq 0) { 'not_comparable' }
+        elseif ($changedCount -eq 0) { 'change_not_detected' }
+        else { 'change_detected' }
+    return [pscustomobject][ordered]@{
+        status = $status
+        sample_count = $sampleCount
+        valid_playback_samples = $validCount
+        comparable_playback_pairs = $comparableCount
+        changed_playback_pairs = $changedCount
+        sample_status_counts = $statusCounts
+    }
+}
+
 function New-LiveObservationSummary {
     param(
         [object[]] $Samples,
@@ -363,6 +406,7 @@ function New-LiveObservationSummary {
     $summary.longest_same_media_seconds = [Math]::Round($longestPause, 3)
     $summary.longest_same_media_range = $longestPauseRange
     $summary.longest_non_playing_seconds = [Math]::Round($longestNonPlaying, 3)
+    $summary.video_evidence = Get-LiveVideoEvidence -Rows $rows
     $summary.checks = [ordered]@{
         coverage = $coverageOk
         first_valid = $firstValidOk
@@ -516,7 +560,7 @@ function Invoke-LiveObservation {
     $rateText = '无'
     if ($null -ne $summary.clock_rate) { $rateText = '{0:N3}' -f [double]$summary.clock_rate }
     Write-Output (
-        "${SiteLabel}：长播验收通过 {0} 秒；媒体推进 {1:N1} 秒，时钟速率 {2}，最长同值停顿 {3:N1} 秒，最大采样间隔 {4:N1} 秒。证据：{5}" -f
+        "${SiteLabel}：媒体时钟验收通过 {0} 秒；媒体推进 {1:N1} 秒，时钟速率 {2}，最长同值停顿 {3:N1} 秒，最大采样间隔 {4:N1} 秒。证据：{5}" -f
         $summary.observed_seconds,
         $summary.media_advance_seconds,
         $rateText,
@@ -524,4 +568,14 @@ function Invoke-LiveObservation {
         $summary.max_sample_gap_seconds,
         $summaryPath
     )
+    if ($ObserveVideoFrames) {
+        $video = $summary.video_evidence
+        $videoStatus = switch ($video.status) {
+            'change_detected' { '观测到画面变化' }
+            'change_not_detected' { '未检出画面变化，不代表冻结' }
+            'not_comparable' { '没有可比较的画面样本' }
+            default { '未采集画面' }
+        }
+        Write-Output "${SiteLabel}：$videoStatus（可比较 $($video.comparable_playback_pairs) 对，变化 $($video.changed_playback_pairs) 对）。"
+    }
 }

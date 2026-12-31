@@ -16,5 +16,6 @@
 - `Run-IptvMedia.ps1 -ReleaseWindow`：用本机 MP4/HLS 检查 IPTV；可用 `-ReleaseExe` 指向其他解压位置，`-Recovery` 单独验证 MP4 重连。
 - `Test-CustomSourceRelease.ps1`、`Test-IptvFollowRelease.ps1`：用隔离数据检查自定义来源、代理与关注。
 - `Test-LiveRelease.ps1`、`Test-DouyinHlsRelease.ps1`：单一公开直播源的时钟、窗口和历史路径。真实平台不可用时如实记为未验收。
+- 直播长播报告的 `status` 只判定媒体时钟。启用 `-ObserveVideoFrames` 时，`summary.json` 的 `video_evidence` 另报画面采样状态及可比较、变化的样本对数；仅比较相邻的有效播放样本。没有可比较样本或未检出变化都不能判为冻结，也不能用取流或中继成功替代时钟、画面验证。
 
 `.generated/` 和媒体探针生成的样片、截图、报告均不入库。Python 工具仅用于本机服务或观察；带 `libx264` 的外部 FFmpeg 用于生成样片。
