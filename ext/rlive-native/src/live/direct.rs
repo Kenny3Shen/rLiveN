@@ -31,15 +31,16 @@ pub(crate) struct Source {
     pub(crate) format: Format,
     shareable: bool,
     closed: AtomicBool,
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "android", test))]
     pub(crate) network: Network,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "android", test))]
 pub(crate) struct Network {
     pub(crate) user_agent: String,
     pub(crate) referrer: String,
     pub(crate) origin: Option<&'static str>,
+    #[cfg(any(windows, test))]
     pub(crate) proxy: String,
 }
 
@@ -75,14 +76,23 @@ fn proxy_endpoint(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn supports_route(route: &ProxyRoute) -> bool {
+    supports_route_with(route, !cfg!(target_os = "android"))
+}
+
+fn supports_route_with(route: &ProxyRoute, allow_proxy: bool) -> bool {
     match route {
         ProxyRoute::Custom(_) => false,
         ProxyRoute::Direct | ProxyRoute::System(None) => true,
+        ProxyRoute::System(Some(_)) if !allow_proxy => false,
         ProxyRoute::System(Some(system)) => [&system.http, &system.https]
             .into_iter()
             .flatten()
             .all(|endpoint| proxy_endpoint(endpoint).is_some()),
     }
+}
+
+pub(crate) fn supports_platform() -> bool {
+    cfg!(any(windows, target_os = "android"))
 }
 
 impl Source {
@@ -242,11 +252,12 @@ impl Source {
             return None;
         }
         Some(Self {
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "android", test))]
             network: Network {
                 user_agent: user_agent.to_owned(),
                 referrer: headers.get(REFERER)?.to_str().ok()?.to_owned(),
                 origin,
+                #[cfg(any(windows, test))]
                 proxy: match route.upstream_for_url(&url) {
                     Some(endpoint) => proxy_endpoint(endpoint)?,
                     None => rlive_settings::proxy::DIRECT_FFMPEG_PROXY.to_owned(),
@@ -285,7 +296,7 @@ impl Registry {
         Some(token)
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "android", test))]
     fn resolve(&self, token: &str, mode: &str) -> Option<Arc<Source>> {
         if mode != "live" {
             return None;
@@ -373,7 +384,7 @@ fn is_direct(token: &str) -> bool {
     token.starts_with(FLV_PREFIX) || token.starts_with(HLS_PREFIX)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android"))]
 pub(crate) fn resolve(token: &str, mode: &str) -> Option<Arc<Source>> {
     if !is_direct(token) {
         return None;
@@ -471,6 +482,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "android"))]
     fn hls_requires_one_proxy_for_all_playlists_and_segments() {
         let valid = hls_candidate("fmp4");
         let endpoint = "http://127.0.0.1:8080";
@@ -543,6 +555,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "android"))]
     fn resolves_http_proxy_and_disables_environment_fallback_for_direct_routes() {
         let valid = candidate();
         let proxy = |route| Source::new(&valid, &route, false).unwrap().network.proxy;
@@ -613,5 +626,29 @@ mod tests {
         assert!(registry.resolve(&next, "live").is_none());
         assert!(registry.insert(pending).is_none());
         assert!(registry.entries.is_empty());
+    }
+
+    #[test]
+    fn android_rejects_configured_proxy_routes_for_direct_media() {
+        let endpoint = "http://127.0.0.1:8080";
+        let mut system = SystemProxy {
+            http: Some(endpoint.into()),
+            https: Some(endpoint.into()),
+            bypass: Vec::new(),
+        };
+        let proxy = ProxyRoute::System(Some(system.clone()));
+        assert!(supports_route_with(&proxy, true));
+        assert!(!supports_route_with(&proxy, false));
+        assert!(supports_route_with(&ProxyRoute::Direct, false));
+        assert!(supports_route_with(&ProxyRoute::System(None), false));
+        system.http = None;
+        assert!(!supports_route_with(
+            &ProxyRoute::System(Some(system)),
+            false
+        ));
+        assert!(!supports_route_with(
+            &ProxyRoute::Custom(endpoint.into()),
+            false
+        ));
     }
 }

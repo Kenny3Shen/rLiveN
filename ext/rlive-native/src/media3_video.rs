@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
 
-use nsh::{ComponentContext, Components, NativeComponent};
+use crate::live::direct;
 use nsh::jni::JNIEnv;
 use nsh::jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
-use nsh::jni::sys::jlong;
+use nsh::jni::sys::{jlong, jobject};
+use nsh::{ComponentContext, Components, NativeComponent};
 use nsh_core::JsonValue;
 
 static CONTEXTS: OnceLock<Mutex<HashMap<u64, ComponentContext>>> = OnceLock::new();
@@ -17,9 +18,10 @@ fn contexts() -> &'static Mutex<HashMap<u64, ComponentContext>> {
 }
 
 pub(crate) fn register(components: &Components) {
-    components.register("rlive/Media3Video", Rc::new(|context| {
-        Box::new(Media3Video::new(context))
-    }));
+    components.register(
+        "rlive/Media3Video",
+        Rc::new(|context| Box::new(Media3Video::new(context))),
+    );
 }
 
 struct Media3Video {
@@ -29,8 +31,7 @@ struct Media3Video {
 
 impl Media3Video {
     fn new(context: ComponentContext) -> Self {
-        static NEXT_HANDLE: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(1);
+        static NEXT_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let handle = loop {
             let candidate = NEXT_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut all = contexts().lock().unwrap_or_else(|error| error.into_inner());
@@ -75,6 +76,50 @@ impl Media3Video {
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_shenss_rliven_Media3Video_resolveDirect(
+    mut env: JNIEnv<'_>,
+    _: JClass<'_>,
+    token: JString<'_>,
+    mode: JString<'_>,
+) -> jobject {
+    let mut resolve = || -> nsh::jni::errors::Result<_> {
+        let token = String::from(env.get_string(&token)?);
+        let mode = String::from(env.get_string(&mode)?);
+        let Some(source) = direct::resolve(&token, &mode) else {
+            return Ok(JObject::null());
+        };
+        let network = &source.network;
+        let url = env.new_string(source.url.as_str())?;
+        let user_agent = env.new_string(&network.user_agent)?;
+        let referrer = env.new_string(&network.referrer)?;
+        let origin = match network.origin {
+            Some(origin) => env.new_string(origin)?.into(),
+            None => JObject::null(),
+        };
+        let live_segments = match source.format {
+            direct::Format::HlsTs => 2,
+            direct::Format::HlsFmp4 => 3,
+            _ => 0,
+        };
+        env.new_object(
+            "com/shenss/rliven/Media3Video$DirectSource",
+            "(Ljava/lang/String;ZILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(&url),
+                JValue::Bool(source.format.is_hls().into()),
+                JValue::Int(live_segments),
+                JValue::Object(&user_agent),
+                JValue::Object(&referrer),
+                JValue::Object(&origin),
+            ],
+        )
+    };
+    resolve()
+        .map(JObject::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 impl NativeComponent for Media3Video {
     fn view(&self) -> &GlobalRef {
         &self.view
@@ -97,7 +142,10 @@ impl NativeComponent for Media3Video {
     }
 }
 
-fn java_value<'local>(env: &mut JNIEnv<'local>, value: Option<&JsonValue>) -> nsh::jni::errors::Result<JObject<'local>> {
+fn java_value<'local>(
+    env: &mut JNIEnv<'local>,
+    value: Option<&JsonValue>,
+) -> nsh::jni::errors::Result<JObject<'local>> {
     let Some(value) = value else {
         return Ok(JObject::null());
     };

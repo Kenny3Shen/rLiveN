@@ -339,13 +339,13 @@ impl Live {
             let route = if SiteId::from_str_loose(&site_id) == Some(SiteId::Bilibili) {
                 LivePlaybackRoute::for_room(
                     route,
-                    cfg!(windows),
+                    direct::supports_platform(),
                     quality.as_deref(),
                     requested_source_id.as_deref(),
                 )
             } else {
                 route.filter(|route| {
-                    cfg!(windows)
+                    direct::supports_platform()
                         && match route {
                             LivePlaybackRoute::PreferDirect | LivePlaybackRoute::Relay => true,
                             LivePlaybackRoute::SwitchDirect => {
@@ -371,7 +371,7 @@ impl Live {
                 quality.as_deref(),
                 requested_source_id.as_deref(),
                 PreparedSourcePreference::for_quality(
-                    prepared.provider.is_windows_bilibili(),
+                    prepared.provider.is_direct_bilibili(),
                     requested_source_id.as_deref(),
                     prefer_fmp4,
                 ),
@@ -737,11 +737,11 @@ async fn resolve_room_playback(
 impl LivePlaybackRoute {
     fn for_room(
         route: Option<Self>,
-        windows_bilibili: bool,
+        supports_direct: bool,
         quality: Option<&str>,
         source_id: Option<&str>,
     ) -> Option<Self> {
-        if !windows_bilibili {
+        if !supports_direct {
             return None;
         }
         match route? {
@@ -774,11 +774,11 @@ async fn build_room_session(
     let resolved = resolve_room_playback_sources(prepared, quality, playback_route).await?;
     let replacement = match (requested_source_id, source_menu, resolved.selected.as_ref()) {
         (Some(id), Some(menu), Some(stream))
-            if cfg!(windows)
+            if direct::supports_platform()
                 && matches!(mode, RoomPlaybackMode::Room)
                 && quality == Some(stream.quality.quality.as_str()) =>
         {
-            if prepared.provider.is_windows_bilibili()
+            if prepared.provider.is_direct_bilibili()
                 && menu
                     .iter()
                     .any(|item| item.id == id && item.flv_direct == Some(true))
@@ -841,7 +841,7 @@ async fn resolve_room_playback_sources(
             selected: None,
         });
     }
-    let try_direct = cfg!(windows)
+    let try_direct = direct::supports_platform()
         && matches!(
             playback_route,
             Some(
@@ -1040,12 +1040,13 @@ async fn build_room_session_from_resolution(
             pinned: true,
             ..Default::default()
         }
-    } else if provider.is_windows_bilibili() {
+    } else if provider.is_direct_bilibili() {
         bilibili_room_selection(&sources, preferred_source)
     } else {
         prepared_source_selection(&sources, preferred_source)
     };
-    let Some(mut source) = selection.selected else {
+    let prefer_flv = cfg!(target_os = "android") && matches!(direct, DirectPlayback::SelectedLine);
+    let Some(mut source) = selection.for_playback(&sources, prefer_flv) else {
         return Ok(session);
     };
     if matches!(direct, DirectPlayback::SelectedLine)
@@ -1147,7 +1148,7 @@ async fn build_room_session_from_resolution(
     session.selected_quality = Some(quality.quality);
     session.selected_source_id = Some(source.id.clone());
     session.prefer_fmp4 =
-        (provider.is_windows_bilibili() && source.is_bilibili_fmp4()).then_some(true);
+        (provider.is_direct_bilibili() && source.is_bilibili_fmp4()).then_some(true);
     session.hls_watchdog = mode
         .uses_hls_watchdog(cfg!(windows), &detail.site_id, source.source.protocol)
         .then_some(true);
@@ -1355,8 +1356,8 @@ enum Provider {
 }
 
 impl Provider {
-    fn is_windows_bilibili(&self) -> bool {
-        cfg!(windows) && matches!(self, Self::Bilibili(_))
+    fn is_direct_bilibili(&self) -> bool {
+        direct::supports_platform() && matches!(self, Self::Bilibili(_))
     }
 
     fn with_playback_cookie(self, route: &ProxyRoute, cookie: String) -> Result<Self, String> {
@@ -1801,11 +1802,11 @@ impl PreparedSourcePreference<'_> {
     }
 
     fn for_quality(
-        windows_bilibili: bool,
+        direct_bilibili: bool,
         source_id: Option<&str>,
         prefer_fmp4: Option<bool>,
     ) -> Option<Self> {
-        (windows_bilibili && source_id.is_none() && prefer_fmp4 == Some(true)).then_some(Self {
+        (direct_bilibili && source_id.is_none() && prefer_fmp4 == Some(true)).then_some(Self {
             id: None,
             index: None,
         })
@@ -1818,6 +1819,23 @@ struct SourceSelection<'a> {
     fallback: Option<&'a PlayableSource>,
     startup_fallback: bool,
     pinned: bool,
+}
+
+impl<'a> SourceSelection<'a> {
+    fn for_playback(
+        self,
+        sources: &'a [PlayableSource],
+        prefer_flv: bool,
+    ) -> Option<&'a PlayableSource> {
+        let selected = self.selected?;
+        if prefer_flv && !self.pinned && selected.source.protocol == PlaybackProtocol::Hls {
+            return sources
+                .iter()
+                .find(|line| line.is_extra_flv())
+                .or(Some(selected));
+        }
+        Some(selected)
+    }
 }
 
 #[derive(Clone)]
@@ -2630,7 +2648,7 @@ mod tests {
     }
 
     #[test]
-    fn only_opted_in_windows_bilibili_rooms_can_select_a_direct_route() {
+    fn only_opted_in_bilibili_rooms_can_select_a_direct_route() {
         use LivePlaybackRoute::{DirectHls, PreferDirect, RelayHls};
 
         let route = LivePlaybackRoute::for_room;
@@ -3375,17 +3393,65 @@ mod tests {
     }
 
     #[test]
-    fn quality_switch_only_keeps_fmp4_on_opted_in_windows_bilibili_without_a_line() {
-        for (windows_bilibili, source_id, prefer_fmp4) in [
+    fn quality_switch_only_keeps_fmp4_on_opted_in_bilibili_without_a_line() {
+        for (direct_bilibili, source_id, prefer_fmp4) in [
             (false, None, Some(true)),
             (true, Some("chosen"), Some(true)),
             (true, None, Some(false)),
             (true, None, None),
         ] {
             let preference =
-                PreparedSourcePreference::for_quality(windows_bilibili, source_id, prefer_fmp4);
+                PreparedSourcePreference::for_quality(direct_bilibili, source_id, prefer_fmp4);
             assert!(preference.is_none());
         }
+    }
+
+    #[test]
+    fn android_prefers_matching_douyin_flv_but_keeps_hls_for_pinned_and_relay_sessions() {
+        let mut sources = playable_sources(
+            vec![candidate("hls", 0, "https://cdn.example/live.m3u8")],
+            None,
+            SourceIdentity::DouyinEndpoint,
+        );
+        let flv = candidate("flv", 1, "https://cdn.example/live.flv");
+        sources.push(PlayableSource {
+            id: native_source_id(SourceIdentity::DouyinEndpoint, &flv).unwrap(),
+            label: "FLV 直连".into(),
+            source: flv,
+        });
+        let automatic = prepared_source_selection(&sources, None);
+        assert_eq!(
+            automatic.for_playback(&sources, true).unwrap().id,
+            sources[1].id
+        );
+        assert_eq!(
+            automatic.for_playback(&sources, false).unwrap().id,
+            sources[0].id
+        );
+        let pinned = prepared_source_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: Some(&sources[0].id),
+                index: None,
+            }),
+        );
+        assert_eq!(
+            pinned.for_playback(&sources, true).unwrap().id,
+            sources[0].id
+        );
+        let mut resolved = ResolvedRoomPlayback {
+            qualities: vec!["高清".into()],
+            selected: Some(ResolvedRoomStream {
+                quality: quality("高清"),
+                sources,
+                direct: DirectPlayback::SelectedLine,
+            }),
+        };
+        resolved.require_relay();
+        let stream = resolved.selected.unwrap();
+        assert!(matches!(stream.direct, DirectPlayback::Disabled));
+        assert_eq!(stream.sources.len(), 1);
+        assert_eq!(stream.sources[0].source.protocol, PlaybackProtocol::Hls);
     }
 
     #[test]

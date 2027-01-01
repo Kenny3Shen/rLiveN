@@ -37,7 +37,7 @@
 - 搜索用 `x/web-interface/search/type?search_type=live`，响应里 `data.result.live_room` 是在播房间、`data.result.live_user` 是命中关键词的主播（多数未开播）。两个数组都收，按 `roomid` 去重，开播状态取条目自身的 `live_status == 1` 而不是按它来自哪个数组。`live_user` 不带直播标题和封面，封面退回主播头像 `uface`，标题留空。`live_user` 不受 `page` 影响（实测同一关键词第 1~3 页返回完全相同的一批主播），因此只在第一页读它，翻页也只看 `live_room` 的条数，否则滚动永不停止。
 - 房间详情会解析真实 `room_id`，因此短号、展示号和发送所需的真实房间号不会混用。
 - 播放地址与短时签名不进入前端持久化缓存；刷新房间或切换清晰度时重新获取。
-- Windows libmpv 的匿名直播间可在一次 `getRoomPlayInfo` 中请求 `protocol=0,1&format=0,1,2&codec=0&platform=web`。画质列表以 HLS 的 `accept_qn` 为准；联合响应格式异常或缺 HLS 时只补一次纯 HLS 查询，不为登录、权限、限流或明确的房间状态错误追加协议查询。登录播放仍只请求 HLS；Web Cookie 仅用于播放信息接口，不交给 libmpv。登录返回的 HLS 也可按相同画质和代理条件直读，媒体请求头必须只有公开的 `User-Agent` 和 `Referer`。账号来源的直连句柄不支持复制上游地址。
+- Windows libmpv 和 Android Media3 的匿名直播间可在一次 `getRoomPlayInfo` 中请求 `protocol=0,1&format=0,1,2&codec=0&platform=web`。画质列表以 HLS 的 `accept_qn` 为准；联合响应格式异常或缺 HLS 时只补一次纯 HLS 查询，不为登录、权限、限流或明确的房间状态错误追加协议查询。登录播放仍只请求 HLS；Web Cookie 仅用于播放信息接口，不交给播放器。登录返回的 HLS 也可按相同画质和代理条件直读，媒体请求头必须只有公开的 `User-Agent` 和 `Referer`。账号来源的直连句柄不支持复制上游地址。
 - 首次解析只有在 HLS 可用、请求和所选的 `qn` 与所有 TS、fMP4 HLS 的 `current_qn` 一致时才允许直连。自动选线优先同档 `http_stream/flv/avc`，没有合适 FLV 则复用同次解析的 HLS。手动或记忆线路按 HLS 身份匹配。实际档位缺失或混杂时不推断，保留中继路径。
 - FLV 直连失败时重新请求 `protocol=1&format=1,2`，优先直读同画质 fMP4 HLS；HLS 直连失败时再取同画质 HLS 建立中继。每次按 `current_qn` 过滤，已指定的线路须匹配同一格式和 CDN origin。没有匹配项时提示重试，不静默降档。代理和字幕限制见[播放器技术文档](播放器技术文档.md#b-站直播直连)。
 - 手动切线与失败后的自动回退分开处理。平台可能在同一画质下返回不同的 HLS CDN；仅手动切换时允许用本次新出现的同格式线路替代消失的选项。没有同格式替代项时保留原流。匿名直连切线重新使用同档联合请求，有合格 FLV 时可从 HLS 切回；登录、代理和字幕的限制不变。

@@ -42,9 +42,9 @@
 
 ## 为什么选择 rLiveN
 
-- **原生播放**：使用 NSH 平台原生视图，不依赖浏览器内核或 WebView2。Windows 统一使用 libmpv，录制回放直接读取原文件。Android 继续使用 Media3。
-- **B 站直播直连**：Windows 使用 libmpv 时，符合条件的匿名直播间自动选线优先直读 HTTP-FLV，其次直读同画质 HLS（fMP4 或 TS），两者都不建本机中继、不启动外部 FFmpeg。直连失败后使用同画质 HLS 中继。Web 登录播放可直读同档 HLS，不提供账号直链复制；预览和语音字幕仍走中继。详见[选路与实测](docs/zh/播放器技术文档.md#b-站直播直连)。
-- **其他平台直播直连**：Windows libmpv 可直读斗鱼、虎牙、AcFun 的 FLV 和抖音、Twitch、YouTube 的 HLS，抖音同档可切换 FLV。线路不合格、开启语音字幕或直连失败时使用中继。见[平台限制](docs/zh/播放器技术文档.md#其他平台直播直连)。
+- **原生播放**：使用 NSH 平台原生视图，不依赖浏览器内核或 WebView2。Windows 统一使用 libmpv，录制回放直接读取原文件。Android 使用 [Media3 1.11.2](docs/zh/播放器技术文档.md#android-原流优先)。
+- **B 站直播直连**：Windows 和 Android 符合条件的匿名直播间自动选线优先直读 HTTP-FLV，其次直读同画质 HLS（fMP4 或 TS），两者都不建本机中继、不启动外部 FFmpeg。直连失败后使用同画质 HLS 中继。Web 登录播放可直读同档 HLS，不提供账号直链复制；预览和语音字幕仍走中继。详见[选路与实测](docs/zh/播放器技术文档.md#b-站直播直连)。
+- **其他平台直播直连**：Windows 和 Android 可直读斗鱼、虎牙、AcFun 的 FLV 和抖音、Twitch、YouTube 的 HLS，抖音同档有可用 FLV 时，Android 自动选线优先 FLV，Windows 默认 HLS。线路不合格、开启语音字幕或直连失败时使用中继。见[平台限制](docs/zh/播放器技术文档.md#其他平台直播直连)。
 - **真实媒体时钟与零转码中继**：只在媒体时钟正向推进后确认起播。需要中继的来源仍由 Rust 处理代理路由、FLV 关键帧拼接转 HLS 与 B 站 DASH 字节区间映射 fMP4，流复制不重编码。
 - **一站式观看、录制与无障碍理解**：同时覆盖 7 大直播平台、B 站与 AcFun 点播、短视频舞台、自定义 M3U IPTV、后台自动录制（含弹幕轨与 ASS 导出）及设备端本地 AI 语音字幕。
 - **双端协同与隐私留存本机**：所有账号凭据、观看记录和分组存储于本机 SQLite；支持从旧版 rLive 自动无损迁移，支持局域网配对与电脑到手机扫码加密同步（可选加密携带 Web Cookie）。
