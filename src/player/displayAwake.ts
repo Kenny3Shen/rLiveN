@@ -24,7 +24,9 @@ function createPowerRequest(apply: (active: boolean) => boolean | Promise<boolea
 }
 
 const setAwake = createPowerRequest((active) => DisplayPower.setAwake(active));
-const setPlaybackPerformance = createPowerRequest((active) => DisplayPower.setPlaybackPerformance(active));
+const setPlaybackPerformance = platform.os === "windows"
+  ? createPowerRequest((active) => DisplayPower.setPlaybackPerformance(active))
+  : null;
 
 /**
  * 视频播放期间保留解码调度与计时精度，可见时同时保持亮屏。
@@ -41,12 +43,12 @@ export function holdDisplayAwake(active: () => boolean, onResume?: () => void) {
     const resumed = wasVisible === false && visible;
     wasVisible = visible;
     if (resumed && platform.os !== "windows" && platform.os !== "android" && onResume) untracked(onResume);
-    setPlaybackPerformance(token, playing);
+    setPlaybackPerformance?.(token, playing);
     setAwake(token, playing && visible);
   });
 
   cleanup(() => {
     setAwake(token, false);
-    setPlaybackPerformance(token, false);
+    setPlaybackPerformance?.(token, false);
   });
 }

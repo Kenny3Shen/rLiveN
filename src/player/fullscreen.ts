@@ -46,15 +46,15 @@ export function createPlayerFullscreen(options: {
   canEscapeWindowed?: () => boolean;
   mobileOrientation?: () => MobileFullscreenOrientation;
 }) {
-  const window = currentWindow();
+  const window = platform.desktop ? currentWindow() : null;
   const token = Symbol("player-fullscreen");
   const mobileFullScreen = signal(false);
-  const windowMode = () => window.state()?.mode ?? null;
-  const fullScreen = () => (platform.desktop ? windowMode() === "fullScreen" : mobileFullScreen());
+  const windowMode = () => window?.state()?.mode ?? null;
+  const fullScreen = () => (window ? windowMode() === "fullScreen" : mobileFullScreen());
   let lastWindowedMode: WindowedMode = windowMode() === "maximized" ? "maximized" : "normal";
   let request: { restoreMode: WindowedMode; entered: boolean } | null = null;
 
-  const stopListening = window.on("modeChange", ({ mode }) => {
+  const stopListening = window?.on("modeChange", ({ mode }) => {
     if (mode === "fullScreen") {
       if (request) request.entered = true;
       return;
@@ -75,7 +75,7 @@ export function createPlayerFullscreen(options: {
     applyMobileFullscreenNative();
   }
 
-  if (!platform.desktop) {
+  if (!window) {
     effect(() => {
       if (!mobileFullScreen()) return;
       options.mobileOrientation?.();
@@ -84,7 +84,7 @@ export function createPlayerFullscreen(options: {
   }
 
   function restoreWindowMode(exitPlatformFullScreen = false) {
-    if (!platform.desktop) {
+    if (!window) {
       setMobileFullScreen(false);
       return;
     }
@@ -100,7 +100,7 @@ export function createPlayerFullscreen(options: {
   }
 
   function toggleFullScreen() {
-    if (!platform.desktop) {
+    if (!window) {
       if (mobileFullScreen()) {
         restoreWindowMode(true);
       } else if (options.canEnter()) {
@@ -131,7 +131,7 @@ export function createPlayerFullscreen(options: {
 
   cleanup(() => {
     restoreWindowMode();
-    stopListening();
+    stopListening?.();
   });
   return { windowMode, fullScreen, toggleFullScreen, restoreWindowMode };
 }

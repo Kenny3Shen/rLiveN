@@ -25,7 +25,9 @@ scripts/run-android.sh --port 18879
 
 ## 存储与验收
 
-Android 使用 Media3 1.11.2。`scripts/build-android-media3.sh` 按版本缓存并校验依赖，合并为 `build/android/media3/media3.jar`。升级需同步编译 Java 和 Rust 并重装 Debug 宿主，不能只下发 TSX。
+Android 使用 Media3 1.11.2。单设备调试仍用 `scripts/run-android.sh`；同时准备两个 ABI 时用 `source scripts/prepare-android.sh arm64-v8a x86_64`。脚本先统一校验并准备 Java 依赖，再按 ABI 准备 OpenSSL 和 FFmpeg，导出各自的交叉编译环境。
+
+`bash scripts/build-android-java.sh` 可单独准备 Java。每次核对原始依赖的 SHA-256；依赖版本或构建脚本变化时重新合并 `build/android/media3/media3.jar`，Java 源码、脚本或 SDK Platform 36 的 `android.jar` 变化时重新编译 `build/android/rlive-native.jar`。缓存命中不改写 JAR。原生改动需要重装 Debug 宿主，不能只下发 TSX。
 
 正式直播间优先[直读原流](播放器技术文档.md#android-原流优先)。代理、语音字幕或回退路径等需要中继时，Media3 通过 `http://127.0.0.1:<端口>` 读取应用内媒体中继。NSH 0.12.0 仅在 Debug 宿主默认放行回环 HTTP，正式包需在 `nsh.json` 设置 `android.usesCleartextTraffic`。该开关允许应用级明文 HTTP，不只限于回环地址；中继仍只监听本机，外部源优先使用 HTTPS。验收时必须测试正式 APK 的实际播放时钟，不能只看频道清单是否加载成功。
 
@@ -73,7 +75,7 @@ Android 冷启动通过 `Settings.getStartupPreferences` 一次读取主题、�
 
 ### 配置扫码
 
-「数据管理 → 扫码迁移配置」使用应用内 Camera2 取景，ZXing 在本机识别二维码。`scripts/prepare-android.sh` 会下载并校验 ZXing Core 3.5.3，编译扫码页到忽略的 `build/android/qr/`。NSH 根据 `ext/rlive-native/Cargo.toml` 引入两个 JAR、声明相机权限并注册非导出的 Activity。原生页面只把识别文本交回本进程，不保存相机画面。
+「数据管理 → 扫码迁移配置」使用应用内 Camera2 取景，ZXing 在本机识别二维码。ZXing Core 3.5.3 缓存到 `build/android/qr/`，扫码页与播放器一起编入 `rlive-native.jar`。NSH 根据 `ext/rlive-native/Cargo.toml` 引入应用和依赖 JAR、声明相机权限并注册非导出的 Activity。原生页面只把识别文本交回本进程，不保存相机画面。
 
 验证时使用隔离库和模拟登录数据，在 Windows 和手机或模拟器之间配置可互通的私有局域网地址。分别检查拒绝相机权限、取消扫码、二维码过期、发送中断、不含 Cookie 的导入，以及先预览站点再决定是否覆盖 Web Cookie。合并失败时应回滚并提示重新扫码；成功后关闭弹窗并刷新设置。普通模拟器网络不一定能访问桌面地址，跨设备验证优先使用实机。
 

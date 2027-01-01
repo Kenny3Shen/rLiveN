@@ -56,8 +56,7 @@ jobs:
           : "${NSH_KEYSTORE_PASSWORD:?缺少 ANDROID_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?缺少 ANDROID_KEY_ALIAS}"
           nsh component add android
-          source scripts/prepare-android.sh arm64-v8a
-          source scripts/prepare-android.sh x86_64
+          source scripts/prepare-android.sh arm64-v8a x86_64
           keystore=$(mktemp)
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"

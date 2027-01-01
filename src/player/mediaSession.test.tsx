@@ -19,10 +19,15 @@ async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<Sess
 
 test("Android 视频失焦仍保持亮屏，后台释放，回到前台恢复亮屏但不重建播放器", async () => {
   const requests: boolean[] = [];
+  const performanceRequests: boolean[] = [];
   const app = await open("./mediaSession.test-entry.tsx", {
     platform: "android",
     modules: {
       "rlive-native": {
+        "DisplayPower.setPlaybackPerformance": (active: boolean) => {
+          performanceRequests.push(active);
+          return true;
+        },
         "DisplayPower.setAwake": async (awake: boolean) => {
           requests.push(awake);
           return true;
@@ -47,6 +52,7 @@ test("Android 视频失焦仍保持亮屏，后台释放，回到前台恢复亮
   await app.press("id:toggle-pause-primary");
   await app.press("id:toggle-primary");
   expect(requests).toEqual([true, false, true, false, true, false]);
+  expect(performanceRequests).toEqual([]);
 });
 
 test("播放器媒体会话在激活、叠加、暂停和卸载时同步并释放系统 MediaSession", async () => {

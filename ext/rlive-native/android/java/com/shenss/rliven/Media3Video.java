@@ -6,10 +6,8 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.TextureView;
-import android.view.View;
 import android.widget.FrameLayout;
 
-import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -44,7 +42,7 @@ import java.util.Map;
 
 public final class Media3Video extends FrameLayout {
     private static final int MIB = 1024 * 1024;
-    private static final float DEFAULT_PROGRESS_INTERVAL = 250;
+    private static final int DEFAULT_PROGRESS_INTERVAL = 250;
     private static final double RELAY_STUCK_TARGET_DURATIONS = 14;
     private static final long LIVE_BUFFER_TIMEOUT_MS = 30000;
     private static final long LIVE_RECOVERY_STABLE_MS = 5000;
@@ -61,10 +59,8 @@ public final class Media3Video extends FrameLayout {
     private String source;
     private boolean paused;
     private boolean muted;
-    private boolean repeat;
     private boolean loaded;
     private boolean directHls;
-    private boolean ended;
     private boolean buffering;
     private boolean sizeReportedZero;
     private long duration;
@@ -73,8 +69,7 @@ public final class Media3Video extends FrameLayout {
     private long recoveryStartMs = C.TIME_UNSET;
     private float volume = 1;
     private float rate = 1;
-    private float progressInterval = DEFAULT_PROGRESS_INTERVAL;
-    private String audioSession;
+    private long progressInterval = DEFAULT_PROGRESS_INTERVAL;
     private int videoWidth;
     private int videoHeight;
     private float pixelRatio = 1;
@@ -111,12 +106,9 @@ public final class Media3Video extends FrameLayout {
                     emitProgress();
                 }
                 emitBuffer(false);
-                scheduleProgress();
             } else if (state == Player.STATE_BUFFERING) {
                 emitBuffer(true);
             } else if (state == Player.STATE_ENDED) {
-                ended = true;
-                main.removeCallbacks(progress);
                 emitBuffer(false);
                 emitProgress();
                 send("end", "{}");
@@ -126,7 +118,7 @@ public final class Media3Video extends FrameLayout {
         @Override
         public void onIsPlayingChanged(boolean isPlaying) {
             if (isPlaying) {
-                scheduleProgress();
+                main.post(progress);
             } else {
                 main.removeCallbacks(progress);
             }
@@ -152,7 +144,6 @@ public final class Media3Video extends FrameLayout {
 
         @Override
         public void onPlayerError(PlaybackException error) {
-            main.removeCallbacks(progress);
             ExoPlayer current = player;
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
                     && current != null && (loaded || directHls) && catchUpLive(current)) {
@@ -288,10 +279,8 @@ public final class Media3Video extends FrameLayout {
                 .build();
         player.addListener(listener);
         player.setVideoTextureView(texture);
-        applyAudioAttributes();
         applyVolume();
-        applyRate(player);
-        applyRepeat(player);
+        applyRate();
         send("loadStart", "{}");
         Uri uri = Uri.parse(direct == null ? source : direct.url);
         if (direct != null) {
@@ -318,30 +307,23 @@ public final class Media3Video extends FrameLayout {
         player.prepare();
     }
 
-    public View view() {
-        return this;
-    }
-
     public void setProp(String name, Object value) {
-        if (name == null) {
-            return;
-        }
         switch (name) {
             case "mode":
-                String next = value == null ? "vod" : string(value);
+                String next = value instanceof String ? (String) value : "vod";
                 if (!mode.equals(next)) {
                     mode = next;
                     resetPlayer();
                 }
                 break;
             case "src":
-                setSource(string(value));
+                setSource(value instanceof String ? (String) value : null);
                 break;
             case "paused":
-                setPaused(bool(value));
+                setPaused(Boolean.TRUE.equals(value));
                 break;
             case "muted":
-                muted = bool(value);
+                muted = Boolean.TRUE.equals(value);
                 applyVolume();
                 break;
             case "volume":
@@ -350,26 +332,10 @@ public final class Media3Video extends FrameLayout {
                 break;
             case "rate":
                 rate = number(value, 1);
-                ExoPlayer rated = player;
-                if (rated != null) {
-                    applyRate(rated);
-                }
-                break;
-            case "repeat":
-                repeat = bool(value);
-                ExoPlayer repeated = player;
-                if (repeated != null) {
-                    applyRepeat(repeated);
-                }
+                applyRate();
                 break;
             case "progressUpdateInterval":
-                progressInterval = Math.max(16, number(value, DEFAULT_PROGRESS_INTERVAL));
-                break;
-            case "audioSession":
-                audioSession = string(value);
-                applyAudioAttributes();
-                break;
-            default:
+                progressInterval = (long) Math.max(16, number(value, DEFAULT_PROGRESS_INTERVAL));
                 break;
         }
     }
@@ -395,20 +361,14 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         current.seekTo(position);
-        ended = false;
         if (!paused) {
             current.play();
         }
         emitProgress();
-        if (!paused) {
-            scheduleProgress();
-        }
     }
 
     public void destroy() {
-        main.removeCallbacks(prepare);
-        main.removeCallbacks(liveTimeout);
-        main.removeCallbacks(progress);
+        main.removeCallbacksAndMessages(null);
         ExoPlayer current = player;
         if (current != null) {
             current.removeListener(listener);
@@ -432,7 +392,6 @@ public final class Media3Video extends FrameLayout {
     private void resetPlayer() {
         destroy();
         loaded = false;
-        ended = false;
         buffering = false;
         sizeReportedZero = false;
         duration = 0;
@@ -452,15 +411,9 @@ public final class Media3Video extends FrameLayout {
             return;
         }
         current.setPlayWhenReady(!value);
-        if (value) {
-            main.removeCallbacks(progress);
-            return;
-        }
-        if (ended && source != null) {
-            ended = false;
+        if (!value && current.getPlaybackState() == Player.STATE_ENDED) {
             current.seekToDefaultPosition();
         }
-        scheduleProgress();
     }
 
     private void applyVolume() {
@@ -471,31 +424,11 @@ public final class Media3Video extends FrameLayout {
         current.setVolume(muted || "preview".equals(mode) ? 0 : Math.max(0, Math.min(1, volume)));
     }
 
-    private void applyRate(ExoPlayer current) {
+    private void applyRate() {
         float value = rate > 0 ? rate : 1;
-        if (current.getPlaybackParameters().speed != value) {
-            current.setPlaybackSpeed(value);
+        if (player != null && player.getPlaybackParameters().speed != value) {
+            player.setPlaybackSpeed(value);
         }
-    }
-
-    private void applyRepeat(ExoPlayer current) {
-        current.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
-    }
-
-    private void applyAudioAttributes() {
-        ExoPlayer current = player;
-        if (current == null) {
-            return;
-        }
-        if (audioSession == null || "default".equals(audioSession)) {
-            current.setAudioAttributes(AudioAttributes.DEFAULT, false);
-            return;
-        }
-        AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-                .build();
-        current.setAudioAttributes(attributes, "playback".equals(audioSession));
     }
 
     private static boolean isSlidingLive(Player current) {
@@ -525,20 +458,10 @@ public final class Media3Video extends FrameLayout {
         return true;
     }
 
-    private void scheduleProgress() {
-        main.removeCallbacks(progress);
-        main.post(progress);
-    }
-
     private void progress() {
-        main.removeCallbacks(progress);
-        ExoPlayer current = player;
-        if (current == null || !loaded || paused || ended) {
-            return;
-        }
-        if (!current.isPlaying()) return;
+        if (player == null || !player.isPlaying()) return;
         emitProgress();
-        main.postDelayed(progress, (long) Math.max(16, progressInterval));
+        main.postDelayed(progress, progressInterval);
     }
 
     private static boolean canSeek(ExoPlayer current) {
@@ -604,29 +527,8 @@ public final class Media3Video extends FrameLayout {
         emit(handle, event, data);
     }
 
-    private static String string(Object value) {
-        return value == null ? null : value.toString();
-    }
-
-    private static boolean bool(Object value) {
-        if (value instanceof Boolean) {
-            return (Boolean) value;
-        }
-        return value != null && "true".equalsIgnoreCase(value.toString());
-    }
-
     private static float number(Object value, float fallback) {
-        if (value instanceof Number) {
-            return ((Number) value).floatValue();
-        }
-        if (value != null) {
-            try {
-                return Float.parseFloat(value.toString());
-            } catch (NumberFormatException ignored) {
-                return fallback;
-            }
-        }
-        return fallback;
+        return value instanceof Number ? ((Number) value).floatValue() : fallback;
     }
 
     private static String number(double value) {

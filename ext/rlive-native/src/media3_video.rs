@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use crate::live::direct;
 use nsh::jni::JNIEnv;
@@ -11,10 +12,10 @@ use nsh::jni::sys::{jlong, jobject};
 use nsh::{ComponentContext, Components, NativeComponent};
 use nsh_core::JsonValue;
 
-static CONTEXTS: OnceLock<Mutex<HashMap<u64, ComponentContext>>> = OnceLock::new();
-
-fn contexts() -> &'static Mutex<HashMap<u64, ComponentContext>> {
-    CONTEXTS.get_or_init(|| Mutex::new(HashMap::new()))
+fn contexts() -> MutexGuard<'static, HashMap<jlong, ComponentContext>> {
+    static CONTEXTS: LazyLock<Mutex<HashMap<jlong, ComponentContext>>> =
+        LazyLock::new(Mutex::default);
+    CONTEXTS.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 pub(crate) fn register(components: &Components) {
@@ -25,35 +26,28 @@ pub(crate) fn register(components: &Components) {
 }
 
 struct Media3Video {
-    handle: u64,
+    handle: jlong,
     view: GlobalRef,
 }
 
 impl Media3Video {
     fn new(context: ComponentContext) -> Self {
-        static NEXT_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let handle = loop {
-            let candidate = NEXT_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let mut all = contexts().lock().unwrap_or_else(|error| error.into_inner());
-            if let std::collections::hash_map::Entry::Vacant(entry) = all.entry(candidate) {
-                entry.insert(context.clone());
-                break candidate;
-            }
-        };
+        static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
+        let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         let view = context
             .with_env(|env| {
-                let class = env.find_class("com/shenss/rliven/Media3Video")?;
                 let object = env.new_object(
-                    class,
+                    "com/shenss/rliven/Media3Video",
                     "(Landroid/content/Context;J)V",
                     &[
                         JValue::Object(context.android_context().as_obj()),
-                        JValue::Long(handle as jlong),
+                        JValue::Long(handle),
                     ],
                 )?;
                 env.new_global_ref(object)
             })
             .unwrap_or_else(|error| panic!("无法创建 Android Media3 播放器：{error}"));
+        contexts().insert(handle, context);
         Self { handle, view }
     }
 
@@ -135,10 +129,7 @@ impl NativeComponent for Media3Video {
 
     fn destroy(&mut self, env: &mut JNIEnv<'_>) {
         let _ = env.call_method(&self.view, "destroy", "()V", &[]);
-        contexts()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&self.handle);
+        contexts().remove(&self.handle);
     }
 }
 
@@ -146,32 +137,25 @@ fn java_value<'local>(
     env: &mut JNIEnv<'local>,
     value: Option<&JsonValue>,
 ) -> nsh::jni::errors::Result<JObject<'local>> {
-    let Some(value) = value else {
-        return Ok(JObject::null());
-    };
     match value {
-        JsonValue::Null => Ok(JObject::null()),
-        JsonValue::Bool(value) => {
-            let value = env.call_static_method(
+        Some(JsonValue::Bool(value)) => env
+            .call_static_method(
                 "java/lang/Boolean",
                 "valueOf",
                 "(Z)Ljava/lang/Boolean;",
                 &[JValue::Bool((*value).into())],
-            )?;
-            value.l()
-        }
-        JsonValue::Number(value) => {
-            let value = value.as_f64().unwrap_or_default();
-            let value = env.call_static_method(
+            )?
+            .l(),
+        Some(JsonValue::Number(value)) => env
+            .call_static_method(
                 "java/lang/Double",
                 "valueOf",
                 "(D)Ljava/lang/Double;",
-                &[JValue::Double(value)],
-            )?;
-            value.l()
-        }
-        JsonValue::String(value) => Ok(env.new_string(value)?.into()),
-        _ => Ok(env.new_string(value.to_string())?.into()),
+                &[JValue::Double(value.as_f64().unwrap_or_default())],
+            )?
+            .l(),
+        Some(JsonValue::String(value)) => Ok(env.new_string(value)?.into()),
+        _ => Ok(JObject::null()),
     }
 }
 
@@ -192,11 +176,7 @@ pub extern "system" fn Java_com_shenss_rliven_Media3Video_emit(
     let Ok(data) = serde_json::from_str::<JsonValue>(&data) else {
         return;
     };
-    let context = contexts()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&(handle as u64))
-        .cloned();
+    let context = contexts().get(&handle).cloned();
     if let Some(context) = context {
         context.emit(&event, data);
     }

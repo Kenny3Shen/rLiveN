@@ -30,7 +30,8 @@ def native_change(path):
         "Cargo.toml", "Cargo.lock", "nsh.lock", "scripts/nsh-windows.ps1",
         "scripts/prepare-android.sh", "scripts/prepare-windows-ffmpeg.ps1",
         "scripts/prepare-windows-mpv.ps1",
-        "scripts/build-android-qr-scanner.sh",
+        "scripts/android-deps.sh", "scripts/build-android-java.sh",
+        "scripts/build-android-media3.sh", "scripts/build-android-qr-scanner.sh",
     }
 
 

@@ -4,7 +4,7 @@ export type PlaybackProgress = Parameters<NonNullable<VideoProps["onProgress"]>>
   cacheAheadSeconds?: number;
 };
 
-type PlaybackVideoProps = VideoProps & {
+type PlaybackVideoProps = Omit<VideoProps, "repeat" | "audioSession"> & {
   mode: "live" | "iptv" | "vod" | "short" | "preview" | "multi";
 };
 
@@ -18,24 +18,12 @@ type PlaybackEvents = {
   error: { message: string; code?: string };
 };
 
-type NativePlaybackProps = Pick<PlaybackVideoProps,
-  "mode" | "src" | "paused" | "muted" | "volume" | "rate" | "repeat" | "progressUpdateInterval" | "audioSession"
->;
-
 const playbackSpec = {
-  props: [
-    "mode",
-    "src",
-    "paused",
-    "muted",
-    "volume",
-    "rate",
-    "repeat",
-    "progressUpdateInterval",
-    "audioSession",
-  ],
+  props: ["mode", "src", "paused", "muted", "volume", "rate", "progressUpdateInterval"],
   events: ["loadStart", "firstFrame", "load", "progress", "buffer", "end", "error"],
 } as const;
+
+type NativePlaybackProps = Pick<PlaybackVideoProps, (typeof playbackSpec.props)[number]>;
 
 const Media3Video = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/Media3Video", playbackSpec);
 const MpvVideo = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/MpvVideo", playbackSpec);
