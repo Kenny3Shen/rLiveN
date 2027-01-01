@@ -1,8 +1,8 @@
 {
   "name": "rLiveN",
   "id": "com.shenss.rliven",
-  "version": "1.4.2",
-  "build": 16,
+  "version": "1.5.0",
+  "build": 17,
   "updater": {
     "github": "Kenny3Shen/rLiveN",
     "publicKey": "8zcXx+bGIHH1y5PXa8RAosVAd8cMC2qe+PnIdYdW7WM=",
