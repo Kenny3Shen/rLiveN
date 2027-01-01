@@ -1,6 +1,7 @@
 import { cleanup, fpsEnabled, host, mount, platform, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Application } from "nsh/desktop";
+import { DanmakuDisplay } from "rlive-native";
 import { LiveCaptionControls } from "./LiveCaptionControls";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
@@ -128,7 +129,8 @@ function BenchmarkVideo(props: { src: string }) {
   );
 }
 
-function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; video?: string }) {
+function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; video?: string; perSecond?: number }) {
+  const positionMs = signal(0);
   const video = signal(props.video);
   const messages = signal<LiveChatMessage[]>([
     { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
@@ -139,15 +141,20 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; vide
   ]);
   const appearance = { ...DEFAULT_DANMAKU_APPEARANCE };
   if (props.continuous) {
+    holdDisplayAwake(() => true);
+    console.log("danmaku-start", props.perSecond, DanmakuDisplay.enabled() ? "native" : "canvas");
     appearance.area = 1;
     appearance.speed = 200;
     const samples = messages().slice(1);
     let sent = 0;
+    let tick = 0;
     const started = performance.now();
     messages.set([]);
     const timer = setInterval(() => {
       const ts = Date.now();
-      messages.set(samples.map((sample) => {
+      positionMs.set(Math.round(performance.now() - started));
+      const count = props.perSecond ? Math.floor(++tick * props.perSecond / 4) - sent : samples.length;
+      messages.set(samples.slice(0, count).map((sample) => {
         const id = ++sent;
         return { ...sample, id, text: `${sample.text} ${id}`, ts };
       }));
@@ -178,6 +185,7 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; vide
       </Button>}
       <LiveDanmakuOverlay
         fixedTracks={new Set()}
+        positionMs={props.continuous ? positionMs : undefined}
         messages={messages}
         appearance={() => appearance}
         mergeWindowSeconds={() => 10}
@@ -369,12 +377,15 @@ function TestEntry() {
 mount(() => {
   if (platform.os === "windows" && Application.launch().args.includes("--danmaku-bench")) {
     const video = Application.launch().args.find((arg) => arg.startsWith("--bench-video="))?.slice("--bench-video=".length);
-    return <DanmakuEchoTestEntry count={50} continuous video={video} />;
+    const perSecond = Number(Application.launch().args.find((arg) => arg.startsWith("--bench-rate="))?.slice("--bench-rate=".length));
+    const rate = [10, 50, 100, 300].includes(perSecond) ? perSecond : 200;
+    return <DanmakuEchoTestEntry count={Math.ceil(rate / 4)} continuous video={video} perSecond={rate} />;
   }
   if (platform.os !== "android" || Object.keys(host.params).length) return <TestEntry />;
+  const rate = DanmakuDisplay.benchmarkRate();
   return (
     <If when={fpsEnabled()} else={<TestEntry />}>
-      <DanmakuEchoTestEntry count={50} continuous />
+      <DanmakuEchoTestEntry count={Math.ceil(rate / 4)} continuous perSecond={rate} />
     </If>
   );
 });

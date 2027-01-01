@@ -2417,6 +2417,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlive-danmaku-engine"
+version = "0.1.0"
+
+[[package]]
 name = "rlive-db-schema"
 version = "0.1.0"
 dependencies = [
@@ -2579,6 +2583,7 @@ dependencies = [
  "rlive-asr",
  "rlive-checkin",
  "rlive-danmaku",
+ "rlive-danmaku-engine",
  "rlive-db-schema",
  "rlive-diagnostics",
  "rlive-dlna",
@@ -2606,6 +2611,7 @@ dependencies = [
  "url",
  "uuid",
  "windows",
+ "windows-numerics",
  "windows-sys 0.61.2",
 ]
 

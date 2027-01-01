@@ -18,6 +18,7 @@ import {
 } from "nsh";
 import type { AnimatedValue, CanvasRenderingContext2D, Signal, ViewStyle } from "nsh";
 import type { DanmakuAppearance } from "rlive-native";
+import { NativeDanmaku, overlayColor } from "../player/NativeDanmaku";
 import {
   createDanmakuContentAggregator,
   DANMAKU_COUNT_SLOT_CH,
@@ -127,12 +128,49 @@ function availableTrack(times: readonly number[], start: number, now: number) {
   return null;
 }
 
-export function LiveDanmakuOverlay(props: {
+type LiveOverlayProps = {
   fixedTracks: Set<number>;
   messages: () => readonly LiveChatMessage[];
   appearance: () => DanmakuAppearance | undefined;
   mergeWindowSeconds: () => number;
-}) {
+  positionMs?: () => number;
+  rate?: () => number;
+  reservedLanes?: () => number[];
+};
+
+export function LiveDanmakuOverlay(props: LiveOverlayProps) {
+  if (!props.positionMs) return CanvasOverlay(props);
+  const position = props.positionMs;
+  return (
+    <View style={overlayStyle} accessibilityElementsHidden>
+      <NativeDanmaku
+        testID="live-danmaku-overlay"
+        appearance={() => props.appearance() ?? DEFAULT_DANMAKU_APPEARANCE}
+        mergeWindowSeconds={props.mergeWindowSeconds}
+        clock={() => ({ positionMs: position(), rate: props.rate?.() ?? 1, playing: true, seek: false })}
+        connect={(submit) => {
+          let sequence = 0;
+          effect(() => submit({ reservedLanes: props.reservedLanes?.() ?? [] }));
+          effect(() => {
+            const batch = props.messages();
+            if (!batch.length) return;
+            untracked(() => {
+              const timeMs = position();
+              submit({ batch: { live: true, items: batch.map((message) => ({
+                id: ++sequence, timeMs, text: normalizeText(message.text), color: overlayColor(message.color),
+                own: !!message.isSelf, mode: message.isSelf ? 5 : 1, mergeable: message.kind === "chat",
+                spans: danmakuContentParts(message)?.map((part) => part.type === "text" ? { text: part.text } : { image: part.url }),
+              })) } });
+            });
+          });
+        }}
+        fallback={() => <CanvasOverlay {...props} />}
+      />
+    </View>
+  );
+}
+
+function CanvasOverlay(props: LiveOverlayProps) {
   const items = signal<readonly DanmakuItem[]>([]);
   const waiting: DanmakuItem[] = [];
   let mountFrame: number | undefined;
@@ -207,6 +245,7 @@ export function LiveDanmakuOverlay(props: {
     const { area, opacity, speed } = appearance();
     const overlayWidth = stageWidth();
     if (overlayWidth <= 0 || overlayHeight <= 0 || opacity <= 0) return;
+    const startX = Math.max(0, overlayWidth - 1);
     const reduced = reduceMotion();
     const trackCount = Math.max(1, Math.floor((overlayHeight * area) / trackHeight()));
     const fixedCount = Math.max(1, Math.floor(overlayHeight / trackHeight()));
@@ -254,10 +293,10 @@ export function LiveDanmakuOverlay(props: {
         text,
         track,
         pinned,
-        startX: overlayWidth,
+        startX,
         speed,
         exitAt: Number.POSITIVE_INFINITY,
-        offset: pinned || reduced ? null : createAnimatedValue(overlayWidth),
+        offset: pinned || reduced ? null : createAnimatedValue(startX),
         color: message.color ?? null,
         parts,
         group: key ? { key, count: signal(1), slotWidth: Math.min(countSlotWidth(), overlayWidth / 3) } : null,
@@ -335,6 +374,14 @@ export function LiveDanmakuOverlay(props: {
       <Each of={items()} key={(item) => item.id}>
         {(item) => {
           const current = item();
+          const offset = computed(() => {
+            if (!current.offset) return 0;
+            const width = stageWidth();
+            if (width >= current.startX || width <= 0) return current.offset;
+            return current.offset.interpolate({
+              inputRange: [0, current.startX], outputRange: [0, width - 1], extrapolateLeft: "extend",
+            });
+          });
           const maxWidth = () => current.offset ? current.startX : stageWidth();
           const stroke = () => appearance().fontStroke;
           const color = () => safeDanmuColor(current.color, token("media-danmaku-text"));
@@ -374,7 +421,7 @@ export function LiveDanmakuOverlay(props: {
                   width: row + BITMAP_PADDING * 2,
                   height: trackHeight(),
                   opacity: appearance().opacity,
-                  translate: current.offset,
+                  translate: offset(),
                 }}
                 onLayout={() => startItem(current, row)}
                 draw={(context) => {
@@ -422,7 +469,7 @@ export function LiveDanmakuOverlay(props: {
                 paddingLeft: leadingSpace,
                 paddingRight: current.group?.slotWidth ?? 0,
                 opacity: current.pinned && !rowWidth() ? 0 : appearance().opacity,
-                translate: current.offset ?? 0,
+                translate: offset(),
               }}
               onLayout={({ bounds }) => {
                 rowWidth.set(bounds.size.width);

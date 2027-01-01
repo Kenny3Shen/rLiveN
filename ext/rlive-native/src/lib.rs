@@ -20,6 +20,7 @@ mod caption_translation;
 mod chat;
 mod chat_send;
 mod danmaku_favorite;
+mod danmaku_overlay;
 mod device_levels;
 mod diagnostics;
 mod display_power;
@@ -710,6 +711,7 @@ fn native(registry: &mut Registry) {
     registry.module::<bilibili_tv::BilibiliTv>();
     registry.module::<douyu_checkin::DouyuCheckin>();
     registry.module::<danmaku_favorite::DanmakuFavorites>();
+    registry.module::<danmaku_overlay::DanmakuDisplay>();
     registry.module::<diagnostics::AppDiagnostics>();
     registry.module::<device_levels::DeviceLevels>();
     registry.module::<display_power::DisplayPower>();
@@ -738,10 +740,12 @@ fn native(registry: &mut Registry) {
 #[native_components(android)]
 fn native_components(components: &nsh::Components) {
     media3_video::register(components);
+    danmaku_overlay::android::register(components);
 }
 
 #[cfg(windows)]
 #[native_components(windows)]
 fn windows_components(components: &nsh_platform_windows::Components) {
     mpv::register(components);
+    danmaku_overlay::windows::register(components);
 }

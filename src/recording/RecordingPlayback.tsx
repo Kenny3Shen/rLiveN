@@ -389,6 +389,7 @@ export function RecordingPlayback(props: {
                 danmakuFilter()?.mergeWindowSeconds ?? DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT
               }
               mediaTime={position}
+              advanced={advanced}
               seekRevision={seekRevision}
               playing={() =>
                 advanced() && !paused() && !buffering() && !ended() && !error()

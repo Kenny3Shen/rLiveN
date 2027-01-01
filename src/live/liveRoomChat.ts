@@ -86,6 +86,8 @@ export function createLiveRoomChat(options: {
     superChatSupported,
     superChatVisible: timeline.superChatVisible,
     playing: timeline.playing,
+    positionMs: timeline.positionMs,
+    generation: timeline.generation,
     messages: timeline.messages,
     superChatMessages: timeline.superChatMessages,
     appearance: () => appearance(),

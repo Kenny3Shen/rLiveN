@@ -236,6 +236,37 @@ impl NativeImages {
     }
 }
 
+#[cfg(any(windows, target_os = "android"))]
+pub(crate) fn overlay_image(key: &str) -> Option<Arc<str>> {
+    static REQUESTS: LazyLock<StdMutex<LinkedHashMap<String, Instant>>> = LazyLock::new(StdMutex::default);
+    use std::sync::LazyLock;
+    let now = Instant::now();
+    if let Some(images) = CACHE.get()
+        && let Some(source) = lock_memory(&images.memory).get_at(key, now)
+    {
+        return Some(source);
+    }
+    let mut requests = lock_memory(&REQUESTS);
+    if requests.get(key).is_some_and(|last| now.duration_since(*last) < Duration::from_secs(10)) {
+        return None;
+    }
+    static LIMIT: Semaphore = Semaphore::const_new(64);
+    let permit = LIMIT.try_acquire().ok()?;
+    let url = safe_image_url(key)?;
+    requests.insert(key.to_owned(), now);
+    if requests.len() > 256 {
+        requests.pop_front();
+    }
+    drop(requests);
+    let _ = crate::network::spawn_network(async move {
+        let _permit = permit;
+        if let Ok(images) = NativeImages::get().await {
+            images.source(url).await;
+        }
+    });
+    None
+}
+
 fn image_source(bytes: &[u8], content_type: &str) -> String {
     let mut source = format!("data:{content_type};base64,");
     STANDARD.encode_string(bytes, &mut source);

@@ -17,6 +17,7 @@ import {
   type RecordedDanmakuLayout,
 } from "./recordedDanmakuLayout";
 import { createRecordedDanmakuClock } from "./recordedDanmakuClock";
+import { NativeDanmaku, connectTimeline, overlayColor } from "../player/NativeDanmaku";
 
 const REDUCED_MOTION_LIFETIME_MS = 4_000;
 const MIN_DANMAKU_LIFETIME_MS = 3_500;
@@ -68,7 +69,7 @@ type DanmakuPaint = {
  * 120 Hz 的位移与淡出全部由 UI 线程绑定推进，不再逐帧运行 JS 或对齐整数像素。
  * 暂停和缓冲时冻结，主动跳转通过 `seekRevision` 立即对齐目标时间。
  */
-export function RecordedDanmakuOverlay(props: {
+type RecordedOverlayProps = {
   entries: () => readonly RecordedDanmakuEntry[];
   appearance: () => DanmakuAppearance;
   mergeWindowSeconds: () => number;
@@ -76,7 +77,42 @@ export function RecordedDanmakuOverlay(props: {
   seekRevision: () => number;
   playing: () => boolean;
   playbackRate: () => number;
-}) {
+  advanced: () => boolean;
+};
+
+export function RecordedDanmakuOverlay(props: RecordedOverlayProps) {
+  let revision = -1;
+  const position = () => Math.round(Math.max(0, props.mediaTime()) * 1000);
+  return (
+    <NativeDanmaku
+      testID="recording-danmaku-overlay"
+      appearance={props.appearance}
+      visible={props.advanced}
+      mergeWindowSeconds={props.mergeWindowSeconds}
+      clock={() => {
+        const seek = revision !== props.seekRevision();
+        revision = props.seekRevision();
+        return { positionMs: position(), playing: props.playing(), rate: props.playbackRate(), seek };
+      }}
+      connect={(submit) => connectTimeline(submit, props.entries, (entry) => entry.offsetMs, (entry) => {
+        const { event } = entry;
+        const spans = event.spans?.some((span) => span.type === "image") ? event.spans.map((span) =>
+          span.type === "text" ? { text: span.text } : { image: span.image_url },
+        ) : undefined;
+        if (spans && event.kind === "super_chat" && !spans[0]?.text?.trimStart().startsWith("【SC】")) {
+          spans.unshift({ text: "【SC】" });
+        }
+        return {
+          id: entry.sequence, timeMs: entry.offsetMs, text: entry.text, spans,
+          color: overlayColor(event.color), mode: 1, own: !!event.is_self, mergeable: event.kind === "chat",
+        };
+      }, position)}
+      fallback={() => <RecordedCanvas {...props} />}
+    />
+  );
+}
+
+function RecordedCanvas(props: RecordedOverlayProps) {
   const imageRevision = signal(0);
   const images = new Map<string, CachedImage>();
   const segmentCache = new Map<string, readonly RecordedDanmakuSegment[] | null>();

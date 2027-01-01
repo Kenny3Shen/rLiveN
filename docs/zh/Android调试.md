@@ -17,6 +17,29 @@ scripts/run-android.sh --port 18879
 
 首次启动会下载并核对 OpenSSL 源码包与 FFmpeg 9.0.2 源码，使用 NDK API 26 编译静态库，缓存到 build/android 下。更换 NDK 后应清除相应 ABI 的构建缓存。脚本将依赖路径限定到 Android 目标，最后启动 NSH Debug 宿主。保持进程运行，adb reverse 将模拟器连接到开发服务。
 
+### Windows ADB 真机弹幕验收
+
+USB 设备接在 Windows 时先用 Windows 的 `adb.exe` 确认设备，不以 WSL 自己的空设备列表判断离线。以下示例要求只有一台已授权设备，且 WSL 的 `adb` 已连接同一 Windows ADB 服务。两次状态都应为 `device`；若不一致，先检查服务连接，不要重启共享服务。
+
+```bash
+win_adb=/mnt/d/dev/android-sdk/platform-tools/adb.exe
+"$win_adb" get-state
+export ANDROID_SERIAL=$("$win_adb" get-serialno | tr -d '\r')
+adb -s "$ANDROID_SERIAL" get-state
+bash scripts/run-android.sh src/live/LiveRoomAccessibility.test-entry.tsx --port 18846 --fps -v
+```
+
+保持开发服务运行，在另一终端用下面的命令重启专用 Debug 宿主。该操作会停止该宿主的其他调试会话，仅在确认空闲时执行。
+
+```bash
+win_adb=/mnt/d/dev/android-sdk/platform-tools/adb.exe
+"$win_adb" shell am start -S -W -n com.longbridge.nsh.host/com.longbridge.nsh.DevActivity \
+  --es url ws://127.0.0.1:18846/ws --es nsh.env.NSH_FPS 1 \
+  --es nsh.env.RLIVE_DANMAKU_PREVIEW android --es nsh.env.RLIVE_DANMAKU_RATE 10
+```
+
+将 `android` 改为 `canvas` 可强制使用原实现。输入档位为 10、50、100、300 条/秒，未指定或不匹配时为 200。确认 `danmaku-start` 的档位与后端，再核对原生非空帧日志及实际画面，不能只看启动参数。连续压测会请求保持亮屏，结束后退出测试页并停止开发服务。采样口径见[性能实测](性能实测.md#android-原生弹幕真机验收)。
+
 ### 启动图标验收
 
 `nsh.json` 的 `icon.android` 使用 `assets/android/` 下的前景、不透明背景和单色图层。三层均为 864 × 864 像素，对应 108 dp 画布。标志放在中央直径 66 dp 的安全圆内，外形交给系统裁切。NSH 构建时生成从 mdpi 到 xxxhdpi 的五档资源，其他平台仍使用 `assets/rlive.png`。

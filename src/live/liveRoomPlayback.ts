@@ -89,7 +89,7 @@ export function createLiveRoomPlayback(options: {
   let nextStreamId = 0;
   let watchRecorded = false;
   let captionsEnabled = () => false;
-  let progressListener: ((unixMs: number, reset: boolean) => void) | undefined;
+  let progressListener: ((unixMs: number, reset: boolean, positionMs: number) => void) | undefined;
 
   effect(() => {
     const retry = networkRetry();
@@ -120,7 +120,7 @@ export function createLiveRoomPlayback(options: {
     return () => clearTimeout(timer);
   });
 
-  function onMediaProgress(listener: (unixMs: number, reset: boolean) => void) {
+  function onMediaProgress(listener: (unixMs: number, reset: boolean, positionMs: number) => void) {
     progressListener = listener;
     cleanup(() => { if (progressListener === listener) progressListener = undefined; });
   }
@@ -301,7 +301,7 @@ export function createLiveRoomPlayback(options: {
             : Math.max(mappedMs, Math.min(remuxTime, mappedMs + delta * MAX_DANMAKU_CATCH_UP_RATE));
         }
         previousTime = currentMs;
-        progressListener?.(mappedMs, reset);
+        progressListener?.(mappedMs, reset, Math.round(currentMs));
         if (!clock.advance(event.currentTime)) return;
         if (stallTimeoutMs) progressRevision.update((revision) => revision + 1);
         if (shortFlv || directTs) {

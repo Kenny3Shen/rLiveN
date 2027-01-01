@@ -1,4 +1,4 @@
-import { computed, effect, linkedSignal } from "nsh";
+import { computed, effect, linkedSignal, signal } from "nsh";
 import type { LiveRoomPlayback } from "./liveRoomPlayback";
 import type { LiveChatMessage } from "./types";
 
@@ -21,6 +21,8 @@ export function createLiveDanmakuTimeline(options: {
   const messages = linkedSignal(() => { danmakuVisible(); return EMPTY_MESSAGES; });
   const superChatMessages = linkedSignal(() => { superChatVisible(); return EMPTY_MESSAGES; });
   const pending: LiveChatMessage[] = [];
+  const positionMs = signal(0);
+  const generation = signal(0);
   let mediaTime: number | null = null;
 
   function clearPending() {
@@ -45,8 +47,13 @@ export function createLiveDanmakuTimeline(options: {
     if (!danmakuVisible()) clearPending();
   });
 
-  playback.onMediaProgress((unixMs, reset) => {
-    if (reset) clearPending();
+  playback.onMediaProgress((unixMs, reset, position) => {
+    if (reset) {
+      clearPending();
+      messages.set(EMPTY_MESSAGES);
+      generation.update((previous) => previous + 1);
+    }
+    positionMs.set(position);
     mediaTime = unixMs;
     if (!pending.length || pending[0]!.ts > unixMs || !danmakuVisible()) return;
     const danmaku: LiveChatMessage[] = [];
@@ -63,7 +70,7 @@ export function createLiveDanmakuTimeline(options: {
   });
 
   return {
-    enqueue, clearPending, playing, danmakuVisible, superChatVisible,
+    enqueue, clearPending, playing, danmakuVisible, superChatVisible, positionMs, generation,
     messages: () => messages(),
     superChatMessages: () => superChatMessages(),
   };

@@ -2,6 +2,7 @@ import { Canvas, cleanup, computed, createAnimatedValue, Easing, effect, reduceM
 import type { DanmakuAppearance, VideoDanmakuItem } from "rlive-native";
 import { danmakuCanvasFont, fitCanvasText, paintCanvasText } from "../live/danmakuCanvasText";
 import type { PlaybackClock } from "../player/SeekablePlayer";
+import { NativeDanmaku, connectTimeline, overlayColor } from "../player/NativeDanmaku";
 import { createVideoDanmakuClock, planVideoDanmakuRamp } from "./videoDanmakuClock";
 import { createVideoDanmakuTimeline, type VideoDanmakuPlacement } from "./videoDanmakuTimeline";
 import { isMobile } from "../shell/device";
@@ -13,13 +14,15 @@ const STEP_END = Easing.steps(1, "end");
 type DanmakuWindow = { positionMs: number; throughMs: number };
 type DanmakuPaint = { opacity: number; alpha: AnimatedNode; offsetX: CanvasNumber };
 
-export function VideoOverlays(props: {
+type VideoOverlayProps = {
   clock: () => PlaybackClock;
   danmaku: readonly VideoDanmakuItem[];
   appearance: DanmakuAppearance;
   captions: readonly CaptionCue[];
   secondaryCaptions?: readonly CaptionCue[];
-}) {
+};
+
+export function VideoOverlays(props: VideoOverlayProps) {
   const captionPosition = computed(() => {
     const clock = props.clock();
     return clock.advanced && !clock.seeking ? clock.position : undefined;
@@ -30,6 +33,53 @@ export function VideoOverlays(props: {
   };
   const primaryCaption = computed(() => captionAt(props.captions));
   const secondaryCaption = computed(() => captionAt(props.secondaryCaptions));
+  const position = () => Math.round(Math.max(0, props.clock().position) * 1000);
+  const visible = () => {
+    const clock = props.clock();
+    return clock.advanced && !clock.seeking && (clock.duration <= 0 || clock.position < clock.duration);
+  };
+  let seeking = false;
+  return (
+    <View class="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
+      <NativeDanmaku
+        video
+        visible={visible}
+        appearance={() => props.appearance}
+        clock={() => {
+          const sample = props.clock();
+          const seek = sample.seeking || seeking;
+          seeking = sample.seeking;
+          return { positionMs: position(), rate: sample.rate, playing: visible() && sample.running, seek };
+        }}
+        connect={(submit) => {
+          let sequence = 0;
+          const ids = new WeakMap<VideoDanmakuItem, number>();
+          connectTimeline(submit, () => props.danmaku, (item) => item.progressMs, (item) => {
+            if (!ids.has(item)) ids.set(item, ++sequence);
+            return {
+              id: ids.get(item)!, timeMs: item.progressMs, text: item.content, mode: item.mode,
+              own: false, mergeable: false,
+              color: Number.isInteger(item.color) && item.color >= 0 && item.color < 0xffffff ? item.color : overlayColor(),
+            };
+          }, position);
+        }}
+        fallback={() => <VideoCanvas {...props} />}
+      />
+      <If when={Boolean(primaryCaption() || secondaryCaption())}>
+        <View class="absolute inset-x-8 bottom-20 items-center gap-1">
+          <If when={primaryCaption()}>
+            {(text) => <Text testID="video-caption-primary" class={`rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground ${secondaryCaption() ? "line-clamp-2" : "line-clamp-3"}`}>{text()}</Text>}
+          </If>
+          <If when={secondaryCaption()}>
+            {(text) => <Text testID="video-caption-secondary" class="line-clamp-2 rounded-md bg-media-stage/80 px-3 py-1 text-center text-base text-media-controls-foreground">{text()}</Text>}
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function VideoCanvas(props: VideoOverlayProps) {
   const playhead = createAnimatedValue(0);
   const updateClock = createVideoDanmakuClock();
   const window = signal<DanmakuWindow | null>(null);
@@ -148,19 +198,5 @@ export function VideoOverlays(props: {
     }
   }
 
-  return (
-    <View class="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
-      <Canvas class="absolute inset-0" draw={(context, { width, height }) => draw(context, width, height)} />
-      <If when={Boolean(primaryCaption() || secondaryCaption())}>
-        <View class="absolute inset-x-8 bottom-20 items-center gap-1">
-          <If when={primaryCaption()}>
-            {(text) => <Text testID="video-caption-primary" class={`rounded-md bg-media-stage/80 px-3 py-1 text-center text-lg text-media-controls-foreground ${secondaryCaption() ? "line-clamp-2" : "line-clamp-3"}`}>{text()}</Text>}
-          </If>
-          <If when={secondaryCaption()}>
-            {(text) => <Text testID="video-caption-secondary" class="line-clamp-2 rounded-md bg-media-stage/80 px-3 py-1 text-center text-base text-media-controls-foreground">{text()}</Text>}
-          </If>
-        </View>
-      </If>
-    </View>
-  );
+  return <Canvas class="absolute inset-0" draw={(context, { width, height }) => draw(context, width, height)} />;
 }

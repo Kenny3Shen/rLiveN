@@ -67,6 +67,7 @@ export function LiveSuperChatOverlay(props: {
   appearance: () => DanmakuAppearance | undefined;
   playing: () => boolean;
   onMenuOpenChange?: (open: boolean) => void;
+  onLanesChange?: (lanes: number[]) => void;
 }) {
   const active: SuperChatItem[] = [];
   const pending: SuperChatItem[] = [];
@@ -248,6 +249,8 @@ export function LiveSuperChatOverlay(props: {
     if (batch.length > 0) untracked(() => ingest(batch));
   });
 
+  effect(() => props.onLanesChange?.(items().flatMap((item) => item.lane === null ? [] : [item.lane])));
+
   let layoutFontSize: number | null = null;
   effect(() => {
     const fontSize = appearance().fontSize;
@@ -258,6 +261,7 @@ export function LiveSuperChatOverlay(props: {
 
   cleanup(() => {
     disposed = true;
+    props.onLanesChange?.([]);
     if (timer !== undefined) clearInterval(timer);
     if (openKey() !== null) props.onMenuOpenChange?.(false);
     for (const item of active) {

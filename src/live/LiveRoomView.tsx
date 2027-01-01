@@ -177,6 +177,7 @@ export function LiveRoomView(props: {
   const windowFill = signal(false);
   const window = currentWindow();
   const fixedTracks = new Set<number>();
+  const superChatLanes = signal<number[]>([]);
 
   let disposed = false;
   let followSwitchKey: string | null = null;
@@ -678,12 +679,17 @@ export function LiveRoomView(props: {
         </If>
 
         <If when={chat.danmakuVisible()}>
-          <LiveDanmakuOverlay
-            fixedTracks={fixedTracks}
-            messages={chat.messages}
-            appearance={chat.appearance}
-            mergeWindowSeconds={chat.session.mergeWindowSeconds}
-          />
+          <Each of={[chat.generation()]} key={(generation) => generation}>
+            {() => <LiveDanmakuOverlay
+              fixedTracks={fixedTracks}
+              messages={chat.messages}
+              appearance={chat.appearance}
+              mergeWindowSeconds={chat.session.mergeWindowSeconds}
+              reservedLanes={superChatLanes}
+              positionMs={chat.positionMs}
+              rate={playback.rate}
+            />}
+          </Each>
         </If>
 
         <If when={chat.superChatVisible()}>
@@ -693,6 +699,7 @@ export function LiveRoomView(props: {
             appearance={chat.appearance}
             playing={chat.playing}
             onMenuOpenChange={superChatMenuOpen.set}
+            onLanesChange={superChatLanes.set}
           />
         </If>
 
