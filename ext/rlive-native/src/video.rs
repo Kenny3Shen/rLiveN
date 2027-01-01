@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use nsh_core::prelude::*;
 use reqwest::Url;
@@ -17,35 +15,56 @@ use crate::account::configured_site_session;
 use crate::network::{RELAY, media_client, open_media};
 use crate::{close_media, run_network};
 
-static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
-static SESSIONS: LazyLock<Mutex<HashMap<String, PlaybackSession>>> =
+pub(crate) mod direct;
+
+static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<PlaybackSession>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 struct PlaybackSession {
+    direct: Option<Arc<direct::Source>>,
+    play: source::VideoPlayback,
+    route: ProxyRoute,
+    relay: tokio::sync::OnceCell<Relay>,
+}
+
+struct Relay {
     local_url: String,
     audio_url: Option<String>,
 }
 
-fn register_playback(local_url: &str, audio_url: Option<String>) -> String {
-    let session_id = new_session_id();
-    let session = PlaybackSession {
-        local_url: local_url.to_owned(),
-        audio_url,
-    };
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(session_id.clone(), session);
-    session_id
+impl Drop for Relay {
+    fn drop(&mut self) {
+        close_media(&self.local_url);
+    }
 }
 
-pub(crate) fn playback_audio_url(session_id: &str) -> Option<String> {
+impl PlaybackSession {
+    async fn relay(&self) -> Result<&Relay, String> {
+        self.relay
+            .get_or_try_init(|| async {
+                if self.play.mode == "dash" {
+                    open_dash(&self.play, &self.route).await
+                } else {
+                    open_native(&self.play, &self.route).await
+                }
+            })
+            .await
+    }
+}
+
+fn playback(session_id: &str) -> Result<Arc<PlaybackSession>, String> {
     SESSIONS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(|error| error.into_inner())
         .get(session_id)
-        .map(|session| session.audio_url.as_ref().unwrap_or(&session.local_url))
         .cloned()
+        .ok_or_else(|| "视频播放会话已结束".into())
+}
+
+pub(crate) async fn playback_audio_url(session_id: &str) -> Result<String, String> {
+    let session = playback(session_id)?;
+    let relay = session.relay().await?;
+    Ok(relay.audio_url.as_ref().unwrap_or(&relay.local_url).clone())
 }
 
 #[derive(JsObject)]
@@ -339,7 +358,10 @@ impl Video {
     }
 
     /// 获取站内视频搜索关键词联想；请求失败时由调用方保留普通关键词搜索。
-    pub async fn search_suggestions(site_id: String, keyword: String) -> Result<Vec<String>, String> {
+    pub async fn search_suggestions(
+        site_id: String,
+        keyword: String,
+    ) -> Result<Vec<String>, String> {
         run_network(async move {
             let (settings, _) = configured_site_session(None).await?;
             source::search_suggestions(&site_id, &keyword, &settings.proxy_route())
@@ -605,7 +627,7 @@ impl Video {
         .await
     }
 
-    /// 打开播放会话，只返回可关闭的本机地址。
+    /// 打开播放会话，只返回直连句柄或本机地址。
     pub async fn open(
         kind: String,
         id: String,
@@ -624,11 +646,24 @@ impl Video {
             )
             .await
             .map_err(error)?;
-            if play.mode == "dash" {
-                open_dash(play, &route).await
-            } else {
-                open_native(play, &route).await
+            open_playback(play, route, crate::live::direct::supports_platform()).await
+        })
+        .await
+    }
+
+    /// 直连播放失败时复用同一画质和代理配置打开中继。
+    pub async fn fallback(handle: String) -> Result<String, String> {
+        run_network(async move {
+            let id = handle
+                .strip_prefix(direct::PREFIX)
+                .ok_or("视频直连句柄无效")?;
+            let session = playback(id)?;
+            let source = session.direct.as_ref().ok_or("当前视频不是直连会话")?;
+            let relay = session.relay().await?;
+            if source.closed() {
+                return Err("视频播放会话已结束".into());
             }
+            Ok(relay.local_url.clone())
         })
         .await
     }
@@ -642,8 +677,10 @@ impl Video {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&session_id);
-        if let Some(session) = session {
-            close_media(&session.local_url);
+        if let Some(session) = session
+            && let Some(source) = &session.direct
+        {
+            source.close();
         }
     }
 }
@@ -658,37 +695,76 @@ async fn session(kind: &str) -> Result<(ProxyRoute, Option<String>), String> {
     Ok((settings.proxy_route(), cookie))
 }
 
-async fn open_native(
+async fn open_playback(
     play: source::VideoPlayback,
-    route: &ProxyRoute,
+    route: ProxyRoute,
+    allow_direct: bool,
 ) -> Result<VideoPlayback, String> {
+    let direct = if allow_direct {
+        direct::Source::new(&play, &route).map(Arc::new)
+    } else {
+        None
+    };
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let session = Arc::new(PlaybackSession {
+        direct,
+        play,
+        route,
+        relay: tokio::sync::OnceCell::new(),
+    });
+    let play = &session.play;
+    let (url, protocol) = if session.direct.is_some() {
+        (
+            format!("{}{session_id}", direct::PREFIX),
+            play.protocol.clone(),
+        )
+    } else {
+        let relay = session.relay().await?;
+        let protocol = if play.mode == "dash" {
+            "hls".into()
+        } else {
+            play.protocol.clone()
+        };
+        (relay.local_url.clone(), protocol)
+    };
+    let response = VideoPlayback {
+        session_id: session_id.clone(),
+        mode: "native".into(),
+        protocol,
+        url: url.clone(),
+        mpd_url: String::new(),
+        video_url: url,
+        audio_url: String::new(),
+        duration: play.duration,
+        quality: play.quality.clone(),
+        quality_label: play.quality_label.clone(),
+        qualities: play.qualities.iter().cloned().map(quality).collect(),
+        dimension: play.dimension.clone().map(dimension),
+        audio_only: play.audio_only,
+        headers: BTreeMap::new(),
+        tracks: Vec::new(),
+    };
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(session_id, session);
+    Ok(response)
+}
+
+async fn open_native(play: &source::VideoPlayback, route: &ProxyRoute) -> Result<Relay, String> {
     let url = Url::parse(&play.url).map_err(|_| "视频源地址无效".to_string())?;
     let format = match play.protocol.as_str() {
         "hls" => MediaFormat::Hls,
         _ => MediaFormat::Mp4,
     };
     let local_url = open_media(route, url, format, header_map(&play.headers)?).await?;
-    let session_id = register_playback(&local_url, None);
-    Ok(VideoPlayback {
-        session_id,
-        mode: "native".into(),
-        protocol: play.protocol,
-        url: local_url.clone(),
-        mpd_url: String::new(),
-        video_url: local_url,
-        audio_url: String::new(),
-        duration: play.duration,
-        quality: play.quality,
-        quality_label: play.quality_label,
-        qualities: play.qualities.into_iter().map(quality).collect(),
-        dimension: play.dimension.map(dimension),
-        audio_only: play.audio_only,
-        headers: BTreeMap::new(),
-        tracks: Vec::new(),
+    Ok(Relay {
+        local_url,
+        audio_url: None,
     })
 }
 
-async fn open_dash(play: source::VideoPlayback, route: &ProxyRoute) -> Result<VideoPlayback, String> {
+async fn open_dash(play: &source::VideoPlayback, route: &ProxyRoute) -> Result<Relay, String> {
     let video = play
         .tracks
         .iter()
@@ -706,23 +782,9 @@ async fn open_dash(play: source::VideoPlayback, route: &ProxyRoute) -> Result<Vi
     let audio_url = local_url
         .strip_suffix("/index.m3u8")
         .map(|base| format!("{base}/audio.m3u8"));
-    let session_id = register_playback(&local_url, audio_url);
-    Ok(VideoPlayback {
-        session_id,
-        mode: "native".into(),
-        protocol: "hls".into(),
-        url: local_url.clone(),
-        mpd_url: String::new(),
-        video_url: local_url,
-        audio_url: String::new(),
-        duration: play.duration,
-        quality: play.quality,
-        quality_label: play.quality_label,
-        qualities: play.qualities.into_iter().map(quality).collect(),
-        dimension: play.dimension.map(dimension),
-        audio_only: false,
-        headers: BTreeMap::new(),
-        tracks: Vec::new(),
+    Ok(Relay {
+        local_url,
+        audio_url,
     })
 }
 
@@ -742,27 +804,29 @@ fn dash_track(track: &source::VideoPlaybackTrack) -> Result<DashTrack, String> {
     })
 }
 
-fn new_session_id() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or_default();
-    format!(
-        "video-{millis}-{}",
-        NEXT_SESSION.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
-#[test]
-fn video_dubbing_resolves_only_active_playback_audio() {
+#[tokio::test]
+async fn video_dubbing_resolves_only_active_playback_audio() {
     let master = "http://127.0.0.1:3001/test/index.m3u8";
     let audio = "http://127.0.0.1:3001/test/audio.m3u8";
-    assert!(playback_audio_url(master).is_none());
+    assert!(playback_audio_url(master).await.is_err());
     for (track, expected) in [(None, master), (Some(audio.to_owned()), audio)] {
-        let id = register_playback(master, track);
-        assert_eq!(playback_audio_url(&id).as_deref(), Some(expected));
+        let id = uuid::Uuid::new_v4().to_string();
+        let session = PlaybackSession {
+            direct: None,
+            play: Default::default(),
+            route: ProxyRoute::Direct,
+            relay: tokio::sync::OnceCell::new_with(Some(Relay {
+                local_url: master.to_owned(),
+                audio_url: track,
+            })),
+        };
+        SESSIONS
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::new(session));
+        assert_eq!(playback_audio_url(&id).await.unwrap(), expected);
         Video::close(id.clone());
-        assert!(playback_audio_url(&id).is_none());
+        assert!(playback_audio_url(&id).await.is_err());
     }
 }
 
@@ -862,7 +926,11 @@ fn detail(value: source::VideoDetail) -> VideoDetail {
         title: value.title,
         cover: value.cover,
         description: value.description,
-        description_spans: value.description_spans.into_iter().map(description_span).collect(),
+        description_spans: value
+            .description_spans
+            .into_iter()
+            .map(description_span)
+            .collect(),
         author: value.author,
         author_id: value.author_id,
         author_avatar: value.author_avatar,
@@ -878,7 +946,11 @@ fn detail(value: source::VideoDetail) -> VideoDetail {
             parts: collection.parts.into_iter().map(part).collect(),
         }),
         related: value.related.into_iter().map(card).collect(),
-        article_blocks: value.article_blocks.into_iter().map(article_block).collect(),
+        article_blocks: value
+            .article_blocks
+            .into_iter()
+            .map(article_block)
+            .collect(),
     }
 }
 

@@ -35,7 +35,7 @@ pub(crate) struct Source {
     pub(crate) network: Network,
 }
 
-#[cfg(any(windows, target_os = "android", test))]
+#[cfg_attr(not(any(windows, target_os = "android", test)), allow(dead_code))]
 pub(crate) struct Network {
     pub(crate) user_agent: String,
     pub(crate) referrer: String,
@@ -44,7 +44,7 @@ pub(crate) struct Network {
     pub(crate) proxy: String,
 }
 
-fn http_url(raw: &str) -> Option<Url> {
+pub(crate) fn http_url(raw: &str) -> Option<Url> {
     let authority = raw.split_once("://")?.1.split(['/', '?', '#']).next()?;
     if authority.is_empty()
         || authority.contains('@')
@@ -93,6 +93,52 @@ fn supports_route_with(route: &ProxyRoute, allow_proxy: bool) -> bool {
 
 pub(crate) fn supports_platform() -> bool {
     cfg!(any(windows, target_os = "android"))
+}
+
+pub(crate) fn network(
+    url: &Url,
+    hls: bool,
+    headers: &reqwest::header::HeaderMap,
+    route: &ProxyRoute,
+    origin: Option<&'static str>,
+) -> Option<Network> {
+    if hls
+        && let ProxyRoute::System(Some(system)) = route
+        && (system.http != system.https || !system.bypass.is_empty())
+    {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.');
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|address| {
+                let address = address.to_canonical();
+                address.is_loopback() || address.is_unspecified()
+            })
+    {
+        return None;
+    }
+    let user_agent = headers.get(USER_AGENT)?.to_str().ok()?;
+    if user_agent.trim().is_empty()
+        || user_agent.chars().any(char::is_control)
+        || headers.contains_key(ORIGIN) != origin.is_some()
+    {
+        return None;
+    }
+    Some(Network {
+        user_agent: user_agent.to_owned(),
+        referrer: headers.get(REFERER)?.to_str().ok()?.to_owned(),
+        origin,
+        #[cfg(any(windows, test))]
+        proxy: match route.upstream_for_url(url) {
+            Some(endpoint) => proxy_endpoint(endpoint)?,
+            None => rlive_settings::proxy::DIRECT_FFMPEG_PROXY.to_owned(),
+        },
+    })
 }
 
 impl Source {
@@ -224,45 +270,12 @@ impl Source {
         origin: Option<&'static str>,
         shareable: bool,
     ) -> Option<Self> {
-        if format.is_hls()
-            && let ProxyRoute::System(Some(system)) = route
-            && (system.http != system.https || !system.bypass.is_empty())
-        {
-            return None;
-        }
-        let host = url.host_str()?.trim_end_matches('.');
-        if host.is_empty()
-            || host == "localhost"
-            || host.ends_with(".localhost")
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<IpAddr>()
-                .is_ok_and(|address| {
-                    let address = address.to_canonical();
-                    address.is_loopback() || address.is_unspecified()
-                })
-        {
-            return None;
-        }
-        let user_agent = headers.get(USER_AGENT)?.to_str().ok()?;
-        if user_agent.trim().is_empty()
-            || user_agent.chars().any(char::is_control)
-            || headers.contains_key(ORIGIN) != origin.is_some()
-        {
-            return None;
-        }
+        let network = network(&url, format.is_hls(), headers, route, origin)?;
+        #[cfg(not(any(windows, target_os = "android", test)))]
+        let _ = network;
         Some(Self {
             #[cfg(any(windows, target_os = "android", test))]
-            network: Network {
-                user_agent: user_agent.to_owned(),
-                referrer: headers.get(REFERER)?.to_str().ok()?.to_owned(),
-                origin,
-                #[cfg(any(windows, test))]
-                proxy: match route.upstream_for_url(&url) {
-                    Some(endpoint) => proxy_endpoint(endpoint)?,
-                    None => rlive_settings::proxy::DIRECT_FFMPEG_PROXY.to_owned(),
-                },
-            },
+            network,
             url,
             format,
             shareable,

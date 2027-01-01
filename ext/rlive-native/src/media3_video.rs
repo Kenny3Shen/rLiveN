@@ -80,38 +80,70 @@ pub extern "system" fn Java_com_shenss_rliven_Media3Video_resolveDirect(
     let mut resolve = || -> nsh::jni::errors::Result<_> {
         let token = String::from(env.get_string(&token)?);
         let mode = String::from(env.get_string(&mode)?);
+        if let Some(source) = crate::video::direct::resolve(&token, &mode) {
+            return direct_source(
+                &mut env,
+                &source.network,
+                source.url.as_str(),
+                source.audio.as_ref().map(url::Url::as_str),
+                source.hls,
+                0,
+            );
+        }
         let Some(source) = direct::resolve(&token, &mode) else {
             return Ok(JObject::null());
-        };
-        let network = &source.network;
-        let url = env.new_string(source.url.as_str())?;
-        let user_agent = env.new_string(&network.user_agent)?;
-        let referrer = env.new_string(&network.referrer)?;
-        let origin = match network.origin {
-            Some(origin) => env.new_string(origin)?.into(),
-            None => JObject::null(),
         };
         let live_segments = match source.format {
             direct::Format::HlsTs => 2,
             direct::Format::HlsFmp4 => 3,
             _ => 0,
         };
-        env.new_object(
-            "com/shenss/rliven/Media3Video$DirectSource",
-            "(Ljava/lang/String;ZILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-            &[
-                JValue::Object(&url),
-                JValue::Bool(source.format.is_hls().into()),
-                JValue::Int(live_segments),
-                JValue::Object(&user_agent),
-                JValue::Object(&referrer),
-                JValue::Object(&origin),
-            ],
+        direct_source(
+            &mut env,
+            &source.network,
+            source.url.as_str(),
+            None,
+            source.format.is_hls(),
+            live_segments,
         )
     };
     resolve()
         .map(JObject::into_raw)
         .unwrap_or(std::ptr::null_mut())
+}
+
+fn direct_source<'local>(
+    env: &mut JNIEnv<'local>,
+    network: &direct::Network,
+    url: &str,
+    audio: Option<&str>,
+    hls: bool,
+    live_segments: i32,
+) -> nsh::jni::errors::Result<JObject<'local>> {
+    let url = env.new_string(url)?;
+    let audio = match audio {
+        Some(audio) => env.new_string(audio)?.into(),
+        None => JObject::null(),
+    };
+    let user_agent = env.new_string(&network.user_agent)?;
+    let referrer = env.new_string(&network.referrer)?;
+    let origin = match network.origin {
+        Some(origin) => env.new_string(origin)?.into(),
+        None => JObject::null(),
+    };
+    env.new_object(
+        "com/shenss/rliven/Media3Video$DirectSource",
+        "(Ljava/lang/String;Ljava/lang/String;ZILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        &[
+            JValue::Object(&url),
+            JValue::Object(&audio),
+            JValue::Bool(hls.into()),
+            JValue::Int(live_segments),
+            JValue::Object(&user_agent),
+            JValue::Object(&referrer),
+            JValue::Object(&origin),
+        ],
+    )
 }
 
 impl NativeComponent for Media3Video {

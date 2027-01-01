@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist;
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist;
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser;
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory;
+import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.upstream.ParsingLoadable;
 
@@ -61,6 +62,7 @@ public final class Media3Video extends FrameLayout {
     private boolean muted;
     private boolean loaded;
     private boolean directHls;
+    private boolean directDash;
     private boolean buffering;
     private boolean sizeReportedZero;
     private long duration;
@@ -93,9 +95,17 @@ public final class Media3Video extends FrameLayout {
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY) {
                 if (!loaded) {
+                    ExoPlayer current = player;
+                    if (directDash && current != null && (!canSeek(current)
+                            || !current.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)
+                            || !current.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_AUDIO))) {
+                        current.stop();
+                        emitBuffer(false);
+                        send("error", "{\"code\":\"DIRECT_UNAVAILABLE\",\"message\":\"音视频分轨直连不可用。\"}");
+                        return;
+                    }
                     loaded = true;
                     duration = usableDuration();
-                    ExoPlayer current = player;
                     if (current != null && pendingSeek != C.TIME_UNSET) {
                         if (canSeek(current)) {
                             current.seekTo(pendingSeek);
@@ -230,12 +240,15 @@ public final class Media3Video extends FrameLayout {
 
     private static final class DirectSource {
         final String url;
+        final String audioUrl;
         final boolean hls;
         final int liveSegments;
         final DataSource.Factory http;
 
-        DirectSource(String url, boolean hls, int liveSegments, String userAgent, String referrer, String origin) {
+        DirectSource(String url, String audioUrl, boolean hls, int liveSegments,
+                     String userAgent, String referrer, String origin) {
             this.url = url;
+            this.audioUrl = audioUrl;
             this.hls = hls;
             this.liveSegments = liveSegments;
             Map<String, String> headers = new HashMap<>();
@@ -248,12 +261,12 @@ public final class Media3Video extends FrameLayout {
             http = new ResolvingDataSource.Factory(upstream, request -> {
                 String scheme = request.uri.getScheme();
                 if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                    throw new IOException("不支持的直播协议");
+                    throw new IOException("不支持的媒体协议");
                 }
                 ProxySelector selector = ProxySelector.getDefault();
                 if (selector != null) {
                     for (Proxy proxy : selector.select(URI.create(request.uri.toString()))) {
-                        if (proxy.type() != Proxy.Type.DIRECT) throw new IOException("直播需要中继");
+                        if (proxy.type() != Proxy.Type.DIRECT) throw new IOException("当前代理需要中继");
                     }
                 }
                 return request;
@@ -268,11 +281,12 @@ public final class Media3Video extends FrameLayout {
         if (source.startsWith("rlive-")) {
             direct = resolveDirect(source, mode);
             if (direct == null) {
-                send("error", "{\"code\":\"DIRECT_UNAVAILABLE\",\"message\":\"直播直连暂不可用。\"}");
+                send("error", "{\"code\":\"DIRECT_UNAVAILABLE\",\"message\":\"媒体直连暂不可用。\"}");
                 return;
             }
         }
-        directHls = direct != null && direct.hls;
+        directHls = direct != null && direct.hls && "live".equals(mode);
+        directDash = direct != null && direct.audioUrl != null;
         player = new ExoPlayer.Builder(getContext())
                 .setLoadControl(loadControl())
                 .setHandleAudioBecomingNoisy(!"preview".equals(mode))
@@ -284,8 +298,9 @@ public final class Media3Video extends FrameLayout {
         send("loadStart", "{}");
         Uri uri = Uri.parse(direct == null ? source : direct.url);
         if (direct != null) {
-            MediaItem item = new MediaItem.Builder().setUri(uri)
-                    .setMimeType(direct.hls ? MimeTypes.APPLICATION_M3U8 : MimeTypes.VIDEO_FLV).build();
+            String mime = direct.hls ? MimeTypes.APPLICATION_M3U8
+                    : "live".equals(mode) ? MimeTypes.VIDEO_FLV : MimeTypes.VIDEO_MP4;
+            MediaItem item = new MediaItem.Builder().setUri(uri).setMimeType(mime).build();
             if (direct.hls) {
                 HlsMediaSource.Factory factory = new HlsMediaSource.Factory(direct.http);
                 if (direct.liveSegments > 0) {
@@ -293,7 +308,15 @@ public final class Media3Video extends FrameLayout {
                 }
                 player.setMediaSource(factory.createMediaSource(item));
             } else {
-                player.setMediaSource(new ProgressiveMediaSource.Factory(direct.http).createMediaSource(item));
+                ProgressiveMediaSource.Factory factory = new ProgressiveMediaSource.Factory(direct.http);
+                ProgressiveMediaSource primary = factory.createMediaSource(item);
+                if (directDash) {
+                    MediaItem audio = new MediaItem.Builder().setUri(direct.audioUrl)
+                            .setMimeType(MimeTypes.AUDIO_MP4).build();
+                    player.setMediaSource(new MergingMediaSource(true, primary, factory.createMediaSource(audio)));
+                } else {
+                    player.setMediaSource(primary);
+                }
             }
         } else if ("127.0.0.1".equals(uri.getHost()) && "index.m3u8".equals(uri.getLastPathSegment())) {
             HlsMediaSource.Factory factory = new HlsMediaSource.Factory(new DefaultDataSource.Factory(getContext()))

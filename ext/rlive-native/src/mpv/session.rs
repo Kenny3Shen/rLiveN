@@ -1,5 +1,6 @@
 use super::ffi::{Api, check};
 use crate::live::direct::{self, Format};
+use crate::video::direct as vod;
 use nsh_platform_windows::ComponentContext;
 use rlive_settings::proxy::DIRECT_FFMPEG_PROXY;
 use serde_json::{Value, json};
@@ -146,9 +147,8 @@ impl Player {
         Ok(())
     }
 
-    fn configure_direct(&self, source: &direct::Source) -> Result<(), String> {
-        let network = &source.network;
-        if source.format.is_hls() || network.proxy == DIRECT_FFMPEG_PROXY {
+    fn configure_network(&self, network: &direct::Network, hls: bool) -> Result<(), String> {
+        if hls || network.proxy == DIRECT_FFMPEG_PROXY {
             self.disable_optional(c"curl-enabled")?;
         }
         self.set(c"http-proxy", &network.proxy)?;
@@ -159,25 +159,44 @@ impl Player {
         }
         self.set(c"tls-verify", "yes")?;
         self.set(c"demuxer", "lavf")?;
+        if hls {
+            self.set(c"demuxer-lavf-format", "hls")?;
+            self.set(
+                c"stream-lavf-o",
+                r#"protocol_whitelist="http,https,tcp,tls,httpproxy""#,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn configure_live(&self, source: &direct::Source) -> Result<(), String> {
+        self.configure_network(&source.network, source.format.is_hls())?;
         match source.format {
             Format::Flv => self.set(c"demuxer-lavf-format", "flv"),
-            Format::Hls | Format::HlsTs | Format::HlsFmp4 => {
-                self.set(c"demuxer-lavf-format", "hls")?;
-                self.set(
-                    c"stream-lavf-o",
-                    r#"protocol_whitelist="http,https,tcp,tls,httpproxy""#,
-                )?;
-                if source.format == Format::Hls {
-                    return Ok(());
-                }
-                let options = if source.format == Format::HlsTs {
-                    "prefer_x_start=0,live_start_index=-2"
-                } else {
-                    "prefer_x_start=0"
-                };
-                self.set(c"demuxer-lavf-o", options)
-            }
+            Format::Hls => Ok(()),
+            Format::HlsTs => self.set(c"demuxer-lavf-o", "prefer_x_start=0,live_start_index=-2"),
+            Format::HlsFmp4 => self.set(c"demuxer-lavf-o", "prefer_x_start=0"),
         }
+    }
+
+    fn configure_vod(&self, source: &vod::Source) -> Result<(), String> {
+        self.configure_network(&source.network, source.hls)?;
+        if !source.hls {
+            self.set(c"demuxer-lavf-format", "mov")?;
+        }
+        if let Some(audio) = &source.audio {
+            let url = CString::new(audio.as_str()).map_err(|_| "无效的音轨地址")?;
+            let args = [
+                c"change-list".as_ptr(),
+                c"audio-files".as_ptr(),
+                c"append".as_ptr(),
+                url.as_ptr(),
+                ptr::null(),
+            ];
+            check(unsafe { (self.api.command)(self.handle, args.as_ptr()) })?;
+            self.set(c"aid", "1")?;
+        }
+        Ok(())
     }
 
     fn number(&self, name: &CStr) -> Option<f64> {
@@ -193,12 +212,12 @@ impl Player {
         (result >= 0 && number.is_finite() && number >= 0.0).then_some(number)
     }
 
-    fn seekable(&self) -> bool {
+    fn flag(&self, name: &CStr) -> bool {
         let mut flag = 0_i32;
         let result = unsafe {
             (self.api.get_property)(
                 self.handle,
-                c"seekable".as_ptr(),
+                name.as_ptr(),
                 MPV_FORMAT_FLAG,
                 ptr::from_mut(&mut flag).cast(),
             )
@@ -226,10 +245,15 @@ impl Player {
     }
 }
 
+enum Direct {
+    Live(Arc<direct::Source>),
+    Vod(Arc<vod::Source>),
+}
+
 struct Session<'a> {
     player: &'a Player,
     ctx: &'a ComponentContext,
-    direct: Option<Arc<direct::Source>>,
+    direct: Option<Direct>,
     source: Option<String>,
     mode: String,
     paused: bool,
@@ -273,10 +297,13 @@ impl<'a> Session<'a> {
 
     fn cancelled(&self) -> bool {
         self.player.stopped()
-            || self
-                .direct
-                .as_ref()
-                .is_some_and(|stream| stream.closed() || self.mode != "live")
+            || match &self.direct {
+                Some(Direct::Live(stream)) => stream.closed() || self.mode != "live",
+                Some(Direct::Vod(stream)) => {
+                    stream.closed() || !matches!(self.mode.as_str(), "vod" | "short")
+                }
+                None => false,
+            }
     }
 
     fn listen(&mut self, rx: Receiver<Message>) -> Result<(), String> {
@@ -302,11 +329,19 @@ impl<'a> Session<'a> {
                 && let Some(source) = self.source.take()
             {
                 if let Some(stream) = direct::resolve(&source, &self.mode) {
-                    self.direct = Some(Arc::clone(&stream));
-                    if self.load(stream.url.as_str(), Some(&stream)).is_err() {
+                    self.direct = Some(Direct::Live(Arc::clone(&stream)));
+                    if self.load(stream.url.as_str()).is_err() {
                         if !self.cancelled() {
                             self.ctx
                                 .emit("error", json!({"message": "无法打开直播线路。"}));
+                        }
+                        return Ok(());
+                    }
+                } else if let Some(stream) = vod::resolve(&source, &self.mode) {
+                    self.direct = Some(Direct::Vod(Arc::clone(&stream)));
+                    if self.load(stream.url.as_str()).is_err() {
+                        if !self.cancelled() {
+                            self.vod_error("无法打开点播源。");
                         }
                         return Ok(());
                     }
@@ -319,11 +354,11 @@ impl<'a> Session<'a> {
                 }) {
                     self.player.disable_optional(c"curl-enabled")?;
                     self.player.set(c"http-proxy", DIRECT_FFMPEG_PROXY)?;
-                    self.load(&source, None)?;
+                    self.load(&source)?;
                 } else {
                     self.ctx.emit(
                         "error",
-                        json!({"message": "播放地址无效或直播会话已关闭。"}),
+                        json!({"message": "播放地址无效或播放会话已关闭。"}),
                     );
                     return Ok(());
                 }
@@ -343,7 +378,17 @@ impl<'a> Session<'a> {
                     MPV_EVENT_SHUTDOWN | MPV_EVENT_QUEUE_OVERFLOW => {
                         return Err("播放器会话异常中止".into());
                     }
-                    MPV_EVENT_FILE_LOADED => self.metadata(),
+                    MPV_EVENT_FILE_LOADED => {
+                        if let Some(Direct::Vod(stream)) = &self.direct
+                            && stream.audio.is_some()
+                            && (!self.player.flag(c"current-tracks/audio/external")
+                                || self.player.number(c"current-tracks/video/id").is_none())
+                        {
+                            self.vod_error("DASH 音视频轨道未能同时加载。");
+                            return Ok(());
+                        }
+                        self.metadata();
+                    }
                     MPV_EVENT_VIDEO_RECONFIG if self.loaded => self.metadata(),
                     MPV_EVENT_SEEK => self.playing = false,
                     MPV_EVENT_PLAYBACK_RESTART => {
@@ -368,6 +413,8 @@ impl<'a> Session<'a> {
                             MPV_ERROR_AO_INIT_FAILED | MPV_ERROR_VO_INIT_FAILED
                         ) {
                             return Err("播放器无法初始化音视频输出".into());
+                        } else if matches!(&self.direct, Some(Direct::Vod(_))) {
+                            self.vod_error("播放器无法打开或解码此媒体。");
                         } else {
                             self.ctx.emit("error", json!({"code": format!("MPV_{}", end.error), "message": "播放器无法打开或解码此媒体。"}));
                         }
@@ -379,7 +426,14 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn load(&mut self, source: &str, direct: Option<&direct::Source>) -> Result<(), String> {
+    fn vod_error(&self, message: &str) {
+        self.ctx.emit(
+            "error",
+            json!({"code": "DIRECT_UNAVAILABLE", "message": message}),
+        );
+    }
+
+    fn load(&mut self, source: &str) -> Result<(), String> {
         let source = CString::new(source).map_err(|_| "无效的媒体地址")?;
         let (cache, bytes, back) = match self.mode.as_str() {
             "preview" => ("3", "8MiB", "1MiB"),
@@ -393,9 +447,12 @@ impl<'a> Session<'a> {
         if self.mode == "preview" {
             self.player.set(c"panscan", "1")?;
         }
-        if let Some(stream) = direct {
-            self.player.configure_direct(stream)?;
+        if let Some(Direct::Live(stream)) = &self.direct {
+            self.player.configure_live(stream)?;
         } else if self.can_seek() {
+            if let Some(Direct::Vod(stream)) = &self.direct {
+                self.player.configure_vod(stream)?;
+            }
             self.player.set(c"keep-open", "yes")?;
             for (id, name, format) in [
                 (DURATION, c"duration", MPV_FORMAT_DOUBLE),
@@ -415,7 +472,7 @@ impl<'a> Session<'a> {
         }
         self.apply_mute()?;
         if self.cancelled() {
-            return Err("直播会话已关闭".into());
+            return Err("播放会话已关闭".into());
         }
         self.ctx.emit("loadStart", json!({}));
         self.buffer(true);
@@ -486,7 +543,7 @@ impl<'a> Session<'a> {
         };
         let width = dimension(c"dwidth", c"width");
         let height = dimension(c"dheight", c"height");
-        let duration = if self.can_seek() && self.player.seekable() {
+        let duration = if self.can_seek() && self.player.flag(c"seekable") {
             self.player
                 .number(c"duration")
                 .filter(|time| *time > 0.0)
@@ -561,10 +618,8 @@ impl<'a> Session<'a> {
         }
         self.last_progress = Some(Instant::now());
         let mut progress = json!({"currentTime": current, "duration": self.duration});
-        if self
-            .direct
-            .as_ref()
-            .is_some_and(|source| source.format == Format::HlsTs)
+        if let Some(Direct::Live(source)) = &self.direct
+            && source.format == Format::HlsTs
             && let Some(ahead) = self.player.number(c"demuxer-cache-duration")
         {
             progress["cacheAheadSeconds"] = json!(ahead);

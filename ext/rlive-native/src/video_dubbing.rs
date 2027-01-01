@@ -199,15 +199,12 @@ impl VideoDubbing {
         if cues.is_empty() {
             return Err("当前视频没有可用的字幕".into());
         }
-        let playback_url = if voice == "custom" {
+        let playback_id = if voice == "custom" {
             let session_id = playback_session.trim();
             if session_id.is_empty() {
                 return Err("当前视频尚未就绪，请稍后重试。".into());
             }
-            Some(
-                crate::video::playback_audio_url(session_id)
-                    .ok_or_else(|| "视频播放会话已结束，请重新开启配音。".to_string())?,
-            )
+            Some(session_id.to_owned())
         } else {
             None
         };
@@ -234,7 +231,7 @@ impl VideoDubbing {
                 source,
                 &model,
                 &provider,
-                playback_url.as_deref(),
+                playback_id.as_deref(),
                 position,
             )
         })?;
@@ -292,17 +289,18 @@ fn synthesize(
     source: TtsLanguage,
     model: &str,
     provider: &str,
-    playback_url: Option<&str>,
+    playback_id: Option<&str>,
     position: f64,
 ) -> Result<(), String> {
     let runtime = crate::network::runtime()?;
     let settings =
         crate::settings::configured_preserved_settings().map_err(|error| error.to_string())?;
     let route = settings.proxy_route();
-    let reference = if let Some(playback_url) = playback_url {
+    let reference = if let Some(playback_id) = playback_id {
         session.message("正在提取视频原声…".into());
+        let playback_url = runtime.block_on(crate::video::playback_audio_url(playback_id))?;
         let session = session.clone();
-        Some(clip::extract(playback_url, position, &cues, move || {
+        Some(clip::extract(&playback_url, position, &cues, move || {
             session.state().stopped
         })?)
     } else {

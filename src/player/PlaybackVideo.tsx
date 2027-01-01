@@ -1,4 +1,5 @@
-import { Image, nativeComponent, platform, signal, split, Video, type NativeComponentRef, type VideoProps, type VideoRef } from "nsh";
+import { cleanup, Image, nativeComponent, platform, signal, split, Video, type NativeComponentRef, type VideoProps, type VideoRef } from "nsh";
+import { Video as NativeVideo } from "rlive-native";
 
 export type PlaybackProgress = Parameters<NonNullable<VideoProps["onProgress"]>>[0] & {
   cacheAheadSeconds?: number;
@@ -29,16 +30,76 @@ const Media3Video = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/
 const MpvVideo = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/MpvVideo", playbackSpec);
 
 export function PlaybackVideo(props: PlaybackVideoProps) {
-  if (platform.os === "android") return NativePlayback(props);
-  if (platform.os !== "windows") {
+  if (platform.os !== "windows" && platform.os !== "android") {
     const [, videoProps] = split(props, ["mode"]);
     return <Video {...videoProps} />;
   }
 
-  const role = () => props.role ?? (props.accessibilityLabel ? "region" : undefined);
+  if (platform.os === "android" && props.mode !== "vod" && props.mode !== "short") return NativePlayback(props);
+  const role = () => props.role ?? (platform.os === "windows" && props.accessibilityLabel ? "region" : undefined);
   return (
     <Each of={[props.src]} key={(url) => url}>
-      {(url) => <NativePlayback {...props} src={url()} role={role()} />}
+      {(url) => {
+        const handle = url();
+        return handle?.startsWith("rlive-vod:")
+          ? <DirectPlayback {...props} handle={handle} role={role()} />
+          : <NativePlayback {...props} src={handle} role={role()} />;
+      }}
+    </Each>
+  );
+}
+
+function DirectPlayback(props: PlaybackVideoProps & { handle: string }) {
+  const [own, shared] = split(props, ["handle", "src", "ref", "onError", "onLoad", "onProgress"]);
+  const source = signal(own.handle);
+  let disposed = false;
+  let switching = false;
+  let position = 0;
+  cleanup(() => { disposed = true; });
+
+  return (
+    <Each of={[source()]} key={(url) => url}>
+      {(url) => {
+        const src = url();
+        const direct = src === own.handle;
+        let restore = !direct;
+        let video: VideoRef | undefined;
+        const current = () => !disposed && !switching && own.src === own.handle && src === source();
+        return (
+          <NativePlayback
+            {...shared}
+            src={src}
+            ref={(node) => {
+              video = node;
+              if (typeof own.ref === "function") own.ref(node);
+            }}
+            onProgress={(event) => {
+              if (!current()) return;
+              if (direct && Number.isFinite(event.currentTime)) position = event.currentTime;
+              own.onProgress?.(event);
+            }}
+            onLoad={(event) => {
+              if (!current()) return;
+              if (restore && position > 0) video?.seek(position);
+              restore = false;
+              own.onLoad?.(event);
+            }}
+            onError={(event) => {
+              if (!current()) return;
+              if (!direct) return own.onError?.(event);
+              switching = true;
+              shared.onBuffer?.({ isBuffering: true });
+              void NativeVideo.fallback(src).then((relay) => {
+                if (disposed || own.src !== src) return;
+                switching = false;
+                source.set(relay);
+              }, () => {
+                if (!disposed && own.src === src) own.onError?.(event);
+              });
+            }}
+          />
+        );
+      }}
     </Each>
   );
 }
