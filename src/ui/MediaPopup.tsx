@@ -3,6 +3,7 @@ import { Menu, MenuItem, MenuSeparator, Popover, type MenuProps, type PopoverPro
 import { currentWindow } from "nsh/desktop";
 import { isMobile } from "../shell/device";
 import { Button } from "./Button";
+import { Badge } from "./Badge";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { Sheet } from "./Sheet";
@@ -377,6 +378,8 @@ export function MediaMenuSeparator() {
 
 export function MediaMenuOption(props: {
   label: string;
+  badge?: string;
+  accessibilityLabel?: string;
   /** compact 沿用直播播放设置的 28px 行与标签字重；默认保留字幕菜单尺寸。 */
   size?: "default" | "compact";
   /** tile 用于等宽多列选项，收紧内距以保留标签和选中标记。 */
@@ -394,12 +397,20 @@ export function MediaMenuOption(props: {
       checked={props.checked}
       disabled={props.disabled}
       testID={props.testID}
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       onSelect={props.onSelect}
       class={`${platform.desktop ? (props.size === "compact" ? "h-7" : "min-h-8") : "min-h-12"} flex-row items-center ${props.layout === "tile" ? "min-w-0 gap-1 px-1.5" : "gap-2 px-2.5"} rounded-lg checked:bg-media-control-hover hover:bg-media-control-hover focus:bg-media-control-hover active:bg-media-control-hover focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${colorMotion}`}
     >
       <Text class={`min-w-0 flex-1 text-sm text-media-controls-foreground ${props.size === "compact" ? "truncate font-medium" : ""}`}>{props.label}</Text>
-      <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
+      <If when={props.badge}>
+        <View class="shrink-0 flex-row items-center gap-2" accessibilityElementsHidden>
+          <Badge label={props.badge!} tone="media" class="w-20 shrink-0 items-center" />
+          <View class="w-3.5 items-center">
+            <If when={props.checked}><Icon name="check" size={14} tone="media" /></If>
+          </View>
+        </View>
+      </If>
+      <If when={!props.badge && props.checked}><Icon name="check" size={14} tone="media" /></If>
       <If when={props.submenu}><Icon name="chevron-right" size={14} tone="media" /></If>
     </MenuItem>
   );

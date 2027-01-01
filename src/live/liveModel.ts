@@ -264,6 +264,15 @@ export function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+export const BILIBILI_NETWORK_ERROR = "RLIVE_BILIBILI_NETWORK";
+
+export function normalizeLiveRoomError(error: unknown) {
+  const message = errorMessage(error, "");
+  const prefix = BILIBILI_NETWORK_ERROR + ": ";
+  if (!message.startsWith(prefix)) return error;
+  return Object.assign(new Error(message.slice(prefix.length)), { code: BILIBILI_NETWORK_ERROR });
+}
+
 const MISSING_HISTORY_DATABASE = "history_database_missing";
 
 /** 首次使用尚无本机数据库时，平台设置沿用“全部启用”的默认值。 */

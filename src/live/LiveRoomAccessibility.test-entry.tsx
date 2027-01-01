@@ -195,11 +195,12 @@ function TestEntry() {
     composer?: boolean;
     mediaUrl?: string;
     holdSwitch?: boolean;
+    sourceSwitch?: boolean;
   };
   if (params.captionTest) return <CaptionTestEntry />;
   if (params.selfEchoTest) return <DanmakuEchoTestEntry count={params.chatCount ?? 1} />;
   const sample = Application.launch().args.find((arg) => /^http:\/\/127\.0\.0\.1:\d{1,5}\//.test(arg));
-  const target: LiveRoomTarget = params.composer ? { ...TARGET, siteId: "bilibili" } : TARGET;
+  const target: LiveRoomTarget = params.composer || params.sourceSwitch ? { ...TARGET, siteId: "bilibili" } : TARGET;
   const calls = signal<string[]>([]);
   const attempt = signal(0);
   const switchPending = signal(false);
@@ -252,10 +253,24 @@ function TestEntry() {
     browse: async () => ({ items: [], hasMore: false }),
     categories: async () => [],
     categoryRooms: async () => ({ items: [], hasMore: false }),
-    openRoom: async (_target, quality) => {
+    openRoom: async (_target, quality, sourceId) => {
       const next = attempt() + 1;
       attempt.set(next);
       record(`open:${quality ?? "initial"}:${next}`);
+      if (params.sourceSwitch) {
+        record(`source:${sourceId ?? "initial"}`);
+        if (next === 2) throw new Error("该线路已不可用，请重新打开直播间");
+        return {
+          ...sessionFor(sourceId ? NEW_PLAYBACK_URL : OLD_PLAYBACK_URL, true, "720p", QUALITIES),
+          sources: [
+            { id: "ts", label: "线路1", hlsFormat: "ts" },
+            { id: "fmp4", label: "线路2", hlsFormat: "fmp4" },
+            { id: "flv", label: "FLV 直连", flvDirect: true },
+          ],
+          selectedSourceId: sourceId ?? "flv",
+          directProtocol: sourceId ? "hls" : "flv",
+        };
+      }
       if (next === 1) {
         return sessionFor(params.mediaUrl ?? sample ?? OLD_PLAYBACK_URL, true, "720p", QUALITIES);
       }

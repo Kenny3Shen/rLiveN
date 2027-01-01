@@ -37,9 +37,10 @@
 - 搜索用 `x/web-interface/search/type?search_type=live`，响应里 `data.result.live_room` 是在播房间、`data.result.live_user` 是命中关键词的主播（多数未开播）。两个数组都收，按 `roomid` 去重，开播状态取条目自身的 `live_status == 1` 而不是按它来自哪个数组。`live_user` 不带直播标题和封面，封面退回主播头像 `uface`，标题留空。`live_user` 不受 `page` 影响（实测同一关键词第 1~3 页返回完全相同的一批主播），因此只在第一页读它，翻页也只看 `live_room` 的条数，否则滚动永不停止。
 - 房间详情会解析真实 `room_id`，因此短号、展示号和发送所需的真实房间号不会混用。
 - 播放地址与短时签名不进入前端持久化缓存；刷新房间或切换清晰度时重新获取。
-- Windows libmpv 的匿名直播间可在一次 `getRoomPlayInfo` 中请求 `protocol=0,1&format=0,1,2&codec=0&platform=web`。画质列表以 HLS 的 `accept_qn` 为准；联合响应格式异常或缺 HLS 时只补一次纯 HLS 查询，不为登录、权限、限流或明确的房间状态错误追加协议查询。登录播放仍只请求 HLS。
+- Windows libmpv 的匿名直播间可在一次 `getRoomPlayInfo` 中请求 `protocol=0,1&format=0,1,2&codec=0&platform=web`。画质列表以 HLS 的 `accept_qn` 为准；联合响应格式异常或缺 HLS 时只补一次纯 HLS 查询，不为登录、权限、限流或明确的房间状态错误追加协议查询。登录播放仍只请求 HLS；Web Cookie 仅用于播放信息接口，不交给 libmpv。登录返回的 HLS 也可按相同画质和代理条件直读，媒体请求头必须只有公开的 `User-Agent` 和 `Referer`。账号来源的直连句柄不支持复制上游地址。
 - 首次解析只有在 HLS 可用、请求和所选的 `qn` 与所有 TS、fMP4 HLS 的 `current_qn` 一致时才允许直连。自动选线优先同档 `http_stream/flv/avc`，没有合适 FLV 则复用同次解析的 HLS。手动或记忆线路按 HLS 身份匹配。实际档位缺失或混杂时不推断，保留中继路径。
 - FLV 直连失败时重新请求 `protocol=1&format=1,2`，优先直读同画质 fMP4 HLS；HLS 直连失败时再取同画质 HLS 建立中继。每次按 `current_qn` 过滤，已指定的线路须匹配同一格式和 CDN origin。没有匹配项时提示重试，不静默降档。代理和字幕限制见[播放器技术文档](播放器技术文档.md#b-站直播直连)。
+- 手动切线与失败后的自动回退分开处理。平台可能在同一画质下返回不同的 HLS CDN；仅手动切换时允许用本次新出现的同格式线路替代消失的选项。没有同格式替代项时保留原流。匿名直连切线重新使用同档联合请求，有合格 FLV 时可从 HLS 切回；登录、代理和字幕的限制不变。
 - `getRoomPlayInfo` 没有有效播放对象（`playurl` 缺失、`null` 或非对象）时不再静默通过：只按明确的 `live_status` 0 / 2 判为未开播 / 轮播，只按明确的布尔 `is_locked`、`encrypted` 且 `pwd_verified` 非 true、`is_hidden` 判为受限 / 不可见；字段缺失、类型不符或形状未知一律保留可重试的 `bilibili_play_info`，不臆测未开播或上锁，qualities 与 urls 两条解析链路在这一类上给出同一分类。`playurl` 是对象但没有可用清晰度或线路时，同样先按上述明确业务状态分类，未开播、轮播、受限、不可见在两条链路上同码；`live_status` 为 1 却缺 `accept_qn` / `stream` 等未知情况不承诺同码，qualities 保留可重试的 `bilibili_play_qualities_empty`，urls 用可重试的 `bilibili_play_info`。诊断 WARN 只记录数字房间号、`live_status`、JSON 形状与错误分类，不记录响应正文、query、Cookie 或上游 message；响应 JSON 解析失败时两条链路都返回固定中文文案，不带 serde 原文，`scope` 只进日志字段。该接口仅在 429 时按原有 800 / 1600ms 重试两次，其他错误立即失败；鉴权仍只认 Web Cookie，TV 凭据白名单不变。
 - 可用清晰度与线路以上游下发为准，会随直播状态、账号、地区和平台策略变化。**播放地址会受登录态影响**：实测同一房间匿名请求 `current_qn=250`（最低档），带 Web Cookie 才默认 `current_qn=10000`（原画），因此这条链路必须保留 Web Cookie。
 

@@ -3,6 +3,53 @@ import { expect, open, test } from "nsh/test";
 const OLD_PLAYBACK_URL = "https://example.com/live-old.m3u8";
 const NEW_PLAYBACK_URL = "https://example.com/live-new.m3u8";
 
+test("播放设置读出协议，切线失败保留原流，重试按线路 ID 选中同一项", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { sourceSwitch: true } },
+    platform: "windows",
+    width: 960,
+    height: 600,
+    reducedMotion: true,
+  });
+  const trigger = "id:live-playback-settings";
+  const flv = "role:menuitemradio[FLV 直连]";
+  const fmp4 = "role:menuitemradio[线路1 HLS fMP4]";
+  const ts = "role:menuitemradio[线路2 HLS TS]";
+  const callLog = () => app.texts().join("\n");
+  await app.waitFor("id:live-native-video");
+  await app.press(trigger);
+  await app.waitFor("id:live-line-options");
+  const badgeCenters = () => ["HLS TS", "HLS fMP4", "FLV"].map((text) => {
+    const badge = app.layout("text:" + text);
+    expect(badge?.clipped).toBe(false);
+    return badge!.x + badge!.width / 2;
+  });
+  const centers = badgeCenters();
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+  expect(app.accessibility(flv)?.checked).toBe("true");
+  expect(app.accessibility(ts)?.checked).toBe("false");
+  expect(app.layout(flv)!.y).toBeLessThan(app.layout(fmp4)!.y);
+  expect(app.layout(fmp4)!.y).toBeLessThan(app.layout(ts)!.y);
+  await app.press(fmp4);
+  await app.waitFor("id:live-source-retry");
+  expect(callLog()).toContain("线路切换失败，仍使用原线路。该线路已不可用，请重新打开直播间");
+  expect(callLog()).not.toContain(`close:${OLD_PLAYBACK_URL}`);
+  await app.press(trigger);
+  await app.waitFor(flv);
+  expect(app.accessibility(flv)?.checked).toBe("true");
+  await app.keyboard.press("escape");
+  await app.waitFor(flv, { state: "gone" });
+  await app.press("id:live-source-retry");
+  await app.waitUntil(() => callLog().includes(`close:${OLD_PLAYBACK_URL}`));
+  expect(callLog().split("source:fmp4")).toHaveLength(3);
+  expect(app.shows("id:live-source-error")).toBe(false);
+  await app.press(trigger);
+  await app.waitFor(fmp4);
+  expect(app.accessibility(fmp4)?.checked).toBe("true");
+  await app.setColorScheme("dark");
+  expect(badgeCenters()).toEqual(centers);
+}, 15_000);
+
 test("画质切换返回空会话时保留原流，重试成功后才释放旧中继", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     platform: "windows",

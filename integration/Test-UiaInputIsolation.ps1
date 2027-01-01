@@ -14,7 +14,9 @@ param(
     [ValidateSet('TS', 'fMP4')][string] $BilibiliHlsFormat,
     [ValidateRange(5, 300)][int] $BilibiliObserveSeconds = 5,
     [switch] $BilibiliProxyOff,
-    [switch] $CheckBilibiliFallback
+    [switch] $CheckBilibiliFallback,
+    [string[]] $BilibiliSwitchLine,
+    [ValidateRange(1, 65535)][int] $BilibiliRecoveryProxyPort
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +45,7 @@ if ($CheckRecordingReplay) {
     $samplePath = Join-Path $PSScriptRoot 'media-probe/sample.mp4'
     if (!(Test-Path -LiteralPath $samplePath -PathType Leaf)) { throw '请先运行 integration/media-probe/Prepare-Sample.ps1。' }
 }
-if (($CheckBilibiliFallback -or $BilibiliHlsFormat) -and (!$BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+if (($CheckBilibiliFallback -or $BilibiliHlsFormat -or $BilibiliSwitchLine) -and (!$BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
     throw '检查 B 站直连格式或回退需指定 -BilibiliRoomId 且启用 libmpv。'
 }
 if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSeconds')) -and !$BilibiliRoomId) {
@@ -51,6 +53,12 @@ if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSecond
 }
 if ($CheckBilibiliFallback -and $BilibiliHlsFormat) {
     throw '逐级回退检查需要自动选线，不能指定 HLS 格式。'
+}
+if ($BilibiliSwitchLine -and ($CheckBilibiliFallback -or $BilibiliHlsFormat)) {
+    throw '手动切线检查从自动选线开始，不能同时启用逐级回退检查或指定初始 HLS 格式。'
+}
+if ($BilibiliRecoveryProxyPort -and (!$CheckBilibiliFallback -or $BilibiliProxyOff)) {
+    throw '断网恢复检查需要 -CheckBilibiliFallback 且不能关闭代理。'
 }
 if (!$useDebugBackground) {
     if (!$Exe) {
@@ -372,6 +380,61 @@ public sealed class RliveRawUia : IDisposable {
 '@
 }
 
+if ($BilibiliRecoveryProxyPort -and !('RliveTestConnection' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class RliveTestConnection : IDisposable {
+    readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+    readonly int upstreamPort;
+    volatile CancellationTokenSource online = new CancellationTokenSource();
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+
+    public RliveTestConnection(int port) {
+        upstreamPort = port;
+        listener.Start();
+        _ = Listen();
+    }
+
+    async Task Listen() {
+        try {
+            while (true) {
+                var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                _ = Forward(client, online.Token);
+            }
+        } catch (ObjectDisposedException) {
+        } catch (SocketException) {}
+    }
+
+    async Task Forward(TcpClient client, CancellationToken connection) {
+        using (client)
+        using (var proxy = new TcpClient()) {
+            if (connection.IsCancellationRequested) return;
+            try {
+                await proxy.ConnectAsync(IPAddress.Loopback, upstreamPort, connection).ConfigureAwait(false);
+                var local = client.GetStream();
+                var remote = proxy.GetStream();
+                await Task.WhenAny(local.CopyToAsync(remote, connection), remote.CopyToAsync(local, connection))
+                    .ConfigureAwait(false);
+            } catch (OperationCanceledException) {
+            } catch (SocketException) {}
+        }
+    }
+
+    public void Disconnect() => online.Cancel();
+    public void Reconnect() => online = new CancellationTokenSource();
+    public void Dispose() {
+        listener.Stop();
+        Disconnect();
+    }
+}
+'@
+}
+
 function Get-ForegroundSnapshot {
     $handle = [RliveUiaIsolationNative]::GetForegroundWindow()
     $point = [RliveUiaPoint]::new()
@@ -584,8 +647,9 @@ function Assert-PlaybackIsolation([pscustomobject] $Baseline, [string] $Step) {
     }
 }
 
-function Invoke-PlaybackControl([string] $Id, [pscustomobject] $Baseline) {
-    $button = Find-Control $Id -Baseline $Baseline
+function Invoke-PlaybackControl([string] $Id, [pscustomobject] $Baseline, [switch] $ByName) {
+    $property = if ($ByName) { 'Name' } else { 'AutomationId' }
+    $button = Find-Control $Id -Property $property -Baseline $Baseline
     try {
         Assert-IsolationNow $Baseline "准备操作 $Id"
         $script:uia.Invoke($button)
@@ -595,6 +659,39 @@ function Invoke-PlaybackControl([string] $Id, [pscustomobject] $Baseline) {
 }
 
 $bilibiliClockPattern = '原生播放器媒体时钟已推进，相对耗时 (?<elapsed>\d+) 毫秒，加载起点 Unix 毫秒 (?<start>\d+)'
+
+function Test-BilibiliSwitchLines([pscustomobject] $Baseline) {
+    $path = Join-Path $dbDirectory 'nsh-logs/rlive.log'
+    $menuOpen = $true
+    foreach ($line in $BilibiliSwitchLine) {
+        $expected = switch -Regex ($line) {
+            '^线路\d+ HLS TS$' { 'TS HLS' }
+            '^线路\d+ HLS fMP4$' { 'fMP4 HLS' }
+            '^FLV 直连$' { 'FLV' }
+            default { throw "无法识别线路名称：$line" }
+        }
+        $before = [regex]::Matches((Get-Content -Raw -LiteralPath $path), $bilibiliClockPattern)
+        if (!$menuOpen) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
+        Invoke-PlaybackControl $line $Baseline -ByName
+        $menuOpen = $false
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        do {
+            Assert-PlaybackIsolation $Baseline "等待 $line 起播"
+            $log = Get-Content -Raw -LiteralPath $path
+            $after = [regex]::Matches($log, $bilibiliClockPattern)
+            if ($after.Count -gt $before.Count) { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTime]::UtcNow -lt $deadline)
+        $routes = [regex]::Matches($log, 'B 站 (FLV|fMP4 HLS|TS HLS) 直连已就绪')
+        if ($after.Count -ne $before.Count + 1 -or $after[-1].Groups['start'].Value -eq $before[-1].Groups['start'].Value -or
+            !$routes.Count -or $routes[-1].Groups[1].Value -ne $expected -or $log.Contains('直连切换') -or
+            $log.Contains('直播中继已就绪')) {
+            $stages = [regex]::Matches($log, 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
+            throw "$line 未确认新的 $expected 直连媒体时钟。播放阶段：$($stages -join ' → ')"
+        }
+        Write-Output "$line 已起播，加载到时钟推进 $($after[-1].Groups['elapsed'].Value) 毫秒。"
+    }
+}
 
 function Measure-BilibiliPlayback([pscustomobject] $Baseline) {
     $deadline = [DateTime]::UtcNow.AddSeconds(40 + $BilibiliObserveSeconds)
@@ -673,13 +770,28 @@ function Test-BilibiliFallback([pscustomobject] $Baseline) {
         }
         if ($phase -eq 'HLS 直连' -and (!$log.Contains('B 站 FLV 直连切换至同画质 HLS') -or
             $log -notmatch 'B 站 (TS|fMP4) HLS 直连已就绪' -or $log.Contains('HLS 直连切换'))) {
-            throw '刷新后未确认同画质 HLS 直连。'
+            throw '切换后未确认同画质 HLS 直连。'
         }
         if ($relay -and !$log.Contains('B 站 HLS 直连切换至同画质中继')) { throw '未确认 HLS 直连回退。' }
         $elapsed = $advances[-1].Groups['elapsed'].Value
         Write-Output "$phase 已确认独立的媒体时钟推进，加载到推进 $elapsed 毫秒，宿主监听端口数 $($ports.Count)。"
         if (!$relay) {
             Invoke-PlaybackControl 'live-playback-settings' $Baseline
+            if ($testConnection -and $phase -eq 'FLV 直连') {
+                $testConnection.Disconnect()
+                $deadline = [DateTime]::UtcNow.AddSeconds(35)
+                do {
+                    Assert-IsolationNow $Baseline '等待自动重新取流失败'
+                    Start-Sleep -Milliseconds 100
+                    $log = Get-Content -LiteralPath $path -Raw
+                    if ([regex]::Matches($log, '直播起播请求失败').Count -ge 2 -and
+                        $log.Contains('B 站 FLV 直连切换至同画质 HLS')) { break }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw '未观察到断网后重新取流和首次自动补试均失败。' }
+                } while ($true)
+                $testConnection.Reconnect()
+                Write-Output '已确认重新取流和首次补试均失败，恢复测试连接并等待第二次自动补试。'
+                continue
+            }
             Invoke-PlaybackControl 'live-refresh-playback' $Baseline
         }
     }
@@ -749,6 +861,7 @@ function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
         Test-BilibiliFallback $Baseline
         return
     }
+    if ($BilibiliSwitchLine) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
     $observation = Measure-BilibiliPlayback $Baseline
     Assert-PlaybackIsolation $Baseline '检查 B 站播放'
     $script:app.Refresh()
@@ -774,6 +887,7 @@ function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
     }
     $elapsed = $advances[0].Groups['elapsed'].Value
     Write-Output "$route，加载到时钟推进 $elapsed 毫秒，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次，宿主监听端口数 $($listeners.Count)，未采样到外部 FFmpeg。"
+    if ($BilibiliSwitchLine) { Test-BilibiliSwitchLines $Baseline }
 }
 
 function Test-PlaybackClock([uri] $Url, [pscustomobject] $Baseline) {
@@ -971,6 +1085,7 @@ $script:violations = [Collections.Generic.List[string]]::new()
 $startupBaseline = $null
 $launchedApp = $false
 $unavailableProxy = $null
+$testConnection = $null
 
 try {
     if ($BilibiliRoomId -or $CheckRecordingReplay) {
@@ -1008,6 +1123,14 @@ try {
     if ($useDebugBackground) {
         $startupBaseline = Get-ForegroundSnapshot
         $nsh = Find-Nsh
+        if ($BilibiliRecoveryProxyPort) {
+            $previousProxy = $env:HTTP_PROXY
+            $previousHttpsProxy = $env:HTTPS_PROXY
+            $previousBypass = $env:NO_PROXY
+            $testConnection = [RliveTestConnection]::new($BilibiliRecoveryProxyPort)
+            $env:HTTP_PROXY = $env:HTTPS_PROXY = "http://127.0.0.1:$($testConnection.Port)"
+            $env:NO_PROXY = $null
+        }
         $hostName = 'nsh-app-rlive-native-windows-host'
         $existingHostIds = @(
             Get-Process -Name $hostName -ErrorAction SilentlyContinue |
@@ -1103,6 +1226,12 @@ try {
     $env:RLIVE_DB_PATH = $previousDatabase
     $env:RLIVE_DATA_DIR = $previousData
     $env:APPDATA = $previousAppData
+    if ($testConnection) {
+        $env:HTTP_PROXY = $previousProxy
+        $env:HTTPS_PROXY = $previousHttpsProxy
+        $env:NO_PROXY = $previousBypass
+        $testConnection.Dispose()
+    }
     if ($unavailableProxy) {
         $env:HTTP_PROXY = $previousProxy
         $env:NO_PROXY = $previousBypass

@@ -28,6 +28,7 @@ impl Format {
 pub(crate) struct Source {
     pub(crate) url: Url,
     pub(crate) format: Format,
+    shareable: bool,
     closed: AtomicBool,
     #[cfg(any(windows, test))]
     pub(crate) network: Network,
@@ -83,7 +84,7 @@ pub(crate) fn supports_route(route: &ProxyRoute) -> bool {
 }
 
 impl Source {
-    fn new(source: &PlayUrl, route: &ProxyRoute) -> Option<Self> {
+    fn new(source: &PlayUrl, route: &ProxyRoute, from_account: bool) -> Option<Self> {
         if source.headers.len() != 2 || !supports_route(route) {
             return None;
         }
@@ -92,7 +93,7 @@ impl Source {
             .strip_prefix("bilibili:")?
             .split_once(':')?;
         let format = match (source.protocol, format) {
-            (PlaybackProtocol::Flv, "flv") => Format::Flv,
+            (PlaybackProtocol::Flv, "flv") if !from_account => Format::Flv,
             (PlaybackProtocol::Hls, "ts") => Format::HlsTs,
             (PlaybackProtocol::Hls, "fmp4") => Format::HlsFmp4,
             _ => return None,
@@ -143,6 +144,7 @@ impl Source {
             },
             url,
             format,
+            shareable: !from_account,
             closed: AtomicBool::new(false),
         })
     }
@@ -182,7 +184,8 @@ impl Registry {
     }
 
     fn shareable_source(&self, token: &str) -> Option<String> {
-        Some(self.entries.get(token)?.url.as_str().to_owned())
+        let source = self.entries.get(token)?;
+        source.shareable.then(|| source.url.as_str().to_owned())
     }
 
     fn close(&mut self, token: &str) -> bool {
@@ -206,9 +209,17 @@ fn registry() -> MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-pub(crate) fn register(source: &PlayUrl, route: &ProxyRoute) -> Option<String> {
-    let source = Source::new(source, route)?;
-    registry().insert(source)
+fn request(source: &PlayUrl, prepared: &super::PreparedRoom) -> Option<Source> {
+    let site = prepared.direct_bilibili()?;
+    Source::new(source, &prepared.route, site.has_play_cookie())
+}
+
+pub(super) fn is_eligible(source: &PlayUrl, prepared: &super::PreparedRoom) -> bool {
+    request(source, prepared).is_some()
+}
+
+pub(super) fn register(source: &PlayUrl, prepared: &super::PreparedRoom) -> Option<String> {
+    registry().insert(request(source, prepared)?)
 }
 
 fn is_direct(token: &str) -> bool {
@@ -267,7 +278,7 @@ mod tests {
     fn accepts_only_matching_bilibili_hls_origins_and_public_headers() {
         for (format, expected) in [("ts", Format::HlsTs), ("fmp4", Format::HlsFmp4)] {
             let valid = hls_candidate(format);
-            let request = Source::new(&valid, &ProxyRoute::Direct).unwrap();
+            let request = Source::new(&valid, &ProxyRoute::Direct, false).unwrap();
             assert_eq!(request.format, expected);
             assert_eq!(request.network.user_agent, "test-agent");
             assert_eq!(request.network.referrer, "https://live.bilibili.com");
@@ -283,14 +294,32 @@ mod tests {
             assert!(registry.shareable_source(&token).is_none());
         }
         for format in ["flv", "hls", "mp4", "ts:extra"] {
-            assert!(Source::new(&hls_candidate(format), &ProxyRoute::Direct).is_none());
+            assert!(Source::new(&hls_candidate(format), &ProxyRoute::Direct, false).is_none());
         }
         let mut invalid = hls_candidate("ts");
         invalid.url = "https://other.example/live.m3u8".into();
-        assert!(Source::new(&invalid, &ProxyRoute::Direct).is_none());
+        assert!(Source::new(&invalid, &ProxyRoute::Direct, false).is_none());
         let mut private = hls_candidate("fmp4");
         private.headers.insert("Cookie".into(), "test".into());
-        assert!(Source::new(&private, &ProxyRoute::Direct).is_none());
+        assert!(Source::new(&private, &ProxyRoute::Direct, false).is_none());
+        assert!(Source::new(&private, &ProxyRoute::Direct, true).is_none());
+    }
+
+    #[test]
+    fn account_handles_are_hls_only_and_never_shareable() {
+        assert!(Source::new(&candidate(), &ProxyRoute::Direct, true).is_none());
+        for format in ["ts", "fmp4"] {
+            let mut registry = Registry::default();
+            let hls = hls_candidate(format);
+            let source = Source::new(&hls, &ProxyRoute::Direct, true).unwrap();
+            let token = registry.insert(source).unwrap();
+            let lease = registry.resolve(&token, "live").unwrap();
+            assert_eq!(lease.url.as_str(), hls.url);
+            assert!(registry.shareable_source(&token).is_none());
+            registry.close_all();
+            assert!(lease.closed());
+            assert!(registry.resolve(&token, "live").is_none());
+        }
     }
 
     #[test]
@@ -302,8 +331,9 @@ mod tests {
             https: Some(endpoint.into()),
             bypass: Vec::new(),
         };
-        let request =
-            |system: &SystemProxy| Source::new(&valid, &ProxyRoute::System(Some(system.clone())));
+        let request = |system: &SystemProxy| {
+            Source::new(&valid, &ProxyRoute::System(Some(system.clone())), false)
+        };
         assert_eq!(request(&system).unwrap().network.proxy, endpoint);
         system.bypass.push("*.segments.example".to_owned());
         assert!(request(&system).is_none());
@@ -312,18 +342,18 @@ mod tests {
         assert!(request(&system).is_none());
         system.https = None;
         assert!(request(&system).is_none());
-        assert!(Source::new(&valid, &ProxyRoute::Custom(endpoint.into())).is_none());
+        assert!(Source::new(&valid, &ProxyRoute::Custom(endpoint.into()), false).is_none());
     }
 
     #[test]
     fn requires_public_bilibili_flv_and_only_its_playback_headers() {
         let valid = candidate();
-        let request = Source::new(&valid, &ProxyRoute::Direct).unwrap();
+        let request = Source::new(&valid, &ProxyRoute::Direct, false).unwrap();
         assert_eq!(request.format, Format::Flv);
         assert_eq!(request.network.user_agent, "test-agent");
         assert_eq!(request.network.referrer, "https://live.bilibili.com");
         let rejected =
-            |source: &PlayUrl| assert!(Source::new(source, &ProxyRoute::Direct).is_none());
+            |source: &PlayUrl| assert!(Source::new(source, &ProxyRoute::Direct, false).is_none());
         rejected(&valid.clone().with_protocol(PlaybackProtocol::Hls));
         for identity in [
             "douyu:flv:https://cdn.example",
@@ -367,7 +397,7 @@ mod tests {
     #[test]
     fn resolves_http_proxy_and_disables_environment_fallback_for_direct_routes() {
         let valid = candidate();
-        let proxy = |route| Source::new(&valid, &route).unwrap().network.proxy;
+        let proxy = |route| Source::new(&valid, &route, false).unwrap().network.proxy;
         assert_eq!(proxy(ProxyRoute::Direct), DIRECT_FFMPEG_PROXY);
         assert_eq!(proxy(ProxyRoute::System(None)), DIRECT_FFMPEG_PROXY);
         let mut system = SystemProxy {
@@ -396,7 +426,7 @@ mod tests {
                 ..Default::default()
             }));
             assert!(!supports_route(&route));
-            assert!(Source::new(&valid, &route).is_none());
+            assert!(Source::new(&valid, &route, false).is_none());
         }
     }
 
@@ -404,7 +434,7 @@ mod tests {
     fn supports_remount_and_revokes_all_leases_without_evicting_active_rooms() {
         let mut registry = Registry::default();
         let valid = candidate();
-        let request = || Source::new(&valid, &ProxyRoute::Direct).unwrap();
+        let request = || Source::new(&valid, &ProxyRoute::Direct, false).unwrap();
         let token = registry.insert(request()).unwrap();
         assert!(Uuid::parse_str(token.strip_prefix(FLV_PREFIX).unwrap()).is_ok());
         assert!(registry.resolve(&valid.url, "live").is_none());

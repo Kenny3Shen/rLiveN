@@ -1,7 +1,14 @@
-import type { ViewRef } from "nsh";
+import { computed, type ViewRef } from "nsh";
 import { Button, Icon, mediaIconSize } from "../ui";
 import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import type { LiveRoomSession } from "./types";
+
+function lineBadge(source: LiveRoomSession["sources"][number]) {
+  if (source.flvDirect) return "FLV";
+  if (source.hlsFormat === "ts") return "HLS TS";
+  if (source.hlsFormat === "fmp4") return "HLS fMP4";
+  return undefined;
+}
 
 export function LivePlaybackSettings(props: {
   session: LiveRoomSession | null;
@@ -14,7 +21,19 @@ export function LivePlaybackSettings(props: {
   let trigger: ViewRef | null = null;
 
   const qualities = () => props.session?.qualities ?? [];
-  const sources = () => props.session?.sources ?? [];
+  const sources = computed(() => {
+    const lines = props.session?.sources ?? [];
+    if (!lines.some(lineBadge)) return lines;
+    const hls = [
+      ...lines.filter((line) => line.hlsFormat === "fmp4"),
+      ...lines.filter((line) => line.hlsFormat === "ts"),
+    ];
+    return [
+      ...lines.filter((line) => line.flvDirect),
+      ...hls.map((line, index) => ({ ...line, label: `线路${index + 1}` })),
+      ...lines.filter((line) => !lineBadge(line)),
+    ];
+  });
   const disabled = () => props.disabled || (!qualities().length && sources().length < 2);
 
   return (
@@ -27,7 +46,7 @@ export function LivePlaybackSettings(props: {
       margin={8}
       accessibilityLabel="播放设置"
       radiusClass="rounded-xl"
-      popupClass="w-44 gap-0.5 p-1"
+      popupClass={sources().some(lineBadge) ? "w-52 gap-0.5 p-1" : "w-44 gap-0.5 p-1"}
       onCancel={() => trigger?.focus()}
       onOpenChange={({ open }) => props.onOpenChange(open)}
       trigger={(events) => (
@@ -57,7 +76,16 @@ export function LivePlaybackSettings(props: {
       <If when={sources().length > 0}>
         <MediaMenuHeading testID="live-line-options" label="线路" />
         <Each of={sources()} key={(source) => source.id}>
-          {(source) => <MediaMenuOption size="compact" label={source().label} checked={source().id === props.session?.selectedSourceId} onSelect={() => props.onChooseSource(source().id)} />}
+          {(source) => (
+            <MediaMenuOption
+              size="compact"
+              label={source().flvDirect ? "直连" : source().label}
+              badge={lineBadge(source())}
+              accessibilityLabel={source().hlsFormat ? `${source().label} ${lineBadge(source())}` : source().label}
+              checked={source().id === props.session?.selectedSourceId}
+              onSelect={() => props.onChooseSource(source().id)}
+            />
+          )}
         </Each>
       </If>
     </MediaHoverMenu>

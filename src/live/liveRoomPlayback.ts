@@ -1,16 +1,19 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { PixelSize, VideoHostProps } from "nsh";
 import { reportFailure } from "../diagnostics";
-import { createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
+import type { PlaybackProgress } from "../player/PlaybackVideo";
+import { BILIBILI_NETWORK_ERROR, createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoomTarget } from "./types";
 
 const MAX_DANMAKU_CATCH_UP_RATE = 1.25;
 const STARTUP_FALLBACK_TIMEOUT_MS = 20_000;
+const DIRECT_FMP4_STARTUP_TIMEOUT_MS = 8_000;
 const FLV_STALL_TIMEOUT_MS = 12_000;
 const HLS_STALL_TIMEOUT_MS = 20_000;
-const FLV_CATCH_UP_START_MS = 6_000;
-const FLV_CATCH_UP_STOP_MS = 3_500;
+const NETWORK_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+const CATCH_UP_START_MS = 6_000;
+const CATCH_UP_STOP_MS = 3_500;
 
 type HlsFallback = "directHls" | "relayHls";
 type StreamRequest =
@@ -28,18 +31,29 @@ type PlaybackApi = Pick<LiveApi,
 type LiveStream = {
   id: number;
   session: LiveRoomSession;
-  pendingStop?: { message: string; canReconnect: boolean };
+  pendingStop?: { message: string; canReconnect: boolean; everConfirmed: boolean };
   fallback?: HlsFallback;
   pendingSourceId?: string;
+  startupTimeoutMs: number;
+  onProgress: (event: PlaybackProgress) => void;
   onStartupTimeout?: () => void;
   stallTimeoutMs?: number;
   onStallTimeout?: () => void;
   onClockDiagnostic?: () => void;
   onDirectFallback?: () => void;
   onDirectBackendError?: () => void;
-} & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onProgress" | "onBuffer" | "onEnd" | "onError">>;
+} & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onBuffer" | "onEnd" | "onError">>;
 
-export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: LiveRoomPrefetch }) {
+function scheduleNetworkRetry(run: () => void, delay: number) {
+  const timer = setTimeout(run, delay);
+  return () => clearTimeout(timer);
+}
+
+export function createLiveRoomPlayback(options: {
+  api: PlaybackApi;
+  prefetch?: LiveRoomPrefetch;
+  scheduleRetry?: typeof scheduleNetworkRetry;
+}) {
   const { api } = options;
   const currentTarget = signal<LiveRoomTarget | null>(null);
   const initialStatus = api.roomPreparation ? "preparing" : "opening";
@@ -55,6 +69,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   const playbackUrl = () => session()?.playbackUrl ?? null;
   const playableUrl = () => status() === "ready" && !offline() ? playbackUrl() : null;
   const pendingKind = signal<Exclude<StreamRequest["kind"], "open"> | null>(null);
+  const networkRetry = signal<{ delay: number; resume: () => void } | null>(null);
   const requestError = signal<string | null>(null);
   const qualityFailure = signal<SwitchFailure | null>(null);
   const sourceFailure = signal<SwitchFailure | null>(null);
@@ -78,10 +93,21 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   let progressListener: ((unixMs: number, reset: boolean) => void) | undefined;
 
   effect(() => {
+    const retry = networkRetry();
+    if (!retry || paused()) return;
+    const schedule = options.scheduleRetry ?? scheduleNetworkRetry;
+    return schedule(() => {
+      if (networkRetry() !== retry || paused()) return;
+      networkRetry.set(null);
+      retry.resume();
+    }, retry.delay);
+  });
+
+  effect(() => {
     const confirmed = playbackConfirmed();
     const media = activeStream();
     const onTimeout = confirmed ? media?.onStallTimeout : media?.onStartupTimeout;
-    const timeoutMs = confirmed ? media?.stallTimeoutMs : STARTUP_FALLBACK_TIMEOUT_MS;
+    const timeoutMs = confirmed ? media?.stallTimeoutMs : media?.startupTimeoutMs;
     if (!onTimeout || !timeoutMs || !playableUrl() || paused() || pendingKind() || playerError()) return;
     if (confirmed) progressRevision();
     const timer = setTimeout(onTimeout, timeoutMs);
@@ -149,6 +175,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     const recovering = request.kind === "reconnect" && request.automatic;
     const clock = createLiveMediaClock(recovering);
     const direct = next.directProtocol;
+    const directTs = direct === "hls" && !next.preferFmp4;
     const relayUrl = direct ? null : next.playbackUrl;
     const fallback = request.kind === "reconnect" && request.fallback;
     const startupFallback = (request.kind === "open" || request.kind === "quality") && next.startupFallback;
@@ -157,6 +184,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     const stallTimeoutMs = hlsWatchdog ? HLS_STALL_TIMEOUT_MS : direct || shortFlv ? FLV_STALL_TIMEOUT_MS : undefined;
     const requestedSourceId = request.kind === "source" ? request.sourceId
       : fallback === "relayHls" ? stream()?.pendingSourceId : undefined;
+    const rotated = request.kind === "source" && target.siteId === "bilibili" &&
+      next.sources.some((line) => line.id === next.selectedSourceId && (line.hlsFormat || line.flvDirect));
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
     let firstMediaMs = 0;
@@ -175,7 +204,7 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       if (failure) reportFailure("live-render");
       if (direct || fallback) {
         if (failure === "backend") media.fallback = "relayHls";
-        media.pendingStop = { message, canReconnect: !!direct || clock.canReconnect() };
+        media.pendingStop = { message, canReconnect: !!direct || clock.canReconnect(), everConfirmed };
         settleStoppedStream();
         return;
       }
@@ -203,9 +232,10 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       id: ++nextStreamId,
       session: next,
       fallback: direct === "flv" ? "directHls" : direct || fallback ? "relayHls" : undefined,
-      pendingSourceId: requestedSourceId === next.selectedSourceId ? requestedSourceId : undefined,
+      pendingSourceId: rotated || requestedSourceId === next.selectedSourceId ? next.selectedSourceId ?? undefined : undefined,
       onDirectFallback: direct ? () => stage(`direct-${direct}-fallback`) : undefined,
       onDirectBackendError: direct ? () => stop("直播直连播放器不可用。", "backend") : undefined,
+      startupTimeoutMs: direct === "hls" && next.preferFmp4 ? DIRECT_FMP4_STARTUP_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS,
       onStartupTimeout: stallTimeoutMs || startupFallback ? () => {
         if (!current() || playbackConfirmed() || paused() || pendingKind() !== null) return;
         if (hlsWatchdog) stage("hls-startup-timeout");
@@ -265,11 +295,16 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
         progressListener?.(mappedMs, reset);
         if (!clock.advance(event.currentTime)) return;
         if (stallTimeoutMs) progressRevision.update((revision) => revision + 1);
-        if (shortFlv) {
-          const ahead = !reset && !paused() && !buffering() && !pendingKind() && relayUrl
-            ? api.liveRemuxAheadMs?.(relayUrl, loadStartedAt, Math.round(currentMs - firstMediaMs))
-            : null;
-          catchingUp.set(ahead != null && ahead >= (catchingUp() ? FLV_CATCH_UP_STOP_MS : FLV_CATCH_UP_START_MS));
+        if (shortFlv || directTs) {
+          let ahead: number | null | undefined;
+          if (!reset && !paused() && !buffering() && !pendingKind()) {
+            if (directTs && event.cacheAheadSeconds != null && Number.isFinite(event.cacheAheadSeconds)) {
+              ahead = event.cacheAheadSeconds * 1_000;
+            } else if (shortFlv && relayUrl) {
+              ahead = api.liveRemuxAheadMs?.(relayUrl, loadStartedAt, Math.round(currentMs - firstMediaMs));
+            }
+          }
+          catchingUp.set(ahead != null && ahead >= (catchingUp() ? CATCH_UP_STOP_MS : CATCH_UP_START_MS));
         }
         if (!playbackConfirmed()) stage("clock-advanced");
         everConfirmed = true;
@@ -328,6 +363,15 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
       if (request.kind === "reconnect" && request.fallback) {
         stream()?.onDirectFallback?.();
         return api.openRoom(target, quality, request.sourceId, active?.directProtocol === "flv", request.fallback);
+      }
+      if (request.kind === "source" && target.siteId === "bilibili" && active) {
+        const line = active.sources.find((item) => item.id === request.sourceId);
+        if (line?.hlsFormat || line?.flvDirect) {
+          const route = active.directProtocol
+            ? captionsEnabled() ? "relayHls" : "switchDirect"
+            : stream()?.fallback;
+          return api.openRoom(target, quality, request.sourceId, false, route, active.sources);
+        }
       }
       if (target.siteId === "bilibili" && active?.directProtocol) {
         if (request.kind === "source") {
@@ -425,13 +469,24 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
     }
 
     let next: LiveRoomSession | null;
-    try {
-      next = await fetchSession(target, request, current);
-    } catch (error) {
-      if (!current()) return;
-      const fallback = status() === "preparing" ? "读取直播间资料失败。" : "请求直播流失败。";
-      failRequest(request, errorMessage(error, fallback));
-      return;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        next = await fetchSession(target, request, current);
+        break;
+      } catch (error) {
+        if (!current()) return;
+        const delay = NETWORK_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined || request.kind !== "reconnect" || !request.automatic || !request.fallback ||
+            target.siteId !== "bilibili" || !stream()?.pendingStop?.everConfirmed || offline() ||
+            !(error instanceof Error && "code" in error && error.code === BILIBILI_NETWORK_ERROR)) {
+          const fallback = status() === "preparing" ? "读取直播间资料失败。" : "请求直播流失败。";
+          failRequest(request, errorMessage(error, fallback));
+          return;
+        }
+        await new Promise<void>((resume) => networkRetry.set({ delay, resume }));
+        if (!current()) return;
+        if (captionsEnabled()) request.fallback = "relayHls";
+      }
     }
     if (!next) return;
     const previousUrl = playbackUrl();
@@ -502,6 +557,8 @@ export function createLiveRoomPlayback(options: { api: PlaybackApi; prefetch?: L
   function detach() {
     const url = activeStream()?.session.playbackUrl ?? null;
     requestSequence++;
+    networkRetry()?.resume();
+    networkRetry.set(null);
     currentTarget.set(null);
     stream.set(null);
     prepared.set(null);

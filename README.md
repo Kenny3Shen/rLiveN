@@ -43,7 +43,7 @@
 ## 为什么选择 rLiveN
 
 - **原生播放**：使用 NSH 平台原生视图，不依赖浏览器内核或 WebView2。Windows 直播间、卡片预览、IPTV 和录制回放优先使用 libmpv，播放器后端不可用时回退至 NSH `Video`。Android 继续使用 Media3。
-- **B 站直播直连**：Windows 使用 libmpv 时，符合条件的匿名直播间自动选线优先直读 HTTP-FLV，其次直读同画质 HLS（fMP4 或 TS），两者都不建本机中继、不启动外部 FFmpeg。直连失败后使用同画质 HLS 中继。登录播放、预览和语音字幕仍走中继。详见[选路与实测](docs/zh/播放器技术文档.md#b-站直播直连)。
+- **B 站直播直连**：Windows 使用 libmpv 时，符合条件的匿名直播间自动选线优先直读 HTTP-FLV，其次直读同画质 HLS（fMP4 或 TS），两者都不建本机中继、不启动外部 FFmpeg。直连失败后使用同画质 HLS 中继。Web 登录播放可直读同档 HLS，不提供账号直链复制；预览和语音字幕仍走中继。详见[选路与实测](docs/zh/播放器技术文档.md#b-站直播直连)。
 - **真实媒体时钟与零转码中继**：只在媒体时钟正向推进后确认起播。需要中继的来源仍由 Rust 处理代理路由、FLV 关键帧拼接转 HLS 与 B 站 DASH 字节区间映射 fMP4，流复制不重编码。
 - **一站式观看、录制与无障碍理解**：同时覆盖 7 大直播平台、B 站与 AcFun 点播、短视频舞台、自定义 M3U IPTV、后台自动录制（含弹幕轨与 ASS 导出）及设备端本地 AI 语音字幕。
 - **双端协同与隐私留存本机**：所有账号凭据、观看记录和分组存储于本机 SQLite；支持从旧版 rLive 自动无损迁移，支持局域网配对与电脑到手机扫码加密同步（可选加密携带 Web Cookie）。
@@ -153,7 +153,7 @@
 
 | 平台 | 直播浏览与取流 | 在线视频 / 其他内容 | 账号登录与增值能力 | 弹幕与互动能力 |
 | --- | --- | --- | --- | --- |
-| <img src="assets/site-logos/bilibili.svg" width="16" height="16" alt="" /> **[哔哩哔哩](docs/zh/哔哩哔哩平台API文档.md)** | 推荐（优先 App 授权）、分区、搜索；Windows 匿名 FLV 与 HLS 直连、HLS 原画多线路 | 推荐、热门、番剧、影视、短视频（Story）、单集下载 | 一次扫码同时获取 Web + App 授权，支持手动填 Cookie | 游客/登录接收（含表情与 SC），Web 登录后可发送直播与视频弹幕 |
+| <img src="assets/site-logos/bilibili.svg" width="16" height="16" alt="" /> **[哔哩哔哩](docs/zh/哔哩哔哩平台API文档.md)** | 推荐（优先 App 授权）、分区、搜索；Windows 匿名 FLV 直连、匿名与登录 HLS 直连、HLS 原画多线路 | 推荐、热门、番剧、影视、短视频（Story）、单集下载 | 一次扫码同时获取 Web + App 授权，支持手动填 Cookie | 游客/登录接收（含表情与 SC），Web 登录后可发送直播与视频弹幕 |
 | <img src="assets/site-logos/douyu.svg" width="16" height="16" alt="" /> **[斗鱼](docs/zh/斗鱼平台API文档.md)** | 推荐、分区、搜索；纯 Rust 签名链，FLV 转本机 HLS | — | 扫码或手动填写 Cookie；支持按账号开启**自动签到** | 游客/登录接收，登录后可发送弹幕 |
 | <img src="assets/site-logos/huya.svg" width="16" height="16" alt="" /> **[虎牙](docs/zh/虎牙平台API文档.md)** | 推荐、分区、搜索，多线路清晰度解析；FLV 转本机 HLS | — | 扫码或手动填写 Cookie（凭据仅发往官方房间页） | 游客/登录接收（TARS 协议），登录后可发送弹幕 |
 | <img src="assets/site-logos/douyin-colors.svg" width="16" height="16" alt="" /> **[抖音](docs/zh/抖音平台API文档.md)** | 公开推荐首屏、数字房号或链接直达；HLS 播放 | — | 手动填写 Cookie（备用匿名请求严格隔离凭据） | 游客/登录接收，登录后可发送并等待平台回执确认 |

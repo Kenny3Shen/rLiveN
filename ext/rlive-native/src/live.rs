@@ -129,6 +129,14 @@ pub struct LiveSubCategory {
 pub struct LiveRoomSource {
     pub id: String,
     pub label: String,
+    pub hls_format: Option<LiveHlsFormat>,
+    pub flv_direct: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum LiveHlsFormat {
+    Ts,
+    Fmp4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
@@ -141,6 +149,7 @@ pub enum LiveDirectProtocol {
 pub enum LivePlaybackRoute {
     PreferDirect,
     DirectHls,
+    SwitchDirect,
     RelayHls,
 }
 
@@ -306,8 +315,7 @@ impl Live {
 
     /// 获取房间详情、可选画质、线路与播放入口；未开播时只返回详情。
     ///
-    /// `source_id` 指定线路时，重新解析后必须仍存在同一条线路，否则返回错误，
-    /// 不会退回上游默认线路。
+    /// 指定线路时优先匹配稳定 ID。仅 B 站手动切线传入原菜单，允许同格式 CDN 轮换。
     pub async fn open_room(
         site_id: String,
         room_id: String,
@@ -315,6 +323,7 @@ impl Live {
         source_id: Option<String>,
         prefer_fmp4: Option<bool>,
         route: Option<LivePlaybackRoute>,
+        source_menu: Option<Vec<LiveRoomSource>>,
     ) -> Result<LiveRoomSession, String> {
         let room_id = room_id.trim().to_owned();
         if room_id.is_empty() {
@@ -325,8 +334,15 @@ impl Live {
             .filter(|id| !id.is_empty());
         let config = configured_room_playback(&site_id, RoomPlaybackMode::Room).await?;
         run_network(async move {
+            let route = LivePlaybackRoute::for_room(
+                route,
+                cfg!(windows) && SiteId::from_str_loose(&site_id) == Some(SiteId::Bilibili),
+                quality.as_deref(),
+                requested_source_id.as_deref(),
+            );
             let prepared =
-                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
+                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Playback(route))
+                    .await?;
             build_room_session(
                 &prepared,
                 RoomPlaybackMode::Room,
@@ -337,12 +353,8 @@ impl Live {
                     requested_source_id.as_deref(),
                     prefer_fmp4,
                 ),
-                LivePlaybackRoute::for_room(
-                    route,
-                    prepared.provider.is_windows_bilibili(),
-                    quality.as_deref(),
-                    requested_source_id.as_deref(),
-                ),
+                route,
+                source_menu.as_deref(),
             )
             .await
         })
@@ -365,10 +377,18 @@ impl Live {
         let config = configured_room_playback(&site_id, RoomPlaybackMode::Preview).await?;
         run_network(async move {
             let prepared =
-                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Full).await?;
-            let session =
-                build_room_session(&prepared, RoomPlaybackMode::Preview, None, None, None, None)
+                resolve_room_playback(&site_id, &room_id, config, RoomDetailMode::Playback(None))
                     .await?;
+            let session = build_room_session(
+                &prepared,
+                RoomPlaybackMode::Preview,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await?;
             Ok(session.playback_url)
         })
         .await
@@ -586,7 +606,7 @@ enum RoomPlaybackMode {
 
 #[derive(Clone, Copy)]
 enum RoomDetailMode {
-    Full,
+    Playback(Option<LivePlaybackRoute>),
     AcfunMetadata,
 }
 
@@ -676,7 +696,10 @@ async fn resolve_room_playback(
         }
         _ => provider.site().get_room_detail(room_id).await,
     }
-    .map_err(|error| site_error(error, "打开直播间"))?;
+    .map_err(|error| match detail_mode {
+        RoomDetailMode::Playback(route) => playback_error(route, error, "打开直播间"),
+        RoomDetailMode::AcfunMetadata => site_error(error, "打开直播间"),
+    })?;
     let provider = match cookie {
         Some(cookie) if detail.status => provider.with_playback_cookie(&route, cookie)?,
         _ => provider,
@@ -700,6 +723,10 @@ impl LivePlaybackRoute {
             return None;
         }
         match route? {
+            Self::SwitchDirect if quality.is_some() && source_id.is_some() => {
+                Some(Self::SwitchDirect)
+            }
+            Self::SwitchDirect => None,
             Self::PreferDirect if source_id.is_none() => Some(Self::PreferDirect),
             _ if quality.is_none() => None,
             Self::PreferDirect | Self::DirectHls => Some(Self::DirectHls),
@@ -715,17 +742,36 @@ async fn build_room_session(
     requested_source_id: Option<&str>,
     preferred_source: Option<PreparedSourcePreference<'_>>,
     bilibili_route: Option<LivePlaybackRoute>,
+    source_menu: Option<&[LiveRoomSource]>,
 ) -> Result<LiveRoomSession, String> {
     let session = room_session(&prepared.detail);
     if !prepared.detail.status {
         return Ok(session);
     }
     let resolved = resolve_room_playback_sources(prepared, quality, bilibili_route).await?;
+    let replacement = match (requested_source_id, source_menu, resolved.selected.as_ref()) {
+        (Some(id), Some(menu), Some(stream))
+            if prepared.provider.is_windows_bilibili()
+                && quality == Some(stream.quality.quality.as_str()) =>
+        {
+            if menu
+                .iter()
+                .any(|item| item.id == id && item.flv_direct == Some(true))
+            {
+                let candidate = available_direct_flv(&stream.direct, prepared, Some(id))
+                    .ok_or("当前画质没有可用的 FLV 直连线路。")?;
+                Some(candidate.0)
+            } else {
+                rotated_hls_source_id(id, menu, &stream.sources)?
+            }
+        }
+        _ => None,
+    };
     build_room_session_from_resolution(
         prepared,
         mode,
         resolved,
-        requested_source_id,
+        replacement.as_deref().or(requested_source_id),
         preferred_source,
     )
     .await
@@ -770,24 +816,32 @@ async fn resolve_room_playback_sources(
             selected: None,
         });
     }
-    let direct_site = prepared.public_bilibili().filter(|_| {
+    let direct_site = prepared.direct_bilibili().filter(|_| {
         matches!(
             bilibili_route,
-            Some(LivePlaybackRoute::PreferDirect | LivePlaybackRoute::DirectHls)
+            Some(
+                LivePlaybackRoute::PreferDirect
+                    | LivePlaybackRoute::DirectHls
+                    | LivePlaybackRoute::SwitchDirect
+            )
         ) && windows_mpv_available()
     });
-    let combined_site =
-        direct_site.filter(|_| bilibili_route == Some(LivePlaybackRoute::PreferDirect));
+    let preferred_site = direct_site.filter(|_| {
+        matches!(
+            bilibili_route,
+            Some(LivePlaybackRoute::PreferDirect | LivePlaybackRoute::SwitchDirect)
+        )
+    });
     let original_play_info = match provider {
         Provider::Bilibili(site)
             if quality.is_none() && normalize_saved_quality_level(quality_level) == "high" =>
         {
-            let info = if combined_site.is_some() {
+            let info = if preferred_site.is_some() {
                 site.get_live_play_info(detail, None).await
             } else {
                 site.get_original_play_info(detail).await
             };
-            Some(info.map_err(|error| site_error(error, "读取可用画质"))?)
+            Some(info.map_err(|error| playback_error(bilibili_route, error, "读取可用画质"))?)
         }
         _ => None,
     };
@@ -799,7 +853,7 @@ async fn resolve_room_playback_sources(
             .site()
             .get_play_qualities(detail)
             .await
-            .map_err(|error| site_error(error, "读取可用画质"))?;
+            .map_err(|error| playback_error(bilibili_route, error, "读取可用画质"))?;
         &queried_qualities
     };
     let mut seen = HashSet::new();
@@ -816,7 +870,7 @@ async fn resolve_room_playback_sources(
         });
     };
     let selected_info;
-    let play_info = if let Some(site) = combined_site
+    let play_info = if let Some(site) = preferred_site
         && original_play_info
             .as_ref()
             .is_none_or(|info| !info.requested(selected))
@@ -839,15 +893,17 @@ async fn resolve_room_playback_sources(
         })
         .unwrap_or_default();
     let mut direct = DirectPlayback::Disabled;
-    if let (
-        Some(LivePlaybackRoute::DirectHls | LivePlaybackRoute::RelayHls),
-        Provider::Bilibili(site),
-    ) = (bilibili_route, provider)
+    if let Provider::Bilibili(site) = provider
+        && (matches!(
+            bilibili_route,
+            Some(LivePlaybackRoute::DirectHls | LivePlaybackRoute::RelayHls)
+        ) || bilibili_route == Some(LivePlaybackRoute::SwitchDirect)
+            && !play_info.is_some_and(|info| info.allows_direct_hls(selected)))
     {
         let hls = site
             .get_same_quality_hls(detail, selected)
             .await
-            .map_err(|error| site_error(error, "获取同画质 HLS 线路"))?;
+            .map_err(|error| playback_error(bilibili_route, error, "获取同画质 HLS 线路"))?;
         sources = playable_sources(hls, None, provider.source_identity());
         if sources.is_empty() {
             return Err("无法取得当前画质的 HLS 线路。".into());
@@ -856,11 +912,11 @@ async fn resolve_room_playback_sources(
             direct = DirectPlayback::Eligible { flv: Vec::new() };
         }
     } else if sources.is_empty() {
-        if combined_site.is_some() {
+        if preferred_site.is_some() {
             return Err("B 站未返回可用的 HLS 线路。".into());
         }
         sources = load_playable_sources(provider, detail, selected).await?;
-    } else if let Some(info) = play_info.filter(|_| combined_site.is_some()) {
+    } else if let Some(info) = play_info.filter(|_| preferred_site.is_some()) {
         direct = if info.allows_direct_hls(selected) {
             DirectPlayback::Eligible {
                 flv: info.direct_flv_for(selected),
@@ -902,14 +958,23 @@ async fn build_room_session_from_resolution(
     else {
         return Ok(session);
     };
-    session.sources = sources
-        .iter()
-        .map(|source| LiveRoomSource {
-            id: source.id.clone(),
-            label: source.label.clone(),
-        })
-        .collect();
-    let selection = if requested_source_id.is_some() {
+    session.sources = sources.iter().map(PlayableSource::menu_item).collect();
+    let direct = match mode {
+        RoomPlaybackMode::Room if prepared.direct_bilibili().is_some() => direct,
+        _ => DirectPlayback::Disabled,
+    };
+    let preferred_id = requested_source_id.or(preferred_source.and_then(|source| source.id));
+    let flv = available_direct_flv(&direct, prepared, preferred_id);
+    let explicit_flv = flv
+        .as_ref()
+        .is_some_and(|(id, _)| Some(id.as_str()) == preferred_id);
+    let automatic = Some(PreparedSourcePreference {
+        id: None,
+        index: None,
+    });
+    let selection = if explicit_flv {
+        bilibili_room_selection(&sources, automatic)
+    } else if requested_source_id.is_some() {
         SourceSelection {
             selected: select_source(&sources, requested_source_id)?,
             pinned: true,
@@ -923,35 +988,35 @@ async fn build_room_session_from_resolution(
     let Some(mut source) = selection.selected else {
         return Ok(session);
     };
-    let direct = match mode {
-        RoomPlaybackMode::Room if prepared.public_bilibili().is_some() => direct,
-        _ => DirectPlayback::Disabled,
-    };
-    if let DirectPlayback::Eligible { flv } = direct {
-        if !selection.pinned
-            && preferred_source.is_some_and(PreparedSourcePreference::automatic)
-            && let Some((id, playback_url)) = register_direct_flv(&flv, route)
+    if let DirectPlayback::Eligible { .. } = direct {
+        if let Some((id, candidate)) = flv.as_ref()
+            && (explicit_flv
+                || !selection.pinned
+                    && preferred_source.is_some_and(PreparedSourcePreference::automatic))
+            && let Some(playback_url) = direct::register(candidate, prepared)
         {
-            session.sources.push(LiveRoomSource {
-                id: id.clone(),
-                label: "FLV 直连".into(),
-            });
-            session.selected_source_id = Some(id);
+            session.sources.push(direct_flv_menu_item(id));
+            session.selected_source_id = Some(id.clone());
             session.hls_source_id = Some(source.id.clone());
             session.direct_protocol = Some(LiveDirectProtocol::Flv);
             session.playback_url = Some(playback_url);
+        } else if explicit_flv && requested_source_id.is_some() {
+            return Err("FLV 直连暂不可用。".into());
         } else if source.source.protocol == PlaybackProtocol::Hls
-            && let Some(playback_url) = direct::register(&source.source, route)
+            && let Some(playback_url) = direct::register(&source.source, prepared)
         {
+            if let Some((id, _)) = flv {
+                session.sources.push(direct_flv_menu_item(&id));
+            }
             session.selected_source_id = Some(source.id.clone());
             session.direct_protocol = Some(LiveDirectProtocol::Hls);
             session.direct_hls_source_pinned = selection.pinned.then_some(true);
             session.prefer_fmp4 = source.is_bilibili_fmp4().then_some(true);
             session.playback_url = Some(playback_url);
         }
-        if session.playback_url.is_some() {
+        if let Some(token) = &session.playback_url {
             session.selected_quality = Some(quality.quality);
-            session.can_copy_playback_url = true;
+            session.can_copy_playback_url = direct::shareable_source(token).is_some();
             return Ok(session);
         }
     } else if matches!(direct, DirectPlayback::QualityMismatch) {
@@ -1079,7 +1144,7 @@ pub(crate) async fn resolve_recording_source(
             quality_level: settings.quality_level.clone(),
             cookie,
         },
-        RoomDetailMode::Full,
+        RoomDetailMode::Playback(None),
     )
     .await?;
     if !detail.status {
@@ -1129,6 +1194,18 @@ pub(crate) async fn room_live_status(
         .get_room_live_status(room_id)
         .await
         .map_err(|error| site_error(error, "检查开播状态"))
+}
+
+fn playback_error(route: Option<LivePlaybackRoute>, error: AppError, action: &str) -> String {
+    if matches!(
+        route,
+        Some(LivePlaybackRoute::DirectHls | LivePlaybackRoute::RelayHls)
+    ) && error.retryable
+        && error.code == "bilibili_http_error"
+    {
+        return format!("RLIVE_BILIBILI_NETWORK: {}", site_error(error, action));
+    }
+    site_error(error, action)
 }
 
 fn site_error(error: AppError, action: &str) -> String {
@@ -1340,11 +1417,10 @@ fn windows_mpv_available() -> bool {
 }
 
 impl PreparedRoom {
-    fn public_bilibili(&self) -> Option<&BilibiliSite> {
+    fn direct_bilibili(&self) -> Option<&BilibiliSite> {
         match &self.provider {
             Provider::Bilibili(site)
                 if self.detail.site_id == SiteId::Bilibili
-                    && !site.has_play_cookie()
                     && direct::supports_route(&self.route) =>
             {
                 Some(site)
@@ -1354,15 +1430,39 @@ impl PreparedRoom {
     }
 }
 
-fn register_direct_flv(candidates: &[PlayUrl], route: &ProxyRoute) -> Option<(String, String)> {
-    candidates
+fn available_direct_flv<'a>(
+    direct: &'a DirectPlayback,
+    prepared: &PreparedRoom,
+    preferred: Option<&str>,
+) -> Option<(String, &'a PlayUrl)> {
+    let DirectPlayback::Eligible { flv } = direct else {
+        return None;
+    };
+    let mut usable = flv
         .iter()
-        .filter(|source| source.protocol == PlaybackProtocol::Flv)
-        .find_map(|source| {
-            let id = native_source_id(SourceIdentity::BilibiliEndpoint, source)?;
-            let token = direct::register(source, route)?;
-            Some((id, token))
+        .filter(|source| {
+            source.protocol == PlaybackProtocol::Flv && direct::is_eligible(source, prepared)
         })
+        .filter_map(|source| {
+            let id = native_source_id(SourceIdentity::BilibiliEndpoint, source)?;
+            Some((id, source))
+        });
+    let first = usable.next()?;
+    if let Some(preferred) = preferred
+        && preferred != first.0
+    {
+        return usable.find(|(id, _)| id == preferred).or(Some(first));
+    }
+    Some(first)
+}
+
+fn direct_flv_menu_item(id: &str) -> LiveRoomSource {
+    LiveRoomSource {
+        id: id.to_owned(),
+        label: "FLV 直连".into(),
+        hls_format: None,
+        flv_direct: Some(true),
+    }
 }
 
 enum DirectPlayback {
@@ -1556,8 +1656,34 @@ struct PlayableSource {
 }
 
 impl PlayableSource {
+    fn hls_format(&self) -> Option<LiveHlsFormat> {
+        if self.source.protocol != PlaybackProtocol::Hls {
+            return None;
+        }
+        match self
+            .source
+            .source_id
+            .strip_prefix("bilibili:")?
+            .split_once(':')?
+            .0
+        {
+            "ts" => Some(LiveHlsFormat::Ts),
+            "fmp4" => Some(LiveHlsFormat::Fmp4),
+            _ => None,
+        }
+    }
+
+    fn menu_item(&self) -> LiveRoomSource {
+        LiveRoomSource {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            hls_format: self.hls_format(),
+            flv_direct: None,
+        }
+    }
+
     fn is_bilibili_fmp4(&self) -> bool {
-        self.source.source_id.starts_with("bilibili:fmp4:")
+        self.hls_format() == Some(LiveHlsFormat::Fmp4)
     }
 }
 
@@ -1647,7 +1773,7 @@ fn native_source_id(identity: SourceIdentity, source: &PlayUrl) -> Option<String
     match identity {
         SourceIdentity::Actual => Some(source.source_id.clone()),
         SourceIdentity::BilibiliEndpoint => {
-            // 匿名解析已把身份收敛到 CDN origin 与上游格式；这里只做不可读化，
+            // 站点解析已把身份收敛到 CDN origin 与上游格式；这里只做不可读化，
             // 不再根据会轮换的 base_url 路径重新计算，但仍过滤无法解析的地址。
             Url::parse(&source.url).ok()?;
             let digest = Sha256::digest(source.source_id.as_bytes());
@@ -1937,6 +2063,38 @@ fn select_quality<'a>(
             .ok_or_else(|| "该画质已不可用，请重新打开直播间".to_owned());
     }
     Ok(default_quality_index(qualities.len(), level).map(|index| &qualities[index]))
+}
+
+fn rotated_hls_source_id(
+    requested: &str,
+    menu: &[LiveRoomSource],
+    sources: &[PlayableSource],
+) -> Result<Option<String>, String> {
+    if sources.iter().any(|source| source.id == requested) {
+        return Ok(None);
+    }
+    let Some(format) = menu
+        .iter()
+        .find(|item| item.id == requested)
+        .and_then(|item| item.hls_format)
+    else {
+        return Ok(None);
+    };
+    let remaining: HashSet<_> = sources.iter().map(|source| source.id.as_str()).collect();
+    let previous: HashSet<_> = menu.iter().map(|item| item.id.as_str()).collect();
+    let index = menu
+        .iter()
+        .take_while(|item| item.id != requested)
+        .filter(|item| item.hls_format == Some(format) && !remaining.contains(item.id.as_str()))
+        .count();
+    sources
+        .iter()
+        .filter(|source| {
+            source.hls_format() == Some(format) && !previous.contains(source.id.as_str())
+        })
+        .nth(index)
+        .map(|source| Some(source.id.clone()))
+        .ok_or_else(|| "所选线路已下线，请选择其他线路。".to_owned())
 }
 
 fn select_source<'a>(
@@ -2267,6 +2425,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bilibili_direct_menu_can_switch_back_from_hls_to_flv() {
+        let room = bilibili_room();
+        let mut resolution = bilibili_resolution();
+        let stream = resolution.selected.as_mut().unwrap();
+        let origin = "https://cdn.example.test";
+        let hls = PlayUrl::inferred(
+            format!("bilibili:fmp4:{origin}"),
+            "线路1",
+            0,
+            format!("{origin}/room.m3u8"),
+            public_headers(),
+        );
+        stream.sources = playable_sources(vec![hls], None, SourceIdentity::BilibiliEndpoint);
+        let hls_id = stream.sources[0].id.clone();
+        let hls = build_room_session_from_resolution(
+            &room,
+            RoomPlaybackMode::Room,
+            resolution,
+            Some(&hls_id),
+            None,
+        )
+        .await
+        .unwrap();
+        let flv = hls
+            .sources
+            .iter()
+            .find(|item| item.flv_direct == Some(true))
+            .unwrap();
+        assert_eq!(hls.direct_protocol, Some(LiveDirectProtocol::Hls));
+        assert_eq!(hls.selected_source_id.as_ref(), Some(&hls_id));
+        assert_eq!(flv.label, "FLV 直连");
+        let switched = build_room_session_from_resolution(
+            &room,
+            RoomPlaybackMode::Room,
+            bilibili_resolution(),
+            Some(&flv.id),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(switched.direct_protocol, Some(LiveDirectProtocol::Flv));
+        assert_eq!(switched.selected_source_id.as_ref(), Some(&flv.id));
+        assert!(switched.hls_source_id.is_some());
+        Live::close_room(hls.playback_url.unwrap());
+        Live::close_room(switched.playback_url.unwrap());
+    }
+
+    #[tokio::test]
     async fn bilibili_preview_and_ineligible_hls_sources_use_the_relay() {
         let room = bilibili_room();
         let resolution = bilibili_resolution();
@@ -2383,7 +2589,14 @@ mod tests {
                 assert_eq!(session.prefer_fmp4, (format == "fmp4").then_some(true));
                 assert_eq!(session.hls_source_id, None);
                 assert_eq!(session.selected_source_id.as_ref(), Some(&id));
-                assert_eq!(session.sources.len(), 1);
+                assert_eq!(session.sources.len(), 1 + usize::from(pinned));
+                assert_eq!(
+                    session
+                        .sources
+                        .iter()
+                        .any(|item| item.flv_direct == Some(true)),
+                    pinned
+                );
                 assert_eq!(session.selected_quality.as_deref(), Some("高清"));
                 assert!(session.can_copy_playback_url);
                 assert!(!RELAY.is_active_live_hls(&token));
@@ -2424,7 +2637,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_mismatched_public_rooms_can_retry_direct_on_quality_change() {
+    async fn only_mismatched_eligible_rooms_can_retry_direct_on_quality_change() {
         let room = bilibili_room();
         for (pinned, require_relay, preview) in [
             (false, false, false),
@@ -2466,34 +2679,72 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn direct_bilibili_excludes_cookie_custom_proxy_and_other_sites() {
+    #[test]
+    fn direct_bilibili_excludes_custom_proxy_and_other_sites() {
         let mut room = bilibili_room();
-        assert!(room.public_bilibili().is_some());
-        assert!(prepared_room("other").public_bilibili().is_none());
+        assert!(room.direct_bilibili().is_some());
+        assert!(prepared_room("other").direct_bilibili().is_none());
         room.route = ProxyRoute::Custom("http://proxy.example.test".into());
-        assert!(room.public_bilibili().is_none());
-        room.route = ProxyRoute::Direct;
+        assert!(room.direct_bilibili().is_none());
+    }
+
+    #[tokio::test]
+    async fn account_bilibili_uses_hls_without_exporting_the_upstream_url() {
+        let mut room = bilibili_room();
         room.provider = room
             .provider
             .with_playback_cookie(&room.route, "test=1".into())
             .unwrap();
-        assert!(room.public_bilibili().is_none());
-        let session = build_room_session_from_resolution(
-            &room,
-            RoomPlaybackMode::Room,
-            bilibili_resolution(),
-            None,
-            Some(PreparedSourcePreference {
-                id: None,
-                index: None,
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(session.direct_protocol, None);
-        assert_eq!(session.retry_direct_on_quality, None);
-        Live::close_room(session.playback_url.unwrap());
+        for (preview, require_relay) in [(false, false), (true, false), (false, true)] {
+            let mut resolved = bilibili_resolution();
+            let is_direct = !preview && !require_relay;
+            if is_direct {
+                let hls = PlayUrl::inferred(
+                    "bilibili:fmp4:https://cdn.example.test",
+                    "线路1",
+                    0,
+                    "https://cdn.example.test/live.m3u8?sig=test-only".to_owned(),
+                    public_headers(),
+                );
+                resolved.selected.as_mut().unwrap().sources =
+                    playable_sources(vec![hls], None, SourceIdentity::BilibiliEndpoint);
+            }
+            if require_relay {
+                resolved.require_relay();
+            }
+            let session = build_room_session_from_resolution(
+                &room,
+                if preview {
+                    RoomPlaybackMode::Preview
+                } else {
+                    RoomPlaybackMode::Room
+                },
+                resolved,
+                None,
+                Some(PreparedSourcePreference {
+                    id: None,
+                    index: None,
+                }),
+            )
+            .await
+            .unwrap();
+            let token = session.playback_url.unwrap();
+            assert_eq!(
+                session.direct_protocol,
+                is_direct.then_some(LiveDirectProtocol::Hls)
+            );
+            assert_eq!(token.starts_with("rlive-hls:"), is_direct);
+            assert_eq!(session.selected_quality.as_deref(), Some("高清"));
+            assert_eq!(session.sources.len(), 1);
+            let selected = &session.sources[0];
+            assert_eq!(session.selected_source_id.as_ref(), Some(&selected.id));
+            assert!(!session.can_copy_playback_url);
+            assert!(Live::playback_link(token.clone()).is_none());
+            for value in [&selected.id, &selected.label, &token] {
+                assert!(!value.contains("cdn.example.test") && !value.contains("sig="));
+            }
+            Live::close_room(token);
+        }
     }
 
     #[test]
@@ -2677,6 +2928,59 @@ mod tests {
             select_source(&reparsed, Some(&selected_id)).err().unwrap(),
             "该线路已不可用，请重新打开直播间"
         );
+    }
+
+    #[test]
+    fn bilibili_manual_switch_pairs_rotated_lines_without_reusing_other_menu_entries() {
+        let sources = |lines: &[(&str, &str)]| {
+            playable_sources(
+                lines
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (format, host))| {
+                        let origin = format!("https://{host}.example.test");
+                        PlayUrl::inferred(
+                            format!("bilibili:{format}:{origin}"),
+                            format!("线路{}", index + 1),
+                            index as u32,
+                            format!("{origin}/live.m3u8"),
+                            public_headers(),
+                        )
+                    })
+                    .collect(),
+                None,
+                SourceIdentity::BilibiliEndpoint,
+            )
+        };
+        let original = sources(&[
+            ("ts", "ts"),
+            ("fmp4", "old1"),
+            ("fmp4", "kept"),
+            ("fmp4", "old2"),
+        ]);
+        let menu: Vec<_> = original.iter().map(PlayableSource::menu_item).collect();
+        assert_eq!(menu[0].label, "线路1");
+        assert_eq!(menu[0].hls_format, Some(LiveHlsFormat::Ts));
+        assert_eq!(menu[1].label, "线路2");
+        assert_eq!(menu[1].hls_format, Some(LiveHlsFormat::Fmp4));
+        let updated = sources(&[
+            ("fmp4", "kept"),
+            ("fmp4", "new1"),
+            ("ts", "new-ts"),
+            ("fmp4", "new2"),
+        ]);
+        assert_eq!(
+            rotated_hls_source_id(&menu[2].id, &menu, &updated).unwrap(),
+            None
+        );
+        for (before, after) in [(0, 2), (1, 1), (3, 3)] {
+            assert_eq!(
+                rotated_hls_source_id(&menu[before].id, &menu, &updated).unwrap(),
+                Some(updated[after].id.clone())
+            );
+        }
+        let absent = sources(&[("fmp4", "kept"), ("ts", "new-ts")]);
+        assert!(rotated_hls_source_id(&menu[1].id, &menu, &absent).is_err());
     }
 
     #[test]
@@ -3169,6 +3473,34 @@ mod tests {
             select_source(&remaining, Some(&first_id)).err().unwrap(),
             "该线路已不可用，请重新打开直播间"
         );
+    }
+
+    #[test]
+    fn only_bilibili_hls_transport_failures_are_marked_for_recovery() {
+        let failure = AppError::new("bilibili_http_error", "https://example.test/?sig=private");
+        for route in [LivePlaybackRoute::DirectHls, LivePlaybackRoute::RelayHls] {
+            let route = Some(route);
+            assert_eq!(
+                playback_error(route, failure.clone().retryable(), "打开直播间"),
+                "RLIVE_BILIBILI_NETWORK: 打开直播间失败。请检查网络或代理后重试。"
+            );
+            for error in [
+                failure.clone(),
+                AppError::new("bilibili_play_login_required", "").retryable(),
+                AppError::new("bilibili_rate_limit", "").retryable(),
+            ] {
+                assert_eq!(
+                    playback_error(route, error.clone(), "获取直播流"),
+                    site_error(error, "获取直播流")
+                );
+            }
+        }
+        for route in [None, Some(LivePlaybackRoute::PreferDirect)] {
+            assert_eq!(
+                playback_error(route, failure.clone().retryable(), "打开直播间"),
+                "打开直播间失败。请检查网络或代理后重试。"
+            );
+        }
     }
 
     #[test]

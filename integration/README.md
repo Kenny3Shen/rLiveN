@@ -70,6 +70,7 @@ try {
     & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat TS -BilibiliObserveSeconds 35
     & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat fMP4 -BilibiliObserveSeconds 45
     & .\integration\Test-UiaInputIsolation.ps1 @probe -CheckBilibiliFallback -BilibiliObserveSeconds 25
+    & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliSwitchLine '线路3 HLS TS','线路1 HLS fMP4','FLV 直连'
     $env:RLIVE_WINDOWS_PLAYER = 'nsh'
     & .\integration\Test-UiaInputIsolation.ps1 @probe
 } finally {
@@ -80,8 +81,18 @@ try {
 - 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–300）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。强制 NSH 时则应有 HLS 中继和监听端口，不加载 libmpv。
 - `-BilibiliHlsFormat TS` 和 `-BilibiliHlsFormat fMP4` 分别用临时记忆线路的首位和末位选线，再按日志核实实际格式，不强改上游响应。缺少对应格式、实际画质与请求不符或选中线路不可用时，换符合条件的在播房间复验。
 - `-CheckBilibiliFallback` 使用自动选线，不能同时指定格式。连续两次「刷新播放」分别从 FLV 直连切到同画质 HLS 直连，再切到同画质 HLS 中继。三段各自须确认时钟推进。脚本临时展开播放设置以保持控制栏可见，不选择画质或线路，不移动鼠标。
+- `-BilibiliSwitchLine` 从 FLV 直连开始，通过「播放设置」按名称依次选择线路，每次检查实际直连协议及新加载的媒体时钟推进。请按房间真实菜单调整编号，不与 `-CheckBilibiliFallback` 或 `-BilibiliHlsFormat` 混用。
 - 回退中继后按指定时长继续采样媒体时钟、画面和进程，不应停钟超时或额外加载；示例的 25 秒超过 20 秒停钟阈值。中继保持一个监听端口，离房后释放。
 - 输出的耗时从播放器开始加载算到首次媒体时钟推进，不含房间解析，不是与网页的同画面时差。静音检查不验证实际声音输出；手动刷新不模拟上游故障。起播超时、停钟、错误、暂停、字幕和迟到事件由 `nsh test src/live/liveRoomPlayback.test.ts` 单独覆盖。
+
+如有可用的本机无认证 HTTP 代理，可选测自动补试。指定代理在 `127.0.0.1` 上的端口，不传 `-BilibiliProxyOff`：
+
+```powershell
+$port = [int](Read-Host '本机 HTTP 代理端口')
+& .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -BilibiliRoomId $room -CheckBilibiliFallback -BilibiliRecoveryProxyPort $port
+```
+
+脚本只为测试进程设置临时回环转发，不修改系统代理。FLV 媒体时钟推进后断开转发，同时中断媒体和房间接口的连接。重新取流和首次自动补试都失败后恢复转发，不点击刷新，等待同档 HLS 直连确认新的媒体时钟推进。再手动刷新一次验证中继和离房释放。此项不模拟整机断网、自然过期或登录播放。
 
 ## 发行前验收
 

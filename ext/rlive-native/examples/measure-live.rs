@@ -61,6 +61,7 @@ fn measure() -> Result<(), String> {
         None,
         None,
         None,
+        None,
     ))?;
     let url = session.playback_url.ok_or("房间未开播或没有可用流")?;
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))

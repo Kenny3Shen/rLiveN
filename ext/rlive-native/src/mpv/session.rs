@@ -554,10 +554,16 @@ impl<'a> Session<'a> {
             return;
         }
         self.last_progress = Some(Instant::now());
-        self.ctx.emit(
-            "progress",
-            json!({"currentTime": current, "duration": self.duration}),
-        );
+        let mut progress = json!({"currentTime": current, "duration": self.duration});
+        if self
+            .direct
+            .as_ref()
+            .is_some_and(|source| source.format == Format::HlsTs)
+            && let Some(ahead) = self.player.number(c"demuxer-cache-duration")
+        {
+            progress["cacheAheadSeconds"] = json!(ahead);
+        }
+        self.ctx.emit("progress", progress);
     }
 
     fn buffer(&mut self, buffering: bool) {

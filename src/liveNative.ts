@@ -20,7 +20,7 @@ import type {
   LiveRoomSession,
   LiveSiteId,
 } from "./live/types";
-import { normalizePublicRoomUrl } from "./live/liveModel";
+import { normalizeLiveRoomError, normalizePublicRoomUrl } from "./live/liveModel";
 import { readLivePlaybackLine, rememberLivePlaybackLine } from "./live/playbackLinePreference";
 
 const CATEGORY_ALL_ID = "0";
@@ -114,15 +114,15 @@ export const liveApi: LiveApi = {
     const result = await diagnose("live-browse", Live.categoryRooms(siteId, category, page));
     return { items: result.items.map(toRoomItem), hasMore: result.hasMore };
   },
-  async openRoom(target, quality, sourceId, preferFmp4, route) {
+  async openRoom(target, quality, sourceId, preferFmp4, route, sourceMenu) {
     const startedAt = Date.now();
     void AppDiagnostics.liveStage("prepare-start", 0);
     let session: LiveRoomSession;
     try {
       session = toRoomSession(
         await diagnose("live-source", Live.openRoom(
-          target.siteId, target.roomId, quality, sourceId ?? null, preferFmp4, route,
-        )),
+          target.siteId, target.roomId, quality, sourceId ?? null, preferFmp4, route, sourceMenu,
+        ).catch((error) => { throw normalizeLiveRoomError(error); })),
       );
     } catch (error) {
       void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);

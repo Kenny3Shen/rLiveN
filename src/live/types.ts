@@ -100,6 +100,7 @@ export type LiveApi = {
     sourceId?: string | null,
     preferFmp4?: boolean,
     route?: Native.LivePlaybackRoute,
+    sourceMenu?: Native.LiveRoomSource[],
   ) => Promise<LiveRoomSession>;
   closeRoom: (playbackUrl: string) => void;
   playbackLink?: (playbackUrl: string) => string | null;

@@ -860,7 +860,7 @@ export function LiveRoomView(props: {
             {(message) => (
               <RoomNotice
                 testID="live-source-error"
-                message={`线路切换失败：${message()} 仍在使用原直播线路。`}
+                message={`线路切换失败，仍使用原线路。${message()}`}
                 error
                 retry={{
                   testID: "live-source-retry",

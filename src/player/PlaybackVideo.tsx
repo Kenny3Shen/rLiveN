@@ -1,5 +1,9 @@
 import { Image, nativeComponent, platform, signal, split, Video, type NativeComponentRef, type VideoProps, type VideoRef } from "nsh";
 
+export type PlaybackProgress = Parameters<NonNullable<VideoProps["onProgress"]>>[0] & {
+  cacheAheadSeconds?: number;
+};
+
 type PlaybackVideoProps = VideoProps & {
   mode: "live" | "iptv" | "vod" | "short" | "preview" | "multi";
   recording?: boolean;
@@ -10,7 +14,7 @@ type PlaybackEvents = {
   loadStart: {};
   firstFrame: {};
   load: { duration: number; size: { width: number; height: number } };
-  progress: { currentTime: number; duration: number };
+  progress: PlaybackProgress;
   buffer: { isBuffering: boolean };
   end: {};
   error: { message: string; code?: string };
