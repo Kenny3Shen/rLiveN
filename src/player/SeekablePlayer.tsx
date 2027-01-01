@@ -1,10 +1,10 @@
 import { batch, cleanup, computed, createAnimatedValue, effect, keymap, linkedSignal, platform, signal, Text, untracked, View, type JSX, type VideoRef, type ViewRef } from "nsh";
-import { BackHandler } from "nsh/mobile";
 import type { VideoChapter, VideoTimelinePreview } from "rlive-native";
 import { Button, Icon, IconButton, LoadingIndicator, mediaIconSize } from "../ui";
 import { EntryImage, ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { formatMediaTime, MediaTimeline } from "../ui/MediaTimeline";
+import { bindPlayerBackHandler } from "./backHandler";
 import { createPlayerChrome, PlayerChromeBand } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
 import { bindPlayerMediaSession } from "./mediaSession";
@@ -250,14 +250,7 @@ export function SeekablePlayer(props: {
     props.src;
     lastClock = null;
   });
-  effect(() => {
-    if (platform.os !== "android" || !isActive()) return;
-    return BackHandler.on("press", () => {
-      if (popupOpen()) return false;
-      back();
-      return true;
-    });
-  });
+  bindPlayerBackHandler(back, popupOpen, isActive);
   effect(() => {
     if (!isActive() || !available() || advanced() || paused()) return;
     const timer = setTimeout(() => nativeFailure.set("媒体时钟未推进，请重试。"), START_TIMEOUT);

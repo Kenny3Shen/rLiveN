@@ -118,233 +118,33 @@ mod platform {
 
 #[cfg(target_os = "android")]
 mod android_window {
-    use std::sync::Mutex;
+    use nsh::jni::objects::JValue;
 
-    use nsh::jni::JNIEnv;
-    use nsh::jni::objects::{JObject, JValue};
-
-    // android.content.pm.ActivityInfo constants
-    const SCREEN_ORIENTATION_UNSPECIFIED: i32 = -1;
-    const SCREEN_ORIENTATION_PORTRAIT: i32 = 1;
-    const SCREEN_ORIENTATION_USER_LANDSCAPE: i32 = 11;
-
-    // android.view.WindowInsets$Type constants (API 30+)
-    const INSETS_STATUS_BARS: i32 = 1;
-    const INSETS_NAVIGATION_BARS: i32 = 2;
-    const INSETS_SYSTEM_BARS: i32 = INSETS_STATUS_BARS | INSETS_NAVIGATION_BARS;
-
-    // android.view.WindowInsetsController constants (API 30+)
-    const BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE: i32 = 2;
-
-    // Legacy android.view.View.SYSTEM_UI_FLAG_* constants (API < 30)
-    const SYSTEM_UI_FLAG_HIDE_NAVIGATION: i32 = 0x0000_0002;
-    const SYSTEM_UI_FLAG_FULLSCREEN: i32 = 0x0000_0004;
-    const SYSTEM_UI_FLAG_LAYOUT_STABLE: i32 = 0x0000_0100;
-    const SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION: i32 = 0x0000_0200;
-    const SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN: i32 = 0x0000_0400;
-    const SYSTEM_UI_FLAG_IMMERSIVE_STICKY: i32 = 0x0000_1000;
-    const LEGACY_FULLSCREEN_FLAGS: i32 = SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        | SYSTEM_UI_FLAG_FULLSCREEN
-        | SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        | SYSTEM_UI_FLAG_LAYOUT_STABLE
-        | SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        | SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
-
-    struct SavedState {
-        orientation: i32,
-        legacy_ui_visibility: Option<i32>,
-    }
-
-    static SAVED: Mutex<Option<SavedState>> = Mutex::new(None);
+    use crate::android_device::with_activity;
 
     pub(super) fn set_awake(awake: bool) -> bool {
-        const FLAG_KEEP_SCREEN_ON: i32 = 0x0000_0080;
-        nsh::with_env(|env| {
-            let Some(activity) = nsh::presenting_activity(env)? else {
-                return Ok(false);
-            };
-            let Some(window) = get_window(env, activity.as_obj())? else {
-                return Ok(false);
-            };
-            let method = if awake { "addFlags" } else { "clearFlags" };
-            env.call_method(&window, method, "(I)V", &[JValue::Int(FLAG_KEEP_SCREEN_ON)])?;
-            Ok(true)
+        with_activity(|env, device, activity| {
+            env.call_method(
+                device,
+                "setAwake",
+                "(Landroid/app/Activity;Z)Z",
+                &[JValue::Object(activity), JValue::Bool(awake.into())],
+            )?
+            .z()
         })
-        .unwrap_or(false)
     }
 
     pub(super) fn apply(mode: &str) {
-        let _ = nsh::with_env(|env| apply_inner(env, mode));
-    }
-
-    fn apply_inner(env: &mut JNIEnv<'_>, mode: &str) -> nsh::jni::errors::Result<()> {
-        let Some(activity_ref) = nsh::presenting_activity(env)? else {
-            return Ok(());
-        };
-        let activity = activity_ref.as_obj();
-        let sdk = env
-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
-            .i()?;
-
-        let mut saved = SAVED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-        match mode {
-            "landscape" | "portrait" => {
-                if saved.is_none() {
-                    let current = env
-                        .call_method(activity, "getRequestedOrientation", "()I", &[])?
-                        .i()?;
-                    let legacy_ui_visibility = if sdk < 30 {
-                        get_decor_view(env, activity)?.map(|decor| {
-                            env.call_method(&decor, "getSystemUiVisibility", "()I", &[])
-                                .and_then(|v| v.i())
-                                .unwrap_or(0)
-                        })
-                    } else {
-                        None
-                    };
-                    *saved = Some(SavedState {
-                        orientation: current,
-                        legacy_ui_visibility,
-                    });
-                }
-                let requested = if mode == "portrait" {
-                    SCREEN_ORIENTATION_PORTRAIT
-                } else {
-                    SCREEN_ORIENTATION_USER_LANDSCAPE
-                };
-                env.call_method(
-                    activity,
-                    "setRequestedOrientation",
-                    "(I)V",
-                    &[JValue::Int(requested)],
-                )?;
-                set_immersive_bars(env, activity, sdk, true, None)?;
-            }
-            _ => {
-                let restore = saved.take();
-                let orientation = restore
-                    .as_ref()
-                    .map(|state| state.orientation)
-                    .unwrap_or(SCREEN_ORIENTATION_UNSPECIFIED);
-                env.call_method(
-                    activity,
-                    "setRequestedOrientation",
-                    "(I)V",
-                    &[JValue::Int(orientation)],
-                )?;
-                set_immersive_bars(
-                    env,
-                    activity,
-                    sdk,
-                    false,
-                    restore.and_then(|state| state.legacy_ui_visibility),
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn get_window<'a>(
-        env: &mut JNIEnv<'a>,
-        activity: &JObject<'_>,
-    ) -> nsh::jni::errors::Result<Option<JObject<'a>>> {
-        let window = env
-            .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?
-            .l()?;
-        if window.is_null() {
-            Ok(None)
-        } else {
-            Ok(Some(window))
-        }
-    }
-
-    fn get_decor_view<'a>(
-        env: &mut JNIEnv<'a>,
-        activity: &JObject<'_>,
-    ) -> nsh::jni::errors::Result<Option<JObject<'a>>> {
-        let Some(window) = get_window(env, activity)? else {
-            return Ok(None);
-        };
-        let decor = env
-            .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
-            .l()?;
-        if decor.is_null() {
-            Ok(None)
-        } else {
-            Ok(Some(decor))
-        }
-    }
-
-    fn set_immersive_bars(
-        env: &mut JNIEnv<'_>,
-        activity: &JObject<'_>,
-        sdk: i32,
-        hidden: bool,
-        restore_legacy: Option<i32>,
-    ) -> nsh::jni::errors::Result<()> {
-        if sdk >= 30 {
-            let Some(window) = get_window(env, activity)? else {
-                return Ok(());
-            };
-            let controller = env
-                .call_method(
-                    &window,
-                    "getInsetsController",
-                    "()Landroid/view/WindowInsetsController;",
-                    &[],
-                )?
-                .l()?;
-            if controller.is_null() {
-                return Ok(());
-            }
-            if hidden {
-                env.call_method(
-                    &controller,
-                    "setSystemBarsBehavior",
-                    "(I)V",
-                    &[JValue::Int(BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE)],
-                )?;
-                env.call_method(
-                    &controller,
-                    "hide",
-                    "(I)V",
-                    &[JValue::Int(INSETS_SYSTEM_BARS)],
-                )?;
-            } else {
-                env.call_method(
-                    &controller,
-                    "show",
-                    "(I)V",
-                    &[JValue::Int(INSETS_SYSTEM_BARS)],
-                )?;
-            }
-        } else if let Some(decor) = get_decor_view(env, activity)? {
-            let flags = if hidden {
-                let current = env
-                    .call_method(&decor, "getSystemUiVisibility", "()I", &[])?
-                    .i()?;
-                current | LEGACY_FULLSCREEN_FLAGS
-            } else {
-                restore_legacy.unwrap_or_else(|| {
-                    env.call_method(&decor, "getSystemUiVisibility", "()I", &[])
-                        .and_then(|v| v.i())
-                        .unwrap_or(0)
-                        & !(SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | SYSTEM_UI_FLAG_FULLSCREEN
-                            | SYSTEM_UI_FLAG_HIDE_NAVIGATION)
-                })
-            };
+        with_activity(|env, device, activity| {
+            let mode = env.new_string(mode)?;
             env.call_method(
-                &decor,
-                "setSystemUiVisibility",
-                "(I)V",
-                &[JValue::Int(flags)],
+                device,
+                "setFullscreen",
+                "(Landroid/app/Activity;Ljava/lang/String;)V",
+                &[JValue::Object(activity), JValue::Object(&mode)],
             )?;
-        }
-        Ok(())
+            Ok(true)
+        });
     }
 }
 

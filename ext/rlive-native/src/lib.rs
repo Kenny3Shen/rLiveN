@@ -12,6 +12,8 @@
 //! 读取与删除不会再次扫描候选路径。
 
 mod account;
+#[cfg(target_os = "android")]
+mod android_device;
 mod app_storage;
 mod bilibili_tv;
 mod caption_translation;

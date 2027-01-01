@@ -23,17 +23,16 @@ mod android {
     const RESULT_SCAN_ERROR: i32 = -2;
 
     pub(super) async fn scan() -> Result<Option<String>, String> {
-        let package = application_id()?;
         let runtime = crate::network::runtime()?;
         let started = nsh::with_env(|env| {
             let intent = env.new_object("android/content/Intent", "()V", &[])?;
-            let package = env.new_string(package)?;
+            let context = crate::android_device::application_context(env)?;
             let activity = env.new_string("com.shenss.rliven.QrScannerActivity")?;
             env.call_method(
                 &intent,
                 "setClassName",
-                "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                &[JValue::Object(&package), JValue::Object(&activity)],
+                "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;",
+                &[JValue::Object(&context), JValue::Object(&activity)],
             )?;
             Ok(runtime.spawn(activity::start_for_result(env, &intent)))
         })
@@ -63,13 +62,6 @@ mod android {
             }
             _ => Err("扫码页返回了无法识别的结果，请重试。".into()),
         }
-    }
-
-    fn application_id() -> Result<String, String> {
-        serde_json::from_str::<serde_json::Value>(include_str!("../../../nsh.json"))
-            .ok()
-            .and_then(|config| config.get("id")?.as_str().map(str::to_owned))
-            .ok_or_else(|| "无法读取应用标识，不能打开扫码页。".into())
     }
 
     fn string_extra(

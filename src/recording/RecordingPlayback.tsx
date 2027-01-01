@@ -1,12 +1,12 @@
 import { batch, cleanup, effect, keymap, List, platform, resource, Scroll, signal, Text, View } from "nsh";
 import type { PressEvent, VideoRef, ViewRef } from "nsh";
 import { Radio, RadioGroup, Slider } from "nsh/base";
-import { BackHandler } from "nsh/mobile";
 import { Recording, Settings, type NativeRecordingItem } from "rlive-native";
 import { DANMAKU_MERGE_WINDOW_SECONDS_DEFAULT } from "../shared/danmakuAggregation";
 import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../features/recording/recordedDanmaku";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
+import { bindPlayerBackHandler } from "../player/backHandler";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { holdDisplayAwake } from "../player/displayAwake";
@@ -218,14 +218,7 @@ export function RecordingPlayback(props: {
     canHide: canHideControls,
   });
 
-  effect(() => {
-    if (platform.os !== "android") return;
-    return BackHandler.on("press", () => {
-      if (popupOpen()) return false;
-      back();
-      return true;
-    });
-  });
+  bindPlayerBackHandler(back, popupOpen);
 
   function clearPendingTap() {
     if (pendingTap === undefined) return;

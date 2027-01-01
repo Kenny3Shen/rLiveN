@@ -34,17 +34,15 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import com.google.zxing.BarcodeFormat;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
-import com.google.zxing.MultiFormatReader;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -60,9 +58,12 @@ public final class QrScannerActivity extends Activity {
 
     private static final int REQUEST_CAMERA = 4102;
     private static final long DECODE_INTERVAL_MS = 180;
+    private static final Map<DecodeHintType, Boolean> HINTS =
+            Collections.singletonMap(DecodeHintType.TRY_HARDER, Boolean.TRUE);
 
     private boolean decoding;
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
+    private final QRCodeReader qrReader = new QRCodeReader();
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private TextureView preview;
@@ -330,12 +331,7 @@ public final class QrScannerActivity extends Activity {
             int top = (height - side) / 2;
             PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
                     luminance, width, height, left, top, side, side, false);
-            Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
-            hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
-            hints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
-            MultiFormatReader reader = new MultiFormatReader();
-            reader.setHints(hints);
-            String text = reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(source))).getText();
+            String text = qrReader.decode(new BinaryBitmap(new HybridBinarizer(source)), HINTS).getText();
             if (text == null || text.isEmpty()) return;
             runOnUiThread(() -> succeed(text, frameGeneration));
         } catch (Exception ignored) {

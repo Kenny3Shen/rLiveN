@@ -58,226 +58,72 @@ mod platform {
 
 #[cfg(target_os = "android")]
 mod platform {
-    use nsh::jni::JNIEnv;
-    use nsh::jni::errors;
-    use nsh::jni::objects::{JObject, JValue};
+    use nsh::jni::objects::JValue;
     use nsh_core::prelude::*;
 
     use super::{SystemLevelsSnapshot, index_to_percent, percent_to_index};
+    use crate::android_device::{with_activity, with_device};
 
-    const STREAM_MUSIC: i32 = 3;
     const READ_ERROR: &str = "无法读取系统亮度或媒体音量，请重试。";
     const WRITE_VOLUME_ERROR: &str = "系统拒绝了音量修改，请检查系统音量设置后重试。";
     const WRITE_BRIGHTNESS_ERROR: &str = "系统拒绝了亮度修改，请重新授予修改系统设置权限。";
 
-    fn with_application_context<T>(
-        f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> errors::Result<T>,
-    ) -> Result<T, String> {
-        nsh::with_env(|env| {
-            let raw = ndk_context::android_context().context();
-            // SAFETY: NSH owns this process-wide global reference to the Android
-            // application Context, so it stays valid for every JNI call here.
-            let context = unsafe { JObject::from_raw(raw.cast()) };
-            f(env, &context)
+    pub(super) fn read() -> Result<SystemLevelsSnapshot, String> {
+        with_device(|env, device| {
+            let mut read_index = |name: &str| {
+                env.call_method(device, name, "()I", &[])?
+                    .i()
+                    .map(|index| index.max(0) as u32)
+            };
+            Ok(SystemLevelsSnapshot {
+                brightness: index_to_percent(read_index("brightness")?, 0, 255),
+                volume: index_to_percent(read_index("volume")?, 0, read_index("maxVolume")?),
+                brightness_writable: env
+                    .call_method(device, "canWriteBrightness", "()Z", &[])?
+                    .z()?,
+            })
         })
         .map_err(|_| READ_ERROR.to_owned())
     }
 
-    fn can_write_brightness(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> errors::Result<bool> {
-        Ok(env
-            .call_static_method(
-                "android/provider/Settings$System",
-                "canWrite",
-                "(Landroid/content/Context;)Z",
-                &[JValue::Object(context)],
-            )?
-            .z()?)
-    }
-
-    fn read_brightness(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> errors::Result<u32> {
-        let resolver = env
-            .call_method(
-                activity,
-                "getContentResolver",
-                "()Landroid/content/ContentResolver;",
-                &[],
-            )?
-            .l()?;
-        let key = env.new_string("screen_brightness")?;
-        let value = env
-            .call_static_method(
-                "android/provider/Settings$System",
-                "getInt",
-                "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
-                &[
-                    JValue::Object(&resolver),
-                    JValue::Object(&key),
-                    JValue::Int(128),
-                ],
-            )?
-            .i()?;
-        Ok(index_to_percent(value.clamp(0, 255) as u32, 0, 255))
-    }
-
-    fn audio_service<'a>(
-        env: &mut JNIEnv<'a>,
-        activity: &JObject<'_>,
-    ) -> errors::Result<JObject<'a>> {
-        let service = env.new_string("audio")?;
-        env.call_method(
-            activity,
-            "getSystemService",
-            "(Ljava/lang/String;)Ljava/lang/Object;",
-            &[JValue::Object(&service)],
-        )?
-        .l()
-    }
-
-    fn volume_range<'a>(
-        env: &mut JNIEnv<'a>,
-        activity: &JObject<'_>,
-    ) -> errors::Result<(JObject<'a>, u32, u32)> {
-        let audio = audio_service(env, activity)?;
-        let maximum = env
-            .call_method(
-                &audio,
-                "getStreamMaxVolume",
-                "(I)I",
-                &[JValue::Int(STREAM_MUSIC)],
-            )?
-            .i()?;
-        Ok((audio, 0, maximum.max(0) as u32))
-    }
-
-    fn read_volume(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> errors::Result<u32> {
-        let (audio, minimum, maximum) = volume_range(env, activity)?;
-        let index = env
-            .call_method(
-                &audio,
-                "getStreamVolume",
-                "(I)I",
-                &[JValue::Int(STREAM_MUSIC)],
-            )?
-            .i()?;
-        Ok(index_to_percent(index.max(0) as u32, minimum, maximum))
-    }
-
-    pub(super) fn read() -> Result<SystemLevelsSnapshot, String> {
-        with_application_context(|env, context| {
-            Ok(SystemLevelsSnapshot {
-                brightness: read_brightness(env, context)?,
-                volume: read_volume(env, context)?,
-                brightness_writable: can_write_brightness(env, context)?,
-            })
-        })
-    }
-
     pub(super) fn set_brightness(percent: u32) -> Result<u32, String> {
-        let percent = percent.min(100);
-        with_application_context(|env, context| {
-            if !can_write_brightness(env, context)? {
-                return Ok(Err(WRITE_BRIGHTNESS_ERROR.to_owned()));
-            }
-            let resolver = env
-                .call_method(
-                    context,
-                    "getContentResolver",
-                    "()Landroid/content/ContentResolver;",
-                    &[],
-                )?
-                .l()?;
-            let key = env.new_string("screen_brightness")?;
-            let applied = percent_to_index(percent, 0, 255);
-            let written = env
-                .call_static_method(
-                    "android/provider/Settings$System",
-                    "putInt",
-                    "(Landroid/content/ContentResolver;Ljava/lang/String;I)Z",
-                    &[
-                        JValue::Object(&resolver),
-                        JValue::Object(&key),
-                        JValue::Int(applied as i32),
-                    ],
-                )?
-                .z()?;
-            Ok(if written {
-                Ok(index_to_percent(applied, 0, 255))
-            } else {
-                Err(WRITE_BRIGHTNESS_ERROR.to_owned())
-            })
-        })
-        .map_err(|_| WRITE_BRIGHTNESS_ERROR.to_owned())?
+        let index = percent_to_index(percent, 0, 255);
+        let written = with_device(|env, device| {
+            let value = JValue::Int(index as i32);
+            env.call_method(device, "setBrightness", "(I)Z", &[value])?
+                .z()
+        });
+        if matches!(written, Ok(true)) {
+            Ok(index_to_percent(index, 0, 255))
+        } else {
+            Err(WRITE_BRIGHTNESS_ERROR.to_owned())
+        }
     }
 
     pub(super) fn set_volume(percent: u32) -> Result<u32, String> {
-        let percent = percent.min(100);
-        with_application_context(|env, context| {
-            let (audio, minimum, maximum) = volume_range(env, context)?;
-            let index = percent_to_index(percent, minimum, maximum);
-            env.call_method(
-                &audio,
-                "setStreamVolume",
-                "(III)V",
-                &[
-                    JValue::Int(STREAM_MUSIC),
-                    JValue::Int(index as i32),
-                    JValue::Int(0),
-                ],
-            )?;
-            Ok(index_to_percent(index, minimum, maximum))
+        with_device(|env, device| {
+            let max = env
+                .call_method(device, "maxVolume", "()I", &[])?
+                .i()?
+                .max(0) as u32;
+            let index = percent_to_index(percent, 0, max);
+            env.call_method(device, "setVolume", "(I)V", &[JValue::Int(index as i32)])?;
+            Ok(index_to_percent(index, 0, max))
         })
         .map_err(|_| WRITE_VOLUME_ERROR.to_owned())
     }
 
     pub(super) fn request_brightness_access(cx: &mut ModuleCx) -> bool {
         drop(cx.run_on_main_thread(|| {
-            let _ = nsh::with_env(|env| {
-                let Some(activity) = nsh::presenting_activity(env)? else {
-                    return Ok(());
-                };
-                let package = env
-                    .call_method(
-                        activity.as_obj(),
-                        "getPackageName",
-                        "()Ljava/lang/String;",
-                        &[],
-                    )?
-                    .l()?;
-                let package_key: JObject<'_> = env.new_string("package")?.into();
-                let uri = env
-                    .call_static_method(
-                        "android/net/Uri",
-                        "fromParts",
-                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;",
-                        &[
-                            JValue::Object(&package_key),
-                            JValue::Object(&package),
-                            JValue::Object(&JObject::null()),
-                        ],
-                    )?
-                    .l()?;
-                let action: JObject<'_> = env
-                    .new_string("android.settings.action.MANAGE_WRITE_SETTINGS")?
-                    .into();
-                let intent = env.new_object(
-                    "android/content/Intent",
-                    "(Ljava/lang/String;)V",
-                    &[JValue::Object(&action)],
-                )?;
+            with_activity(|env, device, activity| {
                 env.call_method(
-                    &intent,
-                    "setData",
-                    "(Landroid/net/Uri;)Landroid/content/Intent;",
-                    &[JValue::Object(&uri)],
+                    device,
+                    "requestBrightnessAccess",
+                    "(Landroid/app/Activity;)V",
+                    &[JValue::Object(activity)],
                 )?;
-                env.call_method(
-                    activity.as_obj(),
-                    "startActivity",
-                    "(Landroid/content/Intent;)V",
-                    &[JValue::Object(&intent)],
-                )?;
-                Ok(())
-            });
+                Ok(true)
+            })
         }));
         true
     }

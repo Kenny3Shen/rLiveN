@@ -1,7 +1,7 @@
 import { cleanup, effect, keymap, linkedSignal, platform, signal, Text, token, View, type VideoRef, type ViewRef } from "nsh";
-import { BackHandler } from "nsh/mobile";
 import { Badge, Button, FollowButton, Icon, IconButton, type BadgeTone } from "../ui";
 import { spinMotion } from "../ui/motion";
+import { bindPlayerBackHandler } from "../player/backHandler";
 import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
 import { RecordingButton } from "../recording/RecordingButton";
 import type { RecordingController } from "../recording/recordingController";
@@ -270,14 +270,7 @@ export function IptvPlayer(props: {
     onEscape: handleBack,
     mobileOrientation: () => (isPortraitMediaSize(mediaSize()) ? "portrait" : "landscape"),
   });
-  effect(() => {
-    if (platform.os !== "android") return;
-    return BackHandler.on("press", () => {
-      if (popupOpen()) return false;
-      handleBack();
-      return true;
-    });
-  });
+  bindPlayerBackHandler(handleBack, popupOpen);
   const fullScreen = () => fullscreen.fullScreen();
   const immersive = () => mobile || windowFill() || fullScreen();
 

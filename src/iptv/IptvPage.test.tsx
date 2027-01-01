@@ -142,7 +142,7 @@ test("手机频道卡片使用紧凑主行并在大字号下扩展高度", async
   expect(title.y + title.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 }, 15_000);
 
-test("手机字幕菜单优先处理返回，Escape 再回到频道列表", async () => {
+test("手机字幕菜单优先处理返回，重新进频道后系统返回和 Escape 均可退出", async () => {
   const app = await openMobilePage();
   await app.waitFor("id:iptv-channel-news");
   await app.press("id:iptv-channel-news");
@@ -153,6 +153,10 @@ test("手机字幕菜单优先处理返回，Escape 再回到频道列表", asyn
   await app.back();
   await waitForGone(app, "id:iptv-player-captions-toggle-off");
   expect(app.shows("id:iptv-player-back")).toBe(true);
+  await app.back();
+  await app.waitFor("id:iptv-channel-news");
+  await app.press("id:iptv-channel-news");
+  await app.waitFor("id:iptv-player-back");
   await app.keyboard.press("escape");
   await app.waitFor("id:iptv-channel-news");
 }, 15_000);
