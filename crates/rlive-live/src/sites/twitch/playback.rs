@@ -1,7 +1,7 @@
 //! Twitch 播放令牌、usher 请求、画质交接缓存与广告回退。
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, Url};
@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use crate::error::{AppError, AppResult};
 use crate::models::live::{LivePlayQuality, LiveRoomDetail, PlayUrl};
 
-use super::api::preview;
 use super::hls::{TwitchVariant, find_closest_hls_variant, find_hls_variant, parse_hls_variants};
 use super::room::normalize_login;
 use super::{DEFAULT_USER_AGENT, TwitchSite};
@@ -65,7 +64,7 @@ pub const TWITCH_AD_FALLBACK_PROFILES: [(&str, &str); 4] = [
 /// - 一次性：取出即删除，并发的第二次消费必然 miss；
 /// - 有界容量：逐房间浏览不会让缓存增长。
 #[derive(Default)]
-struct PlaybackHandoffCache {
+pub(super) struct PlaybackHandoffCache {
     /// 键为已规范化的 login：写入与消费两侧都先经过 `normalize_login`。
     entries: Mutex<HashMap<String, PlaybackHandoffEntry>>,
 }
@@ -84,9 +83,6 @@ const PLAYBACK_HANDOFF_TTL: Duration = Duration::from_secs(15);
 /// 交接缓存的容量上限。一次交接只服务一个房间的画质选择，8 个条目足以容纳
 /// 快速切换房间时的在途交接，同时约束长期驻留内存的签名 URL 总量。
 const PLAYBACK_HANDOFF_CAPACITY: usize = 8;
-
-static PLAYBACK_HANDOFF: LazyLock<PlaybackHandoffCache> =
-    LazyLock::new(PlaybackHandoffCache::default);
 
 impl PlaybackHandoffCache {
     /// 以默认 TTL 写入一次交接，仅由 qualities 成功路径调用。
@@ -134,6 +130,15 @@ impl PlaybackHandoffCache {
             _ => None,
         }
     }
+}
+
+fn quality_data(variant: &TwitchVariant) -> Value {
+    json!({
+        "selector": variant.selector,
+        "width": variant.width,
+        "height": variant.height,
+        "fps_milli": variant.frame_rate_milli,
+    })
 }
 
 impl TwitchSite {
@@ -239,18 +244,15 @@ impl TwitchSite {
             .header("referer", format!("https://www.twitch.tv/{login}"))
             .send()
             .await
-            .map_err(|error| Self::err(format!("请求 Twitch HLS 主播放列表失败: {error}")))?;
+            .map_err(|_| Self::http_err("请求 Twitch HLS 主播放列表失败"))?;
         let status = response.status();
+        if !status.is_success() {
+            return Err(Self::err(format!("Twitch HLS 主播放列表 HTTP {status}")));
+        }
         let body = response
             .text()
             .await
-            .map_err(|error| Self::err(format!("读取 Twitch HLS 主播放列表失败: {error}")))?;
-        if !status.is_success() {
-            return Err(Self::err(format!(
-                "Twitch HLS 主播放列表 HTTP {status}: {}",
-                preview(&body)
-            )));
-        }
+            .map_err(|_| Self::http_err("读取 Twitch HLS 主播放列表失败"))?;
         let variants = parse_hls_variants(&body, &master);
         if variants.is_empty() {
             return Err(Self::parse_err("Twitch HLS 主播放列表没有可用清晰度"));
@@ -279,7 +281,7 @@ impl TwitchSite {
         // 交接给紧随其后的 get_play_urls 消费，免去它对同一变体列表的
         // 重复 GQL token + usher 主清单往返。签名 URL 只留在进程内的
         // 短时缓存里，绝不进入返回给前端的画质数据。
-        PLAYBACK_HANDOFF.store(&login, variants.clone());
+        self.handoff.store(&login, variants.clone());
         Ok(variants
             .iter()
             .map(|variant| LivePlayQuality {
@@ -288,7 +290,7 @@ impl TwitchSite {
                 // 避免过期的 Twitch token 存留在前端查询缓存里。
                 // 同时保留语义化的 HLS 选择器，
                 // 即使 Twitch 中途改变清单顺序也能找到同一画质。
-                data: json!({ "selector": variant.selector.clone() }),
+                data: quality_data(variant),
             })
             .collect())
     }
@@ -315,11 +317,14 @@ impl TwitchSite {
         // 这正是 Twitch 首帧延迟的一半来源。缓存缺失、过期或已被并发
         // 消费时回退到现状的重新抓取。`take_fresh` 的锁只在同步段内
         // 持有，这里没有跨 await 的锁。
-        let variants = match PLAYBACK_HANDOFF.take_fresh(&login) {
+        let variants = match self.handoff.take_fresh(&login) {
             Some(variants) => variants,
             None => self.playback_variants(&login).await?,
         };
         let variant = find_hls_variant(&variants, selector)
+            .filter(|variant| {
+                variant.label == quality.quality && quality_data(variant) == quality.data
+            })
             .ok_or_else(|| Self::parse_err("Twitch 播放清晰度已过期，请刷新后重试"))?;
         let mut headers = HashMap::new();
         headers.insert("user-agent".into(), DEFAULT_USER_AGENT.into());
@@ -409,6 +414,27 @@ mod tests {
         let mut logins: Vec<String> = entries.keys().cloned().collect();
         logins.sort();
         logins
+    }
+
+    #[test]
+    fn source_quality_tracks_geometry_but_not_signed_urls() {
+        let mut variant = handoff_variant("video-group:chunked");
+        let selected = quality_data(&variant);
+        variant.url = "https://example.test/other.m3u8".into();
+        assert_eq!(selected, quality_data(&variant));
+        variant.height = 360;
+        assert_ne!(selected, quality_data(&variant));
+    }
+
+    #[test]
+    fn playback_handoff_is_not_shared_across_clients() {
+        let first = TwitchSite::new(Client::new());
+        let second = TwitchSite::new(Client::new());
+        first
+            .handoff
+            .store("demo", vec![handoff_variant("video-group:chunked")]);
+        assert!(second.handoff.take_fresh("demo").is_none());
+        assert!(first.handoff.take_fresh("demo").is_some());
     }
 
     #[test]

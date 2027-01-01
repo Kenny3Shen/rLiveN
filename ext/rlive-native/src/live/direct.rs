@@ -1,5 +1,5 @@
-use reqwest::header::{REFERER, USER_AGENT};
-use rlive_live::models::live::{PlayUrl, PlaybackProtocol};
+use reqwest::header::{ORIGIN, REFERER, USER_AGENT};
+use rlive_live::models::live::{LivePlayQuality, PlayUrl, PlaybackProtocol, SiteId};
 use rlive_settings::proxy::ProxyRoute;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -15,13 +15,14 @@ const HLS_PREFIX: &str = "rlive-hls:";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
     Flv,
+    Hls,
     HlsTs,
     HlsFmp4,
 }
 
 impl Format {
     pub(crate) fn is_hls(self) -> bool {
-        matches!(self, Self::HlsTs | Self::HlsFmp4)
+        self != Self::Flv
     }
 }
 
@@ -38,6 +39,7 @@ pub(crate) struct Source {
 pub(crate) struct Network {
     pub(crate) user_agent: String,
     pub(crate) referrer: String,
+    pub(crate) origin: Option<&'static str>,
     pub(crate) proxy: String,
 }
 
@@ -98,16 +100,128 @@ impl Source {
             (PlaybackProtocol::Hls, "fmp4") => Format::HlsFmp4,
             _ => return None,
         };
+        let url = http_url(&source.url)?;
+        if origin != url.origin().ascii_serialization() {
+            return None;
+        }
+        let headers = super::source_headers(source).ok()?;
+        if !matches!(
+            headers.get(REFERER)?.to_str().ok()?,
+            "https://live.bilibili.com" | "https://live.bilibili.com/"
+        ) {
+            return None;
+        }
+        Self::validated(url, format, &headers, route, None, !from_account)
+    }
+
+    fn live(
+        source: &PlayUrl,
+        prepared: &super::PreparedRoom,
+        quality: &LivePlayQuality,
+    ) -> Option<Self> {
+        let detail = &prepared.detail;
+        let room = &detail.room_id;
+        let url = http_url(&source.url)?;
+        let (format, referrer, origin) = match (&detail.site_id, source.protocol) {
+            (SiteId::Douyu, PlaybackProtocol::Flv) => {
+                let recovery = source.douyu_flv_recovery.as_ref()?;
+                if !recovery.matches_quality(quality) || recovery.room_id != *room {
+                    return None;
+                }
+                (Format::Flv, format!("https://www.douyu.com/{room}"), None)
+            }
+            (SiteId::Huya, PlaybackProtocol::Flv) => {
+                super::HuyaFlvRecovery::new(detail, quality, source).ok()?;
+                (
+                    Format::Flv,
+                    format!("https://www.huya.com/{room}"),
+                    Some("https://www.huya.com"),
+                )
+            }
+            (SiteId::Acfun, PlaybackProtocol::Flv) => {
+                super::AcfunFlvRecovery::new(detail, quality, source).ok()?;
+                (
+                    Format::Flv,
+                    "https://live.acfun.cn/".to_owned(),
+                    Some("https://live.acfun.cn"),
+                )
+            }
+            (SiteId::Douyin, PlaybackProtocol::Flv) => {
+                (Format::Flv, format!("https://live.douyin.com/{room}"), None)
+            }
+            (SiteId::Douyin, PlaybackProtocol::Hls) => {
+                (Format::Hls, format!("https://live.douyin.com/{room}"), None)
+            }
+            (SiteId::Twitch, PlaybackProtocol::Hls) => {
+                let recovery = source.twitch_ad_recovery.as_ref()?;
+                if recovery.selector != quality.data.get("selector")?.as_str()? {
+                    return None;
+                }
+                (
+                    Format::Hls,
+                    format!("https://www.twitch.tv/{}", recovery.login),
+                    None,
+                )
+            }
+            (SiteId::Youtube, PlaybackProtocol::Hls) => {
+                let video = quality.data.get("video_id")?.as_str()?;
+                if !super::is_youtube_video_id(video)
+                    || url.origin().ascii_serialization() != "https://manifest.googlevideo.com"
+                {
+                    return None;
+                }
+                (
+                    Format::Hls,
+                    format!("https://www.youtube.com/watch?v={video}"),
+                    None,
+                )
+            }
+            _ => return None,
+        };
+        if detail.site_id != SiteId::Acfun
+            && super::public_room_url(&detail.site_id, &referrer).as_ref() != Some(&referrer)
+        {
+            return None;
+        }
+        let headers = super::source_headers(source).ok()?;
+        if source.headers.len() != 2 + usize::from(origin.is_some())
+            || headers.get(REFERER)?.to_str().ok()? != referrer
+            || headers
+                .get(ORIGIN)
+                .map(|value| value.to_str())
+                .transpose()
+                .ok()?
+                != origin
+            || !supports_route(&prepared.route)
+        {
+            return None;
+        }
+        Self::validated(
+            url,
+            format,
+            &headers,
+            &prepared.route,
+            origin,
+            prepared.provider.can_share_source(&headers),
+        )
+    }
+
+    fn validated(
+        url: Url,
+        format: Format,
+        headers: &reqwest::header::HeaderMap,
+        route: &ProxyRoute,
+        origin: Option<&'static str>,
+        shareable: bool,
+    ) -> Option<Self> {
         if format.is_hls()
             && let ProxyRoute::System(Some(system)) = route
             && (system.http != system.https || !system.bypass.is_empty())
         {
             return None;
         }
-        let url = http_url(&source.url)?;
         let host = url.host_str()?.trim_end_matches('.');
-        if origin != url.origin().ascii_serialization()
-            || host.is_empty()
+        if host.is_empty()
             || host == "localhost"
             || host.ends_with(".localhost")
             || host
@@ -120,15 +234,10 @@ impl Source {
         {
             return None;
         }
-        let headers = super::source_headers(source).ok()?;
         let user_agent = headers.get(USER_AGENT)?.to_str().ok()?;
-        let referrer = headers.get(REFERER)?.to_str().ok()?;
         if user_agent.trim().is_empty()
             || user_agent.chars().any(char::is_control)
-            || !matches!(
-                referrer,
-                "https://live.bilibili.com" | "https://live.bilibili.com/"
-            )
+            || headers.contains_key(ORIGIN) != origin.is_some()
         {
             return None;
         }
@@ -136,7 +245,8 @@ impl Source {
             #[cfg(any(windows, test))]
             network: Network {
                 user_agent: user_agent.to_owned(),
-                referrer: referrer.to_owned(),
+                referrer: headers.get(REFERER)?.to_str().ok()?.to_owned(),
+                origin,
                 proxy: match route.upstream_for_url(&url) {
                     Some(endpoint) => proxy_endpoint(endpoint)?,
                     None => rlive_settings::proxy::DIRECT_FFMPEG_PROXY.to_owned(),
@@ -144,7 +254,7 @@ impl Source {
             },
             url,
             format,
-            shareable: !from_account,
+            shareable,
             closed: AtomicBool::new(false),
         })
     }
@@ -168,7 +278,7 @@ impl Registry {
         }
         let prefix = match source.format {
             Format::Flv => FLV_PREFIX,
-            Format::HlsTs | Format::HlsFmp4 => HLS_PREFIX,
+            Format::Hls | Format::HlsTs | Format::HlsFmp4 => HLS_PREFIX,
         };
         let token = format!("{prefix}{}", Uuid::new_v4());
         self.entries.insert(token.clone(), Arc::new(source));
@@ -220,6 +330,43 @@ pub(super) fn is_eligible(source: &PlayUrl, prepared: &super::PreparedRoom) -> b
 
 pub(super) fn register(source: &PlayUrl, prepared: &super::PreparedRoom) -> Option<String> {
     registry().insert(request(source, prepared)?)
+}
+
+pub(super) fn live_eligible(
+    source: &PlayUrl,
+    prepared: &super::PreparedRoom,
+    quality: &LivePlayQuality,
+) -> bool {
+    Source::live(source, prepared, quality).is_some()
+}
+
+pub(super) fn register_live(
+    source: &PlayUrl,
+    prepared: &super::PreparedRoom,
+    quality: &LivePlayQuality,
+) -> Option<String> {
+    let request = Source::live(source, prepared, quality)?;
+    #[cfg(all(windows, debug_assertions))]
+    let lifetime = (prepared.detail.site_id == SiteId::Douyu)
+        .then(|| {
+            request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "expire")?
+                .1
+                .parse::<u32>()
+                .ok()
+        })
+        .flatten();
+    let token = registry().insert(request)?;
+    #[cfg(all(windows, debug_assertions))]
+    if let Some(seconds @ 1..=86400) = lifetime {
+        crate::diagnostics::enqueue_live_start_stage(
+            "斗鱼 FLV 声明有效期",
+            u64::from(seconds) * 1000,
+        );
+    }
+    Some(token)
 }
 
 fn is_direct(token: &str) -> bool {
@@ -282,6 +429,7 @@ mod tests {
             assert_eq!(request.format, expected);
             assert_eq!(request.network.user_agent, "test-agent");
             assert_eq!(request.network.referrer, "https://live.bilibili.com");
+            assert_eq!(request.network.origin, None);
             assert_eq!(request.network.proxy, DIRECT_FFMPEG_PROXY);
             let mut registry = Registry::default();
             let token = registry.insert(request).unwrap();

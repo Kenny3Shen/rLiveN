@@ -4,9 +4,10 @@ import { MediaHoverMenu, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator }
 import type { LiveRoomSession } from "./types";
 
 function lineBadge(source: LiveRoomSession["sources"][number]) {
-  if (source.flvDirect) return "FLV";
+  if (source.flvDirect || source.protocol === "flv") return "FLV";
   if (source.hlsFormat === "ts") return "HLS TS";
   if (source.hlsFormat === "fmp4") return "HLS fMP4";
+  if (source.protocol === "hls") return "HLS";
   return undefined;
 }
 
@@ -23,15 +24,26 @@ export function LivePlaybackSettings(props: {
   const qualities = () => props.session?.qualities ?? [];
   const sources = computed(() => {
     const lines = props.session?.sources ?? [];
-    if (!lines.some(lineBadge)) return lines;
+    const entries = lines.map((line) => ({ ...line, badge: lineBadge(line) }));
+    const flv = entries.filter((line) => line.badge === "FLV");
     const hls = [
-      ...lines.filter((line) => line.hlsFormat === "fmp4"),
-      ...lines.filter((line) => line.hlsFormat === "ts"),
+      ...entries.filter((line) => line.badge === "HLS fMP4"),
+      ...entries.filter((line) => line.badge === "HLS TS"),
+      ...entries.filter((line) => line.badge === "HLS"),
     ];
     return [
-      ...lines.filter((line) => line.flvDirect),
-      ...hls.map((line, index) => ({ ...line, label: `线路${index + 1}` })),
-      ...lines.filter((line) => !lineBadge(line)),
+      ...flv.map((line, index) => {
+        const name = `线路${index + 1}`;
+        if (!line.flvDirect) return { ...line, label: name, accessible: `${name} FLV` };
+        return flv.length === 1
+          ? { ...line, label: "直连", accessible: "FLV 直连" }
+          : { ...line, label: `直连${index + 1}`, accessible: `${name} FLV 直连` };
+      }),
+      ...hls.map((line, index) => {
+        const label = `线路${index + 1}`;
+        return { ...line, label, accessible: `${label} ${line.badge}` };
+      }),
+      ...entries.filter((line) => !line.badge).map((line) => ({ ...line, accessible: line.label })),
     ];
   });
   const disabled = () => props.disabled || (!qualities().length && sources().length < 2);
@@ -46,7 +58,7 @@ export function LivePlaybackSettings(props: {
       margin={8}
       accessibilityLabel="播放设置"
       radiusClass="rounded-xl"
-      popupClass={sources().some(lineBadge) ? "w-52 gap-0.5 p-1" : "w-44 gap-0.5 p-1"}
+      popupClass={sources().some((line) => line.badge) ? "w-52 gap-0.5 p-1" : "w-44 gap-0.5 p-1"}
       onCancel={() => trigger?.focus()}
       onOpenChange={({ open }) => props.onOpenChange(open)}
       trigger={(events) => (
@@ -79,9 +91,9 @@ export function LivePlaybackSettings(props: {
           {(source) => (
             <MediaMenuOption
               size="compact"
-              label={source().flvDirect ? "直连" : source().label}
-              badge={lineBadge(source())}
-              accessibilityLabel={source().hlsFormat ? `${source().label} ${lineBadge(source())}` : source().label}
+              label={source().label}
+              badge={source().badge}
+              accessibilityLabel={source().accessible}
               checked={source().id === props.session?.selectedSourceId}
               onSelect={() => props.onChooseSource(source().id)}
             />

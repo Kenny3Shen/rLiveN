@@ -50,6 +50,46 @@ test("播放设置读出协议，切线失败保留原流，重试按线路 ID �
   expect(badgeCenters()).toEqual(centers);
 }, 15_000);
 
+test("抖音 HLS 与 FLV 直连按显示协议排序，往返切线仍传原 ID", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { sourceSite: "douyin" } },
+    platform: "windows", width: 960, height: 600, reducedMotion: true,
+  });
+  const trigger = "id:live-playback-settings";
+  const flv = "role:menuitemradio[FLV 直连]";
+  const hls = "role:menuitemradio[线路1 HLS]";
+  await app.waitFor("id:live-native-video");
+  await app.press(trigger);
+  await app.waitFor(hls);
+  expect(app.layout(flv)!.y).toBeLessThan(app.layout(hls)!.y);
+  expect(app.accessibility(hls)?.checked).toBe("true");
+  for (const [item, id] of [[flv, "flv"], [hls, "hls"]]) {
+    await app.press(item);
+    await app.waitUntil(() => app.texts().join("\n").includes("source:" + id));
+    await app.waitFor(item, { state: "gone" });
+    await app.press(trigger);
+    await app.waitFor(item);
+    expect(app.accessibility(item)?.checked).toBe("true");
+  }
+}, 15_000);
+
+test("虎牙 FLV 中继线路按原顺序编号，不标为直连", async () => {
+  const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
+    host: { params: { sourceSite: "huya" } },
+    platform: "windows", width: 960, height: 600, reducedMotion: true,
+  });
+  await app.waitFor("id:live-native-video");
+  await app.press("id:live-playback-settings");
+  const first = "role:menuitemradio[线路1 FLV]";
+  const second = "role:menuitemradio[线路2 FLV]";
+  await app.waitFor(second);
+  expect(app.layout(first)!.y).toBeLessThan(app.layout(second)!.y);
+  expect(app.accessibility(first)?.checked).toBe("true");
+  expect(app.shows("role:menuitemradio[FLV 直连]")).toBe(false);
+  await app.press(second);
+  await app.waitUntil(() => app.texts().join("\n").includes("source:cdn-a"));
+}, 15_000);
+
 test("画质切换返回空会话时保留原流，重试成功后才释放旧中继", async () => {
   const app = await open("./LiveRoomAccessibility.test-entry.tsx", {
     platform: "windows",

@@ -12,10 +12,15 @@ param(
     [string] $RecordingAudioPython,
     [ValidatePattern('^[1-9][0-9]{0,15}$')][string] $BilibiliRoomId,
     [ValidateSet('TS', 'fMP4')][string] $BilibiliHlsFormat,
-    [ValidateRange(5, 300)][int] $BilibiliObserveSeconds = 5,
-    [switch] $BilibiliProxyOff,
+    [ValidatePattern('^https://(www\.(douyu|huya)\.com/\d+|live\.acfun\.cn/live/\d+|live\.douyin\.com/\d+|www\.twitch\.tv/[a-zA-Z0-9_]+|www\.youtube\.com/watch\?v=[\w-]{11})$')][string] $LiveRoomUrl,
+    [switch] $ExpectRelay,
+    [switch] $MonitorHostFocus,
+    [switch] $LiveLowQuality,
+    [switch] $ObserveRecovery,
+    [Alias('LiveObserveSeconds')][ValidateRange(5, 86400)][int] $BilibiliObserveSeconds = 5,
+    [Alias('LiveProxyOff')][switch] $BilibiliProxyOff,
     [switch] $CheckBilibiliFallback,
-    [string[]] $BilibiliSwitchLine,
+    [Alias('LiveSwitchLine')][string[]] $BilibiliSwitchLine,
     [ValidateRange(1, 65535)][int] $BilibiliRecoveryProxyPort
 )
 
@@ -31,6 +36,13 @@ if ($MediaUrl -and (!$useDebugBackground -or !$MediaUrl.IsAbsoluteUri -or
     $MediaUrl.Scheme -ne 'http' -or $MediaUrl.Host -ne '127.0.0.1' -or $MediaUrl.UserInfo)) {
     throw '-MediaUrl 仅支持后台 Debug 宿主和本机 http://127.0.0.1 地址。'
 }
+$liveProbe = $BilibiliRoomId -or $LiveRoomUrl
+if ($LiveRoomUrl -and ($BilibiliRoomId -or !$useDebugBackground -or $MediaUrl -or $CheckRecordingReplay -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+    throw '-LiveRoomUrl 仅用于单独验证后台 Debug 宿主的 libmpv 直播播放。'
+}
+if ($ExpectRelay -and !$LiveRoomUrl) { throw '-ExpectRelay 需要 -LiveRoomUrl。' }
+if ($ObserveRecovery -and (!$LiveRoomUrl -or $ExpectRelay)) { throw '-ObserveRecovery 需要从 -LiveRoomUrl 直连开始。' }
+if (($MonitorHostFocus -or $LiveLowQuality) -and !$LiveRoomUrl) { throw '后台观测与低画质选项需要 -LiveRoomUrl。' }
 if ($BilibiliRoomId -and (!$useDebugBackground -or $MediaUrl)) {
     throw '-BilibiliRoomId 仅用于后台 Debug 宿主，不能与 -MediaUrl 同时使用。'
 }
@@ -45,11 +57,14 @@ if ($CheckRecordingReplay) {
     $samplePath = Join-Path $PSScriptRoot 'media-probe/sample.mp4'
     if (!(Test-Path -LiteralPath $samplePath -PathType Leaf)) { throw '请先运行 integration/media-probe/Prepare-Sample.ps1。' }
 }
-if (($CheckBilibiliFallback -or $BilibiliHlsFormat -or $BilibiliSwitchLine) -and (!$BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+if ($BilibiliSwitchLine -and (!$liveProbe -or $ExpectRelay -or $ObserveRecovery -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+    throw '手动切线检查需指定单个直播间并启用 libmpv 直连。'
+}
+if (($CheckBilibiliFallback -or $BilibiliHlsFormat) -and (!$BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
     throw '检查 B 站直连格式或回退需指定 -BilibiliRoomId 且启用 libmpv。'
 }
-if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSeconds')) -and !$BilibiliRoomId) {
-    throw '关闭代理或指定观测时长需指定 -BilibiliRoomId。'
+if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSeconds')) -and !$liveProbe) {
+    throw '关闭代理或指定观测时长需指定 -BilibiliRoomId 或 -LiveRoomUrl。'
 }
 if ($CheckBilibiliFallback -and $BilibiliHlsFormat) {
     throw '逐级回退检查需要自动选线，不能指定 HLS 格式。'
@@ -103,6 +118,16 @@ public struct RliveGuiThreadInfo {
 }
 
 public static class RliveUiaIsolationNative {
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW", SetLastError=true)]
+    private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint="SetWindowLongW", SetLastError=true)]
+    private static extern int SetWindowLong(IntPtr window, int index, int value);
+    public static void PreventActivation(IntPtr window) {
+        const int extendedStyle = -20, noActivate = 0x08000000, toolWindow = 0x80;
+        SetWindowLong(window, extendedStyle, GetWindowLong(window, extendedStyle) | noActivate | toolWindow);
+        if ((GetWindowLong(window, extendedStyle) & noActivate) == 0)
+            throw new InvalidOperationException("无法阻止测试窗口激活");
+    }
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
@@ -467,6 +492,16 @@ function Test-InputIsolation(
     if ($DelayMilliseconds -gt 0) { Start-Sleep -Milliseconds $DelayMilliseconds }
     $current = Get-ForegroundSnapshot
     $stamp = [DateTime]::UtcNow.ToString('HH:mm:ss.fff')
+    if ($MonitorHostFocus) {
+        $focusPid = [uint32]0
+        if ($current.FocusHandle -ne [IntPtr]::Zero) {
+            $null = [RliveUiaIsolationNative]::GetWindowThreadProcessId($current.FocusHandle, [ref]$focusPid)
+        }
+        if ($current.ProcessId -eq $script:app.Id -or $focusPid -eq $script:app.Id) {
+            throw "步骤「$Step」（UTC $stamp）宿主 PID $($script:app.Id)，前台 PID $($current.ProcessId)，焦点 PID $focusPid。"
+        }
+        if (!$CheckCursor) { return $true }
+    }
     if ($current.Handle -ne $Baseline.Handle) {
         $hostActive = $null -ne $script:app -and $current.ProcessId -eq $script:app.Id
         $script:violations.Add("步骤「$Step」（UTC $stamp）改变了前台窗口：PID $($Baseline.ProcessId) → PID $($current.ProcessId)，宿主位于前台：$hostActive。")
@@ -660,14 +695,15 @@ function Invoke-PlaybackControl([string] $Id, [pscustomobject] $Baseline, [switc
 
 $bilibiliClockPattern = '原生播放器媒体时钟已推进，相对耗时 (?<elapsed>\d+) 毫秒，加载起点 Unix 毫秒 (?<start>\d+)'
 
-function Test-BilibiliSwitchLines([pscustomobject] $Baseline) {
+function Test-LiveSwitchLines([pscustomobject] $Baseline) {
     $path = Join-Path $dbDirectory 'nsh-logs/rlive.log'
     $menuOpen = $true
     foreach ($line in $BilibiliSwitchLine) {
         $expected = switch -Regex ($line) {
             '^线路\d+ HLS TS$' { 'TS HLS' }
             '^线路\d+ HLS fMP4$' { 'fMP4 HLS' }
-            '^FLV 直连$' { 'FLV' }
+            '^线路\d+ HLS$' { 'HLS' }
+            '^(线路\d+ )?FLV( 直连)?$' { 'FLV' }
             default { throw "无法识别线路名称：$line" }
         }
         $before = [regex]::Matches((Get-Content -Raw -LiteralPath $path), $bilibiliClockPattern)
@@ -682,7 +718,7 @@ function Test-BilibiliSwitchLines([pscustomobject] $Baseline) {
             if ($after.Count -gt $before.Count) { break }
             Start-Sleep -Milliseconds 200
         } while ([DateTime]::UtcNow -lt $deadline)
-        $routes = [regex]::Matches($log, 'B 站 (FLV|fMP4 HLS|TS HLS) 直连已就绪')
+        $routes = [regex]::Matches($log, '(?:B 站|直播) (FLV|HLS|fMP4 HLS|TS HLS) 直连已就绪')
         if ($after.Count -ne $before.Count + 1 -or $after[-1].Groups['start'].Value -eq $before[-1].Groups['start'].Value -or
             !$routes.Count -or $routes[-1].Groups[1].Value -ne $expected -or $log.Contains('直连切换') -or
             $log.Contains('直播中继已就绪')) {
@@ -693,23 +729,44 @@ function Test-BilibiliSwitchLines([pscustomobject] $Baseline) {
     }
 }
 
-function Measure-BilibiliPlayback([pscustomobject] $Baseline) {
+function Measure-LivePlayback([pscustomobject] $Baseline) {
     $deadline = [DateTime]::UtcNow.AddSeconds(40 + $BilibiliObserveSeconds)
     $watch = [Diagnostics.Stopwatch]::new()
     $first = $null
     $frames = @{}
+    $nextReport = 60
+    $last = $null
+    $advanced = 0
+    $recovered = $false
+    $logPath = Join-Path $dbDirectory 'nsh-logs/rlive.log'
     do {
-        Assert-IsolationNow $Baseline '等待 B 站直播时钟'
+        Assert-IsolationNow $Baseline '等待直播时钟'
         $video = Find-Control 'live-native-video' -timeout 25 -Baseline $Baseline
         try {
             $label = $script:uia.Name($video)
             $rect = $script:uia.Bounds($video)
         } finally { $script:uia.Release($video) }
-        if (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:app.Id) AND Name='ffmpeg.exe'") {
-            throw 'B 站播放启动了外部 FFmpeg。'
+        if ($ObserveRecovery -and !$recovered -and (Test-Path $logPath)) {
+            $log = Get-Content $logPath -Raw
+            if ($log.Contains('直播直连切换至同画质中继')) {
+                if (!$frames.changed_samples -or $null -eq $last -or $last -le $first) { throw '直连未推进或无动态画面。' }
+                Write-Host "直连段时钟 $first → $last 秒，画面变化 $($frames.changed_samples) 次，观测 $([int]$watch.Elapsed.TotalSeconds) 秒。"
+                $advanced = $last - $first
+                $recovered = $true
+                $frames = @{}
+                $first = $null
+            }
+        }
+        if ($recovered -and [regex]::Matches((Get-Content $logPath -Raw), $bilibiliClockPattern).Count -lt 2) {
+            Start-Sleep -Milliseconds 400
+            continue
+        }
+        if (!$ExpectRelay -and !$recovered -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:app.Id) AND Name='ffmpeg.exe'")) {
+            throw '直连播放启动了外部 FFmpeg。'
         }
         if ($label -match '播放位置 ([0-9]+) 秒') {
             $seconds = [int]$Matches[1]
+            $last = $seconds
             if ($null -eq $first) {
                 $first = $seconds
                 $watch.Start()
@@ -718,15 +775,20 @@ function Measure-BilibiliPlayback([pscustomobject] $Baseline) {
                 X = $rect.Left; Y = $rect.Top
                 Width = $rect.Right - $rect.Left; Height = $rect.Bottom - $rect.Top
             }
-            Assert-IsolationNow $Baseline '采样 B 站画面前'
+            Assert-IsolationNow $Baseline '采样直播画面前'
             $sample = Get-LiveVideoFrameSample -App $script:app -Bounds $bounds -State $frames
-            Assert-IsolationNow $Baseline '采样 B 站画面后'
-            if ($seconds -ge $first + $BilibiliObserveSeconds -and $watch.Elapsed.TotalSeconds -ge $BilibiliObserveSeconds) {
+            Assert-IsolationNow $Baseline '采样直播画面后'
+            if ($watch.Elapsed.TotalSeconds -ge $nextReport) {
+                Write-Host "已观测 $nextReport 秒，当前媒体时钟 $seconds 秒，本段画面变化 $($frames.changed_samples) 次。"
+                $nextReport += 60
+            }
+            if ($advanced + $seconds -ge $first + $BilibiliObserveSeconds -and $watch.Elapsed.TotalSeconds -ge $BilibiliObserveSeconds -and (!$recovered -or $seconds -ge $first + 5)) {
                 if (!$sample.changed_samples) { throw '未采集到可比较的画面变化，不能确认动态画面。' }
                 return [pscustomobject]@{
                     Start = $first; End = $seconds
                     ObservedSeconds = [Math]::Floor($watch.Elapsed.TotalSeconds)
                     ChangedFrames = $sample.changed_samples
+                    Recovered = $recovered
                 }
             }
         }
@@ -795,7 +857,7 @@ function Test-BilibiliFallback([pscustomobject] $Baseline) {
             Invoke-PlaybackControl 'live-refresh-playback' $Baseline
         }
     }
-    $observation = Measure-BilibiliPlayback $Baseline
+    $observation = Measure-LivePlayback $Baseline
     $log = Get-Content -LiteralPath $path -Raw
     if ([regex]::Matches($log, $bilibiliClockPattern).Count -ne $starts.Count -or
         [regex]::Matches($log, '原生播放器开始加载媒体').Count -ne $starts.Count -or
@@ -835,7 +897,7 @@ function Initialize-TestDatabase([pscustomobject] $Baseline) {
     Invoke-PlaybackControl 'nav-settings' $Baseline
 }
 
-function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
+function Test-LivePlayback([pscustomobject] $Baseline) {
     . (Join-Path $PSScriptRoot 'VideoFrameObservation.ps1')
     if ($BilibiliProxyOff) {
         Initialize-TestDatabase $Baseline
@@ -846,13 +908,27 @@ function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
         $script:uia.Release($saved)
         Write-Output '已在临时测试库关闭应用代理。'
     }
-    foreach ($id in 'nav-live', 'live-search-open') {
-        Invoke-PlaybackControl $id $Baseline
+    if ($LiveLowQuality) {
+        Initialize-TestDatabase $Baseline
+        if ($BilibiliProxyOff) { Invoke-PlaybackControl 'settings-network-back' $Baseline }
+        $search = Find-Control 'settings-search' -Baseline $Baseline
+        try { $script:uia.SetValue($search, '') } finally { $script:uia.Release($search) }
+        Invoke-PlaybackControl 'settings-open-playback' $Baseline
+        Invoke-PlaybackControl 'settings-quality-low' $Baseline
     }
+    Invoke-PlaybackControl 'nav-live' $Baseline
+    if ($LiveRoomUrl) {
+        $site = ([uri]$LiveRoomUrl).Host.Split('.')[1]
+        Invoke-PlaybackControl "live-site-$site" $Baseline
+    }
+    Invoke-PlaybackControl 'live-search-open' $Baseline
     $address = Find-Control 'live-search-input' -Baseline $Baseline
     try {
         Assert-IsolationNow $Baseline '准备填写直播间地址'
-        $script:uia.SetValue($address, "https://live.bilibili.com/$RoomId")
+        $room = if (!$LiveRoomUrl) { $BilibiliRoomId } elseif ($site -eq 'youtube') {
+            $LiveRoomUrl
+        } else { ([uri]$LiveRoomUrl).Segments[-1] }
+        $script:uia.SetValue($address, $room)
     } finally { $script:uia.Release($address) }
     Assert-IsolationNow $Baseline '填写直播间地址'
     Assert-PlaybackIsolation $Baseline '填写直播间地址'
@@ -862,22 +938,34 @@ function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
         return
     }
     if ($BilibiliSwitchLine) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
-    $observation = Measure-BilibiliPlayback $Baseline
-    Assert-PlaybackIsolation $Baseline '检查 B 站播放'
+    $observation = Measure-LivePlayback $Baseline
+    Assert-PlaybackIsolation $Baseline '检查直播播放'
     $script:app.Refresh()
     $loaded = $script:app.Modules.ModuleName -contains 'libmpv-2.dll'
     $log = Get-Content -LiteralPath (Join-Path $dbDirectory 'nsh-logs/rlive.log') -Raw
     $advances = [regex]::Matches($log, $bilibiliClockPattern)
-    $direct = [regex]::Matches($log, 'B 站 (FLV|fMP4 HLS|TS HLS) 直连已就绪')
+    $direct = [regex]::Matches($log, '(?:B 站|直播) (FLV|HLS|fMP4 HLS|TS HLS) 直连已就绪')
     $relay = $log.Contains('直播中继已就绪')
     $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object OwningProcess -eq $script:app.Id)
-    Assert-IsolationNow $Baseline '检查 B 站播放路径'
+    Assert-IsolationNow $Baseline '检查直播播放路径'
+    Write-Output "宿主路径：$($script:app.Path)"
+    if ($observation.Recovered) {
+        if (!$loaded -or !$relay -or $listeners.Count -ne 1 -or $advances.Count -ne 2 -or $direct.Count -ne 1 -or
+            $advances[0].Groups['start'].Value -eq $advances[1].Groups['start'].Value) { throw '未确认直连后唯一的中继加载与起播。' }
+        Write-Output "自动回退，总观测 $($observation.ObservedSeconds) 秒，中继时钟 $($observation.Start) → $($observation.End) 秒，中继画面变化 $($observation.ChangedFrames) 次。"
+        return
+    }
     if ($advances.Count -ne 1) { throw "预期本次加载仅一次确认起播，实际 $($advances.Count) 次。" }
+    if ($ExpectRelay) {
+        if ($direct.Count -or !$loaded -or !$relay -or !$listeners.Count) { throw '未确认 libmpv 中继基线。' }
+        Write-Output "libmpv 中继，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次。"
+        return
+    }
     if ($env:RLIVE_WINDOWS_PLAYER -ceq 'nsh') {
         if ($direct.Count -or $loaded -or !$relay -or !$listeners.Count) { throw '未确认 NSH Video 的 HLS 中继路径。' }
         $route = 'NSH Video HLS 中继'
     } else {
-        $expected = if ($BilibiliHlsFormat) { "$BilibiliHlsFormat HLS" } else { 'FLV' }
+        $expected = if ($BilibiliHlsFormat) { "$BilibiliHlsFormat HLS" } elseif ($LiveRoomUrl -match 'douyin|twitch|youtube') { 'HLS' } else { 'FLV' }
         if ($direct.Count -ne 1 -or $direct[0].Groups[1].Value -ne $expected -or !$loaded -or
             $relay -or $listeners.Count -or $log.Contains('直连切换')) {
             $stages = [regex]::Matches($log, 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
@@ -887,7 +975,7 @@ function Test-BilibiliPlayback([string] $RoomId, [pscustomobject] $Baseline) {
     }
     $elapsed = $advances[0].Groups['elapsed'].Value
     Write-Output "$route，加载到时钟推进 $elapsed 毫秒，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次，宿主监听端口数 $($listeners.Count)，未采样到外部 FFmpeg。"
-    if ($BilibiliSwitchLine) { Test-BilibiliSwitchLines $Baseline }
+    if ($BilibiliSwitchLine) { Test-LiveSwitchLines $Baseline }
 }
 
 function Test-PlaybackClock([uri] $Url, [pscustomobject] $Baseline) {
@@ -1075,7 +1163,7 @@ $null = New-Item -ItemType Directory -Force -Path $dbDirectory
 $previousDatabase = $env:RLIVE_DB_PATH
 $previousData = $env:RLIVE_DATA_DIR
 $previousAppData = $env:APPDATA
-if ($MediaUrl -or $BilibiliRoomId -or $CheckRecordingReplay) { $env:RLIVE_DATA_DIR = $dbDirectory }
+if ($MediaUrl -or $liveProbe -or $CheckRecordingReplay) { $env:RLIVE_DATA_DIR = $dbDirectory }
 $env:RLIVE_DB_PATH = Join-Path $dbDirectory 'rlive.db'
 $script:app = $null
 $script:uia = $null
@@ -1088,7 +1176,7 @@ $unavailableProxy = $null
 $testConnection = $null
 
 try {
-    if ($BilibiliRoomId -or $CheckRecordingReplay) {
+    if ($liveProbe -or $CheckRecordingReplay) {
         $env:APPDATA = $dbDirectory
         $appId = (Get-Content -LiteralPath (Join-Path $repo 'nsh.json') -Raw | ConvertFrom-Json).id
         $storage = New-Item -ItemType Directory -Force -Path (Join-Path $dbDirectory $appId)
@@ -1145,6 +1233,9 @@ try {
             -WindowStyle Hidden
         $launchedApp = $true
         $script:app = Wait-BackgroundHost $hostName $existingHostIds
+        if ($MonitorHostFocus) {
+            [RliveUiaIsolationNative]::PreventActivation($script:app.MainWindowHandle)
+        }
         Write-Output "Debug 后台宿主：nsh run --target windows --background（PID $($script:app.Id)）。"
     } elseif ($Attach -or $ProcessId -gt 0) {
         $script:app = Find-RunningApp
@@ -1184,6 +1275,7 @@ try {
     }
     Write-Output "UIA 基线：窗口 $($baseline.Handle)，PID $($baseline.ProcessId)，鼠标 ($($baseline.X),$($baseline.Y))。"
 
+    if ($MonitorHostFocus) { Assert-IsolationNow $baseline '进入后台观测' }
     $control = Find-Control 'nav-settings'
     $null = Test-InputIsolation $baseline '只读 UIA 查找设置入口'
 
@@ -1203,13 +1295,26 @@ try {
     $null = Test-InputIsolation $baseline 'ValuePattern 写入设置搜索'
     if ($MediaUrl -and !$script:violations.Count) { Test-PlaybackClock $MediaUrl $baseline }
     if ($CheckRecordingReplay -and !$script:violations.Count) { Test-RecordingReplay $baseline }
-    if ($BilibiliRoomId -and !$script:violations.Count) { Test-BilibiliPlayback $BilibiliRoomId $baseline }
+    if ($liveProbe -and !$script:violations.Count) {
+        try { Test-LivePlayback $baseline } catch {
+            $logPath = Join-Path $dbDirectory 'nsh-logs/rlive.log'
+            if (Test-Path $logPath) {
+                $stages = [regex]::Matches((Get-Content $logPath -Raw), 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
+                Write-Output "播放阶段：$($stages -join ' → ')"
+            }
+            throw
+        }
+    }
 
     if ($script:violations.Count -gt 0) {
         throw "检测到 UIA 操作影响输入隔离：`n- $($script:violations -join "`n- ")"
     }
     $scope = if ($CheckCursor) { '前台窗口、键盘焦点和鼠标位置' } else { '前台窗口和键盘焦点' }
-    Write-Output "UIA 隔离通过：只读查找、InvokePattern 与 ValuePattern 均未改变$scope。"
+    if ($MonitorHostFocus) {
+        Write-Output '后台观测未采样到宿主取得前台或键盘焦点；不代表桌面焦点全程不变。'
+    } else {
+        Write-Output "UIA 隔离通过：只读查找、InvokePattern 与 ValuePattern 均未改变$scope。"
+    }
 } finally {
     if ($launchedApp -and $script:app -and !$script:app.HasExited) {
         $null = $script:app.CloseMainWindow()

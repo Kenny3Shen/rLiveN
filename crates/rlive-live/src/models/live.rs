@@ -209,6 +209,16 @@ pub struct DouyuFlvRecovery {
     pub room_id: String,
     pub rate: i64,
     pub cdn: String,
+    #[serde(skip)]
+    pub(crate) rate_confirmed: bool,
+}
+
+impl DouyuFlvRecovery {
+    /// 上游未返回实际档位时，仅可沿用中继的续签请求值，不视为同档直连。
+    pub fn matches_quality(&self, quality: &LivePlayQuality) -> bool {
+        self.rate_confirmed
+            && quality.data.get("rate").and_then(serde_json::Value::as_i64) == Some(self.rate)
+    }
 }
 
 impl PlayUrl {
@@ -264,6 +274,7 @@ impl PlayUrl {
             room_id: room_id.into(),
             rate,
             cdn: cdn.into(),
+            rate_confirmed: true,
         });
         self
     }

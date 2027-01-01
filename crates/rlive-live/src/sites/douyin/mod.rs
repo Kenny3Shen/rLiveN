@@ -93,6 +93,12 @@ impl DouyinSite {
             .retryable()
     }
 
+    fn http_err(message: &str) -> AppError {
+        AppError::new("douyin_http_error", message)
+            .with_site("douyin")
+            .retryable()
+    }
+
     fn parse_err(message: impl Into<String>) -> AppError {
         AppError::new("douyin_parse_error", message).with_site("douyin")
     }
@@ -136,22 +142,25 @@ impl DouyinSite {
         let response = request
             .send()
             .await
-            .map_err(|_| Self::err("抖音网络请求失败"))?;
+            .map_err(|_| Self::http_err("抖音网络请求失败"))?;
         let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|_| Self::err("抖音响应读取失败"))?;
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(Self::err("抖音请求过于频繁，请稍后重试").retryable());
         }
-        if status == StatusCode::FORBIDDEN || text.contains("ArgusSecurityPlugin") {
+        if status == StatusCode::FORBIDDEN {
             return Err(Self::challenge());
         }
         if !status.is_success() {
             return Err(Self::err(format!("抖音返回 HTTP {}", status.as_u16())));
         }
-        if text.trim() == "blocked" || text.contains("访问验证") {
+        let text = response
+            .text()
+            .await
+            .map_err(|_| Self::http_err("抖音响应读取失败"))?;
+        if text.trim() == "blocked"
+            || text.contains("访问验证")
+            || text.contains("ArgusSecurityPlugin")
+        {
             return Err(Self::challenge());
         }
         Ok(text)

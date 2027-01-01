@@ -67,6 +67,15 @@ pub(super) fn parse_hls_variants(manifest: &str, master_url: &Url) -> Vec<Twitch
         if !matches!(url.scheme(), "http" | "https") {
             continue;
         }
+        let Some(selector) = hls_variant_selector(
+            stream.video_group.as_deref(),
+            stream.resolution.as_deref(),
+            stream.frame_rate.as_deref(),
+            stream.codecs.as_deref(),
+            stream.bandwidth.as_deref(),
+        ) else {
+            continue;
+        };
         let label = stream
             .video_group
             .as_ref()
@@ -76,14 +85,7 @@ pub(super) fn parse_hls_variants(manifest: &str, master_url: &Url) -> Vec<Twitch
             .unwrap_or_else(|| "自动".into());
         let (width, height) = parse_hls_resolution(stream.resolution.as_deref());
         variants.push(TwitchVariant {
-            selector: hls_variant_selector(
-                stream.video_group.as_deref(),
-                stream.resolution.as_deref(),
-                stream.frame_rate.as_deref(),
-                stream.codecs.as_deref(),
-                stream.bandwidth.as_deref(),
-                &url,
-            ),
+            selector,
             is_source: is_source_variant(stream.video_group.as_deref(), &label),
             label,
             url: url.to_string(),
@@ -120,31 +122,34 @@ fn hls_variant_selector(
     frame_rate: Option<&str>,
     codecs: Option<&str>,
     bandwidth: Option<&str>,
-    url: &Url,
-) -> String {
+) -> Option<String> {
     // Twitch 的 `VIDEO` 渲染组是一种画质的稳定身份
     // （例如 `chunked`、`720p60` 或 `480p30`）。即使新 token 生成的
     // master 清单项顺序不同，它依然有效。
     if let Some(group) = video_group.map(str::trim).filter(|group| !group.is_empty()) {
-        return format!("video-group:{}", group.to_ascii_lowercase());
+        return group
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+            .then(|| format!("video-group:{}", group.to_ascii_lowercase()));
     }
 
     // Twitch 通常都带有 `VIDEO`。对不完整的 master 清单保留确定性的兜底，
-    // 而不是回退到数组位置。URI 路径只在完全没有流元数据时使用。
+    // 而不是回退到数组位置或可能含签名的 URI 路径。
     let resolution = hls_selector_part(resolution);
     let frame_rate = hls_selector_part(frame_rate);
     let codecs = hls_selector_part(codecs);
     let bandwidth = hls_selector_part(bandwidth);
-    if !resolution.is_empty()
-        || !frame_rate.is_empty()
-        || !codecs.is_empty()
-        || !bandwidth.is_empty()
+    let parts = [&resolution, &frame_rate, &codecs, &bandwidth];
+    if parts.iter().all(|part| part.is_empty())
+        || parts
+            .iter()
+            .any(|part| part.contains(['/', '?', '#', '=', ':']))
     {
-        return format!(
-            "stream:resolution={resolution}|fps={frame_rate}|codecs={codecs}|bandwidth={bandwidth}"
-        );
+        return None;
     }
-    format!("uri:{}", url.path())
+    Some(format!(
+        "stream:resolution={resolution}|fps={frame_rate}|codecs={codecs}|bandwidth={bandwidth}"
+    ))
 }
 
 fn hls_selector_part(value: Option<&str>) -> String {
@@ -256,6 +261,15 @@ fn hls_attribute_piece(piece: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn never_uses_signed_paths_as_variant_identifiers() {
+        let master = Url::parse("https://usher.ttvnw.net/stream.m3u8").unwrap();
+        for attributes in ["", "VIDEO=\"/private/path\"", "CODECS=\"/private/path\""] {
+            let manifest = format!("#EXTM3U\n#EXT-X-STREAM-INF:{attributes}\n/signed/stream.m3u8");
+            assert!(parse_hls_variants(&manifest, &master).is_empty());
+        }
+    }
 
     #[test]
     fn parses_hls_media_names_and_relative_variants() {

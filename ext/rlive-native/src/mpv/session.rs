@@ -154,16 +154,22 @@ impl Player {
         self.set(c"http-proxy", &network.proxy)?;
         self.set(c"user-agent", &network.user_agent)?;
         self.set(c"referrer", &network.referrer)?;
+        if let Some(origin) = network.origin {
+            self.set(c"http-header-fields", &format!("Origin: {origin}"))?;
+        }
         self.set(c"tls-verify", "yes")?;
         self.set(c"demuxer", "lavf")?;
         match source.format {
             Format::Flv => self.set(c"demuxer-lavf-format", "flv"),
-            Format::HlsTs | Format::HlsFmp4 => {
+            Format::Hls | Format::HlsTs | Format::HlsFmp4 => {
                 self.set(c"demuxer-lavf-format", "hls")?;
                 self.set(
                     c"stream-lavf-o",
                     r#"protocol_whitelist="http,https,tcp,tls,httpproxy""#,
                 )?;
+                if source.format == Format::Hls {
+                    return Ok(());
+                }
                 let options = if source.format == Format::HlsTs {
                     "prefer_x_start=0,live_start_index=-2"
                 } else {

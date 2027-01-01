@@ -61,7 +61,9 @@
 
 ### 长时播放与签名续接
 
-斗鱼返回的 HTTP-FLV 地址带 `expire=300` 等签名参数。约 300 秒后 CDN 会正常关闭旧连接，而不是返回传输错误；`mpegts.js` 因此发出 `loading_complete`。若前端把它当成直播结束并重新取地址、销毁 MSE，画面会短暂变黑且进度归零。
+以下为历史 Web 播放样本。当前 Windows libmpv 直连不依赖固定有效期，EOF 后重新取同档同线并建立中继，见[播放器实测](播放器技术文档.md#其他平台直播直连)。
+
+当时斗鱼返回的 HTTP-FLV 地址带 `expire=300` 等签名参数。约 300 秒后 CDN 会正常关闭旧连接，而不是返回传输错误；`mpegts.js` 因此发出 `loading_complete`。若前端把它当成直播结束并重新取地址、销毁 MSE，画面会短暂变黑且进度归零。
 
 房间主播放与多画面使用的 `PlayUrl.douyu_flv_recovery` 携带 `room_id`、`rate` 与 `cdn`，并通过 `stream_proxy_start` 的 `douyuFlvRecovery` 交给 Rust 代理。代理在旧上游正常结束后用同一组上下文取得新签名地址，继续写入原下游 HTTP-FLV 响应；续接段会去掉重复的 FLV 头、metadata 与音视频 sequence header，保留连续时间轴并过滤重叠帧，因此 Video.js / MSE 无需重建。卡片悬停预览是短时低画质会话，不透传该字段。
 

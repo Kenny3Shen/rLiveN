@@ -172,6 +172,15 @@ impl HuyaSite {
             .retryable()
     }
 
+    fn network_error(error: reqwest::Error) -> AppError {
+        if error.is_builder() || error.is_redirect() {
+            return Self::err("虎牙请求无效");
+        }
+        AppError::new("huya_network_error", "虎牙请求或响应传输失败")
+            .with_site("huya")
+            .retryable()
+    }
+
     fn text_request(&self, url: &str, ua: &str) -> AppResult<RequestBuilder> {
         let mut request = self.client.get(url).header("user-agent", ua);
         if self.has_room_cookie() && is_room_page_url(url) {
@@ -187,10 +196,10 @@ impl HuyaSite {
         self.text_request(url, ua)?
             .send()
             .await
-            .map_err(|e| Self::err(format!("http: {e}")))?
+            .map_err(Self::network_error)?
             .text()
             .await
-            .map_err(|e| Self::err(format!("body: {e}")))
+            .map_err(Self::network_error)
     }
 
     async fn get_json(&self, url: &str) -> AppResult<Value> {
@@ -759,9 +768,14 @@ fn stable_endpoint(raw: &str) -> Option<String> {
 }
 
 fn matching_source<'a>(sources: &'a [PlayUrl], recovery: &HuyaFlvRecovery) -> Option<&'a PlayUrl> {
+    let indexed = |id: &str| {
+        id.strip_prefix("huya:")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+    };
     sources.iter().find(|source| {
         source.protocol == PlaybackProtocol::Flv
-            && source.source_id == recovery.source_id
+            && (source.source_id == recovery.source_id
+                || (indexed(&source.source_id) && indexed(&recovery.source_id)))
             && stable_endpoint(&source.url).as_deref() == Some(recovery.endpoint.as_str())
     })
 }
@@ -1526,6 +1540,12 @@ mod tests {
             source_id: "huya:1".into(),
             ..recovery
         };
+        let reordered = [source(
+            "huya:3",
+            "http://al.flv.huya.com/src/stream-a.flv?wsSecret=new",
+        )];
+        assert!(matching_source(&reordered, &indexed).is_some());
+        assert!(matching_source(&sources, &indexed).is_none());
         assert!(
             matching_source(
                 &[source(

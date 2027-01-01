@@ -65,6 +65,68 @@ pub fn play_hls_urls(
     play_urls_from_values(detail, values, user_agent, true)
 }
 
+impl super::DouyinSite {
+    pub fn direct_flv_urls(
+        &self,
+        detail: &LiveRoomDetail,
+        quality: &LivePlayQuality,
+    ) -> Vec<PlayUrl> {
+        let Some(key) = quality.data.get("sdk_key").and_then(Value::as_str) else {
+            return Vec::new();
+        };
+        let Some(hls) = quality.data.get("hls_urls").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        if !detail.status || key.is_empty() || key == "hls" || hls.is_empty() {
+            return Vec::new();
+        }
+        let stream = stream_detail_stream_url(detail);
+        let (data, qualities) = stream_url_parts(stream);
+        let main = &data["data"][key]["main"];
+        let level = json_i64(&quality.data["level"]);
+        let matches_hls = |urls: &[String]| {
+            urls.iter()
+                .map(String::as_str)
+                .eq(hls.iter().filter_map(Value::as_str))
+        };
+        let sdk_quality = qualities.iter().any(|item| {
+            json_text(&item["sdk_key"]) == key
+                && json_i64(&item["level"]) == level
+                && json_i64(&item["disable"]) == 0
+        });
+        let candidates = if sdk_quality {
+            resolution_candidates(key, level)
+        } else {
+            vec![key]
+        };
+        let resolution = candidates
+            .into_iter()
+            .find(|name| matches_hls(&urls_for_resolution(stream, name, PlaybackMode::Hls)));
+        if resolution.is_none()
+            && (!sdk_quality || !matches_hls(&dedupe_urls([main.get("hls"), main.get("hls_url")])))
+        {
+            return Vec::new();
+        }
+        let mapped = resolution.and_then(|name| stream.get("flv_pull_url")?.get(name));
+        let sdk = main.get("flv").filter(|_| sdk_quality);
+        let urls = dedupe_urls([sdk, mapped]);
+        let values: Vec<_> = urls.into_iter().map(Value::String).collect();
+        play_urls_from_values(detail, &values, super::DEFAULT_USER_AGENT, false)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|line| {
+                matches!(
+                    line.protocol,
+                    PlaybackProtocol::Flv | PlaybackProtocol::Unknown
+                ) && !hls
+                    .iter()
+                    .any(|url| url.as_str() == Some(line.url.as_str()))
+            })
+            .map(|line| line.with_protocol(PlaybackProtocol::Flv))
+            .collect()
+    }
+}
+
 fn play_urls_from_values(
     detail: &LiveRoomDetail,
     values: &[Value],
@@ -801,6 +863,61 @@ mod tests {
         let urls = play_hls_urls(&detail, &qualities[0], "test-agent").expect("HLS url");
         assert_eq!(urls[0].url, "https://cdn.example/hd.m3u8");
         assert_eq!(urls[0].protocol, PlaybackProtocol::Hls);
+    }
+
+    #[test]
+    fn direct_flv_uses_matching_sdk_fields_and_keeps_default_hls_separate() {
+        let stream = stream_url(
+            serde_json::json!([{"name": "高清", "sdk_key": "hd", "level": 3}]),
+            serde_json::json!({"data": {
+                "hd": {"main": {"hls": "https://cdn.example/hd", "flv": [
+                    "https://cdn.example/hd", "https://cdn.example/hd.m3u8",
+                    "https://cdn.example/hd.flv", "https://cdn.example/hd.flv",
+                    "https://second.example/stream"
+                ]}},
+                "origin": {"main": {"flv": "https://cdn.example/origin.flv"}}
+            }}),
+        );
+        let mut room = detail(stream);
+        let site = super::super::DouyinSite::new(reqwest::Client::new());
+        let mut quality = hls_play_qualities(&room).unwrap().remove(0);
+        let urls = site.direct_flv_urls(&room, &quality);
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0].url, "https://cdn.example/hd.flv");
+        assert_eq!(urls[1].url, "https://second.example/stream");
+        for line in urls {
+            assert_eq!(line.protocol, PlaybackProtocol::Flv);
+            assert_eq!(line.headers.len(), 2);
+            assert_eq!(
+                line.headers["referer"],
+                format!("https://live.douyin.com/{}", room.room_id)
+            );
+        }
+        assert_eq!(play_hls_urls(&room, &quality, "agent").unwrap().len(), 1);
+        room.status = false;
+        assert!(site.direct_flv_urls(&room, &quality).is_empty());
+        room.status = true;
+        quality.data["hls_urls"][0] = "https://stale.example/hd".into();
+        assert!(site.direct_flv_urls(&room, &quality).is_empty());
+    }
+
+    #[test]
+    fn direct_flv_requires_matching_resolution_and_never_maps_scalar_hls() {
+        let site = super::super::DouyinSite::new(reqwest::Client::new());
+        let mut room = detail(serde_json::json!({
+            "flv_pull_url": {"FULL_HD1": "https://cdn.example/origin.flv"},
+            "hls_pull_url_map": {"HD1": "https://cdn.example/hd.m3u8"}
+        }));
+        let quality = hls_play_qualities(&room).unwrap().remove(0);
+        assert!(site.direct_flv_urls(&room, &quality).is_empty());
+        room.raw["stream_url"]["flv_pull_url"]["HD1"] = "https://cdn.example/hd.flv".into();
+        let urls = site.direct_flv_urls(&room, &quality);
+        assert_eq!(urls.len(), 1);
+        assert_eq!(urls[0].url, "https://cdn.example/hd.flv");
+        room.raw["stream_url"]["hls_pull_url_map"] = Value::Null;
+        room.raw["stream_url"]["hls_pull_url"] = "https://cdn.example/hd.m3u8".into();
+        let scalar = hls_play_qualities(&room).unwrap().remove(0);
+        assert!(site.direct_flv_urls(&room, &scalar).is_empty());
     }
 
     #[test]

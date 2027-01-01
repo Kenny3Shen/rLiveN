@@ -196,11 +196,15 @@ function TestEntry() {
     mediaUrl?: string;
     holdSwitch?: boolean;
     sourceSwitch?: boolean;
+    sourceSite?: "douyin" | "huya";
   };
   if (params.captionTest) return <CaptionTestEntry />;
   if (params.selfEchoTest) return <DanmakuEchoTestEntry count={params.chatCount ?? 1} />;
   const sample = Application.launch().args.find((arg) => /^http:\/\/127\.0\.0\.1:\d{1,5}\//.test(arg));
-  const target: LiveRoomTarget = params.composer || params.sourceSwitch ? { ...TARGET, siteId: "bilibili" } : TARGET;
+  const target: LiveRoomTarget = {
+    ...TARGET,
+    siteId: params.sourceSite ?? (params.composer || params.sourceSwitch ? "bilibili" : TARGET.siteId),
+  };
   const calls = signal<string[]>([]);
   const attempt = signal(0);
   const switchPending = signal(false);
@@ -257,6 +261,23 @@ function TestEntry() {
       const next = attempt() + 1;
       attempt.set(next);
       record(`open:${quality ?? "initial"}:${next}`);
+      if (params.sourceSite) {
+        record(`source:${sourceId ?? "initial"}`);
+        const douyin = params.sourceSite === "douyin";
+        const selectedSourceId = sourceId ?? (douyin ? "hls" : "cdn-b");
+        return {
+          ...sessionFor(sourceId ? NEW_PLAYBACK_URL : OLD_PLAYBACK_URL, true, "720p", QUALITIES),
+          sources: douyin ? [
+            { id: "hls", label: "线路1", protocol: "hls" },
+            { id: "flv", label: "FLV 直连", protocol: "flv", flvDirect: true },
+          ] : [
+            { id: "cdn-b", label: "线路1", protocol: "flv" },
+            { id: "cdn-a", label: "线路2", protocol: "flv" },
+          ],
+          selectedSourceId,
+          directProtocol: douyin ? selectedSourceId === "flv" ? "flv" : "hls" : undefined,
+        };
+      }
       if (params.sourceSwitch) {
         record(`source:${sourceId ?? "initial"}`);
         if (next === 2) throw new Error("该线路已不可用，请重新打开直播间");

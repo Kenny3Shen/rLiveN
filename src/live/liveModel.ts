@@ -265,12 +265,15 @@ export function errorMessage(error: unknown, fallback: string): string {
 }
 
 export const BILIBILI_NETWORK_ERROR = "RLIVE_BILIBILI_NETWORK";
+export const LIVE_NETWORK_ERROR = "RLIVE_LIVE_NETWORK";
 
 export function normalizeLiveRoomError(error: unknown) {
   const message = errorMessage(error, "");
-  const prefix = BILIBILI_NETWORK_ERROR + ": ";
-  if (!message.startsWith(prefix)) return error;
-  return Object.assign(new Error(message.slice(prefix.length)), { code: BILIBILI_NETWORK_ERROR });
+  for (const code of [BILIBILI_NETWORK_ERROR, LIVE_NETWORK_ERROR]) {
+    const prefix = code + ": ";
+    if (message.startsWith(prefix)) return Object.assign(new Error(message.slice(prefix.length)), { code });
+  }
+  return error;
 }
 
 const MISSING_HISTORY_DATABASE = "history_database_missing";

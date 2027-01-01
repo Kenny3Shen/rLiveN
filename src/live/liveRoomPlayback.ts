@@ -2,7 +2,7 @@ import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { PixelSize, VideoHostProps } from "nsh";
 import { reportFailure } from "../diagnostics";
 import type { PlaybackProgress } from "../player/PlaybackVideo";
-import { BILIBILI_NETWORK_ERROR, createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
+import { BILIBILI_NETWORK_ERROR, LIVE_NETWORK_ERROR, createLiveMediaClock, errorMessage, nextLiveMediaPosition, targetKey } from "./liveModel";
 import type { LiveRoomPrefetch } from "./liveRoomPrefetch";
 import type { LiveApi, LivePreparedRoom, LiveRoomItem, LiveRoomSession, LiveRoomTarget } from "./types";
 
@@ -15,12 +15,12 @@ const NETWORK_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 const CATCH_UP_START_MS = 6_000;
 const CATCH_UP_STOP_MS = 3_500;
 
-type HlsFallback = "directHls" | "relayHls";
+type PlaybackFallback = "directHls" | "relayHls" | "relay";
 type StreamRequest =
   | { kind: "open" }
   | { kind: "quality"; quality: string }
   | { kind: "source"; quality: string | null; sourceId: string }
-  | { kind: "reconnect"; quality: string | null; sourceId: string | null; automatic: boolean; fallback?: HlsFallback };
+  | { kind: "reconnect"; quality: string | null; sourceId: string | null; automatic: boolean; fallback?: PlaybackFallback };
 
 type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
@@ -32,7 +32,7 @@ type LiveStream = {
   id: number;
   session: LiveRoomSession;
   pendingStop?: { message: string; canReconnect: boolean; everConfirmed: boolean };
-  fallback?: HlsFallback;
+  fallback?: PlaybackFallback;
   pendingSourceId?: string;
   startupTimeoutMs: number;
   onProgress: (event: PlaybackProgress) => void;
@@ -40,7 +40,7 @@ type LiveStream = {
   stallTimeoutMs?: number;
   onStallTimeout?: () => void;
   onClockDiagnostic?: () => void;
-  onDirectFallback?: () => void;
+  onDirectFallback?: (route: PlaybackFallback) => void;
   onDirectBackendError?: () => void;
 } & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onBuffer" | "onEnd" | "onError">>;
 
@@ -175,7 +175,9 @@ export function createLiveRoomPlayback(options: {
     const recovering = request.kind === "reconnect" && request.automatic;
     const clock = createLiveMediaClock(recovering);
     const direct = next.directProtocol;
-    const directTs = direct === "hls" && !next.preferFmp4;
+    const bilibili = target.siteId === "bilibili";
+    const directTs = bilibili && direct === "hls" && !next.preferFmp4;
+    const relay = bilibili ? "relayHls" : "relay";
     const relayUrl = direct ? null : next.playbackUrl;
     const fallback = request.kind === "reconnect" && request.fallback;
     const startupFallback = (request.kind === "open" || request.kind === "quality") && next.startupFallback;
@@ -183,9 +185,9 @@ export function createLiveRoomPlayback(options: {
     const hlsWatchdog = direct === "hls" || next.hlsWatchdog === true || (!direct && !!fallback);
     const stallTimeoutMs = hlsWatchdog ? HLS_STALL_TIMEOUT_MS : direct || shortFlv ? FLV_STALL_TIMEOUT_MS : undefined;
     const requestedSourceId = request.kind === "source" ? request.sourceId
-      : fallback === "relayHls" ? stream()?.pendingSourceId : undefined;
-    const rotated = request.kind === "source" && target.siteId === "bilibili" &&
-      next.sources.some((line) => line.id === next.selectedSourceId && (line.hlsFormat || line.flvDirect));
+      : fallback === relay ? stream()?.pendingSourceId : undefined;
+    const rotated = request.kind === "source" &&
+      next.sources.some((line) => line.id === next.selectedSourceId && (line.protocol || line.hlsFormat || line.flvDirect));
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
     let firstMediaMs = 0;
@@ -203,7 +205,7 @@ export function createLiveRoomPlayback(options: {
       stopped = true;
       if (failure) reportFailure("live-render");
       if (direct || fallback) {
-        if (failure === "backend") media.fallback = "relayHls";
+        if (failure === "backend") media.fallback = relay;
         media.pendingStop = { message, canReconnect: !!direct || clock.canReconnect(), everConfirmed };
         settleStoppedStream();
         return;
@@ -231,11 +233,12 @@ export function createLiveRoomPlayback(options: {
     const media: LiveStream = {
       id: ++nextStreamId,
       session: next,
-      fallback: direct === "flv" ? "directHls" : direct || fallback ? "relayHls" : undefined,
+      fallback: direct === "flv" && (bilibili || (target.siteId === "douyin" && next.hlsSourceId)) ? "directHls" : direct || fallback ? relay : undefined,
       pendingSourceId: rotated || requestedSourceId === next.selectedSourceId ? next.selectedSourceId ?? undefined : undefined,
-      onDirectFallback: direct ? () => stage(`direct-${direct}-fallback`) : undefined,
+      onDirectFallback: direct ? (route) => stage(bilibili ? `direct-${direct}-fallback`
+        : route === "directHls" ? "douyin-flv-fallback" : "direct-relay-fallback") : undefined,
       onDirectBackendError: direct ? () => stop("直播直连播放器不可用。", "backend") : undefined,
-      startupTimeoutMs: direct === "hls" && next.preferFmp4 ? DIRECT_FMP4_STARTUP_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS,
+      startupTimeoutMs: bilibili && direct === "hls" && next.preferFmp4 ? DIRECT_FMP4_STARTUP_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS,
       onStartupTimeout: stallTimeoutMs || startupFallback ? () => {
         if (!current() || playbackConfirmed() || paused() || pendingKind() !== null) return;
         if (hlsWatchdog) stage("hls-startup-timeout");
@@ -361,8 +364,16 @@ export function createLiveRoomPlayback(options: {
       const quality = request.kind === "open" ? null : request.quality;
       const active = session();
       if (request.kind === "reconnect" && request.fallback) {
-        stream()?.onDirectFallback?.();
-        return api.openRoom(target, quality, request.sourceId, active?.directProtocol === "flv", request.fallback);
+        stream()?.onDirectFallback?.(request.fallback);
+        const preferFmp4 = target.siteId === "bilibili" && active?.directProtocol === "flv";
+        return api.openRoom(target, quality, request.sourceId, preferFmp4, request.fallback);
+      }
+      if (target.siteId !== "bilibili" && (request.kind === "quality" || request.kind === "source")) {
+        if (request.kind === "source" && active?.sources.some((line) => line.id === request.sourceId && line.protocol)) {
+          return api.openRoom(target, quality, request.sourceId, false, captionsEnabled() ? "relay" : "switchDirect", active.sources);
+        }
+        const sourceId = request.kind === "source" ? request.sourceId : null;
+        return api.openRoom(target, quality, sourceId, false, captionsEnabled() ? "relay" : "preferDirect");
       }
       if (request.kind === "source" && target.siteId === "bilibili" && active) {
         const line = active.sources.find((item) => item.id === request.sourceId);
@@ -423,7 +434,7 @@ export function createLiveRoomPlayback(options: {
     }
     try {
       const room = { siteId: target.siteId, roomId: roomDetails.room.roomId };
-      return await preparation.play(token, room, target.siteId === "bilibili" && captionsEnabled());
+      return await preparation.play(token, room, captionsEnabled());
     } catch (error) {
       discard(token);
       throw error;
@@ -476,16 +487,17 @@ export function createLiveRoomPlayback(options: {
       } catch (error) {
         if (!current()) return;
         const delay = NETWORK_RETRY_DELAYS_MS[attempt];
+        const networkCode = target.siteId === "bilibili" ? BILIBILI_NETWORK_ERROR : LIVE_NETWORK_ERROR;
         if (delay === undefined || request.kind !== "reconnect" || !request.automatic || !request.fallback ||
-            target.siteId !== "bilibili" || !stream()?.pendingStop?.everConfirmed || offline() ||
-            !(error instanceof Error && "code" in error && error.code === BILIBILI_NETWORK_ERROR)) {
+            !stream()?.pendingStop?.everConfirmed || offline() ||
+            !(error instanceof Error && "code" in error && error.code === networkCode)) {
           const fallback = status() === "preparing" ? "读取直播间资料失败。" : "请求直播流失败。";
           failRequest(request, errorMessage(error, fallback));
           return;
         }
         await new Promise<void>((resume) => networkRetry.set({ delay, resume }));
         if (!current()) return;
-        if (captionsEnabled()) request.fallback = "relayHls";
+        if (request.fallback === "directHls" && captionsEnabled()) request.fallback = target.siteId === "bilibili" ? "relayHls" : "relay";
       }
     }
     if (!next) return;
@@ -499,10 +511,10 @@ export function createLiveRoomPlayback(options: {
       return;
     }
     if (request.kind === "reconnect" && request.fallback &&
-      (next.directProtocol === "flv" || (request.fallback === "relayHls" && next.directProtocol) ||
+      (next.directProtocol === "flv" || (request.fallback !== "directHls" && next.directProtocol) ||
         next.selectedQuality !== request.quality || (request.sourceId !== null && next.selectedSourceId !== request.sourceId))) {
       if (next.playbackUrl !== previousUrl) void closeLater(next.playbackUrl);
-      failRequest(request, "无法取得当前画质的 HLS 线路。");
+      failRequest(request, request.fallback === "relay" ? "无法取得当前画质的中继线路。" : "无法取得当前画质的 HLS 线路。");
       return;
     }
     const previous = activeStream();
@@ -537,12 +549,15 @@ export function createLiveRoomPlayback(options: {
     const current = session();
     if (!current) return requestStream({ kind: "open" });
     const fallback = stream()?.fallback;
+    const siteId = currentTarget()?.siteId;
+    const bilibili = siteId === "bilibili";
+    const sourceId = siteId === "douyin" ? current.hlsSourceId ?? current.selectedSourceId : current.selectedSourceId;
     return requestStream({
       kind: "reconnect",
       quality: current.selectedQuality,
-      sourceId: current.directProtocol && !current.directHlsSourcePinned ? null : current.selectedSourceId,
+      sourceId: bilibili && current.directProtocol && !current.directHlsSourcePinned ? null : sourceId,
       automatic,
-      fallback: fallback === "directHls" && captionsEnabled() ? "relayHls" : fallback,
+      fallback: fallback === "directHls" && captionsEnabled() ? bilibili ? "relayHls" : "relay" : fallback,
     });
   }
 

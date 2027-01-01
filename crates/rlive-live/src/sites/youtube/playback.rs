@@ -82,7 +82,7 @@ fn parse_variants(manifest: &str, base: &Url) -> Vec<Variant> {
         let Ok(url) = base.join(line) else {
             continue;
         };
-        let Some(url) = media_url(Some(url.as_str())) else {
+        let Some(variant_url) = media_url(Some(url.as_str())) else {
             continue;
         };
         let height = attribute(attributes, "RESOLUTION")
@@ -100,13 +100,14 @@ fn parse_variants(manifest: &str, base: &Url) -> Vec<Variant> {
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or_default();
         let itag = url
-            .as_str()
+            .path()
             .split_once("/itag/")
             .and_then(|(_, tail)| tail.split('/').next())
+            .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
             .unwrap_or("hls")
             .to_owned();
         variants.push(Variant {
-            url,
+            url: variant_url,
             itag,
             height,
             fps,
@@ -137,9 +138,7 @@ impl YoutubeSite {
             .send()
             .await
             // YouTube 将签名放在路径中，错误信息不能包含请求地址。
-            .map_err(|_| {
-                YoutubeSite::upstream_err("读取 YouTube HLS 清单失败，请检查网络后重试")
-            })?;
+            .map_err(|_| YoutubeSite::http_err("读取 YouTube HLS 清单失败，请检查网络后重试"))?;
         if !manifest.status().is_success() {
             return Err(YoutubeSite::upstream_err(format!(
                 "YouTube HLS 清单返回 HTTP {}",
@@ -149,7 +148,7 @@ impl YoutubeSite {
         let manifest = manifest
             .text()
             .await
-            .map_err(|_| YoutubeSite::upstream_err("读取 YouTube HLS 清单内容失败"))?;
+            .map_err(|_| YoutubeSite::http_err("读取 YouTube HLS 清单内容失败"))?;
         let base =
             Url::parse(hls_url).map_err(|_| YoutubeSite::parse_err("YouTube HLS 地址无效"))?;
         let variants = parse_variants(&manifest, &base);
@@ -304,6 +303,21 @@ https://manifest.googlevideo.com/api/manifest/x/itag/92/index.m3u8
         assert_eq!(variants.len(), 2);
         assert_eq!(variants[0].itag, "95");
         assert_eq!(variants[0].height, 720);
+    }
+
+    #[test]
+    fn variant_identity_excludes_signed_query_and_path() {
+        let base = Url::parse("https://manifest.googlevideo.com/index.m3u8").unwrap();
+        for (path, expected) in [
+            ("/itag/95?sig=temporary", "95"),
+            ("/itag/temporary/index.m3u8", "hls"),
+            ("/index.m3u8?token=/itag/95", "hls"),
+        ] {
+            let manifest = format!(
+                "#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1,mp4a\",RESOLUTION=1280x720\n{path}"
+            );
+            assert_eq!(parse_variants(&manifest, &base)[0].itag, expected);
+        }
     }
 
     #[test]

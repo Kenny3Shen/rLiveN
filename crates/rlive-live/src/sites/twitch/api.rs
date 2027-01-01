@@ -78,18 +78,15 @@ impl TwitchSite {
             .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.8")
             .send()
             .await
-            .map_err(|error| Self::err(format!("获取 Twitch 网页初始化信息失败: {error}")))?;
+            .map_err(|_| Self::http_err("获取 Twitch 网页初始化信息失败"))?;
         let status = response.status();
+        if !status.is_success() {
+            return Err(Self::err(format!("Twitch 网页初始化 HTTP {status}")));
+        }
         let html = response
             .text()
             .await
-            .map_err(|error| Self::err(format!("读取 Twitch 网页初始化信息失败: {error}")))?;
-        if !status.is_success() {
-            return Err(Self::err(format!(
-                "Twitch 网页初始化 HTTP {status}: {}",
-                preview(&html)
-            )));
-        }
+            .map_err(|_| Self::http_err("读取 Twitch 网页初始化信息失败"))?;
 
         let client_id = parse_public_client_id(&html).ok_or_else(|| {
             Self::parse_err("Twitch 网页未提供公共客户端标识，可能变更了网页初始化格式，请稍后重试")
@@ -124,18 +121,15 @@ impl TwitchSite {
             .json(body)
             .send()
             .await
-            .map_err(|error| Self::err(format!("Twitch GraphQL 请求失败: {error}")))?;
+            .map_err(|_| Self::http_err("Twitch GraphQL 请求失败"))?;
         let status = response.status();
+        if !status.is_success() {
+            return Err(Self::err(format!("Twitch GraphQL HTTP {status}")));
+        }
         let text = response
             .text()
             .await
-            .map_err(|error| Self::err(format!("读取 Twitch GraphQL 响应失败: {error}")))?;
-        if !status.is_success() {
-            return Err(Self::err(format!(
-                "Twitch GraphQL HTTP {status}: {}",
-                preview(&text)
-            )));
-        }
+            .map_err(|_| Self::http_err("读取 Twitch GraphQL 响应失败"))?;
         serde_json::from_str(&text)
             .map_err(|error| Self::parse_err(format!("Twitch GraphQL JSON 解析失败: {error}")))
     }
@@ -210,10 +204,6 @@ fn graphql_error(value: &Value) -> Option<AppError> {
         .and_then(Value::as_str)
         .unwrap_or("unknown Twitch GraphQL error");
     Some(TwitchSite::err(format!("Twitch GraphQL 错误: {message}")))
-}
-
-pub(super) fn preview(value: &str) -> String {
-    value.chars().take(180).collect()
 }
 
 #[cfg(test)]

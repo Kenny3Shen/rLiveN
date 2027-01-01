@@ -200,7 +200,7 @@ async fn post_innertube(
         .send()
         .await
         .map_err(|error| {
-            YoutubeSite::upstream_err(format!(
+            YoutubeSite::http_err(format!(
                 "YouTube 请求失败: {}",
                 crate::http_client::describe_request_error(&error)
             ))
@@ -212,9 +212,11 @@ async fn post_innertube(
             status.as_u16()
         )));
     }
-    response
-        .json::<Value>()
+    let body = response
+        .bytes()
         .await
+        .map_err(|_| YoutubeSite::http_err("读取 YouTube 接口响应失败"))?;
+    serde_json::from_slice(&body)
         .map_err(|_| YoutubeSite::parse_err("YouTube 返回了无法识别的数据，接口格式可能已变化"))
 }
 
@@ -315,7 +317,7 @@ impl YoutubeSite {
             .send()
             .await
             .map_err(|error| {
-                YoutubeSite::upstream_err(format!(
+                YoutubeSite::http_err(format!(
                     "YouTube 网页请求失败: {}",
                     crate::http_client::describe_request_error(&error)
                 ))
@@ -329,7 +331,7 @@ impl YoutubeSite {
         response
             .text()
             .await
-            .map_err(|_| YoutubeSite::upstream_err("读取 YouTube 网页响应失败"))
+            .map_err(|_| YoutubeSite::http_err("读取 YouTube 网页响应失败"))
     }
 }
 

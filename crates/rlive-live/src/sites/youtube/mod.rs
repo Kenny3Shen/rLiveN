@@ -2,7 +2,7 @@
 //!
 //! 浏览使用匿名 Innertube Web 客户端，播放使用匿名 Android 客户端返回的
 //! HLS master playlist。全部请求沿用户当前的代理路由发出；不保存或透传
-//! Cookie。签名媒体地址只通过既有播放契约传给本机代理。
+//! Cookie。签名媒体地址只通过既有播放契约传给 Rust 媒体会话。
 
 mod api;
 mod parse;
@@ -43,6 +43,10 @@ impl YoutubeSite {
 
     fn upstream_err(message: impl Into<String>) -> AppError {
         Self::err("youtube_upstream_error", message).retryable()
+    }
+
+    fn http_err(message: impl Into<String>) -> AppError {
+        Self::err("youtube_http_error", message).retryable()
     }
 
     fn parse_err(message: impl Into<String>) -> AppError {

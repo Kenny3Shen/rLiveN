@@ -72,11 +72,15 @@ function toRoomSession(result: NativeRoomSession): LiveRoomSession {
   };
 }
 
-function reportPlaybackReady(session: LiveRoomSession, startedAt: number) {
+function reportPlaybackReady(siteId: LiveSiteId, session: LiveRoomSession, startedAt: number) {
   if (!session.playbackUrl) return;
-  const stage = session.directProtocol === "hls"
-    ? session.preferFmp4 ? "direct-hls-fmp4-ready" : "direct-hls-ts-ready"
-    : session.directProtocol === "flv" ? "direct-flv-ready" : "relay-ready";
+  let stage = "relay-ready";
+  if (session.directProtocol === "hls") {
+    stage = siteId !== "bilibili" ? "direct-hls-ready"
+      : session.preferFmp4 ? "direct-hls-fmp4-ready" : "direct-hls-ts-ready";
+  } else if (session.directProtocol === "flv") {
+    stage = siteId === "bilibili" ? "direct-flv-ready" : "direct-live-flv-ready";
+  }
   void AppDiagnostics.liveStage(stage, Date.now() - startedAt);
 }
 
@@ -128,7 +132,7 @@ export const liveApi: LiveApi = {
       void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
       throw error;
     }
-    reportPlaybackReady(session, startedAt);
+    reportPlaybackReady(target.siteId, session, startedAt);
     return session;
   },
   roomPreparation: {
@@ -161,7 +165,7 @@ export const liveApi: LiveApi = {
         void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
         throw error;
       }
-      reportPlaybackReady(session, startedAt);
+      reportPlaybackReady(target.siteId, session, startedAt);
       return session;
     },
     discard: Live.discardPreparedRoom,

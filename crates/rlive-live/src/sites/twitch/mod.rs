@@ -38,6 +38,7 @@ pub use playback::{
 pub struct TwitchSite {
     client: Client,
     site_id: SiteId,
+    handoff: playback::PlaybackHandoffCache,
 }
 
 impl TwitchSite {
@@ -49,11 +50,18 @@ impl TwitchSite {
         Self {
             client,
             site_id: SiteId::Twitch,
+            handoff: playback::PlaybackHandoffCache::default(),
         }
     }
 
     fn err(message: impl Into<String>) -> AppError {
         AppError::new("twitch_api_error", message)
+            .with_site("twitch")
+            .retryable()
+    }
+
+    fn http_err(message: &str) -> AppError {
+        AppError::new("twitch_http_error", message)
             .with_site("twitch")
             .retryable()
     }

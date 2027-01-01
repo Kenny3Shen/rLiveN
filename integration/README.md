@@ -54,6 +54,22 @@ try {
 
 初始静音、恢复声音、再次静音三个阶段各采样 10 次，均须确认回放时钟推进。两次静音期间峰值必须全为零，恢复声音时至少 2 次非零。缺少活动音频会话或读数不完整判失败，不当作静音。该检查不替代鼠标拖动和实际听感验收。
 
+### 其他平台后台直播测试
+
+用 PowerShell 7 准备好 Windows 运行库和 Debug 环境。脚本通过 `nsh run --target windows --background` 启动静音测试宿主，使用临时数据，不改日常代理、历史或账号。只填公开房间页（斗鱼、虎牙、AcFun、抖音数字房间，Twitch 频道或 YouTube watch 页），不要填签名地址。
+
+```powershell
+$probe = @{ DebugBackground = $true; LiveRoomUrl = Read-Host '公开房间页'; LiveProxyOff = $true }
+& .\integration\Test-UiaInputIsolation.ps1 @probe -LiveObserveSeconds 30
+& .\integration\Test-UiaInputIsolation.ps1 @probe -LiveLowQuality -LiveObserveSeconds 600 -ObserveRecovery -MonitorHostFocus
+```
+
+- 默认严格检查前台和键盘焦点。长测可加 `-MonitorHostFocus`，仅对新建测试窗口设置不激活和工具窗口样式，核对宿主是否取得前台或键盘焦点，允许其他应用间切换；不能据此宣称桌面全程不变。两种模式均使用原生 IUIAutomation2 并关闭 AutoSetFocus。不要点击或最小化测试窗口。
+- 直连手选复验可加 `-LiveSwitchLine 'FLV 直连','线路1 HLS','FLV 直连'`（抖音默认 HLS、有一条同档 FLV 时）。多条 FLV 直连时使用「线路1 FLV 直连」等实际名称，普通 FLV 线路使用「线路1 FLV」。每次切换要求新加载且媒体时钟推进，不允许中继或自动回退。
+- `-LiveLowQuality` 只修改临时库，便于斗鱼游客取得请求档位。`-LiveProxyOff` 仅关闭测试应用代理。`-ExpectRelay` 用于已知走中继的基线，只改变断言，不强制改变播放路径。
+- `-LiveObserveSeconds` 范围 5–86400。默认要求一直直连；`-ObserveRecovery` 允许一次自动转入同档中继，分段检查新加载、媒体时钟、画面变化和监听端口。持续直连不等于发生过续签。若无法确认原地址有效期及失效证据，记录实际观测时长，不把普通 EOF 或跨过 300 秒判为签名自然过期。
+- 整机断网只在可控的独立 Windows 测试机上进行：确认直连时钟推进后，由操作者断开全部外网出口，记录断网时间、系统网络状态以及恢复出口时间，在补试窗口内恢复。无需点刷新；核对中继新加载和时钟推进。脚本不操作网卡，代理实验不能替代整机断网。
+
 ### B 站直播直连与回退
 
 准备好 Windows 运行库和构建环境后，选择一个有动态画面、匿名能拿到同档 AVC FLV、TS HLS 和 fMP4 HLS 的公开直播间。使用真实数字房间号，不能用短号代替线路记忆的键。在桌面空闲时按需逐项运行，每次只启动一个后台 Debug 宿主。脚本隔离数据库、应用数据和静音偏好，结束后清理，不需要登录凭据或带签名的媒体地址。
@@ -78,7 +94,7 @@ try {
 }
 ```
 
-- 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–300）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。强制 NSH 时则应有 HLS 中继和监听端口，不加载 libmpv。
+- 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–86400）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。强制 NSH 时则应有 HLS 中继和监听端口，不加载 libmpv。
 - `-BilibiliHlsFormat TS` 和 `-BilibiliHlsFormat fMP4` 分别用临时记忆线路的首位和末位选线，再按日志核实实际格式，不强改上游响应。缺少对应格式、实际画质与请求不符或选中线路不可用时，换符合条件的在播房间复验。
 - `-CheckBilibiliFallback` 使用自动选线，不能同时指定格式。连续两次「刷新播放」分别从 FLV 直连切到同画质 HLS 直连，再切到同画质 HLS 中继。三段各自须确认时钟推进。脚本临时展开播放设置以保持控制栏可见，不选择画质或线路，不移动鼠标。
 - `-BilibiliSwitchLine` 从 FLV 直连开始，通过「播放设置」按名称依次选择线路，每次检查实际直连协议及新加载的媒体时钟推进。请按房间真实菜单调整编号，不与 `-CheckBilibiliFallback` 或 `-BilibiliHlsFormat` 混用。

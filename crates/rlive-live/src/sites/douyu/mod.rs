@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::error::{AppError, AppResult};
 use crate::http_client;
 use crate::models::live::{
-    LiveCategory, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveRoomStatus, LiveSubCategory,
-    PlayUrl, RoomListPage, SiteId, accept_room_id, parse_live_started_at,
+    DouyuFlvRecovery, LiveCategory, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveRoomStatus,
+    LiveSubCategory, PlayUrl, RoomListPage, SiteId, accept_room_id, parse_live_started_at,
 };
 use crate::sites::cookie::{merge_cookie_values, normalize_cookie};
 use crate::sites::json::{json_i64, json_i64_opt, json_str};
@@ -58,19 +58,24 @@ impl DouyuSite {
             .retryable()
     }
 
+    fn network_error(error: reqwest::Error) -> AppError {
+        if error.is_builder() || error.is_redirect() {
+            return Self::err("斗鱼请求无效");
+        }
+        AppError::new("douyu_network_error", "斗鱼请求或响应传输失败")
+            .with_site("douyu")
+            .retryable()
+    }
+
     /// 用原播放地址的同一房间、实际画质与 CDN 刷新一条签名 URL。
     ///
     /// 斗鱼把播放地址有效期固定在约 300 秒，过期由 CDN 正常关闭连接。代理
     /// 只在同一条已建立的响应内替换上游地址，因此这里不重新选择线路或画质。
-    pub async fn refresh_play_url(
-        &self,
-        recovery: &crate::models::live::DouyuFlvRecovery,
-    ) -> AppResult<String> {
+    pub async fn refresh_play_url(&self, recovery: &DouyuFlvRecovery) -> AppResult<String> {
         let v = self
             .request_play_data(&recovery.room_id, recovery.rate, &recovery.cdn)
             .await?;
-        play_stream_url(v.get("data").unwrap_or(&Value::Null))
-            .ok_or_else(|| Self::err("斗鱼续期未返回可用播放地址"))
+        validated_refresh_url(&v, recovery)
     }
 
     async fn get_json(&self, url: &str, referer: &str) -> AppResult<Value> {
@@ -85,10 +90,10 @@ impl DouyuSite {
         let text = request
             .send()
             .await
-            .map_err(|e| Self::err(format!("http: {e}")))?
+            .map_err(Self::network_error)?
             .text()
             .await
-            .map_err(|e| Self::err(format!("body: {e}")))?;
+            .map_err(Self::network_error)?;
         serde_json::from_str(&text).map_err(|e| Self::err(format!("json: {e}")))
     }
 
@@ -192,7 +197,7 @@ impl DouyuSite {
             .body(body)
             .send()
             .await
-            .map_err(|e| Self::err(format!("http post: {e}")))?;
+            .map_err(Self::network_error)?;
         let status = response.status();
         if status.as_u16() == 403 || status.as_u16() == 401 {
             // 服务器拒绝签名凭据：刷新描述符重签后重试。
@@ -205,10 +210,7 @@ impl DouyuSite {
         if !status.is_success() {
             return Err(Self::err(format!("getH5PlayV1 http {}", status.as_u16())));
         }
-        let text = response
-            .text()
-            .await
-            .map_err(|e| Self::err(format!("body: {e}")))?;
+        let text = response.text().await.map_err(Self::network_error)?;
         let v: Value = serde_json::from_str(&text).map_err(|e| Self::err(format!("json: {e}")))?;
         let error = json_i64(
             v.get("error")
@@ -722,7 +724,7 @@ impl LiveSite for DouyuSite {
             .map(|arr| {
                 arr.iter()
                     .map(|i| json_str(i.get("cdn").unwrap_or(&Value::Null)))
-                    .filter(|s| !s.is_empty())
+                    .filter(|cdn| valid_cdn(cdn))
                     .collect()
             })
             .unwrap_or_default();
@@ -786,17 +788,15 @@ impl LiveSite for DouyuSite {
             let Some(url) = play_stream_url(v.get("data").unwrap_or(&Value::Null)) else {
                 continue;
             };
-            let actual_rate = recovery_rate(&v, rate);
-            urls.push(
-                PlayUrl::inferred(
-                    format!("douyu:{cdn}"),
-                    format!("线路{}", index + 1),
-                    index as u32,
-                    url,
-                    headers.clone(),
-                )
-                .with_douyu_flv_recovery(room_id.clone(), actual_rate, cdn.clone()),
+            let mut source = PlayUrl::inferred(
+                format!("douyu:{cdn}"),
+                format!("线路{}", index + 1),
+                index as u32,
+                url,
+                headers.clone(),
             );
+            source.douyu_flv_recovery = Some(recovery_context(&v, room_id.clone(), cdn, rate));
+            urls.push(source);
         }
         if urls.is_empty() {
             return Err(Self::err("no douyu play urls"));
@@ -828,11 +828,39 @@ fn play_stream_url(data: &Value) -> Option<String> {
     (!rtmp_url.is_empty() && !rtmp_live.is_empty()).then(|| format!("{rtmp_url}/{rtmp_live}"))
 }
 
-fn recovery_rate(play_data: &Value, requested_rate: i64) -> i64 {
-    play_data
-        .pointer("/data/rate")
-        .and_then(json_i64_opt)
-        .unwrap_or(requested_rate)
+fn valid_cdn(cdn: &str) -> bool {
+    !cdn.is_empty()
+        && cdn.len() <= 64
+        && cdn
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn recovery_context(
+    play_data: &Value,
+    room_id: String,
+    cdn: String,
+    requested_rate: i64,
+) -> DouyuFlvRecovery {
+    let rate = play_data.pointer("/data/rate").and_then(json_i64_opt);
+    DouyuFlvRecovery {
+        room_id,
+        cdn,
+        rate: rate.unwrap_or(requested_rate),
+        rate_confirmed: rate.is_some(),
+    }
+}
+
+fn validated_refresh_url(play_data: &Value, recovery: &DouyuFlvRecovery) -> AppResult<String> {
+    let rate = play_data.pointer("/data/rate").and_then(json_i64_opt);
+    if rate.is_some_and(|rate| rate != recovery.rate) || (recovery.rate_confirmed && rate.is_none())
+    {
+        return Err(
+            AppError::new("douyu_flv_quality_changed", "斗鱼续期未返回原画质").with_site("douyu"),
+        );
+    }
+    play_stream_url(play_data.get("data").unwrap_or(&Value::Null))
+        .ok_or_else(|| DouyuSite::err("斗鱼续期未返回可用播放地址"))
 }
 
 /// 账号 Cookie 的作用域限定在斗鱼的 HTTPS Web 主机。保持显式声明，
@@ -1009,20 +1037,40 @@ mod tests {
     }
 
     #[test]
-    fn recovery_rate_keeps_original_quality_zero_and_uses_returned_value() {
-        assert_eq!(
-            recovery_rate(&serde_json::json!({"data": {"rate": 0}}), 4),
-            0
-        );
-        assert_eq!(
-            recovery_rate(&serde_json::json!({"data": {"rate": 4}}), 0),
-            4
-        );
-        assert_eq!(recovery_rate(&serde_json::json!({"data": {}}), 4), 4);
-        assert_eq!(
-            recovery_rate(&serde_json::json!({"data": {"rate": null}}), 4),
-            4
-        );
+    fn recovery_distinguishes_an_actual_rate_from_a_request_default() {
+        let quality = |rate: i64| LivePlayQuality {
+            quality: format!("rate{rate}"),
+            data: serde_json::json!({"rate": rate}),
+        };
+        let response = |rate: Value| {
+            serde_json::json!({"data": {
+                "rate": rate, "rtmp_url": "https://cdn.example", "rtmp_live": "room.flv"
+            }})
+        };
+        let original = response(0.into());
+        let downgraded = response("4".into());
+        let unknown = response(Value::Null);
+        let context = |data, rate| recovery_context(data, "42".into(), "hw-h5".into(), rate);
+        assert!(context(&original, 4).matches_quality(&quality(0)));
+        let actual = context(&downgraded, 0);
+        assert!(!actual.matches_quality(&quality(0)));
+        assert!(actual.matches_quality(&quality(4)));
+        assert!(validated_refresh_url(&downgraded, &actual).is_ok());
+        assert!(validated_refresh_url(&original, &actual).is_err());
+        assert!(validated_refresh_url(&unknown, &actual).is_err());
+        let fallback = context(&unknown, 4);
+        assert_eq!(fallback.rate, 4);
+        assert!(!fallback.matches_quality(&quality(4)));
+        assert!(validated_refresh_url(&unknown, &fallback).is_ok());
+    }
+
+    #[test]
+    fn cdn_identifiers_exclude_urls_and_query_data() {
+        assert!(valid_cdn("hw-h5"));
+        assert!(valid_cdn("scdn_2"));
+        assert!(!valid_cdn(""));
+        assert!(!valid_cdn("hw?token=private"));
+        assert!(!valid_cdn("https://cdn.example"));
     }
 
     #[test]
