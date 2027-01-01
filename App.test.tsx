@@ -1496,11 +1496,13 @@ test("短视频预载相邻画面，清屏保持舞台尺寸，评论停靠时�
   release();
   await Promise.all([opening, moving]);
   await app.waitFor("id:seekable-video");
+  const playerIds = ["shorts-video-prev", "seekable-video", "shorts-video-next"];
   const collectVideos = (nodes: LayoutTreeNode[]): LayoutTreeNode[] => nodes.flatMap((node) =>
-    node.type === "video" ? [node] : collectVideos(node.children));
+    node.type === "native" && playerIds.includes(node.testID ?? "") ? [node] : collectVideos(node.children));
   await app.waitUntil(() => opened.length >= 3);
   const videos = collectVideos(app.layoutTree());
-  expect(videos.map((node) => node.testID)).toEqual(["shorts-video-prev", "seekable-video", "shorts-video-next"]);
+  expect(videos.map((node) => node.testID)).toEqual(playerIds);
+  expect(app.nativeProps("id:seekable-video")?.name).toBe("rlive/MpvVideo");
   expect(opened).toEqual(["BV1:1", "BV2:2", "BV3:3"]);
   expect(closed).toEqual([]);
   const media = app.layout("id:seekable-video")!;
