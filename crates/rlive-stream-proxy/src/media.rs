@@ -8,8 +8,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::hls::{
-    self, HlsDiagnostic, HlsDiagnosticKind, HlsIoPhase, HlsManifestPrefix, HlsMethod,
-    HlsRequestLog, HlsResources, ManifestPin,
+    self, HlsDiagnostic, HlsDiagnosticKind, HlsManifestPrefix, HlsMethod, HlsRequestLog,
+    HlsResources, ManifestPin,
 };
 use crate::timeline::{LiveTimeline, unix_ms_now};
 use crate::{RelaySessions, local_http};
@@ -551,7 +551,6 @@ impl Preview {
             }
             Ok(false) => {}
             Err(_) => {
-                diagnostic.failed(0);
                 return Err("响应失败".into());
             }
         }
@@ -585,38 +584,34 @@ impl Preview {
             request
         };
         let mut first_playback = false;
-        let upstream = HlsRequestLog::wait(Some(diagnostic), HlsIoPhase::UpstreamHeaders, async {
-            Ok::<_, &str>(match &self.hls {
-                Some(hls) if primary => {
-                    let first = if method == "GET" {
-                        hls.first_manifest.lock().unwrap().take()
-                    } else {
-                        None
-                    };
-                    match first {
-                        Some(receiver) => {
-                            first_playback = true;
-                            let manifest = receiver.await.map_err(|_| "清单请求已取消")?;
-                            (manifest.response, manifest.observed_at_ms)
-                        }
-                        None => (hls.pin.send(url.into(), build).await, unix_ms_now()),
+        let (response, manifest_observed_ms) = match &self.hls {
+            Some(hls) if primary => {
+                let first = if method == "GET" {
+                    hls.first_manifest.lock().unwrap().take()
+                } else {
+                    None
+                };
+                match first {
+                    Some(receiver) => {
+                        first_playback = true;
+                        let manifest = receiver.await.map_err(|_| {
+                            diagnostic.upstream_error();
+                            "清单请求已取消"
+                        })?;
+                        (manifest.response, manifest.observed_at_ms)
                     }
+                    None => (hls.pin.send(url.into(), build).await, unix_ms_now()),
                 }
-                Some(hls) if cfg!(any(windows, test)) && method == "GET" && !known_manifest => {
-                    let response = match hls.claim_segment(path, &head).await {
-                        Some(response) => Ok(response),
-                        None => build(url.into()).send().await,
-                    };
-                    (response, unix_ms_now())
-                }
-                _ => (build(url.into()).send().await, unix_ms_now()),
-            })
-        })
-        .await;
-        let (response, manifest_observed_ms) = upstream.map_err(|error| {
-            diagnostic.upstream_error();
-            error
-        })?;
+            }
+            Some(hls) if cfg!(any(windows, test)) && method == "GET" && !known_manifest => {
+                let response = match hls.claim_segment(path, &head).await {
+                    Some(response) => Ok(response),
+                    None => build(url.into()).send().await,
+                };
+                (response, unix_ms_now())
+            }
+            _ => (build(url.into()).send().await, unix_ms_now()),
+        };
         let Ok(mut response) = response else {
             diagnostic.upstream_error();
             let result =
@@ -637,7 +632,7 @@ impl Preview {
                     response_header(&response, header::CONTENT_TYPE).unwrap_or_default(),
                 );
             if !manifest {
-                manifest = match probe_hls_manifest(&mut response, &mut prefix, diagnostic).await {
+                manifest = match probe_hls_manifest(&mut response, &mut prefix).await {
                     Ok(manifest) => manifest,
                     Err(_) => {
                         diagnostic.upstream_error();
@@ -654,8 +649,7 @@ impl Preview {
                 };
             }
             if manifest {
-                let body = hls::read_manifest_logged(&mut response, prefix, Some(diagnostic)).await;
-                let body = match body {
+                let body = match hls::read_manifest(&mut response, prefix).await {
                     Ok(body) => body,
                     Err(_) => {
                         diagnostic.upstream_error();
@@ -744,70 +738,36 @@ impl Preview {
         let status_code = status.as_u16();
         let content_length = response_header(&response, header::CONTENT_LENGTH);
         let content_range = response_header(&response, header::CONTENT_RANGE);
-        let header_result = HlsRequestLog::wait(
-            Some(diagnostic),
-            HlsIoPhase::DownstreamWrite,
-            local_http::write_media_headers(
-                &mut socket,
-                status_code,
-                status.canonical_reason().unwrap_or(""),
-                response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
-                content_length,
-                content_range,
-                "no-store",
-            ),
+        local_http::write_media_headers(
+            &mut socket,
+            status_code,
+            status.canonical_reason().unwrap_or(""),
+            response_header(&response, header::CONTENT_TYPE).unwrap_or(default_content_type),
+            content_length,
+            content_range,
+            "no-store",
         )
-        .await;
-        if let Err(error) = header_result {
-            diagnostic.failed(0);
-            return Err(error);
-        }
+        .await?;
         diagnostic.local(status_code);
         diagnostic.expect_resource_body(content_length, content_range);
         let mut written = 0_u64;
         if method == "GET" {
             if !prefix.is_empty() {
-                if HlsRequestLog::wait(
-                    Some(diagnostic),
-                    HlsIoPhase::DownstreamWrite,
-                    socket.write_all(&prefix),
-                )
-                .await
-                .is_err()
-                {
-                    diagnostic.failed(written);
-                    return Err("播放连接已关闭".into());
-                }
+                socket
+                    .write_all(&prefix)
+                    .await
+                    .map_err(|_| "播放连接已关闭")?;
                 written += prefix.len() as u64;
                 diagnostic.advance(written);
             }
-            loop {
-                let chunk = match HlsRequestLog::wait(
-                    Some(diagnostic),
-                    HlsIoPhase::UpstreamBody,
-                    response.chunk(),
-                )
-                .await
-                {
-                    Ok(Some(chunk)) => chunk,
-                    Ok(None) => break,
-                    Err(_) => {
-                        diagnostic.upstream_error();
-                        diagnostic.failed(written);
-                        return Err("媒体读取失败".into());
-                    }
-                };
-                if HlsRequestLog::wait(
-                    Some(diagnostic),
-                    HlsIoPhase::DownstreamWrite,
-                    socket.write_all(&chunk),
-                )
-                .await
-                .is_err()
-                {
-                    diagnostic.failed(written);
-                    return Err("播放连接已关闭".into());
-                }
+            while let Some(chunk) = response.chunk().await.map_err(|_| {
+                diagnostic.upstream_error();
+                "媒体读取失败"
+            })? {
+                socket
+                    .write_all(&chunk)
+                    .await
+                    .map_err(|_| "播放连接已关闭")?;
                 written += chunk.len() as u64;
                 diagnostic.advance(written);
             }
@@ -820,13 +780,9 @@ impl Preview {
 async fn probe_hls_manifest(
     response: &mut Response,
     prefix: &mut Vec<u8>,
-    diagnostic: &mut HlsRequestLog,
 ) -> reqwest::Result<bool> {
     while prefix.len() < HLS_MANIFEST_PROBE_BYTES {
-        let Some(chunk) =
-            HlsRequestLog::wait(Some(diagnostic), HlsIoPhase::UpstreamBody, response.chunk())
-                .await?
-        else {
+        let Some(chunk) = response.chunk().await? else {
             break;
         };
         prefix.extend_from_slice(&chunk);
@@ -1019,26 +975,19 @@ mod tests {
         records[1].to_owned()
     }
 
-    fn diagnostic_ms(line: &str, field: &str) -> u64 {
-        let (_, value) = line.split_once(&format!("\"{field}\":")).unwrap();
-        value.split([',', '}']).next().unwrap().parse().unwrap()
-    }
-
     #[tokio::test]
-    async fn hls_diagnostics_separate_upstream_body_wait_and_failures() {
+    async fn hls_diagnostics_report_truncated_upstream_body() {
         let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (preview, path) = diagnostic_preview(&origin);
         let (mut client, server) = diagnostic_client().await;
-        let delay = Duration::from_millis(75);
         let upstream = async {
             let (mut socket, _) = accept_request(&origin, "get /segment.ts ").await;
-            tokio::time::sleep(delay).await;
             socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nmedia",
+                )
                 .await
                 .unwrap();
-            tokio::time::sleep(delay).await;
-            socket.write_all(b"media").await.unwrap();
         };
         let downstream = async {
             let mut contents = Vec::new();
@@ -1048,66 +997,35 @@ mod tests {
         assert!(result.is_err());
         let line = take_finished_diagnostic(path);
         assert!(line.contains("\"outcome\":\"upstream-error\""), "{line}");
-        assert!(line.contains("\"cancelledDuring\":null"), "{line}");
-        assert!(
-            diagnostic_ms(&line, "upstreamHeadersWaitMs") >= 70,
-            "{line}"
-        );
-        assert!(diagnostic_ms(&line, "upstreamBodyWaitMs") >= 70, "{line}");
-        assert!(
-            diagnostic_ms(&line, "downstreamWriteWaitMs")
-                < diagnostic_ms(&line, "upstreamBodyWaitMs"),
-            "{line}"
-        );
+        assert!(line.contains("\"writtenOrCompleted\":false"), "{line}");
+        assert!(line.contains("\"deliveryComplete\":false"), "{line}");
     }
 
     #[tokio::test]
-    async fn hls_diagnostics_attribute_cancelled_socket_backpressure() {
+    async fn hls_diagnostics_keep_written_bytes_on_cancellation() {
         let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (preview, path) = diagnostic_preview(&origin);
         let (mut client, server) = diagnostic_client().await;
         let relay = tokio::spawn(preview.serve(server));
-        let upstream = tokio::spawn(async move {
-            let (mut socket, _) = accept_request(&origin, "get /segment.ts ").await;
-            socket
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 67108864\r\nConnection: close\r\n\r\n",
-                )
-                .await
-                .unwrap();
-            let block = vec![0x47; 64 * 1024];
-            for _ in 0..1024 {
-                socket.write_all(&block).await?;
+        let (mut socket, _) = accept_request(&origin, "get /segment.ts ").await;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nmedia")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        timeout(Duration::from_secs(2), async {
+            while !response.ends_with(b"\r\n\r\nmedia") {
+                assert_ne!(client.read_buf(&mut response).await.unwrap(), 0);
             }
-            Ok::<_, std::io::Error>(())
-        });
-        timeout(
-            Duration::from_secs(2),
-            local_http::read_request_head(&mut client, 8192),
-        )
+        })
         .await
-        .unwrap()
-        .unwrap()
         .unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
         relay.abort();
         assert!(relay.await.unwrap_err().is_cancelled());
-        drop(client);
-        upstream.abort();
-        let _ = upstream.await;
         let line = take_finished_diagnostic(path);
         assert!(line.contains("\"outcome\":\"cancelled\""), "{line}");
         assert!(
-            line.contains("\"cancelledDuring\":\"downstream-write\""),
-            "{line}"
-        );
-        assert!(
-            diagnostic_ms(&line, "downstreamWriteWaitMs") >= 150,
-            "{line}"
-        );
-        assert!(
-            diagnostic_ms(&line, "downstreamWriteWaitMs")
-                > diagnostic_ms(&line, "upstreamBodyWaitMs"),
+            line.contains("\"bytes\":5,\"writtenOrCompleted\":false"),
             "{line}"
         );
     }

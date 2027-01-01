@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant as StdInstant};
+use std::time::Duration;
 
 use reqwest::{Client, RequestBuilder, Response, Url, header};
 use tempfile::TempDir;
@@ -32,7 +32,6 @@ const MAX_RETRIES: u32 = 3;
 const DIAGNOSTIC_LOG_ENV: &str = "RLIVE_FLV_DIAGNOSTIC_LOG";
 const DIAGNOSTIC_MAX_EVENTS: usize = 1024;
 const DIAGNOSTIC_MAX_BYTES: u64 = 256 * 1024;
-const INPUT_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const MIN_START_BUFFER: Duration = Duration::from_secs(8);
 const PLAYLIST_REFRESH_GRACE: Duration = Duration::from_millis(500);
 
@@ -77,9 +76,6 @@ struct FlvInputObserver<'a> {
     startup: Option<&'a FlvStartupObserver>,
     log: Option<&'a DiagnosticLog>,
     request_id: u64,
-    bytes_written: u64,
-    write_await: Duration,
-    last_sample_ms: Option<u128>,
     video_reported: bool,
 }
 
@@ -154,56 +150,15 @@ impl FlvInputObserver<'_> {
         Some((log, self.request_id))
     }
 
-    fn written(
-        &mut self,
-        bytes: usize,
-        video: Option<(i64, i64)>,
-        timing: Option<(u128, Duration)>,
-    ) {
-        let first_input = self.bytes_written == 0;
-        let first_video = !self.video_reported && video.is_some();
-        self.video_reported |= first_video;
-        self.bytes_written += bytes as u64;
-        if let Some((elapsed, wait)) = timing {
-            self.write_await += wait;
-            self.sample(elapsed, video, first_video);
+    fn written(&mut self, first_input: bool, has_video: bool) {
+        let Some(observer) = self.startup else { return };
+        if first_input {
+            observer(FlvStartupEvent::FirstInputWrite);
         }
-        if let Some(observer) = self.startup {
-            if first_input {
-                observer(FlvStartupEvent::FirstInputWrite);
-            }
-            if first_video {
-                observer(FlvStartupEvent::FirstVideoWrite);
-            }
+        if has_video && !self.video_reported {
+            self.video_reported = true;
+            observer(FlvStartupEvent::FirstVideoWrite);
         }
-    }
-
-    fn sample(&mut self, elapsed: u128, video: Option<(i64, i64)>, first_video: bool) {
-        let Some(log) = self.log else { return };
-        if elapsed > STARTUP_TIMEOUT.as_millis() {
-            self.log = None;
-            return;
-        }
-        if !first_video
-            && self.last_sample_ms.is_some_and(|last| {
-                elapsed.saturating_sub(last) < INPUT_SAMPLE_INTERVAL.as_millis()
-            })
-        {
-            return;
-        }
-        self.last_sample_ms = Some(elapsed);
-        log.write_line(&format!(
-            concat!(
-                "{{\"event\":\"input_written\",\"atMs\":{},\"writtenUnixMs\":{},",
-                "\"bytesWritten\":{},\"firstVideoDtsMs\":{},\"lastVideoDtsMs\":{},\"writeAwaitMs\":{}}}\n",
-            ),
-            elapsed,
-            log.unix_ms(elapsed),
-            self.bytes_written,
-            number(video.map(|(first, _)| first)),
-            number(video.map(|(_, last)| last)),
-            self.write_await.as_millis(),
-        ));
     }
 }
 
@@ -783,7 +738,6 @@ where
                         }
                     };
                     if !output.is_empty() {
-                        let write_started = observer.log.map(|log| (log, StdInstant::now()));
                         if !timeout(UPSTREAM_TIMEOUT, input.write_all(&output))
                             .await
                             .is_ok_and(|result| result.is_ok())
@@ -793,15 +747,8 @@ where
                             }
                             return "FFmpeg 无法读取直播流".into();
                         }
+                        observer.written(!started, splicer.has_video_frame());
                         started = true;
-                        if write_started.is_some() || !observer.video_reported {
-                            observer.written(
-                                output.len(),
-                                splicer.video_dts(),
-                                write_started
-                                    .map(|(log, start)| (log.elapsed_ms(), start.elapsed())),
-                            );
-                        }
                         if reconnecting && first_write.is_none() {
                             if let Some(source) = shareable_source.as_ref() {
                                 source.update(&url);
@@ -1634,59 +1581,33 @@ mod tests {
     }
 
     #[test]
-    fn input_diagnostics_report_first_video_and_bounded_cumulative_progress() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("diagnostic.jsonl");
-        let log = super::DiagnosticLog::open(&path, "rlive-test", 20, 10_000).unwrap();
-        let mut input = super::FlvInputObserver {
-            log: Some(&log),
-            ..Default::default()
-        };
-        let timing = |elapsed| Some((elapsed, super::Duration::from_micros(1_500)));
-        input.written(13, None, timing(1));
-        input.written(30, None, timing(50));
-        input.written(60, Some((900, 930)), timing(100));
-        input.written(20, Some((900, 950)), timing(599));
-        input.written(70, Some((900, 990)), timing(600));
-        input.written(40, Some((900, 1_000)), timing(30_001));
-        assert!(input.log.is_none());
-        let contents = std::fs::read_to_string(path).unwrap();
-        let records = contents.lines().collect::<Vec<_>>();
-        assert_eq!(records.len(), 3);
-        for (line, elapsed, bytes, first, last, wait) in [
-            (records[0], 1, 13, "null", "null", 1),
-            (records[1], 100, 103, "900", "930", 4),
-            (records[2], 600, 193, "900", "990", 7),
-        ] {
-            assert_eq!(
-                line,
-                format!(
-                    "{{\"event\":\"input_written\",\"atMs\":{elapsed},\"writtenUnixMs\":{},\"bytesWritten\":{bytes},\"firstVideoDtsMs\":{first},\"lastVideoDtsMs\":{last},\"writeAwaitMs\":{wait}}}",
-                    log.unix_ms(elapsed)
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn first_video_in_first_write_reports_both_events_once_without_diagnostics() {
+    fn input_and_video_startup_events_are_ordered_and_reported_once() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let captured = events.clone();
         let startup: super::FlvStartupObserver = Arc::new(move |event| {
             captured.lock().unwrap().push(event);
         });
-        let mut input = super::FlvInputObserver {
-            startup: Some(&startup),
-            ..Default::default()
-        };
-        input.written(100, Some((1_000, 1_100)), None);
-        input.written(120, Some((1_000, 1_200)), None);
-        assert_eq!(
-            *events.lock().unwrap(),
-            [
-                FlvStartupEvent::FirstInputWrite,
-                FlvStartupEvent::FirstVideoWrite
-            ]
-        );
+        for starts_with_video in [false, true] {
+            let mut input = super::FlvInputObserver {
+                startup: Some(&startup),
+                ..Default::default()
+            };
+            input.written(true, starts_with_video);
+            assert_eq!(
+                events.lock().unwrap().len(),
+                if starts_with_video { 2 } else { 1 }
+            );
+            input.written(false, true);
+            input.written(false, true);
+            let mut events = events.lock().unwrap();
+            assert_eq!(
+                *events,
+                [
+                    FlvStartupEvent::FirstInputWrite,
+                    FlvStartupEvent::FirstVideoWrite
+                ]
+            );
+            events.clear();
+        }
     }
 }

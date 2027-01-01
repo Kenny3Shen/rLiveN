@@ -2,7 +2,6 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use reqwest::{RequestBuilder, Response, Url};
 use tokio::io::AsyncWriteExt;
@@ -111,10 +110,6 @@ impl HlsDiagnostic {
         self.next_request_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn event(&self, event: &DiagnosticEvent) {
-        self.log.write_line(&format_event(event));
-    }
-
     fn observe_manifest(
         &self,
         manifest: &str,
@@ -166,52 +161,6 @@ impl HlsDiagnostic {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HlsDiagnosticPhase {
-    Started,
-    Finished,
-}
-
-impl HlsDiagnosticPhase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Finished => "finished",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum HlsIoPhase {
-    UpstreamHeaders,
-    UpstreamBody,
-    DownstreamWrite,
-}
-
-impl HlsIoPhase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::UpstreamHeaders => "upstream-headers",
-            Self::UpstreamBody => "upstream-body",
-            Self::DownstreamWrite => "downstream-write",
-        }
-    }
-}
-
-#[derive(Default)]
-struct HlsIoTiming {
-    elapsed: [Duration; 3],
-    pending: Option<(HlsIoPhase, Instant)>,
-}
-
-impl HlsIoTiming {
-    fn end_wait(&mut self) -> Option<HlsIoPhase> {
-        let (phase, started) = self.pending.take()?;
-        self.elapsed[phase as usize] += started.elapsed();
-        Some(phase)
-    }
-}
-
 #[derive(Clone, Copy)]
 enum HlsRequestOutcome {
     Completed,
@@ -231,30 +180,6 @@ impl HlsRequestOutcome {
     }
 }
 
-struct DiagnosticEvent {
-    request_id: u64,
-    phase: HlsDiagnosticPhase,
-    started_at_ms: Option<u128>,
-    upstream_at_ms: Option<u128>,
-    first_body_at_ms: Option<u128>,
-    finished_at_ms: Option<u128>,
-    kind: HlsDiagnosticKind,
-    method: HlsMethod,
-    upstream_status: Option<u16>,
-    local_status: Option<u16>,
-    bytes: u64,
-    written_or_completed: bool,
-    request_unix_ms: Option<i64>,
-    finished_unix_ms: Option<i64>,
-    resource_id: Option<u64>,
-    segment: Option<DiagnosticSegment>,
-    manifest_window: Option<ManifestWindow>,
-    delivery_complete: bool,
-    io_wait: Option<[Duration; 3]>,
-    outcome: Option<HlsRequestOutcome>,
-    cancelled_during: Option<HlsIoPhase>,
-}
-
 /// 一次 HLS 请求的时序诊断。请求开始时记录 `started`，`Drop` 保证早退、取消
 /// 和错误路径也会记录 `finished`。两个阶段以 `requestId` 配对；时间为相对该
 /// 会话创建时刻的毫秒数，不记录 URL、请求头或正文。
@@ -266,8 +191,8 @@ struct DiagnosticEvent {
 /// `writtenOrCompleted` 仅在本地响应完整写完时为 `true`。
 pub(crate) struct HlsRequestLog {
     diagnostic: Option<Arc<HlsDiagnostic>>,
-    request_id: Option<u64>,
-    started_at_ms: Option<u128>,
+    request_id: u64,
+    started_at_ms: u128,
     upstream_at_ms: Option<u128>,
     first_body_at_ms: Option<u128>,
     kind: HlsDiagnosticKind,
@@ -281,7 +206,6 @@ pub(crate) struct HlsRequestLog {
     manifest_window: Option<ManifestWindow>,
     delivery_complete: bool,
     expected_resource_length: Option<Option<u64>>,
-    io_timing: HlsIoTiming,
     upstream_error: bool,
 }
 
@@ -291,8 +215,10 @@ impl HlsRequestLog {
         kind: HlsDiagnosticKind,
         method: HlsMethod,
     ) -> Self {
-        let request_id = diagnostic.as_ref().map(|value| value.request_id());
-        let started_at_ms = diagnostic.as_ref().map(|value| value.log.elapsed_ms());
+        let request_id = diagnostic.as_ref().map_or(0, |value| value.request_id());
+        let started_at_ms = diagnostic
+            .as_ref()
+            .map_or(0, |value| value.log.elapsed_ms());
         Self {
             diagnostic,
             request_id,
@@ -310,7 +236,6 @@ impl HlsRequestLog {
             manifest_window: None,
             delivery_complete: false,
             expected_resource_length: None,
-            io_timing: HlsIoTiming::default(),
             upstream_error: false,
         }
     }
@@ -328,47 +253,11 @@ impl HlsRequestLog {
     }
 
     pub(crate) fn start(&self) {
-        if let (Some(diagnostic), Some(request_id), Some(started_at_ms)) =
-            (&self.diagnostic, self.request_id, self.started_at_ms)
-        {
-            diagnostic.event(&DiagnosticEvent {
-                request_id,
-                phase: HlsDiagnosticPhase::Started,
-                started_at_ms: Some(started_at_ms),
-                upstream_at_ms: None,
-                first_body_at_ms: None,
-                finished_at_ms: None,
-                kind: self.kind,
-                method: self.method,
-                upstream_status: None,
-                local_status: None,
-                bytes: 0,
-                written_or_completed: false,
-                request_unix_ms: Some(diagnostic.log.unix_ms(started_at_ms)),
-                finished_unix_ms: None,
-                resource_id: self.resource_id,
-                segment: self.segment,
-                manifest_window: None,
-                delivery_complete: false,
-                io_wait: None,
-                outcome: None,
-                cancelled_during: None,
-            });
+        if let Some(diagnostic) = &self.diagnostic {
+            diagnostic
+                .log
+                .write_line(&self.format_event(&diagnostic.log, None));
         }
-    }
-
-    pub(crate) async fn wait<T>(
-        log: Option<&mut Self>,
-        phase: HlsIoPhase,
-        action: impl Future<Output = T>,
-    ) -> T {
-        let Some(log) = log.filter(|log| log.diagnostic.is_some()) else {
-            return action.await;
-        };
-        log.io_timing.pending = Some((phase, Instant::now()));
-        let output = action.await;
-        log.io_timing.end_wait();
-        output
     }
 
     pub(crate) fn upstream_error(&mut self) {
@@ -440,11 +329,6 @@ impl HlsRequestLog {
                 .is_some_and(|length| length.is_none_or(|length| length == bytes));
     }
 
-    pub(crate) fn failed(&mut self, bytes: u64) {
-        self.bytes = bytes;
-        self.written_or_completed = false;
-    }
-
     /// 仅在诊断开启时按清单内容细化 kind，正常热路不做逐行扫描。
     pub(crate) fn observe_manifest(&mut self, manifest: &str, local_base: &str) {
         if let Some(diagnostic) = &self.diagnostic {
@@ -457,36 +341,61 @@ impl HlsRequestLog {
             }
         }
     }
+
     fn emit_finish(&mut self, outcome: HlsRequestOutcome) {
         if let Some(diagnostic) = self.diagnostic.take() {
-            let cancelled_during = self.io_timing.end_wait();
-            let elapsed_ms = diagnostic.log.elapsed_ms();
-            diagnostic.event(&DiagnosticEvent {
-                request_id: self.request_id.unwrap_or_default(),
-                phase: HlsDiagnosticPhase::Finished,
-                started_at_ms: self.started_at_ms,
-                upstream_at_ms: self.upstream_at_ms,
-                first_body_at_ms: self.first_body_at_ms,
-                finished_at_ms: Some(elapsed_ms),
-                kind: self.kind,
-                method: self.method,
-                upstream_status: self.upstream_status,
-                local_status: self.local_status,
-                bytes: self.bytes,
-                written_or_completed: self.written_or_completed,
-                request_unix_ms: self
-                    .started_at_ms
-                    .map(|elapsed| diagnostic.log.unix_ms(elapsed)),
-                finished_unix_ms: Some(diagnostic.log.unix_ms(elapsed_ms)),
-                resource_id: self.resource_id,
-                segment: self.segment,
-                manifest_window: self.manifest_window,
-                delivery_complete: self.delivery_complete,
-                io_wait: Some(self.io_timing.elapsed),
-                outcome: Some(outcome),
-                cancelled_during,
-            });
+            let log = &diagnostic.log;
+            log.write_line(&self.format_event(log, Some((log.elapsed_ms(), outcome))));
         }
+    }
+
+    fn format_event(
+        &self,
+        log: &DiagnosticLog,
+        finished: Option<(u128, HlsRequestOutcome)>,
+    ) -> String {
+        let finished_at_ms = finished.map(|(elapsed, _)| elapsed);
+        let phase = if finished.is_some() {
+            "finished"
+        } else {
+            "started"
+        };
+        let outcome = finished.map_or_else(
+            || "null".into(),
+            |(_, result)| format!(r#""{}""#, result.as_str()),
+        );
+        format!(
+            concat!(
+                r#"{{"requestId":{},"phase":"{}","startedAtMs":{},"upstreamAtMs":{},"firstBodyAtMs":{},"finishedAtMs":{},"#,
+                r#""kind":"{}","method":"{}","upstreamStatus":{},"localStatus":{},"bytes":{},"writtenOrCompleted":{},"#,
+                r#""requestUnixMs":{},"finishedUnixMs":{},"resourceId":{},"mediaSegment":{},"segmentPlaylistId":{},"segmentSequence":{},"deliveryComplete":{},"#,
+                r#""manifestMediaSequence":{},"manifestLastSequence":{},"manifestDurationMs":{},"outcome":{}}}"#,
+                "\n",
+            ),
+            self.request_id,
+            phase,
+            self.started_at_ms,
+            number(self.upstream_at_ms),
+            number(self.first_body_at_ms),
+            number(finished_at_ms),
+            self.kind.as_str(),
+            self.method.as_str(),
+            number(self.upstream_status),
+            number(self.local_status),
+            self.bytes,
+            self.written_or_completed,
+            log.unix_ms(self.started_at_ms),
+            number(finished_at_ms.map(|elapsed| log.unix_ms(elapsed))),
+            number(self.resource_id),
+            self.segment.is_some(),
+            number(self.segment.and_then(|segment| segment.playlist_id)),
+            number(self.segment.map(|segment| segment.sequence)),
+            self.delivery_complete,
+            number(self.manifest_window.map(|window| window.media_sequence)),
+            number(self.manifest_window.map(|window| window.last_sequence)),
+            number(self.manifest_window.map(|window| window.duration_ms)),
+            outcome,
+        )
     }
 }
 
@@ -516,61 +425,6 @@ fn whole_resource_length(
         }
         _ => None,
     }
-}
-
-fn format_event(event: &DiagnosticEvent) -> String {
-    format!(
-        concat!(
-            "{{\"requestId\":{},\"phase\":\"{}\",\"startedAtMs\":{},\"upstreamAtMs\":{},\"firstBodyAtMs\":{},\"finishedAtMs\":{},",
-            "\"kind\":\"{}\",\"method\":\"{}\",\"upstreamStatus\":{},\"localStatus\":{},\"bytes\":{},\"writtenOrCompleted\":{},",
-            "\"requestUnixMs\":{},\"finishedUnixMs\":{},\"resourceId\":{},\"mediaSegment\":{},\"segmentPlaylistId\":{},\"segmentSequence\":{},\"deliveryComplete\":{},",
-            "\"manifestMediaSequence\":{},\"manifestLastSequence\":{},\"manifestDurationMs\":{},",
-            "\"upstreamHeadersWaitMs\":{},\"upstreamBodyWaitMs\":{},\"downstreamWriteWaitMs\":{},\"outcome\":{},\"cancelledDuring\":{}}}\n",
-        ),
-        event.request_id,
-        event.phase.as_str(),
-        number(event.started_at_ms),
-        number(event.upstream_at_ms),
-        number(event.first_body_at_ms),
-        number(event.finished_at_ms),
-        event.kind.as_str(),
-        event.method.as_str(),
-        number(event.upstream_status),
-        number(event.local_status),
-        event.bytes,
-        event.written_or_completed,
-        number(event.request_unix_ms),
-        number(event.finished_unix_ms),
-        number(event.resource_id),
-        event.segment.is_some(),
-        number(event.segment.and_then(|segment| segment.playlist_id)),
-        number(event.segment.map(|segment| segment.sequence)),
-        event.delivery_complete,
-        number(event.manifest_window.map(|window| window.media_sequence)),
-        number(event.manifest_window.map(|window| window.last_sequence)),
-        number(event.manifest_window.map(|window| window.duration_ms)),
-        number(
-            event
-                .io_wait
-                .map(|elapsed| elapsed[HlsIoPhase::UpstreamHeaders as usize].as_millis())
-        ),
-        number(
-            event
-                .io_wait
-                .map(|elapsed| elapsed[HlsIoPhase::UpstreamBody as usize].as_millis())
-        ),
-        number(
-            event
-                .io_wait
-                .map(|elapsed| elapsed[HlsIoPhase::DownstreamWrite as usize].as_millis())
-        ),
-        fixed_string(event.outcome.map(HlsRequestOutcome::as_str)),
-        fixed_string(event.cancelled_during.map(HlsIoPhase::as_str)),
-    )
-}
-
-fn fixed_string(value: Option<&'static str>) -> String {
-    value.map_or_else(|| "null".into(), |value| format!("\"{value}\""))
 }
 
 /// 按实际清单内容区分 master/media；`None` 表示无法归类。
@@ -962,25 +816,17 @@ pub fn looks_like_hls_manifest(bytes: &[u8]) -> bool {
     matches!(classify_manifest_prefix(bytes), HlsManifestPrefix::Manifest)
 }
 
-pub async fn read_manifest(response: &mut Response, body: Vec<u8>) -> Result<String, &'static str> {
-    read_manifest_logged(response, body, None).await
-}
-
-pub(crate) async fn read_manifest_logged(
+pub async fn read_manifest(
     response: &mut Response,
     mut body: Vec<u8>,
-    mut log: Option<&mut HlsRequestLog>,
 ) -> Result<String, &'static str> {
     if body.len() > MAX_HLS_MANIFEST_BYTES {
         return Err("HLS manifest exceeds size limit");
     }
-    while let Some(chunk) = HlsRequestLog::wait(
-        log.as_deref_mut(),
-        HlsIoPhase::UpstreamBody,
-        response.chunk(),
-    )
-    .await
-    .map_err(|_| "read HLS manifest failed")?
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "read HLS manifest failed")?
     {
         if body.len().saturating_add(chunk.len()) > MAX_HLS_MANIFEST_BYTES {
             return Err("HLS manifest exceeds size limit");
@@ -1008,32 +854,25 @@ pub(crate) async fn write_manifest_response(
     status: u16,
     reason: &str,
     manifest: &str,
-    mut log: Option<&mut HlsRequestLog>,
+    log: Option<&mut HlsRequestLog>,
 ) -> Result<(), String> {
-    HlsRequestLog::wait(
-        log.as_deref_mut(),
-        HlsIoPhase::DownstreamWrite,
-        write_media_headers(
-            socket,
-            status,
-            reason,
-            HLS_CONTENT_TYPE,
-            Some(&manifest.len().to_string()),
-            None,
-            "no-store",
-        ),
+    write_media_headers(
+        socket,
+        status,
+        reason,
+        HLS_CONTENT_TYPE,
+        Some(&manifest.len().to_string()),
+        None,
+        "no-store",
     )
     .await?;
-    if let Some(log) = &mut log {
+    if let Some(log) = log {
         log.local(status);
     }
-    HlsRequestLog::wait(
-        log,
-        HlsIoPhase::DownstreamWrite,
-        socket.write_all(manifest.as_bytes()),
-    )
-    .await
-    .map_err(|error| format!("write hls manifest: {error}"))?;
+    socket
+        .write_all(manifest.as_bytes())
+        .await
+        .map_err(|error| format!("write hls manifest: {error}"))?;
     let _ = socket.flush().await;
     Ok(())
 }
@@ -1289,73 +1128,35 @@ mod tests {
 
     #[test]
     fn diagnostic_line_has_only_fixed_fields() {
+        let path = diagnostic_path();
+        let diagnostic = HlsDiagnostic::open_path(path.clone()).unwrap();
+        let mut request = HlsRequestLog::new(
+            Some(diagnostic.clone()),
+            HlsDiagnosticKind::Master,
+            HlsMethod::Get,
+        );
+        request.started_at_ms = 0;
+        request.upstream_status = Some(200);
+        request.upstream_at_ms = Some(4);
+        request.first_body_at_ms = Some(6);
+        request.record_response(&Ok(()), 200, 42);
         assert_eq!(
-            format_event(&test_event(
-                HlsDiagnosticPhase::Finished,
-                Some(0),
-                Some(4),
-                Some(6),
-                Some(7),
-            )),
-            concat!(
-                "{\"requestId\":1,\"phase\":\"finished\",\"startedAtMs\":0,\"upstreamAtMs\":4,\"firstBodyAtMs\":6,\"finishedAtMs\":7,",
-                "\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true,",
-                "\"requestUnixMs\":1000,\"finishedUnixMs\":1007,\"resourceId\":null,\"mediaSegment\":false,\"segmentPlaylistId\":null,\"segmentSequence\":null,\"deliveryComplete\":false,",
-                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null,",
-                "\"upstreamHeadersWaitMs\":4,\"upstreamBodyWaitMs\":2,\"downstreamWriteWaitMs\":1,\"outcome\":\"completed\",\"cancelledDuring\":null}\n",
+            request.format_event(&diagnostic.log, Some((7, HlsRequestOutcome::Completed))),
+            format!(
+                concat!(
+                    "{{\"requestId\":1,\"phase\":\"finished\",\"startedAtMs\":0,\"upstreamAtMs\":4,\"firstBodyAtMs\":6,\"finishedAtMs\":7,",
+                    "\"kind\":\"master\",\"method\":\"GET\",\"upstreamStatus\":200,\"localStatus\":200,\"bytes\":42,\"writtenOrCompleted\":true,",
+                    "\"requestUnixMs\":{},\"finishedUnixMs\":{},\"resourceId\":null,\"mediaSegment\":false,\"segmentPlaylistId\":null,\"segmentSequence\":null,\"deliveryComplete\":false,",
+                    "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null,",
+                    "\"outcome\":\"completed\"}}\n",
+                ),
+                diagnostic.log.unix_ms(0),
+                diagnostic.log.unix_ms(7)
             )
         );
-        let mut failed = test_event(HlsDiagnosticPhase::Started, Some(8), None, None, None);
-        failed.kind = HlsDiagnosticKind::Entry;
-        failed.method = HlsMethod::Other;
-        failed.upstream_status = None;
-        failed.local_status = Some(502);
-        failed.bytes = 0;
-        failed.written_or_completed = false;
-        failed.io_wait = None;
-        failed.outcome = None;
-        assert_eq!(
-            format_event(&failed),
-            concat!(
-                "{\"requestId\":1,\"phase\":\"started\",\"startedAtMs\":8,\"upstreamAtMs\":null,\"firstBodyAtMs\":null,\"finishedAtMs\":null,",
-                "\"kind\":\"entry\",\"method\":\"OTHER\",\"upstreamStatus\":null,\"localStatus\":502,\"bytes\":0,\"writtenOrCompleted\":false,",
-                "\"requestUnixMs\":1008,\"finishedUnixMs\":null,\"resourceId\":null,\"mediaSegment\":false,\"segmentPlaylistId\":null,\"segmentSequence\":null,\"deliveryComplete\":false,",
-                "\"manifestMediaSequence\":null,\"manifestLastSequence\":null,\"manifestDurationMs\":null,",
-                "\"upstreamHeadersWaitMs\":null,\"upstreamBodyWaitMs\":null,\"downstreamWriteWaitMs\":null,\"outcome\":null,\"cancelledDuring\":null}\n",
-            )
-        );
-    }
-
-    fn test_event(
-        phase: HlsDiagnosticPhase,
-        started_at_ms: Option<u128>,
-        upstream_at_ms: Option<u128>,
-        first_body_at_ms: Option<u128>,
-        finished_at_ms: Option<u128>,
-    ) -> DiagnosticEvent {
-        DiagnosticEvent {
-            request_id: 1,
-            phase,
-            started_at_ms,
-            upstream_at_ms,
-            first_body_at_ms,
-            finished_at_ms,
-            kind: HlsDiagnosticKind::Master,
-            method: HlsMethod::Get,
-            upstream_status: Some(200),
-            local_status: Some(200),
-            bytes: 42,
-            written_or_completed: true,
-            request_unix_ms: started_at_ms.map(|offset| 1_000 + offset as i64),
-            finished_unix_ms: finished_at_ms.map(|offset| 1_000 + offset as i64),
-            resource_id: None,
-            segment: None,
-            manifest_window: None,
-            delivery_complete: false,
-            io_wait: Some([4, 2, 1].map(Duration::from_millis)),
-            outcome: Some(HlsRequestOutcome::Completed),
-            cancelled_during: None,
-        }
+        drop(request);
+        drop(diagnostic);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -1414,13 +1215,12 @@ mod tests {
         assert!(HlsDiagnostic::open_path(path.clone()).is_none());
 
         for _ in 0..DIAGNOSTIC_MAX_EVENTS + 8 {
-            diagnostic.event(&test_event(
-                HlsDiagnosticPhase::Finished,
-                Some(0),
-                Some(1),
-                Some(2),
-                Some(3),
-            ));
+            HlsRequestLog::new(
+                Some(diagnostic.clone()),
+                HlsDiagnosticKind::Entry,
+                HlsMethod::Get,
+            )
+            .start();
         }
         drop(diagnostic);
 
@@ -1538,7 +1338,7 @@ mod tests {
             if finished {
                 log.finish_resource(written);
             } else {
-                log.failed(written);
+                log.advance(written);
             }
             assert_eq!(
                 log.delivery_complete, expected,
