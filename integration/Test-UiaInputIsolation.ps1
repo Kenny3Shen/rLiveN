@@ -42,7 +42,8 @@ if ($LiveRoomUrl -and ($BilibiliRoomId -or !$useDebugBackground -or $MediaUrl -o
 }
 if ($ExpectRelay -and !$LiveRoomUrl) { throw '-ExpectRelay 需要 -LiveRoomUrl。' }
 if ($ObserveRecovery -and (!$LiveRoomUrl -or $ExpectRelay)) { throw '-ObserveRecovery 需要从 -LiveRoomUrl 直连开始。' }
-if (($MonitorHostFocus -or $LiveLowQuality) -and !$LiveRoomUrl) { throw '后台观测与低画质选项需要 -LiveRoomUrl。' }
+if ($MonitorHostFocus -and !$liveProbe) { throw '后台焦点观测需要 -BilibiliRoomId 或 -LiveRoomUrl。' }
+if ($LiveLowQuality -and !$liveProbe) { throw '低画质选项需要 -BilibiliRoomId 或 -LiveRoomUrl。' }
 if ($BilibiliRoomId -and (!$useDebugBackground -or $MediaUrl)) {
     throw '-BilibiliRoomId 仅用于后台 Debug 宿主，不能与 -MediaUrl 同时使用。'
 }
@@ -69,8 +70,11 @@ if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSecond
 if ($CheckBilibiliFallback -and $BilibiliHlsFormat) {
     throw '逐级回退检查需要自动选线，不能指定 HLS 格式。'
 }
-if ($BilibiliSwitchLine -and ($CheckBilibiliFallback -or $BilibiliHlsFormat)) {
-    throw '手动切线检查从自动选线开始，不能同时启用逐级回退检查或指定初始 HLS 格式。'
+if ($BilibiliSwitchLine -and $CheckBilibiliFallback) {
+    throw '手动切线或刷新不能同时启用逐级回退检查。'
+}
+if ($CheckBilibiliFallback -and !$BilibiliRecoveryProxyPort) {
+    throw '逐级回退检查需要 -BilibiliRecoveryProxyPort。正常刷新请用 -LiveSwitchLine 刷新播放。'
 }
 if ($BilibiliRecoveryProxyPort -and (!$CheckBilibiliFallback -or $BilibiliProxyOff)) {
     throw '断网恢复检查需要 -CheckBilibiliFallback 且不能关闭代理。'
@@ -695,20 +699,25 @@ function Invoke-PlaybackControl([string] $Id, [pscustomobject] $Baseline, [switc
 
 $bilibiliClockPattern = '原生播放器媒体时钟已推进，相对耗时 (?<elapsed>\d+) 毫秒，加载起点 Unix 毫秒 (?<start>\d+)'
 
-function Test-LiveSwitchLines([pscustomobject] $Baseline) {
+function Test-LiveSwitchLines([pscustomobject] $Baseline, [string] $expected) {
     $path = Join-Path $dbDirectory 'nsh-logs/rlive.log'
     $menuOpen = $true
     foreach ($line in $BilibiliSwitchLine) {
-        $expected = switch -Regex ($line) {
-            '^线路\d+ HLS TS$' { 'TS HLS' }
-            '^线路\d+ HLS fMP4$' { 'fMP4 HLS' }
-            '^线路\d+ HLS$' { 'HLS' }
-            '^(线路\d+ )?FLV( 直连)?$' { 'FLV' }
-            default { throw "无法识别线路名称：$line" }
-        }
         $before = [regex]::Matches((Get-Content -Raw -LiteralPath $path), $bilibiliClockPattern)
-        if (!$menuOpen) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
-        Invoke-PlaybackControl $line $Baseline -ByName
+        if ($line -eq '刷新播放') {
+            if ($menuOpen) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
+            Invoke-PlaybackControl 'live-refresh-playback' $Baseline
+        } else {
+            $expected = switch -Regex ($line) {
+                '^线路\d+ HLS TS$' { 'TS HLS' }
+                '^线路\d+ HLS fMP4$' { 'fMP4 HLS' }
+                '^线路\d+ HLS$' { 'HLS' }
+                '^(线路\d+ )?FLV( 直连)?$' { 'FLV' }
+                default { throw "无法识别线路名称：$line" }
+            }
+            if (!$menuOpen) { Invoke-PlaybackControl 'live-playback-settings' $Baseline }
+            Invoke-PlaybackControl $line $Baseline -ByName
+        }
         $menuOpen = $false
         $deadline = [DateTime]::UtcNow.AddSeconds(25)
         do {
@@ -720,12 +729,12 @@ function Test-LiveSwitchLines([pscustomobject] $Baseline) {
         } while ([DateTime]::UtcNow -lt $deadline)
         $routes = [regex]::Matches($log, '(?:B 站|直播) (FLV|HLS|fMP4 HLS|TS HLS) 直连已就绪')
         if ($after.Count -ne $before.Count + 1 -or $after[-1].Groups['start'].Value -eq $before[-1].Groups['start'].Value -or
-            !$routes.Count -or $routes[-1].Groups[1].Value -ne $expected -or $log.Contains('直连切换') -or
+            $routes.Count -ne $after.Count -or $routes[-1].Groups[1].Value -ne $expected -or $log.Contains('直连切换') -or
             $log.Contains('直播中继已就绪')) {
             $stages = [regex]::Matches($log, 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
             throw "$line 未确认新的 $expected 直连媒体时钟。播放阶段：$($stages -join ' → ')"
         }
-        Write-Output "$line 已起播，加载到时钟推进 $($after[-1].Groups['elapsed'].Value) 毫秒。"
+        Write-Output "$line 已确认 $expected 直连，加载到时钟推进 $($after[-1].Groups['elapsed'].Value) 毫秒。"
     }
 }
 
@@ -839,29 +848,27 @@ function Test-BilibiliFallback([pscustomobject] $Baseline) {
         Write-Output "$phase 已确认独立的媒体时钟推进，加载到推进 $elapsed 毫秒，宿主监听端口数 $($ports.Count)。"
         if (!$relay) {
             Invoke-PlaybackControl 'live-playback-settings' $Baseline
-            if ($testConnection -and $phase -eq 'FLV 直连') {
-                $testConnection.Disconnect()
-                $deadline = [DateTime]::UtcNow.AddSeconds(35)
-                do {
-                    Assert-IsolationNow $Baseline '等待自动重新取流失败'
-                    Start-Sleep -Milliseconds 100
-                    $log = Get-Content -LiteralPath $path -Raw
-                    if ([regex]::Matches($log, '直播起播请求失败').Count -ge 2 -and
-                        $log.Contains('B 站 FLV 直连切换至同画质 HLS')) { break }
-                    if ([DateTime]::UtcNow -ge $deadline) { throw '未观察到断网后重新取流和首次自动补试均失败。' }
-                } while ($true)
-                $testConnection.Reconnect()
-                Write-Output '已确认重新取流和首次补试均失败，恢复测试连接并等待第二次自动补试。'
-                continue
-            }
-            Invoke-PlaybackControl 'live-refresh-playback' $Baseline
+            $fallback = if ($phase -eq 'FLV 直连') { 'B 站 FLV 直连切换至同画质 HLS' } else { 'B 站 HLS 直连切换至同画质中继' }
+            $failures = [regex]::Matches($log, '直播起播请求失败').Count
+            $testConnection.Disconnect()
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
+            do {
+                Assert-IsolationNow $Baseline "等待 $phase 自动重新取流失败"
+                Start-Sleep -Milliseconds 100
+                $log = Get-Content -LiteralPath $path -Raw
+                if ($log.Contains($fallback) -and [regex]::Matches($log, '直播起播请求失败').Count -ge $failures + 2) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw "未观察到 $phase 断网后重新取流和首次自动补试均失败。" }
+            } while ($true)
+            $testConnection.Reconnect()
+            Write-Output "$phase 已确认重新取流和首次补试均失败，恢复测试连接并等待第二次自动补试。"
         }
     }
+    $stalls = [regex]::Matches($log, 'HLS 播放中媒体时钟停滞超时').Count
     $observation = Measure-LivePlayback $Baseline
     $log = Get-Content -LiteralPath $path -Raw
     if ([regex]::Matches($log, $bilibiliClockPattern).Count -ne $starts.Count -or
         [regex]::Matches($log, '原生播放器开始加载媒体').Count -ne $starts.Count -or
-        $log.Contains('HLS 播放中媒体时钟停滞超时')) {
+        [regex]::Matches($log, 'HLS 播放中媒体时钟停滞超时').Count -ne $stalls) {
         throw '观测期间发生了 HLS 停钟超时或额外加载。'
     }
     $backend = Get-PlaybackBackend
@@ -975,7 +982,7 @@ function Test-LivePlayback([pscustomobject] $Baseline) {
     }
     $elapsed = $advances[0].Groups['elapsed'].Value
     Write-Output "$route，加载到时钟推进 $elapsed 毫秒，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次，宿主监听端口数 $($listeners.Count)，未采样到外部 FFmpeg。"
-    if ($BilibiliSwitchLine) { Test-LiveSwitchLines $Baseline }
+    if ($BilibiliSwitchLine) { Test-LiveSwitchLines $Baseline $expected }
 }
 
 function Test-PlaybackClock([uri] $Url, [pscustomobject] $Baseline) {

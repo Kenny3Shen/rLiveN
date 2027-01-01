@@ -61,11 +61,12 @@ try {
 ```powershell
 $probe = @{ DebugBackground = $true; LiveRoomUrl = Read-Host '公开房间页'; LiveProxyOff = $true }
 & .\integration\Test-UiaInputIsolation.ps1 @probe -LiveObserveSeconds 30
+& .\integration\Test-UiaInputIsolation.ps1 @probe -LiveSwitchLine '刷新播放' -MonitorHostFocus
 & .\integration\Test-UiaInputIsolation.ps1 @probe -LiveLowQuality -LiveObserveSeconds 600 -ObserveRecovery -MonitorHostFocus
 ```
 
 - 默认严格检查前台和键盘焦点。长测可加 `-MonitorHostFocus`，仅对新建测试窗口设置不激活和工具窗口样式，核对宿主是否取得前台或键盘焦点，允许其他应用间切换；不能据此宣称桌面全程不变。两种模式均使用原生 IUIAutomation2 并关闭 AutoSetFocus。不要点击或最小化测试窗口。
-- 直连手选复验可加 `-LiveSwitchLine 'FLV 直连','线路1 HLS','FLV 直连'`（抖音默认 HLS、有一条同档 FLV 时）。多条 FLV 直连时使用「线路1 FLV 直连」等实际名称，普通 FLV 线路使用「线路1 FLV」。每次切换要求新加载且媒体时钟推进，不允许中继或自动回退。
+- 所有直连平台均可用 `-LiveSwitchLine '刷新播放'` 单独刷新。抖音默认 HLS、有一条同档 FLV 时，可加 `-LiveSwitchLine 'FLV 直连','刷新播放','线路1 HLS','刷新播放'` 依次验证切线与刷新。多条 FLV 直连时使用「线路1 FLV 直连」等实际名称，普通 FLV 线路使用「线路1 FLV」。刷新须保持当前协议，每次操作都要求新加载且媒体时钟推进，不允许中继或自动回退。
 - `-LiveLowQuality` 只修改临时库，便于斗鱼游客取得请求档位。`-LiveProxyOff` 仅关闭测试应用代理。`-ExpectRelay` 用于已知走中继的基线，只改变断言，不强制改变播放路径。
 - `-LiveObserveSeconds` 范围 5–86400。默认要求一直直连；`-ObserveRecovery` 允许一次自动转入同档中继，分段检查新加载、媒体时钟、画面变化和监听端口。持续直连不等于发生过续签。若无法确认原地址有效期及失效证据，记录实际观测时长，不把普通 EOF 或跨过 300 秒判为签名自然过期。
 - 整机断网只在可控的独立 Windows 测试机上进行：确认直连时钟推进后，由操作者断开全部外网出口，记录断网时间、系统网络状态以及恢复出口时间，在补试窗口内恢复。无需点刷新；核对中继新加载和时钟推进。脚本不操作网卡，代理实验不能替代整机断网。
@@ -85,7 +86,7 @@ try {
     & .\integration\Test-UiaInputIsolation.ps1 @probe
     & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat TS -BilibiliObserveSeconds 35
     & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat fMP4 -BilibiliObserveSeconds 45
-    & .\integration\Test-UiaInputIsolation.ps1 @probe -CheckBilibiliFallback -BilibiliObserveSeconds 25
+    & .\integration\Test-UiaInputIsolation.ps1 @probe -LiveSwitchLine '刷新播放' -MonitorHostFocus
     & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliSwitchLine '线路3 HLS TS','线路1 HLS fMP4','FLV 直连'
     $env:RLIVE_WINDOWS_PLAYER = 'nsh'
     & .\integration\Test-UiaInputIsolation.ps1 @probe
@@ -95,20 +96,19 @@ try {
 ```
 
 - 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–86400）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。强制 NSH 时则应有 HLS 中继和监听端口，不加载 libmpv。
+- 匿名访问原画时若平台只返回较低档位，可加 `-LiveLowQuality` 在临时测试库选择低画质，不放宽实际档位校验。
 - `-BilibiliHlsFormat TS` 和 `-BilibiliHlsFormat fMP4` 分别用临时记忆线路的首位和末位选线，再按日志核实实际格式，不强改上游响应。缺少对应格式、实际画质与请求不符或选中线路不可用时，换符合条件的在播房间复验。
-- `-CheckBilibiliFallback` 使用自动选线，不能同时指定格式。连续两次「刷新播放」分别从 FLV 直连切到同画质 HLS 直连，再切到同画质 HLS 中继。三段各自须确认时钟推进。脚本临时展开播放设置以保持控制栏可见，不选择画质或线路，不移动鼠标。
-- `-BilibiliSwitchLine` 从 FLV 直连开始，通过「播放设置」按名称依次选择线路，每次检查实际直连协议及新加载的媒体时钟推进。请按房间真实菜单调整编号，不与 `-CheckBilibiliFallback` 或 `-BilibiliHlsFormat` 混用。
-- 回退中继后按指定时长继续采样媒体时钟、画面和进程，不应停钟超时或额外加载；示例的 25 秒超过 20 秒停钟阈值。中继保持一个监听端口，离房后释放。
+- `-BilibiliSwitchLine`（别名 `-LiveSwitchLine`）按名称依次选择线路或刷新当前直连，每次检查实际直连协议及新加载的媒体时钟推进。默认从 FLV 开始，也可指定 `-BilibiliHlsFormat`。脚本暂时展开播放设置以保持控制栏可见。请按房间真实菜单调整编号。
 - 输出的耗时从播放器开始加载算到首次媒体时钟推进，不含房间解析，不是与网页的同画面时差。静音检查不验证实际声音输出；手动刷新不模拟上游故障。起播超时、停钟、错误、暂停、字幕和迟到事件由 `nsh test src/live/liveRoomPlayback.test.ts` 单独覆盖。
 
-如有可用的本机无认证 HTTP 代理，可选测自动补试。指定代理在 `127.0.0.1` 上的端口，不传 `-BilibiliProxyOff`：
+逐级回退检查 `-CheckBilibiliFallback` 需要本机无认证 HTTP 代理。指定代理在 `127.0.0.1` 上的端口，不传 `-BilibiliProxyOff`、`-BilibiliHlsFormat` 或 `-LiveSwitchLine`：
 
 ```powershell
 $port = [int](Read-Host '本机 HTTP 代理端口')
-& .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -BilibiliRoomId $room -CheckBilibiliFallback -BilibiliRecoveryProxyPort $port
+& .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -BilibiliRoomId $room -CheckBilibiliFallback -BilibiliRecoveryProxyPort $port -BilibiliObserveSeconds 25
 ```
 
-脚本只为测试进程设置临时回环转发，不修改系统代理。FLV 媒体时钟推进后断开转发，同时中断媒体和房间接口的连接。重新取流和首次自动补试都失败后恢复转发，不点击刷新，等待同档 HLS 直连确认新的媒体时钟推进。再手动刷新一次验证中继和离房释放。此项不模拟整机断网、自然过期或登录播放。
+脚本只为测试进程设置临时回环转发，不修改系统代理。在 FLV 直连、同档 HLS 直连的媒体时钟分别推进后，各断开一次转发，同时中断媒体和房间接口。每次确认重新取流和首次自动补试均失败后恢复转发，等待下一段媒体时钟推进，全程不点刷新。最后验证 HLS 中继持续播放且只有一个监听端口，离房后释放。示例观测 25 秒，超过 20 秒停钟阈值。此项不模拟整机断网、自然过期或登录播放。
 
 ## 发行前验收
 

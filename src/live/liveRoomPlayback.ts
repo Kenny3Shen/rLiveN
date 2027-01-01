@@ -19,7 +19,7 @@ type PlaybackFallback = "directHls" | "relayHls" | "relay";
 type StreamRequest =
   | { kind: "open" }
   | { kind: "quality"; quality: string }
-  | { kind: "source"; quality: string | null; sourceId: string }
+  | { kind: "source"; quality: string | null; sourceId: string; refresh?: boolean }
   | { kind: "reconnect"; quality: string | null; sourceId: string | null; automatic: boolean; fallback?: PlaybackFallback };
 
 type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
@@ -184,9 +184,9 @@ export function createLiveRoomPlayback(options: {
     const shortFlv = !direct && startupFallback && (target.siteId === "douyu" || target.siteId === "huya");
     const hlsWatchdog = direct === "hls" || next.hlsWatchdog === true || (!direct && !!fallback);
     const stallTimeoutMs = hlsWatchdog ? HLS_STALL_TIMEOUT_MS : direct || shortFlv ? FLV_STALL_TIMEOUT_MS : undefined;
-    const requestedSourceId = request.kind === "source" ? request.sourceId
+    const requestedSourceId = request.kind === "source" && !request.refresh ? request.sourceId
       : fallback === relay ? stream()?.pendingSourceId : undefined;
-    const rotated = request.kind === "source" &&
+    const rotated = request.kind === "source" && !request.refresh &&
       next.sources.some((line) => line.id === next.selectedSourceId && (line.protocol || line.hlsFormat || line.flvDirect));
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
@@ -363,6 +363,9 @@ export function createLiveRoomPlayback(options: {
     if (!preparation) {
       const quality = request.kind === "open" ? null : request.quality;
       const active = session();
+      if (request.kind === "source" && request.refresh && active) {
+        return api.openRoom(target, quality, request.sourceId, false, "switchDirect", active.sources);
+      }
       if (request.kind === "reconnect" && request.fallback) {
         stream()?.onDirectFallback?.(request.fallback);
         const preferFmp4 = target.siteId === "bilibili" && active?.directProtocol === "flv";
@@ -510,6 +513,16 @@ export function createLiveRoomPlayback(options: {
       failRequest(request, "未取得新的播放地址。");
       return;
     }
+    if (request.kind === "source" && request.refresh) {
+      const active = session();
+      if (!active || next.selectedQuality !== request.quality || next.directProtocol !== active.directProtocol ||
+          (target.siteId === "bilibili" && !!next.preferFmp4 !== !!active.preferFmp4)) {
+        if (next.playbackUrl !== previousUrl) void closeLater(next.playbackUrl);
+        failRequest(request, "无法取得当前画质和格式的直连线路。");
+        return;
+      }
+      next = { ...next, directHlsSourcePinned: active.directHlsSourcePinned };
+    }
     if (request.kind === "reconnect" && request.fallback &&
       (next.directProtocol === "flv" || (request.fallback !== "directHls" && next.directProtocol) ||
         next.selectedQuality !== request.quality || (request.sourceId !== null && next.selectedSourceId !== request.sourceId))) {
@@ -548,8 +561,13 @@ export function createLiveRoomPlayback(options: {
     if (status() !== "ready") return;
     const current = session();
     if (!current) return requestStream({ kind: "open" });
-    const fallback = stream()?.fallback;
+    const media = activeStream();
+    if (!automatic && current.directProtocol && current.selectedSourceId &&
+        media && !media.pendingStop && !playerError() && !captionsEnabled()) {
+      return requestStream({ kind: "source", quality: current.selectedQuality, sourceId: current.selectedSourceId, refresh: true });
+    }
     const siteId = currentTarget()?.siteId;
+    const fallback = stream()?.fallback;
     const bilibili = siteId === "bilibili";
     const sourceId = siteId === "douyin" ? current.hlsSourceId ?? current.selectedSourceId : current.selectedSourceId;
     return requestStream({
@@ -648,7 +666,11 @@ export function createLiveRoomPlayback(options: {
     chooseQuality,
     chooseSource,
     retryQuality: () => chooseQuality(qualityFailure()?.value ?? null),
-    retrySource: () => chooseSource(sourceFailure()?.value ?? null),
+    retrySource: () => {
+      const id = sourceFailure()?.value;
+      if (id && id === session()?.selectedSourceId) return reconnect(false);
+      return chooseSource(id ?? null);
+    },
     retryRequest,
     reconnect: () => reconnect(false),
     dismissFailure: () => failureDismissed.set(true),
