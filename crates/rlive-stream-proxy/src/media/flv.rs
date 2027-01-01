@@ -319,25 +319,10 @@ impl MediaRelay {
         Refresh: Fn() -> Refreshed + Send + Sync + 'static,
         Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
     {
-        self.open_flv_with_shareable_source(client, upstream, false, refresh)
-            .await
-    }
-
-    pub async fn open_flv_with_shareable_source<Refresh, Refreshed>(
-        &self,
-        client: Client,
-        upstream: Url,
-        share_source: bool,
-        refresh: Refresh,
-    ) -> Result<String, String>
-    where
-        Refresh: Fn() -> Refreshed + Send + Sync + 'static,
-        Refreshed: Future<Output = Result<Url, String>> + Send + 'static,
-    {
         self.open_flv_with_observer(
             client,
             upstream,
-            share_source,
+            false,
             FlvStartPolicy::Conservative,
             None,
             refresh,
@@ -345,7 +330,7 @@ impl MediaRelay {
         .await
     }
 
-    /// 与 `open_flv_with_shareable_source` 相同，并在起播阶段同步通知观察者。
+    /// 按指定策略打开 FLV 中继，并在起播阶段同步通知观察者。
     pub async fn open_flv_with_observer<Refresh, Refreshed>(
         &self,
         client: Client,

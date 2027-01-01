@@ -221,7 +221,7 @@ impl Player {
         if let Err(message) = result
             && !session.cancelled()
         {
-            ctx.emit("backendError", json!({"message": message}));
+            super::report(ctx, message);
         }
     }
 }
@@ -383,7 +383,7 @@ impl<'a> Session<'a> {
         let source = CString::new(source).map_err(|_| "无效的媒体地址")?;
         let (cache, bytes, back) = match self.mode.as_str() {
             "preview" => ("3", "8MiB", "1MiB"),
-            "live" => ("8", "32MiB", "2MiB"),
+            "live" | "multi" => ("8", "32MiB", "2MiB"),
             "iptv" => ("12", "32MiB", "4MiB"),
             _ => ("20", "64MiB", "16MiB"),
         };
@@ -514,7 +514,7 @@ impl<'a> Session<'a> {
     }
 
     fn can_seek(&self) -> bool {
-        matches!(self.mode.as_str(), "vod" | "iptv")
+        matches!(self.mode.as_str(), "vod" | "short" | "iptv")
     }
 
     fn seek(&mut self, seconds: f64) {

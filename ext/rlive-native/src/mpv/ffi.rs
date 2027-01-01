@@ -87,14 +87,9 @@ fn library_path() -> Option<PathBuf> {
 
 pub(super) fn api() -> Result<&'static Api, String> {
     static API: OnceLock<Result<Api, String>> = OnceLock::new();
-    API.get_or_init(|| {
-        if std::env::var_os("RLIVE_WINDOWS_PLAYER").as_deref() == Some("nsh".as_ref()) {
-            return Err("已选择 NSH Video".to_owned());
-        }
-        Api::load(library_path().ok_or("无法定位 libmpv 目录")?)
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    API.get_or_init(|| Api::load(library_path().ok_or("无法定位 libmpv 目录")?))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 pub(super) fn check(code: i32) -> Result<(), String> {

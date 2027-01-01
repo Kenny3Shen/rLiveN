@@ -1,7 +1,7 @@
-import { resource, signal, Text, View } from "nsh";
+import { platform, resource, signal, Text, View } from "nsh";
 import { Settings } from "rlive-native";
 import { isHttpUrl } from "../features/iptv/playlistSource";
-import { directMediaProtocol } from "../iptv/playback";
+import { directPlaybackSupport } from "../iptv/playback";
 import { Button, Icon, Input, useFeedback } from "../ui";
 import { fieldSurfaceClass } from "../ui/styles";
 import { githubProxyOptions, normalizeGithubProxy, type GithubProxy } from "./githubProxy";
@@ -363,12 +363,9 @@ function DirectPlaybackSettingsSection(props: { onPlayDirect?: (url: string) => 
 
   function play() {
     const next = draft().trim();
-    if (!isHttpUrl(next)) {
-      notify({ kind: "error", text: "请输入以 http:// 或 https:// 开头的媒体直链" });
-      return;
-    }
-    if (directMediaProtocol(next) === null) {
-      notify({ kind: "error", text: "仅支持经本机媒体中继播放的 HLS 或 MP4 直链" });
+    const support = directPlaybackSupport(next);
+    if (!support.playable) {
+      notify({ kind: "error", text: support.reason });
       return;
     }
     if (!props.onPlayDirect) {
@@ -389,7 +386,9 @@ function DirectPlaybackSettingsSection(props: { onPlayDirect?: (url: string) => 
         <SettingsUrlField
           inputTestID="direct-play-url"
           label="媒体直链"
-          hint="支持 HTTP 或 HTTPS 的 HLS、MP4，播放链接不会写入观看记录。"
+          hint={platform.os === "windows"
+            ? "支持 HTTP 或 HTTPS 的 HLS、FLV、MPEG-TS、MP4、M4V、WebM、MOV 和 MKV。播放链接不会写入观看记录。"
+            : "支持 HTTP 或 HTTPS 的 HLS、MP4，播放链接不会写入观看记录。"}
           placeholder="https://example.com/live.m3u8"
           value={draft()}
           actionLabel="播放"

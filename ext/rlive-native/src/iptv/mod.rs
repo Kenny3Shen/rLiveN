@@ -28,7 +28,7 @@ pub struct Iptv;
 
 #[module]
 impl Iptv {
-    /// 为 HLS 或 MP4 频道创建仅在本机可用的播放地址，转发频道请求头。
+    /// 为 HTTP(S) 频道创建仅在本机可用的播放地址，转发频道请求头。
     pub async fn open_preview(
         channel: IptvChannelCheck,
         protocol: PlaybackProtocol,

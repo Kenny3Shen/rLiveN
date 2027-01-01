@@ -334,7 +334,6 @@ export function RecordingPlayback(props: {
               return (
                 <PlaybackVideo
                   mode="vod"
-                  recording
                   testID="recording-playback-video"
                   ref={(node) => { video = node; }}
                   class="absolute inset-0 size-full object-contain"

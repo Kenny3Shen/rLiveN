@@ -4,13 +4,13 @@
 
 ## 开发复验
 
-- 日常使用 [`nsh run --target windows` 的 Debug 宿主](../BUILD.md)，不打包发行版。先按[视频运行库准备步骤](../BUILD.md#windows-视频运行库)准备 libmpv，确认播放时进程加载的是缓存中的 `libmpv-2.dll`，日志未报告回退。设置 `$env:RLIVE_WINDOWS_PLAYER = 'nsh'` 后重启可用同一媒体源对照，结束后清除变量并重启。
+- 日常使用 [`nsh run --target windows` 的 Debug 宿主](../BUILD.md)，不打包发行版。先按[视频运行库准备步骤](../BUILD.md#windows-视频运行库)准备 libmpv，确认播放时进程加载的是缓存中的 `libmpv-2.dll`。
 - 主窗口验证卡片静音预览、直播切线、IPTV 换台、录制回放拖动和倍速，检查弹幕与控制栏层级、暂停与恢复、全屏和最小化还原。只以媒体时钟推进确认起播，另查实际画面和系统声音输出；加载 DLL 或收到首帧均不算起播。
 - `Run-IptvMedia.ps1` 不加 `-ReleaseWindow` 时使用 NSH Windows 测试宿主检查本机 IPTV 样片。
 - `Test-UiaInputIsolation.ps1`：默认用 `nsh run --target windows --background` 启动隔离的 Debug 宿主，并以原生 `IUIAutomation2` 显式关闭 `AutoSetFocus`，检查启动阶段以及 UI Automation 只读查找、`InvokePattern` 与 `ValuePattern` 不改变前台窗口或键盘焦点；桌面静止时加 `-CheckCursor` 同时检查鼠标位置。后台启动抢占前台会直接判失败，长等待和画面采样期间持续检查，首次变化即中止并只报告 PID 与窗口句柄。`-Attach` 可附着到已运行的后台宿主，`-ProcessId` 用于指定实例；`-Exe` 可验证解压后的发行包，但发行包的普通启动激活会单独报告，不计入 UIA 结果。
 - `Test-FlvRecovery.ps1`：生成受控断流并调用 `media-probe/Measure-Live.ps1`。探针是独立 NSH 小应用，不进入主应用包，也不连接用户数据库。探针使用 NSH `Video`，不能替代主应用的 libmpv 验证。
 
-### 后台对照播放
+### 后台直链播放
 
 在项目根目录用 PowerShell 7 执行。下例在一个终端生成样片并启动只监听本机的 HTTP 服务，也可复用现有的本机 MP4 或 HLS 测试地址。
 
@@ -19,32 +19,24 @@
 python integration/serve_media.py 18914 integration/media-probe
 ```
 
-另一个终端准备依赖，用同一地址分别检查默认后端和强制回退。每次只启动一个后台 Debug 宿主，使用临时数据与默认增量构建目录。检查要求媒体时钟推进至少 2 秒，并核对进程模块和回退日志，不能代替画面及音频验收。完成后在首个终端按 Ctrl+C 停止服务。
+另一个终端准备依赖并启动后台 Debug 宿主。使用临时数据与默认增量构建目录，检查要求媒体时钟推进至少 2 秒，并核对进程模块，不能代替画面及音频验收。完成后在首个终端按 Ctrl+C 停止服务。
 
 ```powershell
-& .\scripts\prepare-windows-video.ps1
+& .\scripts\prepare-windows-mpv.ps1
 & .\scripts\prepare-windows-ffmpeg.ps1
 $sample = 'http://127.0.0.1:18914/sample.mp4'
-$previous = $env:RLIVE_WINDOWS_PLAYER
-try {
-    Remove-Item Env:RLIVE_WINDOWS_PLAYER -ErrorAction SilentlyContinue
-    & .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -MediaUrl $sample
-    $env:RLIVE_WINDOWS_PLAYER = 'nsh'
-    & .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -MediaUrl $sample
-} finally {
-    $env:RLIVE_WINDOWS_PLAYER = $previous
-}
+& .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -MediaUrl $sample
 ```
 
 ### 录制续播与回环代理
 
-准备好 Windows Debug 宿主和运行库后，使用 `integration/media-probe/Prepare-Sample.ps1` 生成的 16 秒 MP4，无需启动 HTTP 服务。移除 `RLIVE_WINDOWS_PLAYER=nsh` 后，在桌面空闲时执行：
+准备好 Windows Debug 宿主和运行库后，使用 `integration/media-probe/Prepare-Sample.ps1` 生成的 16 秒 MP4，无需启动 HTTP 服务。在桌面空闲时执行：
 
 ```powershell
 & .\integration\Test-UiaInputIsolation.ps1 -DebugBackground -CheckRecordingReplay -CheckCursor
 ```
 
-脚本将样片复制到隔离录制库，预设静音和 7 秒进度。在测试进程环境中把 `HTTP_PROXY` 指向只绑定、不监听的本机端口，并清除 `NO_PROXY`，退出时恢复。录制回放必须能通过本机 Range 服务读取 MP4，不依赖代理可用。两次进入回放都要确认 libmpv 未回退、首次非零读数等于保存位置且随后时钟推进；中间检查暂停、恢复和离页保存。重新打开后，暂停并用 `RangeValuePattern` 以 0.25 秒步长向后调整到 8 秒，再确认时钟从新位置推进到 9 秒。不能和 `-MediaUrl` 或 `-BilibiliRoomId` 共用，默认不检查声音。
+脚本将样片复制到隔离录制库，预设静音和 7 秒进度。在测试进程环境中把 `HTTP_PROXY` 指向只绑定、不监听的本机端口，并清除 `NO_PROXY`，退出时恢复。录制回放必须能通过本机 Range 服务读取录制原文件，不依赖代理可用。两次进入回放都要确认加载 libmpv、首次非零读数等于保存位置且随后时钟推进；中间检查暂停、恢复和离页保存。重新打开后，暂停并用 `RangeValuePattern` 以 0.25 秒步长向后调整到 8 秒，再确认时钟从新位置推进到 9 秒。不能和 `-MediaUrl` 或 `-BilibiliRoomId` 共用，默认不检查声音。加 `-RecordingFormat flv` 或 `-RecordingFormat ts` 后，用 PATH 中的 `ffmpeg` 在临时库内无损转封装测试样片。
 
 如需同时验证静音切换，确保宿主使用 Windows 默认播放设备，给 `-RecordingAudioPython` 传入已安装 `pycaw` 的 Python 解释器。测试会短暂播放样片声音，只读取宿主进程的音频会话峰值，不录音、不调整系统音量。
 
@@ -80,22 +72,14 @@ $probe = @{ DebugBackground = $true; LiveRoomUrl = Read-Host '公开房间页'; 
 ```powershell
 $room = Read-Host '在播的 B 站真实房间号'
 $probe = @{ DebugBackground = $true; BilibiliRoomId = $room; BilibiliProxyOff = $true }
-$previous = $env:RLIVE_WINDOWS_PLAYER
-try {
-    Remove-Item Env:RLIVE_WINDOWS_PLAYER -ErrorAction SilentlyContinue
-    & .\integration\Test-UiaInputIsolation.ps1 @probe
-    & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat TS -BilibiliObserveSeconds 35
-    & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat fMP4 -BilibiliObserveSeconds 45
-    & .\integration\Test-UiaInputIsolation.ps1 @probe -LiveSwitchLine '刷新播放' -MonitorHostFocus
-    & .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliSwitchLine '线路3 HLS TS','线路1 HLS fMP4','FLV 直连'
-    $env:RLIVE_WINDOWS_PLAYER = 'nsh'
-    & .\integration\Test-UiaInputIsolation.ps1 @probe
-} finally {
-    $env:RLIVE_WINDOWS_PLAYER = $previous
-}
+& .\integration\Test-UiaInputIsolation.ps1 @probe
+& .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat TS -BilibiliObserveSeconds 35
+& .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliHlsFormat fMP4 -BilibiliObserveSeconds 45
+& .\integration\Test-UiaInputIsolation.ps1 @probe -LiveSwitchLine '刷新播放' -MonitorHostFocus
+& .\integration\Test-UiaInputIsolation.ps1 @probe -BilibiliSwitchLine '线路3 HLS TS','线路1 HLS fMP4','FLV 直连'
 ```
 
-- 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–86400）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。强制 NSH 时则应有 HLS 中继和监听端口，不加载 libmpv。
+- 常规检查默认要求 FLV 直连。日志须有一次媒体时钟推进，实际观测时长和 UIA 播放位置的推进量均不少于 `-BilibiliObserveSeconds` 指定的秒数（默认 5，范围 5–86400）。画面中心采样须有变化，且未采样到宿主的外部 FFmpeg 子进程。直连还应加载 libmpv，日志无中继或切换记录，宿主无监听端口。
 - 匿名访问原画时若平台只返回较低档位，可加 `-LiveLowQuality` 在临时测试库选择低画质，不放宽实际档位校验。
 - `-BilibiliHlsFormat TS` 和 `-BilibiliHlsFormat fMP4` 分别用临时记忆线路的首位和末位选线，再按日志核实实际格式，不强改上游响应。缺少对应格式、实际画质与请求不符或选中线路不可用时，换符合条件的在播房间复验。
 - `-BilibiliSwitchLine`（别名 `-LiveSwitchLine`）按名称依次选择线路或刷新当前直连，每次检查实际直连协议及新加载的媒体时钟推进。默认从 FLV 开始，也可指定 `-BilibiliHlsFormat`。脚本暂时展开播放设置以保持控制栏可见。请按房间真实菜单调整编号。

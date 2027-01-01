@@ -268,7 +268,7 @@ test("非 B 站直连不启用 TS 追赶，断流同档同线切到中继，停�
     expect(playback.captionUrl()).toBe(null);
     playback.togglePause();
     if (protocol === "flv") first.onEnd();
-    else first.onDirectBackendError!();
+    else first.onError({ message: "直连媒体解码失败" });
     expect(requests).toEqual([]);
     playback.togglePause();
     for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
@@ -585,7 +585,7 @@ test("直连降级中继停钟二十秒后只重连同档同线，恢复未满�
     const { playback, first, requests } = await setupDirectFlv({ liveStage: (phase) => stages.push(phase) });
     expect(first.stallTimeoutMs).toBe(12_000);
     if (route === "directHls") first.onEnd();
-    else first.onDirectBackendError!();
+    else playback.bindCaptions(() => true);
     for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
     const relay = playback.stream()!;
     expect(relay.stallTimeoutMs).toBe(20_000);
@@ -655,7 +655,7 @@ test("直连回退得到的中继在重试和自然重连时仍校验同档同�
 test("降级中继暂停时断流只在恢复后处理，仍遵守五秒重连预算", async () => {
   for (const stable of [false, true]) {
     const { playback, first, requests } = await setupDirectFlv();
-    first.onDirectBackendError!();
+    first.onEnd();
     for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
     const relay = playback.stream()!;
     relay.onProgress(position(0));
@@ -680,11 +680,11 @@ test("降级中继暂停时断流只在恢复后处理，仍遵守五秒重连�
 });
 
 test("暂停期间只延后真实直连终止，恢复时按原原因回退一次，离房后丢弃", async () => {
-  for (const reason of ["backend", "end", "leave"]) {
+  for (const reason of ["decode", "end", "leave"]) {
     const { playback, first, requests, closed } = await setupDirectFlv();
     playback.togglePause();
     first.onStartupTimeout!();
-    if (reason === "backend") first.onDirectBackendError!();
+    if (reason === "decode") first.onError({ message: "直连媒体解码失败" });
     first.onEnd();
     first.onProgress(position(0));
     first.onProgress(position(1));
@@ -698,7 +698,7 @@ test("暂停期间只延后真实直连终止，恢复时按原原因回退一�
       playback.togglePause();
       first.onEnd();
       for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
-      expect(requests).toEqual([[bilibili, "高清", null, true, reason === "backend" ? "relayHls" : "directHls"]]);
+      expect(requests).toEqual([[bilibili, "高清", null, true, "directHls"]]);
     }
     expect(closed).toEqual([first.session.playbackUrl]);
     playback.stop();
@@ -919,15 +919,28 @@ test("字幕已开直接要求中继，HLS 直连开启字幕后不提交直连�
   playback.stop();
 });
 
-test("libmpv 后端失败不再请求直连，改用同档 HLS 中继", async () => {
-  const { playback, first, requests } = await setupDirectFlv();
-  first.onDirectBackendError!();
-  first.onEnd();
-  for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
-  expect(requests).toEqual([[bilibili, "高清", null, true, "relayHls"]]);
-  expect(playback.stream()?.onDirectBackendError).toBe(undefined);
-  expect(playback.playerError()).toBe(null);
-  playback.stop();
+test("libmpv 后端失败立即关闭直连或中继，不再换线、重连或等待恢复播放", async () => {
+  for (const prepare of [setupDirectFlv, setupStartupFallback]) {
+    for (const started of [false, true]) {
+      const { playback, first, requests, closed } = await prepare();
+      if (started) {
+        first.onProgress(position(0));
+        first.onProgress(position(6));
+        playback.togglePause();
+      }
+      first.onError({ code: "MPV_BACKEND", message: "播放器无法初始化音视频输出" });
+      expect(playback.stream()).toBe(null);
+      expect(playback.playerError()).toBe("播放器无法初始化音视频输出");
+      expect(playback.playbackConfirmed()).toBe(false);
+      first.onEnd();
+      first.onError({ message: "迟到的解码错误" });
+      if (started) playback.togglePause();
+      await Promise.resolve();
+      expect(requests).toEqual([]);
+      expect(closed).toEqual([first.session.playbackUrl]);
+      playback.stop();
+    }
+  }
 });
 
 test("直连仅用媒体时钟推进弹幕，停钟只回退同档 HLS 并保留恢复预算", async () => {

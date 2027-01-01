@@ -2,8 +2,11 @@ mod ffi;
 mod session;
 mod surface;
 
-pub(crate) fn available() -> bool {
-    ffi::api().is_ok()
+fn report(ctx: &nsh_platform_windows::ComponentContext, error: impl std::fmt::Display) {
+    ctx.emit(
+        "error",
+        serde_json::json!({"code": "MPV_BACKEND", "message": error.to_string()}),
+    );
 }
 
 pub(super) fn register(components: &nsh_platform_windows::Components) {

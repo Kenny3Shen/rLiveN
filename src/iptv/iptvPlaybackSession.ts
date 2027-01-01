@@ -3,7 +3,7 @@ import { createIptvReconnect } from "../features/iptv/reconnect";
 import { reportFailure } from "../diagnostics";
 import type { IptvChannel, IptvPageProps } from "./types";
 
-type MediaIssue = "open" | "decode" | "ended";
+type MediaIssue = "open" | "decode" | "backend" | "ended";
 type MediaProgress = Parameters<NonNullable<IptvPageProps["onMediaProgress"]>>[0];
 type MediaSession = {
   id: number;
@@ -13,7 +13,7 @@ type MediaSession = {
   onProgress: (event: MediaProgress) => void;
   onBuffer: (event: { isBuffering: boolean }) => void;
   onEnd: () => void;
-  onError: () => void;
+  onError: (code?: string) => void;
 };
 
 export function createIptvPlaybackSession(options: {
@@ -75,7 +75,7 @@ export function createIptvPlaybackSession(options: {
     }
 
     function stop(issue: MediaIssue) {
-      const action = issue !== "ended" && automatically ? recovery.schedule(connect) : null;
+      const action = automatically && (issue === "open" || issue === "decode") ? recovery.schedule(connect) : null;
       if (action?.type === "pending") return;
       const attempt = action?.type === "retry" ? action.attempt : 0;
       batch(() => {
@@ -140,10 +140,10 @@ export function createIptvPlaybackSession(options: {
         onEnd() {
           if (isCurrent()) stop("ended");
         },
-        onError() {
+        onError(code) {
           if (!isCurrent()) return;
           reportFailure("iptv-render");
-          stop("decode");
+          stop(code === "MPV_BACKEND" ? "backend" : "decode");
         },
       };
       media.set(current);

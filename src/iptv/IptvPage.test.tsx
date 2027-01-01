@@ -1,5 +1,56 @@
 import { expect, open, test, type App } from "nsh/test";
 import { createIptvPlaybackSession } from "./iptvPlaybackSession";
+import { directMediaProtocol } from "./playback";
+
+test("Windows 直链识别原流，其他平台只放行 HLS 与 MP4", () => {
+  for (const [path, protocol] of [
+    ["live.FLV?key=value", "flv"],
+    ["live?type=flv", "flv"],
+    ["live.ts", "mpeg_ts"],
+    ["live.m2ts", "mpeg_ts"],
+    ["live?format=mpegts", "mpeg_ts"],
+    ["movie.m4v", "native"],
+    ["movie.webm", "native"],
+    ["movie.mov", "native"],
+    ["movie.mkv", "native"],
+  ] as const) {
+    const url = "https://example.test/" + path;
+    expect(directMediaProtocol(url, true)).toBe(protocol);
+    expect(directMediaProtocol(url, false)).toBe(null);
+  }
+  for (const windows of [true, false]) {
+    expect(directMediaProtocol("http://example.test/live", windows)).toBe("hls");
+    expect(directMediaProtocol("https://example.test/test.m3u8", windows)).toBe("hls");
+    expect(directMediaProtocol("http://example.test/movie.mp4", windows)).toBe("native");
+    expect(directMediaProtocol("https://example.test/list.mpd", windows)).toBe(null);
+    expect(directMediaProtocol("file:///video.flv", windows)).toBe(null);
+  }
+});
+
+test("IPTV 后端失败立即释放中继且不自动重连，仍可手动重试", async () => {
+  const url = "https://example.test/live.ts";
+  const closed: string[] = [];
+  const playback = createIptvPlaybackSession({
+    channel: () => ({ id: "news", name: "新闻", group: "新闻", logo: null, url, protocol: "mpeg_ts", headers: {} }),
+    preview: () => ({ open: async () => url, close: (local) => { closed.push(local); } }),
+    playable: () => true,
+    autoReconnect: () => true,
+    onMediaProgress: () => {},
+  });
+  await Promise.resolve();
+  const first = playback.media()!;
+  first.onError("MPV_BACKEND");
+  expect(playback.status()).toBe("error");
+  expect(playback.mediaIssue()).toBe("backend");
+  expect(playback.reconnectAttempt()).toBe(0);
+  expect(closed).toEqual([url]);
+  playback.retry();
+  await Promise.resolve();
+  expect(playback.media()!.id).not.toBe(first.id);
+  first.onError("MPV_BACKEND");
+  expect(playback.status()).toBe("connecting");
+  expect(closed).toEqual([url]);
+});
 
 test("IPTV 首个非零位置、停顿和暂停不算起播，重试重新确认时钟", async () => {
   const url = "https://example.com/news.m3u8";
@@ -186,7 +237,7 @@ test("载入真实列表、搜索过滤，并把检测请求与结果交给页�
   const app = await openPage();
 
   await app.waitFor("text:新闻直播");
-  expect(app.shows("text:3 个可原生播放")).toBe(true);
+  expect(app.shows("text:5 个可原生播放")).toBe(true);
   expect(app.shows("text:1 个频道需要请求头")).toBe(true);
   expect(app.shows("text:体育直播")).toBe(true);
   expect(app.shows("text:带请求头的直播")).toBe(true);
@@ -235,12 +286,13 @@ test("手动刷新播放列表传入强制刷新标记", async () => {
   );
 }, 15_000);
 
-test("FLV 和 M4V 显示暂不支持，且不挂载原生 Video", async () => {
-  const app = await openPage();
+test("Android 的 FLV 和 M4V 仍显示暂不支持，且不挂载播放器", async () => {
+  const app = await openMobilePage();
 
   await app.waitFor("text:体育直播");
   await app.press("id:iptv-channel-sports");
   await app.waitFor("id:iptv-player");
+  expect(app.shows("text:此频道暂不支持原生播放")).toBe(true);
   expect(app.shows("id:iptv-native-video")).toBe(false);
 
   await app.press("id:iptv-player-back");
@@ -248,6 +300,7 @@ test("FLV 和 M4V 显示暂不支持，且不挂载原生 Video", async () => {
 
   await app.press("id:iptv-channel-m4v");
   await app.waitFor("id:iptv-player");
+  expect(app.shows("text:此频道暂不支持原生播放")).toBe(true);
   expect(app.shows("id:iptv-native-video")).toBe(false);
 }, 15_000);
 

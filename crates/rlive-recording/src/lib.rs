@@ -1413,32 +1413,16 @@ impl RecordingManager {
         Ok(())
     }
 
-    pub async fn playback_url(&self, id: &str) -> AppResult<String> {
-        if !is_safe_recording_id(id) {
-            return Err(AppError::new("recording_invalid_id", "录制标识无效"));
-        }
-        let (root, stored) = find_stored(&self.storage_roots(), id)?;
-        if stored.status == RecordingStatus::Recording {
-            return Err(AppError::new(
-                "recording_still_active",
-                "录制结束后才能回放",
-            ));
-        }
-        let media_file = Path::new(&stored.media_file);
-        if !safe_relative_path(media_file) {
-            return Err(AppError::new(
-                "recording_metadata_error",
-                "录制媒体路径无效",
-            ));
-        }
-        let file = root.join(id).join(media_file);
-        if !file.exists() {
-            return Err(AppError::new("recording_media_missing", "录制文件不存在"));
-        }
-        self.playback.url(id, &stored.media_file).await
+    pub async fn native_playback(&self, id: &str, cancel: Arc<AtomicBool>) -> AppResult<NativePlayback> {
+        self.prepare_playback(id, cancel, cfg!(windows)).await
     }
 
-    pub async fn native_playback(&self, id: &str, cancel: Arc<AtomicBool>) -> AppResult<NativePlayback> {
+    async fn prepare_playback(
+        &self,
+        id: &str,
+        cancel: Arc<AtomicBool>,
+        use_mpv: bool,
+    ) -> AppResult<NativePlayback> {
         if !is_safe_recording_id(id) {
             return Err(AppError::new("recording_invalid_id", "录制标识无效"));
         }
@@ -1456,7 +1440,10 @@ impl RecordingManager {
         if !bundle.starts_with(&root) || !file.starts_with(&bundle) || !file.is_file() {
             return Err(missing());
         }
-        if relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
+        if cancel.load(Ordering::Acquire) {
+            return Err(AppError::new("recording_preview_error", "已取消回放"));
+        }
+        if use_mpv || relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
             return Ok(NativePlayback { url: self.playback.url(id, &stored.media_file).await?, lease: None });
         }
         let prepare_error = |reason: String| AppError::new("recording_preview_error", reason);
@@ -5001,12 +4988,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mpv_replay_serves_original_recordings_with_range_without_a_lease() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for extension in ["flv", "ts", "webm", "mp4"] {
+            let lib = Library::new();
+            let mut stored = completed_recording(ID.into(), "回放");
+            stored.media_file = format!("录制 样片.{extension}");
+            let source = lib.put(&stored).join(&stored.media_file);
+            std::fs::write(&source, b"0123456789").unwrap();
+            let replay = lib.prepare_playback(ID, Arc::new(AtomicBool::new(false)), true).await.unwrap();
+            assert!(replay.lease.is_none());
+            assert!(replay.url.ends_with(&format!(".{extension}")));
+            let response = client.get(replay.url).header("Range", "bytes=2-5").send().await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+            assert_eq!(response.bytes().await.unwrap().as_ref(), b"2345");
+        }
+    }
+
+    #[tokio::test]
     async fn native_replay_releases_temporary_mp4_without_removing_recording() {
         let lib = Library::new();
         let stored = completed_recording(ID.into(), "回放");
         let source = lib.put(&stored).join(&stored.media_file);
         std::fs::write(&source, manager_test_valid_flv_body()).unwrap();
-        let replay = lib.native_playback(ID, Arc::new(AtomicBool::new(false))).await.unwrap();
+        let replay = lib.prepare_playback(ID, Arc::new(AtomicBool::new(false)), false).await.unwrap();
         let lease = replay.lease.unwrap();
         let path = lib.playback.previews.lock().unwrap()[&lease].path.clone();
         assert!(path.starts_with(rlive_stream_proxy::media_temp_directory()));

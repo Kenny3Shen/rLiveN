@@ -41,7 +41,6 @@ type LiveStream = {
   onStallTimeout?: () => void;
   onClockDiagnostic?: () => void;
   onDirectFallback?: (route: PlaybackFallback) => void;
-  onDirectBackendError?: () => void;
 } & Required<Pick<VideoHostProps, "onLoadStart" | "onLoad" | "onBuffer" | "onEnd" | "onError">>;
 
 function scheduleNetworkRetry(run: () => void, delay: number) {
@@ -204,8 +203,16 @@ export function createLiveRoomPlayback(options: {
       if (!current()) return;
       stopped = true;
       if (failure) reportFailure("live-render");
+      if (failure === "backend") {
+        batch(() => {
+          retired.set(true);
+          resetMedia();
+          playerError.set(message);
+        });
+        void closeLater(next.playbackUrl);
+        return;
+      }
       if (direct || fallback) {
-        if (failure === "backend") media.fallback = relay;
         media.pendingStop = { message, canReconnect: !!direct || clock.canReconnect(), everConfirmed };
         settleStoppedStream();
         return;
@@ -237,7 +244,6 @@ export function createLiveRoomPlayback(options: {
       pendingSourceId: rotated || requestedSourceId === next.selectedSourceId ? next.selectedSourceId ?? undefined : undefined,
       onDirectFallback: direct ? (route) => stage(bilibili ? `direct-${direct}-fallback`
         : route === "directHls" ? "douyin-flv-fallback" : "direct-relay-fallback") : undefined,
-      onDirectBackendError: direct ? () => stop("直播直连播放器不可用。", "backend") : undefined,
       startupTimeoutMs: bilibili && direct === "hls" && next.preferFmp4 ? DIRECT_FMP4_STARTUP_TIMEOUT_MS : STARTUP_FALLBACK_TIMEOUT_MS,
       onStartupTimeout: stallTimeoutMs || startupFallback ? () => {
         if (!current() || playbackConfirmed() || paused() || pendingKind() !== null) return;
@@ -324,7 +330,9 @@ export function createLiveRoomPlayback(options: {
         buffering.set(isBuffering);
       },
       onEnd: () => stop("直播播放已结束。"),
-      onError: ({ message }) => stop(message.trim() || "播放器无法播放此直播流。", "decode"),
+      onError: ({ message, code }) => code === "MPV_BACKEND"
+        ? stop(message.trim() || "播放器不可用。", "backend")
+        : stop(message.trim() || "播放器无法播放此直播流。", "decode"),
     };
     if (relayUrl) void watchRelayEnd(relayUrl, stop);
     return media;

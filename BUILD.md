@@ -16,7 +16,7 @@ Android 见 [Android 调试](docs/zh/Android调试.md)。以下为 Windows Debug
 
 ```powershell
 nsh --version
-& .\scripts\prepare-windows-video.ps1
+& .\scripts\prepare-windows-mpv.ps1
 & .\scripts\prepare-windows-ffmpeg.ps1
 ```
 
@@ -24,18 +24,18 @@ nsh --version
 
 ### Windows 视频运行库
 
-首次启动前及更新视频依赖后运行 `scripts/prepare-windows-video.ps1`，需 Git 和 Windows 自带的 `tar.exe`。WSL 同步和 `scripts/nsh-windows.ps1` 的构建入口会自动执行。
+首次启动前及更新视频依赖后运行 `scripts/prepare-windows-mpv.ps1`。WSL 同步和 `scripts/nsh-windows.ps1` 的构建入口会自动执行。
 
-- 脚本调用 [prepare-windows-mpv.ps1](scripts/prepare-windows-mpv.ps1)，下载并校验 [mpv 0.42.0 官方 Windows x64 LGPL 构建](https://github.com/mpv-player/mpv/releases/tag/v0.42.0)。Debug 宿主从 `%LOCALAPPDATA%\rLiveN\build\libmpv-0.42.0\libmpv-2.dll` 加载，复用已校验的缓存，不查找 `PATH`，不需要安装 `mpv.exe`。
-- 为保留 NSH `Video` 的后台取帧行为，脚本校验官方 `nsh-platform-windows 0.12.0` 源码，在 `.nsh/` 生成带 `.cargo/nsh-video.patch` 的构建副本，通过项目本地 `.cargo/config.toml` 使用它，不改 Cargo 缓存或已安装的 CLI。遇到自定义路径配置时先检查冲突。升级 NSH 时重新核对补丁、版本与源码校验值。
+- 脚本  [prepare-windows-mpv.ps1](scripts/prepare-windows-mpv.ps1)，下载并校验 [mpv 0.42.0 官方 Windows x64 LGPL 构建](https://github.com/mpv-player/mpv/releases/tag/v0.42.0)。Debug 宿主从 `%LOCALAPPDATA%\rLiveN\build\libmpv-0.42.0\libmpv-2.dll` 加载，复用已校验的缓存，不查找 `PATH`，不需要安装 `mpv.exe`。
+- 直接使用官方 `nsh-platform-windows 0.12.0`，无需修改 NSH 源码。原先使用后台视频补丁的开发目录需移除 `.cargo/config.toml` 中的 `paths = [".nsh/nsh-platform-windows-0.12.0"]`；WSL 同步会自动移除仅含该项的镜像配置。
 
-Windows 直播间、卡片预览、IPTV 和录制回放优先使用 libmpv。DLL 加载失败、接口不兼容或 D3D11 后端报错时，本机媒体地址可回退至 NSH `Video`。B 站 FLV 和 HLS 直连句柄仅供 libmpv 使用，后端故障时先换成同画质 HLS 中继，再按需回退至 NSH `Video`。对照测试可在启动前设置 `$env:RLIVE_WINDOWS_PLAYER = 'nsh'`；用 `Remove-Item Env:RLIVE_WINDOWS_PLAYER` 清除后重新启动宿主，热更新不会重新选择运行库。详见[直连与回退检查](integration/README.md#b-站直播直连与回退)。
+Windows 只使用 libmpv。DLL 加载失败、接口不兼容或 D3D11 后端报错时需修复运行环境。直播源失败仍可改走中继，详见[直连与回退检查](integration/README.md#b-站直播直连与回退)。
 
 ### FFmpeg 精简范围
 
 准备脚本默认使用自编译 SDK，按源码版本和配置缓存到 `%LOCALAPPDATA%\rLiveN\build`。脚本覆盖当前会话的 `FFMPEG_DIR`，不修改系统环境变量。若仅在本地调试时要用自备 SDK，先设置 `FFMPEG_DIR`，再运行 `& .\scripts\prepare-windows-ffmpeg.ps1 -UseExternalSdk`。自备 SDK 须提供 FFmpeg 9 头文件、导入库、DLL、许可和 `aac_adtstoasc` 等重封装组件。
 
-录制和回放以重封装为主。保留 FLV、HLS、MPEG-TS、MOV/MP4 和 HTTP(S) 代理等依赖，以及 Windows Schannel 所需的 DTLS 和 UDP。H.264、HEVC、AAC、AAC LATM 解码器用于探测参数，音色克隆还用 AAC 解码器提取视频原声，由 Rust 混音并重采样为 24 kHz 单声道。启用 `--enable-small`，关闭独立 x86 汇编、编码器、滤镜、缩放、FFmpeg 重采样库和命令行程序。构建时比对完整模块清单，托管 SDK 的 `avcodec`、`avformat`、`avutil` 三个 DLL 未压缩合计超过 4 MiB 时中止。调整清单前应复验录制和回放。
+录制以重封装为主，Windows 回放通过本机 Range 服务读取原文件。保留 FLV、HLS、MPEG-TS、MOV/MP4 和 HTTP(S) 代理等依赖，以及 Windows Schannel 所需的 DTLS 和 UDP。H.264、HEVC、AAC、AAC LATM 解码器用于探测参数，音色克隆还用 AAC 解码器提取视频原声，由 Rust 混音并重采样为 24 kHz 单声道。启用 `--enable-small`，关闭独立 x86 汇编、编码器、滤镜、缩放、FFmpeg 重采样库和命令行程序。构建时比对完整模块清单，托管 SDK 的 `avcodec`、`avformat`、`avutil` 三个 DLL 未压缩合计超过 4 MiB 时中止。调整清单前应复验录制和回放。
 
 ## 启动 Debug
 

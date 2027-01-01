@@ -841,16 +841,16 @@ async fn resolve_room_playback_sources(
             selected: None,
         });
     }
-    let direct_site = prepared.direct_bilibili().filter(|_| {
-        matches!(
+    let try_direct = cfg!(windows)
+        && matches!(
             playback_route,
             Some(
                 LivePlaybackRoute::PreferDirect
                     | LivePlaybackRoute::DirectHls
                     | LivePlaybackRoute::SwitchDirect
             )
-        ) && windows_mpv_available()
-    });
+        );
+    let direct_site = prepared.direct_bilibili().filter(|_| try_direct);
     let preferred_site = direct_site.filter(|_| {
         matches!(
             playback_route,
@@ -954,15 +954,7 @@ async fn resolve_room_playback_sources(
                         .is_some_and(|recovery| recovery.matches_quality(selected))
                 });
             }
-            if matches!(
-                playback_route,
-                Some(
-                    LivePlaybackRoute::PreferDirect
-                        | LivePlaybackRoute::SwitchDirect
-                        | LivePlaybackRoute::DirectHls
-                )
-            ) && windows_mpv_available()
-            {
+            if try_direct {
                 direct = DirectPlayback::SelectedLine;
                 if let Provider::Douyin(site) = provider
                     && !sources.is_empty()
@@ -1507,16 +1499,6 @@ struct PreparedRoom {
     provider: Provider,
     route: ProxyRoute,
     quality_level: String,
-}
-
-#[cfg(windows)]
-fn windows_mpv_available() -> bool {
-    crate::mpv::available()
-}
-
-#[cfg(not(windows))]
-fn windows_mpv_available() -> bool {
-    false
 }
 
 impl PreparedRoom {

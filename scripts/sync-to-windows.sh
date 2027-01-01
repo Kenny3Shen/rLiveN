@@ -14,7 +14,15 @@ remove_legacy_nsh_override() {
   local copy="$cargo_root/rlive-nsh-0.10.0"
 
   [[ -f "$config" ]] || return 0
-  [[ "$(tr -d '\r' < "$config")" == 'paths = [".cargo/rlive-nsh-0.10.0"]' ]] || return 0
+  case "$(tr -d '\r' < "$config")" in
+    'paths = [".cargo/rlive-nsh-0.10.0"]') ;;
+    'paths = [".nsh/nsh-platform-windows-0.12.0"]')
+      rm -- "$config"
+      rm -f -- "$destination_root"/.nsh/rust/.built/build---manifest-path--p-nsh-app-rlive-native-windows-host*.json
+      printf '已移除旧版 NSH 视频补丁路径覆盖。\n'
+      return ;;
+    *) return 0 ;;
+  esac
 
   rm -- "$config"
   if [[ -d "$copy" ]]; then
@@ -40,5 +48,5 @@ fi
 mkdir -p -- "$destination_root"
 remove_legacy_nsh_override
 rsync -rt --from0 --files-from="$file_list" -- "$source_root/" "$destination_root/"
-pwsh.exe -NoProfile -NonInteractive -File "$(wslpath -w "$destination_root/scripts/prepare-windows-video.ps1")"
+pwsh.exe -NoProfile -NonInteractive -File "$(wslpath -w "$destination_root/scripts/prepare-windows-mpv.ps1")"
 printf '已同步：%s → %s\n' "$source_root" "$destination_root"

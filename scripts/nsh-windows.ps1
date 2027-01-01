@@ -621,7 +621,7 @@ Write-Host "EvidenceDir:  $EvidenceDir"
 Write-Host "NSH:          $nshVersion"
 
 if ($Mode -ne 'Verify') {
-    & (Join-Path $PSScriptRoot 'prepare-windows-video.ps1') -ProjectRoot $ProjectRoot
+    & (Join-Path $PSScriptRoot 'prepare-windows-mpv.ps1')
 }
 
 switch ($Mode) {

@@ -616,7 +616,6 @@ export function LiveRoomView(props: {
             return (
               <PlaybackVideo
                 mode="live"
-                onDirectBackendError={media.onDirectBackendError ? () => { if (current()) media.onDirectBackendError?.(); } : undefined}
                 testID="live-native-video"
                 accessibilityLabel={liveVideoAccessibilityLabel()}
                 accessibilityElementsHidden={audioOnly()}

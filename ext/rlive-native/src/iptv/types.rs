@@ -18,7 +18,7 @@ pub enum PlaybackProtocol {
     /// MPEG-TS。
     #[prop(rename = "mpeg_ts")]
     MpegTs,
-    /// 浏览器或系统播放器可直接打开的视频文件。
+    /// 播放器可直接解封装的视频文件。
     Native,
     /// 无法从地址元数据可靠判断。
     #[default]
@@ -74,13 +74,14 @@ pub struct IptvChannel {
 
 impl From<rlive_iptv::IptvChannel> for IptvChannel {
     fn from(channel: rlive_iptv::IptvChannel) -> Self {
+        let protocol = super::preview::channel_protocol(&channel.url, channel.protocol);
         Self {
             id: channel.id,
             name: channel.name,
             group: channel.group,
             url: channel.url,
             logo: channel.logo,
-            protocol: channel.protocol.into(),
+            protocol,
             user_agent: header(&channel.headers, HEADER_USER_AGENT),
             referer: header(&channel.headers, HEADER_REFERER),
         }
@@ -92,13 +93,14 @@ impl From<rlive_iptv::favorites::IptvFavoriteRecord> for IptvChannel {
         let protocol = favorite
             .protocol
             .unwrap_or_else(|| rlive_iptv::PlaybackProtocol::infer_from_url(&favorite.url));
+        let protocol = super::preview::channel_protocol(&favorite.url, protocol);
         Self {
             id: favorite.id,
             name: favorite.name,
             group: favorite.group,
             url: favorite.url,
             logo: favorite.logo,
-            protocol: protocol.into(),
+            protocol,
             user_agent: header(&favorite.headers, HEADER_USER_AGENT),
             referer: header(&favorite.headers, HEADER_REFERER),
         }

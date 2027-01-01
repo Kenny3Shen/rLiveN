@@ -155,6 +155,7 @@ export function IptvPlayer(props: {
   };
   const connectionErrorText = () => {
     if (status() !== "error") return null;
+    if (mediaIssue() === "backend") return "播放器初始化失败，请检查 libmpv 运行库和音视频设备后重试";
     const reason = mediaIssue() === "open" ? "无法打开媒体连接" : "播放失败";
     return direct() ? `${reason}，请手动重试` : `${reason}，自动重连失败，请手动重连`;
   };
@@ -399,7 +400,7 @@ export function IptvPlayer(props: {
                   }}
                   onBuffer={(event) => { if (isCurrent()) current.onBuffer(event); }}
                   onEnd={() => { if (isCurrent()) current.onEnd(); }}
-                  onError={() => { if (isCurrent()) current.onError(); }}
+                  onError={({ code }) => { if (isCurrent()) current.onError(code); }}
                   class={`absolute inset-0 size-full bg-media-stage object-contain ${audioOnly() ? "opacity-0" : ""}`}
                 />
               );

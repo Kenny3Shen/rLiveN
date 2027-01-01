@@ -1,3 +1,4 @@
+import { platform } from "nsh";
 import { isHttpUrl } from "../features/iptv/playlistSource";
 import { inferPlaybackProtocol } from "../lib/playUrl";
 import type { IptvChannel } from "./types";
@@ -6,34 +7,28 @@ export type IptvPlaybackSupport =
   | { playable: true; reason: null }
   | { playable: false; reason: string };
 
-export type DirectMediaProtocol = "hls" | "native";
+export type DirectMediaProtocol = Exclude<IptvChannel["protocol"], "unknown">;
 
-const UNSUPPORTED_DIRECT_PATH = /\.(?:flv|ts|m2ts|webm|mov|m4v|mkv|mpd|avi|wmv|mpg|mpeg)$/i;
-const UNSUPPORTED_DIRECT_FORMAT = /^(?:flv|ts|mpegts|webm|dash|mpd)$/i;
+const NATIVE_PATH = /\.(?:webm|mov|m4v|mkv)$/i;
+const UNSUPPORTED_DIRECT_PATH = /\.(?:mpd|avi|wmv|mpg|mpeg)$/i;
 
-function isVerifiedNativeMedia(url: string): boolean {
-  try {
-    const path = new URL(url).pathname.toLowerCase();
-    return path.endsWith(".mp4");
-  } catch {
-    return /\.mp4(?:[?#]|$)/i.test(url);
-  }
+function nativePathSupported(path: string, windows: boolean): boolean {
+  return /\.mp4$/i.test(path) || (windows && NATIVE_PATH.test(path));
 }
 
-/** 无明确格式时沿用旧版 HLS 默认值；不把已知不兼容格式交给原生播放器。 */
-export function directMediaProtocol(url: string): DirectMediaProtocol | null {
+/** 无明确格式时沿用 HLS 默认值。 */
+export function directMediaProtocol(url: string, windows = platform.os === "windows"): DirectMediaProtocol | null {
   const value = url.trim();
   if (!isHttpUrl(value)) return null;
 
   const { pathname, searchParams } = new URL(value);
-  if (
-    UNSUPPORTED_DIRECT_PATH.test(pathname) ||
-    UNSUPPORTED_DIRECT_FORMAT.test(searchParams.get("format") ?? "") ||
-    UNSUPPORTED_DIRECT_FORMAT.test(searchParams.get("type") ?? "")
-  ) return null;
-
-  if (/\.mp4$/i.test(pathname)) return "native";
-  return inferPlaybackProtocol(value, { fallback: "hls" }) === "hls" ? "hls" : null;
+  const formats = [searchParams.get("format"), searchParams.get("type")];
+  if (UNSUPPORTED_DIRECT_PATH.test(pathname) || formats.some((format) => /^(?:dash|mpd)$/i.test(format ?? ""))) return null;
+  if (nativePathSupported(pathname, windows)) return "native";
+  if (NATIVE_PATH.test(pathname) || formats.some((format) => /^webm$/i.test(format ?? ""))) return null;
+  const protocol = inferPlaybackProtocol(value, { fallback: "hls" });
+  if (protocol === "native") return null;
+  return protocol === "hls" || windows ? protocol : null;
 }
 
 export function directPlaybackSupport(url: string): IptvPlaybackSupport {
@@ -44,31 +39,26 @@ export function directPlaybackSupport(url: string): IptvPlaybackSupport {
   if (directMediaProtocol(value) === null) {
     return {
       playable: false,
-      reason: "Windows 直链播放仅确认支持 HTTP(S) HLS 与 MP4；FLV、MPEG-TS、WebM 等格式暂不支持",
+      reason: "暂不支持此直链格式，请更换媒体地址",
     };
   }
   return { playable: true, reason: null };
 }
 
-/**
- * 只放行 Windows 原生播放器已有实验证据的协议。
- *
- * `integration/media-probe` 覆盖 HTTP MP4 与 HTTP HLS（含滑动直播），
- * HTTP FLV 被 Media Foundation 拒绝；M4V、裸 MPEG-TS、WebM 和未知协议没有可播证据。
- * HLS 和 MP4 都走回环媒体中继。
- */
 export function iptvPlaybackSupport(channel: IptvChannel): IptvPlaybackSupport {
+  if (!isHttpUrl(channel.url)) return { playable: false, reason: "频道地址需使用 HTTP 或 HTTPS" };
   switch (channel.protocol) {
     case "hls":
       return { playable: true, reason: null };
     case "native":
-      return isVerifiedNativeMedia(channel.url)
+      return nativePathSupported(new URL(channel.url).pathname, platform.os === "windows")
         ? { playable: true, reason: null }
-        : { playable: false, reason: "该原生媒体格式未在 Windows 原生播放器验证，暂不支持" };
+        : { playable: false, reason: "暂不支持此媒体格式" };
     case "flv":
-      return { playable: false, reason: "FLV 需要 MSE 播放，原生播放器暂不支持" };
     case "mpeg_ts":
-      return { playable: false, reason: "裸 MPEG-TS 未在 Windows 原生播放器验证，暂不支持" };
+      return platform.os === "windows"
+        ? { playable: true, reason: null }
+        : { playable: false, reason: "暂不支持此频道协议" };
     case "unknown":
       return { playable: false, reason: "无法确认频道协议，暂不支持" };
   }

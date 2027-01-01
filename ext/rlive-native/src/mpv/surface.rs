@@ -35,15 +35,12 @@ use windows::{
 
 use super::{
     ffi::{self, Api, RenderParam},
+    report,
     session::{Message, Player},
 };
 
 pub(super) fn register(components: &Components) {
     components.register("rlive/MpvVideo", Rc::new(|ctx| Box::new(Surface::new(ctx))));
-}
-
-fn report(ctx: &ComponentContext, error: impl std::fmt::Display) {
-    ctx.emit("backendError", json!({"message": error.to_string()}));
 }
 
 struct Layers {

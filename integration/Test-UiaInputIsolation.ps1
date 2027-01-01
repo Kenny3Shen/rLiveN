@@ -9,6 +9,7 @@ param(
     [int] $WaitSeconds = 180,
     [uri] $MediaUrl,
     [switch] $CheckRecordingReplay,
+    [ValidateSet('mp4','flv','ts')][string] $RecordingFormat = 'mp4',
     [string] $RecordingAudioPython,
     [ValidatePattern('^[1-9][0-9]{0,15}$')][string] $BilibiliRoomId,
     [ValidateSet('TS', 'fMP4')][string] $BilibiliHlsFormat,
@@ -37,7 +38,7 @@ if ($MediaUrl -and (!$useDebugBackground -or !$MediaUrl.IsAbsoluteUri -or
     throw '-MediaUrl 仅支持后台 Debug 宿主和本机 http://127.0.0.1 地址。'
 }
 $liveProbe = $BilibiliRoomId -or $LiveRoomUrl
-if ($LiveRoomUrl -and ($BilibiliRoomId -or !$useDebugBackground -or $MediaUrl -or $CheckRecordingReplay -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+if ($LiveRoomUrl -and ($BilibiliRoomId -or !$useDebugBackground -or $MediaUrl -or $CheckRecordingReplay)) {
     throw '-LiveRoomUrl 仅用于单独验证后台 Debug 宿主的 libmpv 直播播放。'
 }
 if ($ExpectRelay -and !$LiveRoomUrl) { throw '-ExpectRelay 需要 -LiveRoomUrl。' }
@@ -52,16 +53,16 @@ if ($RecordingAudioPython) {
     $RecordingAudioPython = (Get-Command $RecordingAudioPython -CommandType Application).Source
 }
 if ($CheckRecordingReplay) {
-    if (!$useDebugBackground -or $MediaUrl -or $BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh') {
+    if (!$useDebugBackground -or $MediaUrl -or $BilibiliRoomId) {
         throw '-CheckRecordingReplay 仅用于后台 Debug 宿主的 libmpv，不能与其他媒体检查同时使用。'
     }
     $samplePath = Join-Path $PSScriptRoot 'media-probe/sample.mp4'
     if (!(Test-Path -LiteralPath $samplePath -PathType Leaf)) { throw '请先运行 integration/media-probe/Prepare-Sample.ps1。' }
 }
-if ($BilibiliSwitchLine -and (!$liveProbe -or $ExpectRelay -or $ObserveRecovery -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+if ($BilibiliSwitchLine -and (!$liveProbe -or $ExpectRelay -or $ObserveRecovery)) {
     throw '手动切线检查需指定单个直播间并启用 libmpv 直连。'
 }
-if (($CheckBilibiliFallback -or $BilibiliHlsFormat) -and (!$BilibiliRoomId -or $env:RLIVE_WINDOWS_PLAYER -ceq 'nsh')) {
+if (($CheckBilibiliFallback -or $BilibiliHlsFormat) -and !$BilibiliRoomId) {
     throw '检查 B 站直连格式或回退需指定 -BilibiliRoomId 且启用 libmpv。'
 }
 if (($BilibiliProxyOff -or $PSBoundParameters.ContainsKey('BilibiliObserveSeconds')) -and !$liveProbe) {
@@ -968,18 +969,13 @@ function Test-LivePlayback([pscustomobject] $Baseline) {
         Write-Output "libmpv 中继，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次。"
         return
     }
-    if ($env:RLIVE_WINDOWS_PLAYER -ceq 'nsh') {
-        if ($direct.Count -or $loaded -or !$relay -or !$listeners.Count) { throw '未确认 NSH Video 的 HLS 中继路径。' }
-        $route = 'NSH Video HLS 中继'
-    } else {
-        $expected = if ($BilibiliHlsFormat) { "$BilibiliHlsFormat HLS" } elseif ($LiveRoomUrl -match 'douyin|twitch|youtube') { 'HLS' } else { 'FLV' }
-        if ($direct.Count -ne 1 -or $direct[0].Groups[1].Value -ne $expected -or !$loaded -or
-            $relay -or $listeners.Count -or $log.Contains('直连切换')) {
-            $stages = [regex]::Matches($log, 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
-            throw "未持续使用 libmpv $expected 直连。播放阶段：$($stages -join ' → ')，监听端口 $($listeners.Count)。"
-        }
-        $route = "libmpv $expected 直连"
+    $expected = if ($BilibiliHlsFormat) { "$BilibiliHlsFormat HLS" } elseif ($LiveRoomUrl -match 'douyin|twitch|youtube') { 'HLS' } else { 'FLV' }
+    if ($direct.Count -ne 1 -or $direct[0].Groups[1].Value -ne $expected -or !$loaded -or
+        $relay -or $listeners.Count -or $log.Contains('直连切换')) {
+        $stages = [regex]::Matches($log, 'live-start: ([^，\r\n]+)') | ForEach-Object { $_.Groups[1].Value }
+        throw "未持续使用 libmpv $expected 直连。播放阶段：$($stages -join ' → ')，监听端口 $($listeners.Count)。"
     }
+    $route = "libmpv $expected 直连"
     $elapsed = $advances[0].Groups['elapsed'].Value
     Write-Output "$route，加载到时钟推进 $elapsed 毫秒，观测 $($observation.ObservedSeconds) 秒，时钟 $($observation.Start) → $($observation.End) 秒，画面变化 $($observation.ChangedFrames) 次，宿主监听端口数 $($listeners.Count)，未采样到外部 FFmpeg。"
     if ($BilibiliSwitchLine) { Test-LiveSwitchLines $Baseline $expected }
@@ -1029,25 +1025,27 @@ function Test-PlaybackClock([uri] $Url, [pscustomobject] $Baseline) {
 function Get-PlaybackBackend {
     $script:app.Refresh()
     $loaded = $script:app.Modules.ModuleName -contains 'libmpv-2.dll'
-    $logs = @($script:nshLog, (Join-Path $dbDirectory 'nsh-run.err.log'))
-    $fallback = Select-String -LiteralPath $logs -SimpleMatch 'Windows 播放器回退至 NSH Video' -Quiet
-    if ($env:RLIVE_WINDOWS_PLAYER -ceq 'nsh') {
-        if ($loaded -or !$fallback) { throw '未确认强制回退至 NSH Video。' }
-        return 'NSH Video'
-    }
-    if (!$loaded -or $fallback) { throw '未加载 libmpv 或播放中发生回退。' }
+    if (!$loaded) { throw '未加载 libmpv。' }
     return 'libmpv'
 }
 
 function Initialize-RecordingSample([hashtable] $Preferences) {
     $id = 'bilibili_100/probe_20270101-103000'
     $folder = New-Item -ItemType Directory -Force -Path (Join-Path $dbDirectory "nsh-recording/recordings/$id")
-    $file = Copy-Item -LiteralPath $samplePath -Destination $folder -PassThru
+    if ($RecordingFormat -eq 'mp4') {
+        $file = Copy-Item -LiteralPath $samplePath -Destination $folder -PassThru
+    } else {
+        $recordingPath = Join-Path $folder.FullName "sample.$RecordingFormat"
+        & ffmpeg -nostdin -hide_banner -loglevel error -i $samplePath -c copy $recordingPath
+        if ($LASTEXITCODE -ne 0) { throw '生成回放样片失败。' }
+        $file = Get-Item -LiteralPath $recordingPath
+    }
+    $protocol = @{ mp4 = 'native'; flv = 'flv'; ts = 'mpeg_ts' }[$RecordingFormat]
     $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 60000
     @{
         schema_version = 2; id = $id; source_kind = 'live'; source_key = 'live:bilibili:100'
         site_id = 'bilibili'; room_id = '100'; title = '本机定位检查'; user_name = 'probe'
-        cover = ''; user_avatar = ''; protocol = 'native'; status = 'completed'
+        cover = ''; user_avatar = ''; protocol = $protocol; status = 'completed'
         started_at = $started; ended_at = $started + 16000; duration_ms = 16000; size_bytes = $file.Length
         include_danmaku = $false; continue_on_leave = $true; danmaku_count = 0; media_file = $file.Name
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'metadata.json')
