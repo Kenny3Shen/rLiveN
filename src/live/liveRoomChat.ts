@@ -82,6 +82,7 @@ export function createLiveRoomChat(options: {
     available,
     danmakuAvailable,
     danmakuOpen: () => danmakuOpen(),
+    danmakuReady: timeline.danmakuReady,
     danmakuVisible: timeline.danmakuVisible,
     superChatSupported,
     superChatVisible: timeline.superChatVisible,

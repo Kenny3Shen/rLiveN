@@ -140,6 +140,41 @@ test("续流时按在播分片校时，时钟不倒退、不抢发，重新加�
   playback.stop();
 });
 
+test("直播飘屏在暂停和缓冲时保留会话，换流后等待新时钟推进", async () => {
+  const { playback, stream, timeline, anchor } = await setupTimeline();
+  stream.onProgress(position(0));
+  expect(timeline.danmakuReady()).toBe(false);
+  stream.onProgress(position(1));
+  const generation = timeline.generation();
+  timeline.enqueue([{ ...chat, ts: anchor + 1_500 }]);
+  stream.onProgress(position(2));
+  expect(timeline.messages().length).toBe(1);
+  playback.togglePause();
+  expect(timeline.danmakuReady()).toBe(true);
+  expect(timeline.playing()).toBe(false);
+  expect(timeline.messages()).toEqual([]);
+  stream.onBuffer({ isBuffering: true });
+  playback.togglePause();
+  expect(timeline.danmakuReady()).toBe(true);
+  expect(timeline.playing()).toBe(false);
+  stream.onBuffer({ isBuffering: false });
+  expect(timeline.playing()).toBe(true);
+  expect(timeline.generation()).toBe(generation);
+  expect(timeline.positionMs()).toBe(2_000);
+  expect(timeline.messages()).toEqual([]);
+  await playback.chooseSource("second");
+  const next = playback.stream()!;
+  next.onProgress(position(5));
+  stream.onProgress(position(20));
+  expect(timeline.danmakuReady()).toBe(false);
+  expect(timeline.generation()).toBe(generation + 1);
+  expect(timeline.positionMs()).toBe(5_000);
+  next.onProgress(position(5.25));
+  expect(timeline.danmakuReady()).toBe(true);
+  expect(timeline.messages()).toEqual([]);
+  playback.stop();
+});
+
 test("直播飘屏在暂停、缓冲、关闭、仅播声音和换流后不补发旧消息", async () => {
   const { playback, stream, timeline, enabled } = await setupTimeline();
   stream.onProgress(position(0));

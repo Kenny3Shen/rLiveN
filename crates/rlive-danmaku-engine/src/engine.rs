@@ -95,9 +95,11 @@ impl DanmakuEngine {
     }
 
     pub fn sync_clock(&mut self, sample: PlaybackAnchor) {
+        let started = self.clock.started;
         if self
             .clock
             .update(sample, self.stage.config.max_extrapolation_ms, false)
+            && started
         {
             self.reset_cursor();
         }
@@ -113,6 +115,8 @@ impl DanmakuEngine {
         self.previous_position = None;
         self.stage.active.clear();
         self.pending.clear();
+        self.live = LiveQueue::default();
+        self.stats.pending_live = 0;
     }
 
     /// 清空媒体、时钟、计数及缓存，保留当前视口和显示偏好。
@@ -207,15 +211,19 @@ impl DanmakuEngine {
                     continue;
                 }
                 let size = self.cache.get(item, &config, measurer, &mut self.stats);
-                self.stage
-                    .schedule(item.clone(), size, position, &mut self.stats, &mut search);
-                if let Some((count, last_ms)) = restored.get(&item.id)
-                    && let Some(last) = self.stage.active.last_mut()
-                    && last.item.id == item.id
-                    && config.merge
-                {
-                    last.count = *count;
-                    last.last_ms = *last_ms;
+                let Some(entry) =
+                    self.stage
+                        .schedule(item.clone(), size, position, &mut self.stats, &mut search)
+                else {
+                    continue;
+                };
+                if let Some((count, last_ms)) = restored.get(&item.id) {
+                    if config.merge {
+                        entry.count = *count;
+                        entry.last_ms = *last_ms;
+                    }
+                } else {
+                    self.stats.admitted += 1;
                 }
             }
         }

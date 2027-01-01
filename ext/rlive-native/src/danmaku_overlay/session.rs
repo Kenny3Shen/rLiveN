@@ -7,6 +7,8 @@ use rlive_danmaku_engine::{
 #[derive(Default)]
 pub(super) struct Session {
     pub engine: DanmakuEngine,
+    #[cfg(all(debug_assertions, target_os = "android"))]
+    pub oldest_live_ms: Option<u64>,
     pub stroke: f32,
     pub shadow: u32,
     pub outline: u32,
@@ -36,7 +38,7 @@ impl Session {
             return false;
         }
         let Some(updates) = pending().get_mut(&id).map(std::mem::take) else {
-            return true;
+            return false;
         };
         for (now_ms, update) in updates {
             self.apply(now_ms, update);
@@ -103,6 +105,10 @@ impl Session {
             }
         }
         if let Some(batch) = update.batch {
+            #[cfg(all(debug_assertions, target_os = "android"))]
+            if batch.live && !batch.items.is_empty() {
+                self.oldest_live_ms.get_or_insert(now_ms);
+            }
             let items = batch
                 .items
                 .into_iter()
@@ -196,8 +202,14 @@ mod tests {
         assert!(view.set_prop("config", Some(&id.into())));
         assert_eq!(view.lanes, [2]);
         assert!(!view.command("drain", &1.into()));
+        for _ in 0..64 {
+            assert!(DanmakuDisplay::submit(id, update.clone()));
+        }
+        assert!(!DanmakuDisplay::submit(id, update.clone()));
         DanmakuDisplay::close(id);
         assert!(!DanmakuDisplay::submit(id, update));
+        assert!(!view.command("drain", &id.into()));
+        assert!(!Session::default().set_prop("config", Some(&id.into())));
     }
 
     #[test]

@@ -38,7 +38,13 @@ win_adb=/mnt/d/dev/android-sdk/platform-tools/adb.exe
   --es nsh.env.RLIVE_DANMAKU_PREVIEW android --es nsh.env.RLIVE_DANMAKU_RATE 10
 ```
 
-将 `android` 改为 `canvas` 可强制使用原实现。输入档位为 10、50、100、300 条/秒，未指定或不匹配时为 200。确认 `danmaku-start` 的档位与后端，再核对原生非空帧日志及实际画面，不能只看启动参数。连续压测会请求保持亮屏，结束后退出测试页并停止开发服务。采样口径见[性能实测](性能实测.md#android-原生弹幕真机验收)。
+将 `android` 改为 `canvas` 可强制使用原实现。输入档位为 10、50、100、300 条/秒，未指定或不匹配时为 200。仅在 Android Debug 连续压测入口，`RLIVE_DANMAKU_PREVIEW=off` 令投放速率为零，不挂载飘屏、不启动投放定时器，用作播放器基线；这不是用户设置。
+
+- 先确认 `danmaku-start` 的档位与后端，再核对实际画面。兼容层约每 10 秒输出 `danmaku-canvas`，含获准入场、合并、容量和碰撞丢弃、已挂载和等待挂载数。`started` 是已收到布局并准备启动动画的条数，`totalWaitMs / started` 是从该批排轨到条目启动的平均毫秒数。
+- 原生需同时有非空“弹幕帧”和 `adb logcat -s DanmakuOverlay:I` 的 `draw`。前者的 `admitted` 不含重排或合并，`total_wait_ms / batch_frames` 是含新批次的帧从最早一批提交到写完帧缓冲的平均毫秒数。**这两个延迟终点不同，都不是屏幕实际呈现时间。** 任一 `danmaku-fallback` 都要单列，不能算入原生性能。
+- 不点播放时按模拟时钟压测。按[联合压测复现](性能实测.md#联合压测复现)准备同一份 1080p60 文件，依次跑 `off`、`canvas`、`android`，点「播放 1080p」。切片源时重置序号和飘屏会话，以 `decode-clock` 的媒体位置推进确认起播。Android 启动本地视频后用 Media3 进度校时，缓冲、结束或报错时停止投放。无视频、固定片源和真实直播分开统计。
+
+连续压测会请求保持亮屏，结束后退出测试页并停止开发服务。采样口径见[性能实测](性能实测.md#android-原生弹幕真机验收)。
 
 ### 启动图标验收
 

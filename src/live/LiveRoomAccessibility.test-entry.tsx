@@ -5,6 +5,7 @@ import { DanmakuDisplay } from "rlive-native";
 import { LiveCaptionControls } from "./LiveCaptionControls";
 import { LiveCaptionOverlay } from "./LiveCaptionOverlay";
 import { LiveRoomView } from "./LiveRoomView";
+import { createLiveMediaClock } from "./liveModel";
 import { LiveDanmakuOverlay } from "./LiveDanmakuOverlay";
 import { PlaybackVideo } from "../player/PlaybackVideo";
 import { holdDisplayAwake } from "../player/displayAwake";
@@ -98,12 +99,19 @@ function CaptionTestEntry() {
   );
 }
 
-function BenchmarkVideo(props: { src: string }) {
+function BenchmarkVideo(props: { src: string; onClock: (positionMs: number, playing: boolean) => void }) {
+  const clock = createLiveMediaClock(false);
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   const playing = signal(false);
   holdDisplayAwake(playing);
   let lastSecond = -1;
+  let positionMs = 0;
+  let buffering = false;
+  function stop() {
+    playing.set(false);
+    props.onClock(positionMs, false);
+  }
   return (
     <PlaybackVideo
       mode="live"
@@ -115,16 +123,22 @@ function BenchmarkVideo(props: { src: string }) {
       progressUpdateInterval={playing() ? 250 : 50}
       onLoad={({ size }) => console.log("decode-load", elapsed(), size.width, size.height)}
       onProgress={({ currentTime }) => {
-        if (currentTime <= 0) return;
+        if (!clock.advance(currentTime) || buffering) return;
+        positionMs = Math.round(currentTime * 1000);
+        props.onClock(positionMs, true);
         if (!playing()) playing.set(true);
         const second = Math.floor(currentTime);
         if (second === lastSecond) return;
         lastSecond = second;
         console.log("decode-clock", elapsed(), Math.round(currentTime * 1000));
       }}
-      onBuffer={({ isBuffering }) => console.log("decode-buffer", elapsed(), isBuffering)}
-      onEnd={() => { playing.set(false); console.log("decode-end", elapsed()); }}
-      onError={({ code, message }) => { playing.set(false); console.log("decode-error", elapsed(), code, message); }}
+      onBuffer={({ isBuffering }) => {
+        buffering = isBuffering;
+        if (buffering) stop();
+        console.log("decode-buffer", elapsed(), isBuffering);
+      }}
+      onEnd={() => { stop(); console.log("decode-end", elapsed()); }}
+      onError={({ code }) => { stop(); console.log("decode-error", elapsed(), code); }}
     />
   );
 }
@@ -132,6 +146,9 @@ function BenchmarkVideo(props: { src: string }) {
 function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; video?: string; perSecond?: number }) {
   const positionMs = signal(0);
   const video = signal(props.video);
+  const playing = signal(true);
+  const disabled = props.perSecond === 0;
+  const mediaClock = () => platform.os === "android" && !!video();
   const messages = signal<LiveChatMessage[]>([
     { id: 1, kind: "chat", userName: "本人", text: "回显样例", isSelf: true, ts: 1 },
     { id: 2, kind: "chat", userName: "观众", text: "滚动样例", isSelf: false, ts: 2 },
@@ -142,17 +159,30 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; vide
   const appearance = { ...DEFAULT_DANMAKU_APPEARANCE };
   if (props.continuous) {
     holdDisplayAwake(() => true);
-    console.log("danmaku-start", props.perSecond, DanmakuDisplay.enabled() ? "native" : "canvas");
+    console.log("danmaku-start", props.perSecond, disabled ? "off" : DanmakuDisplay.enabled() ? "native" : "canvas");
+  }
+  let sent = 0;
+  let tick = 0;
+  let started = performance.now();
+  function selectVideo(height: number) {
+    const src = `file:///sdcard/Android/data/com.longbridge.nsh.host/files/rlive-bench-${height}.mp4`;
+    if (video() === src) return;
+    messages.set([]);
+    positionMs.set(0);
+    playing.set(false);
+    sent = tick = 0;
+    started = performance.now();
+    video.set(src);
+  }
+  if (props.continuous && !disabled) {
     appearance.area = 1;
     appearance.speed = 200;
     const samples = messages().slice(1);
-    let sent = 0;
-    let tick = 0;
-    const started = performance.now();
     messages.set([]);
     const timer = setInterval(() => {
+      if (!playing()) return;
       const ts = Date.now();
-      positionMs.set(Math.round(performance.now() - started));
+      if (!mediaClock()) positionMs.set(Math.round(performance.now() - started));
       const count = props.perSecond ? Math.floor(++tick * props.perSecond / 4) - sent : samples.length;
       messages.set(samples.slice(0, count).map((sample) => {
         const id = ++sent;
@@ -164,14 +194,21 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; vide
   }
   return (
     <View class="relative min-h-0 flex-1 bg-media-stage">
-      <If when={video()}>{(src) => <BenchmarkVideo src={src()} />}</If>
+      <Each of={video() ? [video()!] : []} key={(src) => src}>
+        {(source) => {
+          const src = source();
+          return <BenchmarkVideo src={src} onClock={(position, running) => {
+            if (!mediaClock() || src !== video() || disabled) return;
+            positionMs.set(position);
+            playing.set(running);
+          }} />;
+        }}
+      </Each>
       {props.continuous && platform.os === "android" ? (
         <View class="flex-row justify-center gap-4 pt-10">
           <Each of={[1080, 2160]}>
             {(height) => (
-              <Button onPress={() => video.set(
-                `file:///sdcard/Android/data/com.longbridge.nsh.host/files/rlive-bench-${height()}.mp4`,
-              )}>
+              <Button onPress={() => selectVideo(height())}>
                 <Text class="p-3 text-media-controls-foreground bg-media-stage">播放 {height()}p</Text>
               </Button>
             )}
@@ -183,13 +220,17 @@ function DanmakuEchoTestEntry(props: { count: number; continuous?: boolean; vide
       ])}>
         <Text testID="live-echo-test-state">回显测试就绪</Text>
       </Button>}
-      <LiveDanmakuOverlay
-        fixedTracks={new Set()}
-        positionMs={props.continuous ? positionMs : undefined}
-        messages={messages}
-        appearance={() => appearance}
-        mergeWindowSeconds={() => 10}
-      />
+      <Each of={disabled ? [] : [video() ?? ""]} key={(src) => src}>
+        {() => <LiveDanmakuOverlay
+          fixedTracks={new Set()}
+          positionMs={props.continuous ? positionMs : undefined}
+          playing={playing}
+          benchmark={props.continuous && platform.os === "android"}
+          messages={messages}
+          appearance={() => appearance}
+          mergeWindowSeconds={() => 10}
+        />}
+      </Each>
     </View>
   );
 }

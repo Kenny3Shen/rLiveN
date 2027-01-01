@@ -70,7 +70,7 @@ export function createLiveDanmakuTimeline(options: {
   });
 
   return {
-    enqueue, clearPending, playing, danmakuVisible, superChatVisible, positionMs, generation,
+    enqueue, clearPending, playing, danmakuReady: ready, danmakuVisible, superChatVisible, positionMs, generation,
     messages: () => messages(),
     superChatMessages: () => superChatMessages(),
   };

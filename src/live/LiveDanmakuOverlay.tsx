@@ -63,6 +63,7 @@ type DanmakuItem = {
   group: { key: string; count: Signal<number>; slotWidth: number } | null;
   timer?: number;
   removed: boolean;
+  queuedAt?: number;
 };
 
 const overlayStyle: ViewStyle = {
@@ -134,6 +135,8 @@ type LiveOverlayProps = {
   appearance: () => DanmakuAppearance | undefined;
   mergeWindowSeconds: () => number;
   positionMs?: () => number;
+  playing?: () => boolean;
+  benchmark?: boolean;
   rate?: () => number;
   reservedLanes?: () => number[];
 };
@@ -147,7 +150,7 @@ export function LiveDanmakuOverlay(props: LiveOverlayProps) {
         testID="live-danmaku-overlay"
         appearance={() => props.appearance() ?? DEFAULT_DANMAKU_APPEARANCE}
         mergeWindowSeconds={props.mergeWindowSeconds}
-        clock={() => ({ positionMs: position(), rate: props.rate?.() ?? 1, playing: true, seek: false })}
+        clock={() => ({ positionMs: position(), rate: props.rate?.() ?? 1, playing: props.playing?.() ?? true, seek: false })}
         connect={(submit) => {
           let sequence = 0;
           effect(() => submit({ reservedLanes: props.reservedLanes?.() ?? [] }));
@@ -164,7 +167,7 @@ export function LiveDanmakuOverlay(props: LiveOverlayProps) {
             });
           });
         }}
-        fallback={() => <CanvasOverlay {...props} />}
+        fallback={() => <If when={props.playing?.() ?? true}><CanvasOverlay {...props} /></If>}
       />
     </View>
   );
@@ -173,6 +176,15 @@ export function LiveDanmakuOverlay(props: LiveOverlayProps) {
 function CanvasOverlay(props: LiveOverlayProps) {
   const items = signal<readonly DanmakuItem[]>([]);
   const waiting: DanmakuItem[] = [];
+  const stats = props.benchmark ? {
+    admitted: 0, merged: 0, droppedCapacity: 0, droppedCollision: 0, started: 0, totalWaitMs: 0, maxWaitMs: 0,
+  } : undefined;
+  if (stats) {
+    const report = setInterval(() => {
+      console.log("danmaku-canvas", JSON.stringify({ ...stats, mounted: items().length, waiting: waiting.length }));
+    }, 10_000);
+    cleanup(() => clearInterval(report));
+  }
   let mountFrame: number | undefined;
   const zeroWidth = signal(0);
   const appearance = () => props.appearance() ?? DEFAULT_DANMAKU_APPEARANCE;
@@ -222,6 +234,12 @@ function CanvasOverlay(props: LiveOverlayProps) {
 
   function startItem(item: DanmakuItem, width: number) {
     if (disposed || item.removed || item.timer !== undefined || Number.isFinite(item.exitAt) || width <= 0) return;
+    if (stats && item.queuedAt !== undefined) {
+      const wait = Math.round(performance.now() - item.queuedAt);
+      stats.started++;
+      stats.totalWaitMs += wait;
+      stats.maxWaitMs = Math.max(stats.maxWaitMs, wait);
+    }
     const finish = () => removeItem(item);
     if (!item.offset) {
       item.timer = setTimeout(finish, item.pinned ? SELF_DISPLAY_MS : STATIC_MS);
@@ -277,6 +295,7 @@ function CanvasOverlay(props: LiveOverlayProps) {
           : { key: null, count: 1 };
       const existing = key ? targets.get(key)?.group : null;
       if (existing && count > 1) {
+        if (stats) stats.merged++;
         existing.count.set(count);
         continue;
       }
@@ -284,6 +303,10 @@ function CanvasOverlay(props: LiveOverlayProps) {
       const track = pinned ? reserveFixedTrack(props.fixedTracks, fixedCount)
         : scrolling < cap ? availableTrack(times, nextTrack, now) : null;
       if (track === null) {
+        if (stats) {
+          if (!pinned && scrolling >= cap) stats.droppedCapacity++;
+          else stats.droppedCollision++;
+        }
         if (key) forgetTarget(key);
         continue;
       }
@@ -302,6 +325,10 @@ function CanvasOverlay(props: LiveOverlayProps) {
         group: key ? { key, count: signal(1), slotWidth: Math.min(countSlotWidth(), overlayWidth / 3) } : null,
         removed: false,
       };
+      if (stats) {
+        stats.admitted++;
+        item.queuedAt = now;
+      }
       if (key) targets.set(key, item);
       if (!pinned && stagger && (waiting.length > 0 || immediate >= ANDROID_MOUNTS_PER_FRAME)) {
         waiting.push(item);

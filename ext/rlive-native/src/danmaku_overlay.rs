@@ -103,6 +103,11 @@ impl DanmakuDisplay {
 
     /// Debug 压测入口使用的每秒投放条数，未指定时沿用历史基线。
     pub fn benchmark_rate() -> u32 {
+        if cfg!(all(debug_assertions, target_os = "android"))
+            && std::env::var("RLIVE_DANMAKU_PREVIEW").as_deref() == Ok("off")
+        {
+            return 0;
+        }
         if cfg!(debug_assertions)
             && let Some(rate @ (10 | 50 | 100 | 300)) = std::env::var("RLIVE_DANMAKU_RATE")
                 .ok()

@@ -80,14 +80,14 @@ impl Stage {
         position: u64,
         stats: &mut EngineStats,
         search: &mut TrackSearch,
-    ) {
+    ) -> Option<&mut Placement> {
         if !size.width.is_finite()
             || !size.height.is_finite()
             || size.width <= 0.
             || size.height <= 0.
         {
             stats.dropped_invalid += 1;
-            return;
+            return None;
         }
         let bounds = self.bounds();
         let config = self.config;
@@ -103,7 +103,7 @@ impl Stage {
         let end_ms = item.time_ms.saturating_add(duration);
         if end_ms <= position {
             stats.dropped_expired += 1;
-            return;
+            return None;
         }
         let (start_x, travel) = if !moving {
             (bounds.x + (bounds.width - size.width) * 0.5, 0.)
@@ -134,7 +134,7 @@ impl Stage {
         search.previous = geometry;
         let Some(top) = self.find_track(&candidate, bounds, position, search) else {
             stats.dropped_collision += 1;
-            return;
+            return None;
         };
         candidate.top = top;
         if candidate.item.priority() > 0 {
@@ -154,10 +154,11 @@ impl Stage {
                 Some((index, entry)) if entry.item.priority() < candidate.item.priority() => {
                     self.active.remove(index);
                 }
-                _ => return,
+                _ => return None,
             }
         }
         self.active.push(candidate);
+        self.active.last_mut()
     }
 
     fn collides(

@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextPaint;
+import android.util.Log;
 import android.util.LruCache;
 import android.view.Choreographer;
 import android.view.MotionEvent;
@@ -30,8 +31,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class DanmakuOverlay extends View implements Choreographer.FrameCallback {
-    private static final int HEADER = 5;
+    private static final int HEADER = 6;
     private static final int STRIDE = 7;
+    private static final long CLOSED = -3;
     private static final long FAILED = -2;
     private static final String PLACEHOLDER = "[表情]";
     private static final String MAX_COUNT = " ×9999+";
@@ -56,6 +58,8 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
     };
     private ExecutorService rasterizer;
     private int pendingLines;
+    private long bitmapHits;
+    private long directLines;
     private int rasterPixels;
     private int rasterLines;
     private int padding;
@@ -136,10 +140,16 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
                 fail();
                 return;
             }
-            density = getResources().getDisplayMetrics().density;
+            float scale = getResources().getDisplayMetrics().density;
+            if (scale != density && !reset) trim();
+            density = scale;
             int previousCount = words[0];
             long interval = frame(handle, words, reset, getWidth(), getHeight(), density,
                     insets.left, insets.top, insets.right, insets.bottom);
+            if (interval == CLOSED) {
+                destroy();
+                return;
+            }
             if (interval == FAILED) {
                 retry();
                 return;
@@ -203,6 +213,7 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
         final float baseline;
         final float size;
         final float countOffset;
+        final float leading;
         boolean hasImages;
         boolean hasText;
         boolean pending;
@@ -211,7 +222,7 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
         String suffix;
 
         Line(ByteBuffer bytes, TextPaint paint, float density) {
-            boolean merge = bytes.getInt() != 0;
+            int countSlots = bytes.getInt();
             size = paint.getTextSize();
             float advance = 0;
             float measuredHeight = paint.descent() - paint.ascent();
@@ -229,7 +240,9 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
                 }
             }
             countOffset = advance;
-            width = advance + (merge ? paint.measureText(MAX_COUNT) : 0);
+            float slotWidth = countSlots == 0 ? 0 : paint.measureText(MAX_COUNT);
+            leading = countSlots == 2 ? slotWidth : 0;
+            width = advance + leading + slotWidth;
             height = measuredHeight;
             baseline = (height - paint.ascent() - paint.descent()) / 2;
         }
@@ -243,7 +256,11 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
         }
     }
 
-    private float[] measureBatch(byte[] packet, float fontSize) {
+    private float[] measureBatch(byte[] packet, float fontSize, boolean fresh) {
+        if (fresh) {
+            clearLettering();
+            Arrays.fill(layouts, null);
+        }
         ByteBuffer bytes = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
         text.setTextSize(fontSize * density);
         text.setStyle(Paint.Style.FILL);
@@ -260,7 +277,11 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (destroyed || reset || !canvas.isHardwareAccelerated()) return;
+        if (destroyed || reset) return;
+        if (!canvas.isHardwareAccelerated()) {
+            fail();
+            return;
+        }
         try {
             float nextStroke = Float.intBitsToFloat(words[1]) * density;
             if (stroke != nextStroke || shadow != words[2] || outline != words[3]) {
@@ -272,6 +293,8 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
             padding = (int) Math.ceil(stroke + 4 * density);
             rasterPixels = RASTER_PIXELS_PER_FRAME;
             rasterLines = 6;
+            boolean report = words[5] != 0;
+            float textArea = 0;
             canvas.clipRect(insets.left, insets.top, getWidth() - insets.right, getHeight() - insets.bottom);
             needed.clear();
             for (int index = 0; index < words[0]; ++index) {
@@ -285,6 +308,16 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
                 Bitmap raster = line.rasterColor == color ? letteringCache.get(line) : null;
                 if (raster == null && line.hasText) enqueueLettering(slot, line, color);
                 if (left >= getWidth() - insets.right + padding || left + line.width + padding <= insets.left) continue;
+                left += line.leading;
+                if (line.hasText) {
+                    if (raster == null) directLines++;
+                    else bitmapHits++;
+                    if (report && !line.hasImages) {
+                        float width = Math.min(left + line.countOffset, getWidth() - insets.right) - Math.max(left, insets.left);
+                        float height = Math.min(top + line.height, getHeight() - insets.bottom) - Math.max(top, insets.top);
+                        textArea += Math.max(0, width) * Math.max(0, height);
+                    }
+                }
                 if (raster == null || line.hasImages || words[base + 6] != 0 || words[base + 5] > 1) {
                     text.setTextSize(line.size);
                 }
@@ -293,7 +326,8 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
                     text.setStyle(Paint.Style.STROKE);
                     text.setStrokeWidth(density);
                     text.setColor(color);
-                    canvas.drawRect(left, top, left + line.width, top + line.height, text);
+                    float edge = left - line.leading;
+                    canvas.drawRect(edge, top, edge + line.width, top + line.height, text);
                 }
                 if (raster != null) {
                     canvas.drawBitmap(raster, left - padding, top - padding, lettering);
@@ -317,6 +351,13 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
             if (!ready && words[4] != 0) {
                 status(handle, 1);
                 ready = true;
+            }
+            if (report) {
+                words[5] = 0;
+                Log.i("DanmakuOverlay", "draw handle=" + handle + " visible=" + words[0]
+                        + " bitmapHits=" + bitmapHits + " directLines=" + directLines + " pendingLines=" + pendingLines
+                        + " textBytes=" + letteringCache.size() + " imageBytes=" + bitmaps.size()
+                        + " textPx2=" + Math.round(textArea));
             }
             failures = 0;
         } catch (LinkageError error) {
@@ -457,14 +498,18 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
             if (!owner.isShutdown()) main.post(() -> {
                 if (owner != decoder) return;
                 boolean loaded = false;
+                int delay = 800;
                 for (int index = 0; index < results.length; ++index) {
                     String source = sources[index];
+                    if (!needed.contains(source)) continue;
                     if (results[index] != null) {
                         loaded = true;
+                        delay = 200;
                         bitmaps.put(source, results[index]);
                         attempts.remove(source);
                     } else {
                         Integer count = attempts.get(source);
+                        if (count == null || count < 4) delay = 200;
                         attempts.put(source, count == null ? 1 : count + 1);
                     }
                 }
@@ -473,7 +518,7 @@ public final class DanmakuOverlay extends View implements Choreographer.FrameCal
                     if (owner != decoder) return;
                     decoding = false;
                     if (active() && !needed.isEmpty()) invalidate();
-                }, 200);
+                }, delay);
             });
         });
     }

@@ -344,6 +344,55 @@ fn sparse_samples_slew_without_rewinding_and_stall_when_the_clock_stops() {
 }
 
 #[test]
+fn stalled_rate_change_does_not_restart_extrapolation_or_release_future_messages() {
+    let mut engine = engine(100.);
+    let mut measure = Measure::default();
+    engine.configure(DanmakuConfig {
+        max_extrapolation_ms: 750,
+        ..config()
+    });
+    engine.append_batch(vec![item(1, 0, Left), item(2, 800, Left)]);
+    let stalled = engine.frame(750, &mut measure);
+    assert_eq!(stalled.next_wake, None);
+    let faster = PlaybackAnchor {
+        rate: 2.,
+        ..sample(0, 900)
+    };
+    engine.sync_clock(faster);
+    assert_eq!(engine.frame(1500, &mut measure), stalled);
+    engine.sync_clock(PlaybackAnchor {
+        position_ms: 750,
+        now_ms: 1600,
+        ..faster
+    });
+    assert_eq!(ids(&engine.frame(1625, &mut measure)), [1, 2]);
+    assert_eq!(ids(&engine.frame(1650, &mut measure)), [1, 2]);
+    assert_eq!(engine.stats().pending_live, 0);
+}
+
+#[test]
+fn discontinuity_discards_queued_live_items_but_not_the_first_batch_before_start() {
+    for seek in [false, true] {
+        let mut engine = DanmakuEngine::new();
+        let mut measure = Measure::default();
+        engine.set_viewport(viewport(100.));
+        engine.configure(config());
+        engine.append_batch(vec![item(1, 0, Left), item(2, 3300, Left)]);
+        assert!(engine.frame(0, &mut measure).items.is_empty());
+        engine.sync_clock(sample(0, 1));
+        assert_eq!(ids(&engine.frame(1, &mut measure)), [1]);
+        if seek {
+            engine.seek(sample(3000, 2));
+        } else {
+            engine.sync_clock(sample(3000, 2));
+        }
+        assert_eq!(engine.stats().pending_live, 0);
+        engine.append_batch(vec![item(3, 3300, Left)]);
+        assert_eq!(ids(&engine.frame(302, &mut measure)), [3]);
+    }
+}
+
+#[test]
 fn bounded_queue_drops_expired_or_low_priority_messages() {
     let mut engine = engine(100.);
     engine.configure(DanmakuConfig {
@@ -399,6 +448,39 @@ fn identical_batches_resume_search_only_within_one_layout_pass() {
     let expanded = engine.frame(150, &mut measure);
     assert_eq!(ids(&expanded), [1, 2, 3, 152, 153]);
     assert_eq!(expanded.items[4].y, 23.);
+}
+
+#[test]
+fn large_live_batch_fills_tracks_then_merges_relayouts_and_reuses_them() {
+    let mut engine = engine(274.);
+    let mut measure = Measure::default();
+    engine.configure(DanmakuConfig {
+        merge: true,
+        ..config()
+    });
+    engine.append_batch((1..=600).map(|id| item(id, 0, Left)).collect());
+    let full = engine.frame(0, &mut measure);
+    assert_eq!(measure.prepared, 5);
+    assert_eq!(full.items.len(), 12);
+    assert_eq!(engine.stats().admitted, 12);
+    assert_eq!(engine.stats().dropped_collision, 588);
+    engine.append_batch(vec![DanmakuItem {
+        id: 601,
+        ..item(1, 1, Left)
+    }]);
+    let merged = engine.frame(1, &mut measure);
+    assert_eq!(merged.items[0].width, full.items[0].width);
+    assert_eq!(merged.items[0].count, 2);
+    engine.invalidate_layout();
+    assert_eq!(engine.frame(1, &mut measure), merged);
+    assert_eq!(engine.stats().admitted, 12);
+    assert_eq!(engine.stats().merged, 1);
+    engine.append_batch(vec![item(602, 1000, Left)]);
+    assert_eq!(ids(&engine.frame(1000, &mut measure)), [602]);
+    assert_eq!(engine.stats().admitted, 13);
+    let cleared = engine.frame(2000, &mut measure);
+    assert!(cleared.items.is_empty());
+    assert_eq!(cleared.next_wake, None);
 }
 
 #[test]

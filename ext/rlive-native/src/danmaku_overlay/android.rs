@@ -13,10 +13,11 @@ use nsh::jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong};
 use nsh::{ComponentContext, Components, NativeComponent};
 use nsh_core::JsonValue;
 use rlive_danmaku_engine::{
-    DanmakuContent, DanmakuItem, Frame, Renderer, Size, TextMeasurer, Viewport,
+    DanmakuContent, DanmakuItem, DanmakuMode, Frame, Renderer, Size, TextMeasurer, Viewport,
 };
 
 const LAYOUT_SLOTS: usize = 512;
+const CLOSED: jlong = -3;
 const FRAME_FAILED: jlong = -2;
 const IDLE: jlong = -1;
 
@@ -37,7 +38,16 @@ struct Surface {
     cache: Cache,
     configured: bool,
     #[cfg(debug_assertions)]
+    stats: SurfaceStats,
+}
+
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct SurfaceStats {
     next_report: u64,
+    batch_frames: u64,
+    total_wait_ms: u64,
+    max_wait_ms: u64,
 }
 
 fn surfaces() -> MutexGuard<'static, HashMap<jlong, Surface>> {
@@ -79,7 +89,7 @@ impl Overlay {
                         cache: Cache::default(),
                         configured: false,
                         #[cfg(debug_assertions)]
-                        next_report: 0,
+                        stats: SurfaceStats::default(),
                     },
                 );
                 view
@@ -162,9 +172,13 @@ struct Canvas<'env, 'local> {
 impl Canvas<'_, '_> {
     fn ensure<'item>(
         &mut self,
-        items: impl Iterator<Item = &'item Arc<DanmakuItem>>,
+        items: impl ExactSizeIterator<Item = &'item Arc<DanmakuItem>>,
     ) -> Result<(), ()> {
+        if items.len() > LAYOUT_SLOTS {
+            return Err(());
+        }
         let cache = &mut self.cache;
+        let fresh = cache.layouts.is_empty();
         cache.packet.clear();
         cache.pending.clear();
         for item in items {
@@ -188,7 +202,14 @@ impl Canvas<'_, '_> {
             cache.pending.push(key);
             let bytes = &mut cache.packet;
             bytes.extend((slot as u32).to_le_bytes());
-            bytes.extend(u32::from(cache.merge && item.mergeable).to_le_bytes());
+            let count_slots = if !cache.merge || !item.mergeable {
+                0_u32
+            } else if item.own && item.mode == DanmakuMode::Top {
+                2
+            } else {
+                1
+            };
+            bytes.extend(count_slots.to_le_bytes());
             bytes.extend((item.content.len() as u32).to_le_bytes());
             for part in &item.content {
                 let (text, image) = match part {
@@ -210,8 +231,12 @@ impl Canvas<'_, '_> {
             .call_method(
                 &self.view,
                 "measureBatch",
-                "([BF)[F",
-                &[JValue::Object(&bytes), JValue::Float(cache.font_size)],
+                "([BFZ)[F",
+                &[
+                    JValue::Object(&bytes),
+                    JValue::Float(cache.font_size),
+                    JValue::Bool(fresh.into()),
+                ],
             )
             .and_then(|value| value.l())
             .map_err(|_| ())?;
@@ -241,11 +266,12 @@ impl TextMeasurer for Canvas<'_, '_> {
         }
     }
     fn measure(&mut self, item: &DanmakuItem, _font_size: f32, _count: u32) -> Size {
-        self.cache
-            .layouts
-            .get(&(std::ptr::from_ref(item) as usize))
-            .map(|layout| layout.size)
-            .unwrap_or_default()
+        let key = std::ptr::from_ref(item) as usize;
+        if let Some(layout) = self.cache.layouts.get(&key) {
+            return layout.size;
+        }
+        self.failed = true;
+        Size::default()
     }
 }
 
@@ -293,7 +319,9 @@ pub extern "system" fn Java_com_shenss_rliven_DanmakuOverlay_frame<'local>(
 ) -> jlong {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let mut instances = surfaces();
-        let surface = instances.get_mut(&handle).ok_or(())?;
+        let Some(surface) = instances.get_mut(&handle) else {
+            return Ok(CLOSED);
+        };
         let session = &mut surface.session;
         if reset != 0 {
             surface.cache = Cache::default();
@@ -317,6 +345,10 @@ pub extern "system" fn Java_com_shenss_rliven_DanmakuOverlay_frame<'local>(
         };
         let now = now_ms();
         let frame = session.engine.frame(now, &mut canvas);
+        #[cfg(debug_assertions)]
+        let report = !frame.items.is_empty() && now >= surface.stats.next_report;
+        #[cfg(not(debug_assertions))]
+        let report = false;
         canvas.cache.words.clear();
         canvas.cache.words.extend([
             frame.items.len() as i32,
@@ -324,15 +356,28 @@ pub extern "system" fn Java_com_shenss_rliven_DanmakuOverlay_frame<'local>(
             session.shadow as i32,
             session.outline as i32,
             i32::from(surface.configured),
+            i32::from(report),
         ]);
         canvas.render(&frame)?;
         #[cfg(debug_assertions)]
-        if !frame.items.is_empty() && now >= surface.next_report {
-            surface.next_report = now + 10_000;
-            log::info!(
-                "弹幕帧 handle={handle} time={now} {:?}",
-                session.engine.stats()
-            );
+        {
+            let stats = &mut surface.stats;
+            if let Some(submitted) = session.oldest_live_ms.take() {
+                let wait = now_ms().saturating_sub(submitted);
+                stats.batch_frames += 1;
+                stats.total_wait_ms += wait;
+                stats.max_wait_ms = stats.max_wait_ms.max(wait);
+            }
+            if report {
+                stats.next_report = now + 10_000;
+                log::info!(
+                    "弹幕帧 handle={handle} time={now} {:?} batch_frames={} total_wait_ms={} max_wait_ms={}",
+                    session.engine.stats(),
+                    stats.batch_frames,
+                    stats.total_wait_ms,
+                    stats.max_wait_ms,
+                );
+            }
         }
         Ok::<_, ()>(frame.next_wake.map_or(IDLE, |delay| {
             delay.as_nanos().min(jlong::MAX as u128) as jlong

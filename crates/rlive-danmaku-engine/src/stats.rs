@@ -5,6 +5,7 @@ pub struct EngineStats {
     pub frame_interval_ms: u64,
     pub layout_time_us: u64,
     pub visible: usize,
+    pub admitted: u64,
     pub pending_live: usize,
     pub cache_hits: u64,
     pub cache_misses: u64,

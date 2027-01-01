@@ -678,7 +678,7 @@ export function LiveRoomView(props: {
           />
         </If>
 
-        <If when={chat.danmakuVisible()}>
+        <If when={platform.os === "android" ? chat.danmakuReady() : chat.danmakuVisible()}>
           <Each of={[chat.generation()]} key={(generation) => generation}>
             {() => <LiveDanmakuOverlay
               fixedTracks={fixedTracks}
@@ -687,6 +687,7 @@ export function LiveRoomView(props: {
               mergeWindowSeconds={chat.session.mergeWindowSeconds}
               reservedLanes={superChatLanes}
               positionMs={chat.positionMs}
+              playing={chat.playing}
               rate={playback.rate}
             />}
           </Each>

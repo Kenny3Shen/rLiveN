@@ -1,5 +1,5 @@
 import {
-  cleanup, effect, ErrorBoundary, nativeComponent, pixelRatio, platform, reduceMotion, signal, token,
+  cleanup, computed, effect, ErrorBoundary, lifecycle, nativeComponent, pixelRatio, platform, reduceMotion, signal, token,
   type JSX, type NativeComponentRef,
 } from "nsh";
 import { currentWindow } from "nsh/desktop";
@@ -41,7 +41,10 @@ export function NativeDanmaku(props: OverlayProps) {
   const failed = signal(false);
   return (
     <If when={!failed()} else={props.fallback()}>
-      <ErrorBoundary fallback={() => props.fallback()}>
+      <ErrorBoundary fallback={() => {
+        console.log("danmaku-fallback", "exception");
+        return props.fallback();
+      }}>
         <ConnectedOverlay {...props} fail={() => failed.set(true)} />
       </ErrorBoundary>
     </If>
@@ -50,19 +53,31 @@ export function NativeDanmaku(props: OverlayProps) {
 
 function ConnectedOverlay(props: OverlayProps & { fail: () => void }) {
   const id = DanmakuDisplay.open();
-  if (!id) return props.fallback();
+  if (!id) {
+    console.log("danmaku-fallback", "open");
+    return props.fallback();
+  }
   const window = platform.os === "windows" ? currentWindow() : undefined;
   let node: NativeComponentRef | undefined;
   let active = true;
   const ready = signal(false);
-  effect(() => {
-    if (ready() || (props.visible && !props.visible())) return;
-    const timeout = setTimeout(() => { if (active) props.fail(); }, 3000);
-    return () => clearTimeout(timeout);
-  });
-  cleanup(() => {
+  function close() {
+    if (!active) return;
     active = false;
     DanmakuDisplay.close(id);
+  }
+  function fail(reason: "timeout" | "surface" | "queue") {
+    if (!active) return;
+    close();
+    console.log("danmaku-fallback", reason);
+    props.fail();
+  }
+  cleanup(close);
+  const waiting = computed(() => !ready() && lifecycle() !== "background" && (props.visible?.() ?? true));
+  effect(() => {
+    if (!waiting()) return;
+    const timeout = setTimeout(() => { if (active && waiting()) fail("timeout"); }, 3000);
+    return () => clearTimeout(timeout);
   });
   const surface = (
     <Surface
@@ -72,13 +87,13 @@ function ConnectedOverlay(props: OverlayProps & { fail: () => void }) {
         pointerEvents: "none", display: props.visible && !props.visible() ? "none" : "flex",
         top: props.video && window ? 36 : 0, bottom: props.video ? 72 : 0,
       }} accessibilityElementsHidden
-      onReady={() => ready.set(true)} onError={() => { if (active) props.fail(); }}
+      onReady={() => { if (active) ready.set(true); }} onError={() => fail("surface")}
     />
   );
   const submit: Submit = (update) => {
     if (!active) return;
     if (!node || !DanmakuDisplay.submit(id, update)) {
-      props.fail();
+      fail("queue");
       return;
     }
     node.command("drain", id);

@@ -28,7 +28,7 @@ impl Clock {
             if sample.now_ms < previous.now_ms
                 || (sample.playing
                     && previous.playing
-                    && sample.rate == previous.rate
+                    && (limit > 0 || sample.rate == previous.rate)
                     && sample.position_ms == previous.position_ms)
             {
                 return false;
