@@ -349,6 +349,11 @@ impl MediaRelay {
         }
         #[cfg(not(target_os = "android"))]
         let ffmpeg = ffmpeg_path()?;
+        let policy = if cfg!(target_os = "android") {
+            FlvStartPolicy::Conservative
+        } else {
+            policy
+        };
         let prefix = format!("/{}", uuid::Uuid::new_v4());
         let pending = self
             .sessions
@@ -382,96 +387,41 @@ impl MediaRelay {
                 if let Some(diagnostic) = &diagnostic {
                     diagnostic.playlist_url(&diagnostic_url);
                 }
-                let input_observer = FlvInputObserver {
+                let events = FlvInputObserver {
                     startup: observer.as_ref(),
                     log: diagnostic.as_ref().map(|diagnostic| &diagnostic.log),
                     ..Default::default()
                 };
                 #[cfg(not(target_os = "android"))]
-                {
-                    let mut child = match spawn_remux(&ffmpeg, directory.path(), policy) {
-                        Ok(child) => child,
+                let (backend, input) =
+                    match RemuxBackend::start(&ffmpeg, directory.path(), policy).await {
+                        Ok(started) => started,
                         Err(error) => {
                             let _ = ready.send(Err(error));
                             return;
                         }
                     };
-                    if let Some(diagnostic) = &diagnostic {
-                        diagnostic.log.write_line(&format!(
-                            "{{\"event\":\"ffmpeg_spawned\",\"atMs\":{}}}\n",
-                            diagnostic.log.elapsed_ms(),
-                        ));
-                    }
-                    let Some(input) = child.stdin.take() else {
-                        let _ = child.kill().await;
-                        let _ = ready.send(Err("无法打开 FFmpeg 输入".into()));
-                        return;
-                    };
-                    RemuxSession {
-                        prefix: session_prefix,
-                        directory,
-                        child,
-                        policy,
-                        diagnostic: diagnostic.clone(),
-                        observer: observer.clone(),
-                        manifest_url,
-                        timeline,
-                    }
-                    .run(
-                        listener,
-                        shutdown,
-                        ready,
-                        feed_flv(
-                            RemuxInput::Process(input),
-                            policy,
-                            client,
-                            upstream,
-                            source,
-                            refresh,
-                            input_observer,
-                        ),
-                    )
-                    .await;
-                }
                 #[cfg(target_os = "android")]
-                {
-                    let buffer = crate::android_remux::InputBuffer::new();
-                    let reader = buffer.reader();
-                    let input = buffer.writer();
-                    let task_directory = directory.path().to_path_buf();
-                    let (finished, result) = oneshot::channel();
-                    let task = spawn_blocking(move || {
-                        let result =
-                            crate::android_remux::remux_flv_in_process(&task_directory, reader);
-                        let _ = finished.send(result);
-                    });
-                    InProcessRemuxSession {
-                        prefix: session_prefix,
-                        directory,
-                        buffer,
-                        task,
-                        result,
-                        diagnostic: diagnostic.clone(),
-                        observer: observer.clone(),
-                        manifest_url,
-                        timeline,
-                    }
-                    .run(
-                        listener,
-                        shutdown,
-                        ready,
-                        feed_flv(
-                            RemuxInput::InProcess(input),
-                            FlvStartPolicy::Conservative,
-                            client,
-                            upstream,
-                            source,
-                            refresh,
-                            input_observer,
-                        ),
-                    )
-                    .await;
+                let (backend, input) = RemuxBackend::start(directory.path());
+                if let Some(diagnostic) = &diagnostic {
+                    diagnostic.log.write_line(&format!(
+                        "{{\"event\":\"ffmpeg_spawned\",\"atMs\":{}}}\n",
+                        diagnostic.log.elapsed_ms(),
+                    ));
                 }
+                let feed = feed_flv(input, policy, client, upstream, source, refresh, events);
+                RemuxSession {
+                    prefix: session_prefix,
+                    directory,
+                    backend,
+                    policy,
+                    diagnostic: diagnostic.clone(),
+                    observer: observer.clone(),
+                    manifest_url,
+                    timeline,
+                }
+                .run(listener, shutdown, ready, feed)
+                .await;
             })
             .ok_or("直播播放已关闭")?;
         let mut stop_on_cancel = StopOnCancel {
@@ -512,29 +462,80 @@ impl Drop for StopOnCancel<'_> {
     }
 }
 
-enum RemuxInput {
-    #[cfg(not(target_os = "android"))]
-    Process(ChildStdin),
-    #[cfg(target_os = "android")]
-    InProcess(crate::android_remux::InputWriter),
+#[cfg(not(target_os = "android"))]
+type RemuxInput = ChildStdin;
+#[cfg(target_os = "android")]
+type RemuxInput = crate::android_remux::InputWriter;
+
+#[cfg(not(target_os = "android"))]
+struct RemuxBackend(Child);
+
+#[cfg(not(target_os = "android"))]
+impl RemuxBackend {
+    async fn start(
+        ffmpeg: &Path,
+        directory: &Path,
+        policy: FlvStartPolicy,
+    ) -> Result<(Self, RemuxInput), String> {
+        let mut child = spawn_remux(ffmpeg, directory, policy)?;
+        let Some(input) = child.stdin.take() else {
+            let _ = child.kill().await;
+            return Err("无法打开 FFmpeg 输入".into());
+        };
+        Ok((Self(child), input))
+    }
+
+    async fn wait(&mut self) -> String {
+        let _ = self.0.wait().await;
+        "FFmpeg 无法继续改封装该直播流".into()
+    }
+
+    async fn stop(mut self) {
+        let _ = self.0.kill().await;
+    }
 }
 
-impl RemuxInput {
-    async fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        match self {
-            #[cfg(not(target_os = "android"))]
-            RemuxInput::Process(input) => input.write_all(bytes).await,
-            #[cfg(target_os = "android")]
-            RemuxInput::InProcess(input) => input.write_all(bytes).await,
+#[cfg(target_os = "android")]
+struct RemuxBackend {
+    buffer: Arc<crate::android_remux::InputBuffer>,
+    task: Option<JoinHandle<Result<(), String>>>,
+}
+
+#[cfg(target_os = "android")]
+impl RemuxBackend {
+    fn start(directory: &Path) -> (Self, RemuxInput) {
+        let buffer = crate::android_remux::InputBuffer::new();
+        let reader = buffer.reader();
+        let input = buffer.writer();
+        let directory = directory.to_owned();
+        let task = Some(spawn_blocking(move || {
+            crate::android_remux::remux_flv_in_process(&directory, reader)
+        }));
+        (Self { buffer, task }, input)
+    }
+
+    async fn wait(&mut self) -> String {
+        let result = self.task.as_mut().expect("改封装任务已结束").await;
+        self.task = None;
+        match result {
+            Ok(Ok(())) => "FFmpeg 已停止直播改封装".into(),
+            Ok(Err(error)) => error,
+            Err(_) => "FFmpeg 直播改封装线程已结束".into(),
+        }
+    }
+
+    async fn stop(self) {
+        self.buffer.abort();
+        if let Some(task) = self.task {
+            let _ = task.await;
         }
     }
 }
 
-#[cfg(not(target_os = "android"))]
 struct RemuxSession {
     prefix: String,
     directory: TempDir,
-    child: Child,
+    backend: RemuxBackend,
     policy: FlvStartPolicy,
     diagnostic: Option<Arc<FlvDiagnostic>>,
     observer: Option<FlvStartupObserver>,
@@ -542,7 +543,6 @@ struct RemuxSession {
     timeline: Arc<LiveTimeline>,
 }
 
-#[cfg(not(target_os = "android"))]
 impl RemuxSession {
     async fn run(
         mut self,
@@ -568,7 +568,7 @@ impl RemuxSession {
             loop {
                 tokio::select! {
                     _ = shutdown.changed() => break "直播播放已关闭".into(),
-                    _ = self.child.wait() => break "FFmpeg 无法继续改封装该直播流".into(),
+                    error = self.backend.wait() => break error,
                     error = &mut feed => break error,
                     _ = &mut serve => break "本机直播中继已关闭".into(),
                     _ = wait_for_playlist(self.directory.path(), self.policy, self.observer.as_ref(), self.diagnostic.as_deref()), if ready.is_some() => {
@@ -583,73 +583,9 @@ impl RemuxSession {
         if let Some(ready) = ready {
             let _ = ready.send(Err(failure));
         }
-        let _ = self.child.kill().await;
+        self.backend.stop().await;
         handlers.shutdown().await;
-        drop(self);
-    }
-}
-
-#[cfg(target_os = "android")]
-struct InProcessRemuxSession {
-    prefix: String,
-    directory: TempDir,
-    buffer: Arc<crate::android_remux::InputBuffer>,
-    task: JoinHandle<()>,
-    result: oneshot::Receiver<Result<(), String>>,
-    diagnostic: Option<Arc<FlvDiagnostic>>,
-    observer: Option<FlvStartupObserver>,
-    manifest_url: Url,
-    timeline: Arc<LiveTimeline>,
-}
-
-#[cfg(target_os = "android")]
-impl InProcessRemuxSession {
-    async fn run(
-        mut self,
-        listener: TcpListener,
-        mut shutdown: watch::Receiver<bool>,
-        ready: oneshot::Sender<Result<(), String>>,
-        feed: impl Future<Output = String> + Send,
-    ) {
-        let mut ready = Some(ready);
-        let mut handlers = JoinSet::new();
-        let failure = {
-            let serve = serve_hls(
-                &listener,
-                &mut handlers,
-                &self.prefix,
-                self.directory.path(),
-                self.diagnostic.clone(),
-                FlvStartPolicy::Conservative,
-                &self.timeline,
-                &self.manifest_url,
-            );
-            tokio::pin!(feed, serve);
-            loop {
-                tokio::select! {
-                    _ = shutdown.changed() => break "直播播放已关闭".into(),
-                    result = &mut self.result => break match result {
-                        Ok(Ok(())) => "FFmpeg 已停止直播改封装".into(),
-                        Ok(Err(error)) => error,
-                        Err(_) => "FFmpeg 直播改封装线程已结束".into(),
-                    },
-                    error = &mut feed => break error,
-                    _ = &mut serve => break "本机直播中继已关闭".into(),
-                    _ = wait_for_playlist(self.directory.path(), FlvStartPolicy::Conservative, self.observer.as_ref(), self.diagnostic.as_deref()), if ready.is_some() => {
-                        if ready.take().is_some_and(|ready| ready.send(Ok(())).is_err()) {
-                            break "直播播放已关闭".into();
-                        }
-                    }
-                }
-            }
-        };
-        drop(listener);
-        if let Some(ready) = ready {
-            let _ = ready.send(Err(failure));
-        }
-        self.buffer.abort();
-        let _ = self.task.await;
-        handlers.shutdown().await;
+        drop(self.directory);
     }
 }
 
