@@ -303,20 +303,24 @@ function Get-LatestPackageLog {
     return $log.FullName
 }
 
-function Get-RecordingRuntimeFiles([string]$AppDir) {
+function Get-MediaRuntimeFiles([string]$AppDir) {
     foreach ($library in @("avutil", "avcodec", "avformat")) {
         $dlls = @(Get-ChildItem -LiteralPath $AppDir -Filter "$library-*.dll" -File)
         if ($dlls.Count -ne 1) { throw "录制运行库 $library 缺失或存在多份：$AppDir" }
         $dlls[0]
     }
-    foreach ($name in @("FFmpeg-LICENSE.txt", "FFmpeg-README.txt")) {
+    foreach ($name in @(
+        "FFmpeg-LICENSE.txt", "FFmpeg-README.txt",
+        "libmpv-2.dll", "libmpv-LICENSE.txt", "libmpv-LGPL-3.0.txt", "libmpv-GPL-3.0.txt", "libmpv-README.txt"
+    )) {
         Get-Item -LiteralPath (Join-Path $AppDir $name)
     }
 }
 
-function Update-RecordingRelease([string]$Name, [string]$Stamp) {
+function Update-MediaRelease([string]$Name, [string]$Stamp) {
     $appDir = Join-Path $OutDir $Name
     & (Join-Path $PSScriptRoot "prepare-windows-ffmpeg.ps1") -ProjectRoot $ProjectRoot -StageDestination $appDir
+    & (Join-Path $PSScriptRoot "prepare-windows-mpv.ps1") -StageDestination $appDir
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
     foreach ($archiveName in @("$Name.zip", "$Name-$($manifest.version)-windows-x86_64.zip")) {
         $archivePath = Join-Path $OutDir $archiveName
@@ -326,7 +330,7 @@ function Update-RecordingRelease([string]$Name, [string]$Stamp) {
         }
         $archive = [IO.Compression.ZipFile]::Open($archivePath, [IO.Compression.ZipArchiveMode]::Update)
         try {
-            foreach ($file in (Get-RecordingRuntimeFiles $appDir)) {
+            foreach ($file in (Get-MediaRuntimeFiles $appDir)) {
                 $entry = "$Name/$($file.Name)"
                 $archive.GetEntry($entry)?.Delete()
                 $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
@@ -346,9 +350,9 @@ function Update-RecordingRelease([string]$Name, [string]$Stamp) {
                 Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
                 Select-Object -First 1
         }
-        if (!$compiler) { throw "NSH 生成了安装器，但未找到用于重新打包录制运行库的 ISCC.exe。" }
+        if (!$compiler) { throw "NSH 生成了安装器，但未找到用于重新打包媒体运行库的 ISCC.exe。" }
         Invoke-LoggedCommand -FilePath $compiler -Arguments @("/Q", "/O$OutDir", (Join-Path $OutDir "$Name.iss")) `
-            -LogPath (Join-Path $EvidenceDir "installer-$Stamp.log") -Label "打包带录制运行库的安装器"
+            -LogPath (Join-Path $EvidenceDir "installer-$Stamp.log") -Label "打包带媒体运行库的安装器"
     }
 }
 
@@ -374,7 +378,7 @@ function Invoke-PackageBuild {
         throw "NSH 回退到了预构建 runner，不能作为本次 release 依赖证据。"
     }
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
-    Update-RecordingRelease -Name $manifest.name -Stamp $stamp
+    Update-MediaRelease -Name $manifest.name -Stamp $stamp
 
     $choices = Get-FeatureChoices $packageLog
     return Assert-ReleaseRunnerGraph -Choices $choices -PackageLog $packageLog -Stamp $stamp
@@ -406,9 +410,9 @@ function Assert-PackageArtifacts {
     }
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        foreach ($file in (Get-RecordingRuntimeFiles $appOutput)) {
+        foreach ($file in (Get-MediaRuntimeFiles $appOutput)) {
             if ($null -eq $zip.GetEntry("$name/$($file.Name)")) {
-                throw "便携 ZIP 缺少录制运行库文件：$($file.Name)"
+                throw "便携 ZIP 缺少媒体运行库文件：$($file.Name)"
             }
         }
     } finally {
@@ -416,9 +420,9 @@ function Assert-PackageArtifacts {
     }
     $updateZip = [IO.Compression.ZipFile]::OpenRead($updateArchive)
     try {
-        foreach ($file in (Get-RecordingRuntimeFiles $appOutput)) {
+        foreach ($file in (Get-MediaRuntimeFiles $appOutput)) {
             if ($null -eq $updateZip.GetEntry("$name/$($file.Name)")) {
-                throw "NSH updater ZIP 缺少录制运行库文件：$($file.Name)"
+                throw "NSH updater ZIP 缺少媒体运行库文件：$($file.Name)"
             }
         }
     } finally {

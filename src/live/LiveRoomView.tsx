@@ -161,10 +161,11 @@ export function LiveRoomView(props: {
   const recordingDialogOpen = signal(false);
   const recordingTarget = (): RecordingTarget | null => {
     const current = session();
-    if (!current?.playbackUrl || !current.selectedQuality || !current.selectedSourceId) return null;
+    const sourceId = current?.hlsSourceId ?? current?.selectedSourceId;
+    if (!current?.playbackUrl || !current.selectedQuality || !sourceId) return null;
     return {
       kind: "live", room: props.target(), canonicalRoomId: current.room.roomId,
-      quality: current.selectedQuality, sourceId: current.selectedSourceId,
+      quality: current.selectedQuality, sourceId,
     };
   };
   props.recording?.trackPlayback(() => ({
@@ -192,7 +193,7 @@ export function LiveRoomView(props: {
   const liveCaptions = createLiveCaptionSession({
     sourceKey: roomKey,
     sourceTitle: () => currentRoom()?.title || currentRoom()?.userName || "直播字幕",
-    playbackUrl,
+    playbackUrl: playback.captionUrl,
     canRun: () =>
       !exiting() &&
       status() === "ready" &&
@@ -202,6 +203,7 @@ export function LiveRoomView(props: {
       pendingKind() === null &&
       playerError() === null,
   });
+  playback.bindCaptions(() => liveCaptions.enabled() && !exiting());
   const captionConsent = createLiveCaptionConsent({
     session: liveCaptions,
     eligibleKey: () => exiting() || playableUrl() === null || playerError() !== null ? null : roomKey(),
@@ -441,13 +443,14 @@ export function LiveRoomView(props: {
     props.follows === undefined || followSession.pending() || currentRoom() === null || followSession.checking();
   const castTarget = () => {
     const current = session();
-    if (!current?.playbackUrl || !current.selectedQuality || !current.selectedSourceId ||
+    const sourceId = current?.hlsSourceId ?? current?.selectedSourceId;
+    if (!current?.playbackUrl || !current.selectedQuality || !sourceId ||
       pendingKind() !== null || exiting()) return null;
     return {
       siteId: props.target().siteId,
       roomId: current.room.roomId,
       quality: current.selectedQuality,
-      sourceId: current.selectedSourceId,
+      sourceId,
     };
   };
   const sidebarVisible = () => sidebarOpen() && (!immersive() || (mobile && !mobilePortrait()));
@@ -613,6 +616,7 @@ export function LiveRoomView(props: {
             return (
               <PlaybackVideo
                 mode="live"
+                onDirectBackendError={media.onDirectBackendError ? () => { if (current()) media.onDirectBackendError?.(); } : undefined}
                 testID="live-native-video"
                 accessibilityLabel={liveVideoAccessibilityLabel()}
                 accessibilityElementsHidden={audioOnly()}

@@ -20,6 +20,8 @@ if ($hasConfig -and ([string](Get-Content -Raw $config)).Trim() -ne $override) {
     throw "已有自定义 Cargo 配置，未覆盖：$config。请检查 Windows 视频路径：$override"
 }
 
+& (Join-Path $PSScriptRoot 'prepare-windows-mpv.ps1')
+
 $stamp = Join-Path $backend '.rlive-video'
 $revision = (Get-FileHash -LiteralPath $patch).Hash
 $needsPatch = !(Test-Path $stamp) -or ([string](Get-Content -Raw $stamp)).Trim() -ne $revision

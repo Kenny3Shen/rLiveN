@@ -2,9 +2,11 @@ import { Image, nativeComponent, platform, signal, split, Video, type NativeComp
 
 type PlaybackVideoProps = VideoProps & {
   mode: "live" | "iptv" | "vod" | "short" | "preview" | "multi";
+  recording?: boolean;
+  onDirectBackendError?: () => void;
 };
 
-type Media3VideoEvents = {
+type PlaybackEvents = {
   loadStart: {};
   firstFrame: {};
   load: { duration: number; size: { width: number; height: number } };
@@ -14,11 +16,11 @@ type Media3VideoEvents = {
   error: { message: string; code?: string };
 };
 
-type Media3VideoProps = Pick<PlaybackVideoProps,
+type NativePlaybackProps = Pick<PlaybackVideoProps,
   "mode" | "src" | "paused" | "muted" | "volume" | "rate" | "repeat" | "progressUpdateInterval" | "audioSession"
 >;
 
-const Media3Video = nativeComponent<Media3VideoProps, Media3VideoEvents>("rlive/Media3Video", {
+const playbackSpec = {
   props: [
     "mode",
     "src",
@@ -31,15 +33,52 @@ const Media3Video = nativeComponent<Media3VideoProps, Media3VideoEvents>("rlive/
     "audioSession",
   ],
   events: ["loadStart", "firstFrame", "load", "progress", "buffer", "end", "error"],
-});
+} as const;
+
+const Media3Video = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/Media3Video", playbackSpec);
+const MpvVideo = nativeComponent<NativePlaybackProps, PlaybackEvents & { backendError: { message: string } }>(
+  "rlive/MpvVideo", { ...playbackSpec, events: [...playbackSpec.events, "backendError"] },
+);
 
 export function PlaybackVideo(props: PlaybackVideoProps) {
-  if (platform.os !== "android") {
-    const [, videoProps] = split(props, ["mode"]);
+  if (platform.os === "android") return NativePlayback(props);
+  const [source, videoProps] = split(props, ["mode", "recording", "onDirectBackendError"]);
+  const useMpv = source.recording || source.mode === "live" || source.mode === "iptv" || source.mode === "preview";
+  if (platform.os !== "windows" || !useMpv) {
     return <Video {...videoProps} />;
   }
 
-  const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart"]);
+  const role = () => props.role ?? (props.accessibilityLabel ? "region" : undefined);
+  return (
+    <Each of={[props.src]} key={(url) => url}>
+      {(url) => {
+        const src = url();
+        const fallback = signal(false);
+        return (
+          <If when={!fallback()} else={<Video {...videoProps} src={src} role={role()} />}>
+            <NativePlayback
+              {...props}
+              src={src}
+              role={role()}
+              onBackendError={({ message }) => {
+                if (source.onDirectBackendError) {
+                  source.onDirectBackendError();
+                  return;
+                }
+                console.warn("Windows 播放器回退至 NSH Video：", message);
+                fallback.set(true);
+              }}
+            />
+          </If>
+        );
+      }}
+    </Each>
+  );
+}
+
+function NativePlayback(props: PlaybackVideoProps & { onBackendError?: (event: { message: string }) => void }) {
+  const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart", "recording", "onDirectBackendError"]);
+  const Player = platform.os === "windows" ? MpvVideo : Media3Video;
   const firstFrame = signal(false);
   const setRef = (node: NativeComponentRef | undefined) => {
     const requestedRef = own.ref;
@@ -57,7 +96,7 @@ export function PlaybackVideo(props: PlaybackVideoProps) {
   };
   return (
     <>
-      <Media3Video
+      <Player
         {...nativeProps}
         ref={setRef}
         onLoadStart={() => {

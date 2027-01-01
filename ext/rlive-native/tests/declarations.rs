@@ -282,9 +282,11 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
         "browse(siteId: string, page: number, keyword?: string | null): Promise<LiveRoomPage>;",
         "lookupRoom(siteId: string, roomId: string): Promise<LiveRoomItem>;",
         "prepareRoom(siteId: string, roomId: string): Promise<LivePreparedRoom>;",
-        "playPreparedRoom(playbackToken: string, preferredSourceId?: string | null, preferredSourceIndex?: number | null): Promise<LiveRoomSession>;",
+        "playPreparedRoom(playbackToken: string, preferredSourceId?: string | null, preferredSourceIndex?: number | null, requireRelay?: boolean | null): Promise<LiveRoomSession>;",
         "discardPreparedRoom(playbackToken: string): void;",
-        "openRoom(siteId: string, roomId: string, quality?: string | null, sourceId?: string | null): Promise<LiveRoomSession>;",
+        "openRoom(siteId: string, roomId: string, quality?: string | null, sourceId?: string | null, preferFmp4?: boolean | null, route?: LivePlaybackRoute | null): Promise<LiveRoomSession>;",
+        r#"export type LivePlaybackRoute = "preferDirect" | "directHls" | "relayHls";"#,
+        r#"export type LiveDirectProtocol = "flv" | "hls";"#,
         "closeRoom(playbackUrl: string): void;",
         "liveSegmentStartMs(playbackUrl: string, sinceMs: number): number | null;",
         "liveRemuxTimeMs(playbackUrl: string, sinceMs: number, elapsedMs: number): number | null;",
@@ -298,6 +300,10 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
         "playbackToken?: string | null;",
         "sources: (LiveRoomSource)[];",
         "selectedSourceId?: string | null;",
+        "directProtocol?: LiveDirectProtocol | null;",
+        "directHlsSourcePinned?: boolean | null;",
+        "retryDirectOnQuality?: boolean | null;",
+        "hlsSourceId?: string | null;",
         "playbackUrl?: string | null;",
     ] {
         assert!(
@@ -318,13 +324,31 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
         live_room_item.contains("roomUrl?: string | null;"),
         "LiveRoomItem 缺少 roomUrl，声明为\n{typescript}"
     );
-    for declaration in typescript.lines().map(str::trim_start) {
-        if declaration.starts_with(['/', '*']) {
-            continue;
-        }
-        let declaration = declaration.to_ascii_lowercase();
-        for private in ["raw:", "headers:", "pic:", "cookie", "authorization"] {
-            assert!(!declaration.contains(private), "公开声明含 {private}");
+    for name in [
+        "LivePreparedRoom",
+        "LiveRoomItem",
+        "LiveRoomSource",
+        "LiveRoomSession",
+    ] {
+        let (_, declaration) = typescript
+            .split_once(&format!("export interface {name} {{"))
+            .unwrap();
+        let (declaration, _) = declaration.split_once('}').unwrap();
+        for field in declaration.lines().map(str::trim_start) {
+            if field.starts_with(['/', '*']) {
+                continue;
+            }
+            let field = field.to_ascii_lowercase().replace("?:", ":");
+            for private in [
+                "raw:",
+                "headers:",
+                "pic:",
+                "cookie",
+                "authorization",
+                "upstream",
+            ] {
+                assert!(!field.contains(private), "{name} 声明含 {private}");
+            }
         }
     }
 }

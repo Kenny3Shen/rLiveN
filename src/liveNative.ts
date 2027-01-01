@@ -72,6 +72,14 @@ function toRoomSession(result: NativeRoomSession): LiveRoomSession {
   };
 }
 
+function reportPlaybackReady(session: LiveRoomSession, startedAt: number) {
+  if (!session.playbackUrl) return;
+  const stage = session.directProtocol === "hls"
+    ? session.preferFmp4 ? "direct-hls-fmp4-ready" : "direct-hls-ts-ready"
+    : session.directProtocol === "flv" ? "direct-flv-ready" : "relay-ready";
+  void AppDiagnostics.liveStage(stage, Date.now() - startedAt);
+}
+
 function withCategoryAllEntries(siteId: LiveSiteId, categories: LiveCategory[]): LiveCategory[] {
   if (!CATEGORY_ALL_SITES.has(siteId) || categories.length <= 1) return categories;
   let entries: LiveCategory[] | null = null;
@@ -106,19 +114,21 @@ export const liveApi: LiveApi = {
     const result = await diagnose("live-browse", Live.categoryRooms(siteId, category, page));
     return { items: result.items.map(toRoomItem), hasMore: result.hasMore };
   },
-  async openRoom(target, quality, sourceId, preferFmp4) {
+  async openRoom(target, quality, sourceId, preferFmp4, route) {
     const startedAt = Date.now();
     void AppDiagnostics.liveStage("prepare-start", 0);
     let session: LiveRoomSession;
     try {
       session = toRoomSession(
-        await diagnose("live-source", Live.openRoom(target.siteId, target.roomId, quality, sourceId ?? null, preferFmp4)),
+        await diagnose("live-source", Live.openRoom(
+          target.siteId, target.roomId, quality, sourceId ?? null, preferFmp4, route,
+        )),
       );
     } catch (error) {
       void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
       throw error;
     }
-    if (session.playbackUrl) void AppDiagnostics.liveStage("relay-ready", Date.now() - startedAt);
+    reportPlaybackReady(session, startedAt);
     return session;
   },
   roomPreparation: {
@@ -136,7 +146,7 @@ export const liveApi: LiveApi = {
       if (!speculative) void AppDiagnostics.liveStage("room-ready", Date.now() - startedAt);
       return { ...roomDetails(result), playbackToken: result.playbackToken ?? null };
     },
-    async play(playbackToken, target) {
+    async play(playbackToken, target, requireRelay) {
       const startedAt = Date.now();
       const preference = await readLivePlaybackLine(target);
       let session: LiveRoomSession;
@@ -145,12 +155,13 @@ export const liveApi: LiveApi = {
           playbackToken,
           preference?.sourceId ?? null,
           preference ? Math.min(preference.index, 0xffff_ffff) : null,
+          requireRelay,
         )));
       } catch (error) {
         void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
         throw error;
       }
-      if (session.playbackUrl) void AppDiagnostics.liveStage("relay-ready", Date.now() - startedAt);
+      reportPlaybackReady(session, startedAt);
       return session;
     },
     discard: Live.discardPreparedRoom,

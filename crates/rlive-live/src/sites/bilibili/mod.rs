@@ -49,17 +49,54 @@ pub type BilibiliSite = PublicBilibiliSite;
 
 pub struct OriginalPlayInfo {
     pub qualities: Vec<LivePlayQuality>,
-    response: String,
+    requested_qn: i64,
+    hls: Vec<PlayUrl>,
+    hls_matches_request: bool,
+    direct_flv: Vec<PlayUrl>,
 }
 
 impl OriginalPlayInfo {
     const QN: i64 = 10000;
 
+    fn hls_only(response: &str, requested_qn: i64) -> AppResult<Self> {
+        api::parse_live_play_info(response, requested_qn, api::PlayInfoRequest::HlsOnly)
+    }
+
+    fn combined(response: &str, requested_qn: i64) -> AppResult<Option<Self>> {
+        match api::parse_live_play_info(response, requested_qn, api::PlayInfoRequest::Combined) {
+            Ok(info) => Ok((!info.hls.is_empty()).then_some(info)),
+            Err(error)
+                if matches!(
+                    error.code.as_str(),
+                    "bilibili_parse_error" | "bilibili_play_info" | "bilibili_play_qualities_empty"
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn requested(&self, quality: &LivePlayQuality) -> bool {
+        quality.data.as_i64() == Some(self.requested_qn)
+    }
+
+    pub fn allows_direct_hls(&self, quality: &LivePlayQuality) -> bool {
+        self.requested(quality) && self.hls_matches_request
+    }
+
     pub fn sources_for(&self, quality: &LivePlayQuality) -> Vec<PlayUrl> {
-        if quality.data.as_i64() != Some(Self::QN) {
+        if !self.requested(quality) {
             return Vec::new();
         }
-        parse_hls_play_urls_prefer_ts(&self.response).unwrap_or_default()
+        self.hls.clone()
+    }
+
+    pub fn direct_flv_for(&self, quality: &LivePlayQuality) -> Vec<PlayUrl> {
+        if !self.allows_direct_hls(quality) {
+            return Vec::new();
+        }
+        self.direct_flv.clone()
     }
 }
 
@@ -258,14 +295,57 @@ impl PublicBilibiliSite {
         &self,
         detail: &LiveRoomDetail,
     ) -> AppResult<OriginalPlayInfo> {
+        self.get_hls_play_info(detail, OriginalPlayInfo::QN).await
+    }
+
+    async fn get_hls_play_info(
+        &self,
+        detail: &LiveRoomDetail,
+        requested_qn: i64,
+    ) -> AppResult<OriginalPlayInfo> {
         let mut params = hls_play_info_params(&detail.room_id);
-        params.insert("qn".into(), OriginalPlayInfo::QN.to_string());
+        params.insert("qn".into(), requested_qn.to_string());
         let response = self.get_room_play_info(params).await?;
-        let qualities = parse_play_qualities(&response)?;
-        Ok(OriginalPlayInfo {
-            qualities,
-            response,
-        })
+        OriginalPlayInfo::hls_only(&response, requested_qn)
+    }
+
+    pub async fn get_live_play_info(
+        &self,
+        detail: &LiveRoomDetail,
+        quality: Option<&LivePlayQuality>,
+    ) -> AppResult<OriginalPlayInfo> {
+        let requested_qn = match quality {
+            None => OriginalPlayInfo::QN,
+            Some(quality) => quality
+                .data
+                .as_i64()
+                .ok_or_else(|| Self::parse_err("直播画质无效"))?,
+        };
+        if self.has_play_cookie() {
+            return self.get_hls_play_info(detail, requested_qn).await;
+        }
+        let params = live_play_info_params(&detail.room_id, requested_qn);
+        let response = self.get_room_play_info(params).await?;
+        match OriginalPlayInfo::combined(&response, requested_qn)? {
+            Some(info) => Ok(info),
+            None => self.get_hls_play_info(detail, requested_qn).await,
+        }
+    }
+
+    pub async fn get_same_quality_hls(
+        &self,
+        detail: &LiveRoomDetail,
+        quality: &LivePlayQuality,
+    ) -> AppResult<Vec<PlayUrl>> {
+        let qn = quality
+            .data
+            .as_i64()
+            .filter(|qn| *qn > 0)
+            .ok_or_else(|| Self::parse_err("直播画质无效"))?;
+        let mut params = hls_play_info_params(&detail.room_id);
+        params.insert("qn".into(), qn.to_string());
+        let response = self.get_room_play_info(params).await?;
+        api::parse_same_quality_hls(&response, qn)
     }
 }
 
@@ -305,6 +385,14 @@ fn hls_play_info_params(room_id: &str) -> BTreeMap<String, String> {
         ("codec".into(), "0".into()),
         ("platform".into(), "web".into()),
     ])
+}
+
+fn live_play_info_params(room_id: &str, requested_qn: i64) -> BTreeMap<String, String> {
+    let mut params = hls_play_info_params(room_id);
+    params.insert("protocol".into(), "0,1".into());
+    params.insert("format".into(), "0,1,2".into());
+    params.insert("qn".into(), requested_qn.to_string());
+    params
 }
 
 #[async_trait::async_trait]
@@ -487,15 +575,191 @@ mod tests {
         root["data"]["playurl_info"]["playurl"]["stream"][0]["format"][0]["codec"][0]["current_qn"] =
             Value::Number(250.into());
         let response = root.to_string();
-        let info = OriginalPlayInfo {
-            qualities: parse_play_qualities(&response).unwrap(),
-            response,
-        };
+        let info = OriginalPlayInfo::hls_only(&response, OriginalPlayInfo::QN).unwrap();
 
         let urls = info.sources_for(&info.qualities[0]);
         assert_eq!(urls.len(), 2);
         assert!(urls.iter().all(|url| url.protocol == PlaybackProtocol::Hls));
         assert!(info.sources_for(&info.qualities[2]).is_empty());
+        assert!(!info.allows_direct_hls(&info.qualities[0]));
+        assert!(info.direct_flv_for(&info.qualities[0]).is_empty());
+    }
+
+    #[test]
+    fn combined_play_info_keeps_the_requested_quality_and_avc() {
+        let params = live_play_info_params("123", 400);
+        assert_eq!(params["room_id"], "123");
+        assert_eq!(params["protocol"], "0,1");
+        assert_eq!(params["format"], "0,1,2");
+        assert_eq!(params["codec"], "0");
+        assert_eq!(params["qn"], "400");
+        assert_eq!(params["platform"], "web");
+    }
+
+    fn combined_response() -> Value {
+        let mut root: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/bilibili_play_info.json"
+        )))
+        .unwrap();
+        let streams = &mut root["data"]["playurl_info"]["playurl"]["stream"];
+        streams[0]["format"][0]["codec"][0]["current_qn"] = 400.into();
+        let hls = |name: &str| {
+            serde_json::json!({
+                "format_name": name,
+                "codec": [{
+                    "codec_name": "avc", "accept_qn": [400, 250], "current_qn": 400,
+                    "base_url": "/live/index.m3u8",
+                    "url_info": [{"host": "https://cdn.example", "extra": "?expires=1"}]
+                }]
+            })
+        };
+        streams.as_array_mut().unwrap().push(serde_json::json!({
+            "protocol_name": "http_hls", "format": [hls("fmp4"), hls("ts")]
+        }));
+        root
+    }
+
+    #[test]
+    fn combined_response_uses_hls_qualities_and_stable_separate_flv_ids() {
+        let mut root = combined_response();
+        let info = OriginalPlayInfo::combined(&root.to_string(), 400)
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.qualities.len(), 2);
+        assert_eq!(info.qualities[0].quality, "蓝光");
+        assert_eq!(info.qualities[1].quality, "超清");
+        assert_eq!(info.hls[0].source_id, "bilibili:ts:https://cdn.example");
+        assert_eq!(info.hls[1].source_id, "bilibili:fmp4:https://cdn.example");
+        assert!(
+            info.hls
+                .iter()
+                .all(|url| url.protocol == PlaybackProtocol::Hls)
+        );
+        let direct = info.direct_flv_for(&info.qualities[0]);
+        assert_eq!(direct.len(), 2);
+        assert_eq!(direct[0].protocol, PlaybackProtocol::Flv);
+        assert!(!direct[0].url.contains("mcdn"));
+        assert!(direct[0].source_id.starts_with("bilibili:flv:https://"));
+        assert!(!direct[0].source_id.contains('?'));
+        assert!(info.direct_flv_for(&info.qualities[1]).is_empty());
+        let flv =
+            &mut root["data"]["playurl_info"]["playurl"]["stream"][0]["format"][0]["codec"][0];
+        flv["base_url"] = "/live/changed.flv".into();
+        flv["url_info"][0]["extra"] = "?expires=2".into();
+        let rotated = OriginalPlayInfo::combined(&root.to_string(), 400)
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct[0].source_id, rotated.direct_flv[0].source_id);
+        assert_ne!(direct[0].url, rotated.direct_flv[0].url);
+    }
+
+    #[test]
+    fn direct_hls_requires_matching_actual_quality_even_on_hls_only_retry() {
+        for (current_qn, eligible) in [
+            (400.into(), true),
+            (250.into(), false),
+            (Value::Null, false),
+            ("invalid".into(), false),
+        ] {
+            let mut root = combined_response();
+            let streams = &mut root["data"]["playurl_info"]["playurl"]["stream"];
+            streams[0]["format"][0]["codec"][0]["current_qn"] = 250.into();
+            streams[1]["format"][0]["codec"][0]["current_qn"] = current_qn;
+            let combined = OriginalPlayInfo::combined(&root.to_string(), 400)
+                .unwrap()
+                .unwrap();
+            root["data"]["playurl_info"]["playurl"]["stream"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            let retry = OriginalPlayInfo::hls_only(&root.to_string(), 400).unwrap();
+            for info in [combined, retry] {
+                assert_eq!(info.allows_direct_hls(&info.qualities[0]), eligible);
+                assert!(!info.allows_direct_hls(&info.qualities[1]));
+                assert!(info.direct_flv_for(&info.qualities[0]).is_empty());
+                assert_eq!(info.sources_for(&info.qualities[0]).len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn empty_hls_candidates_do_not_allow_direct_playback() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/bilibili_play_info.json"
+        ));
+        let info = OriginalPlayInfo::hls_only(raw, 10000).unwrap();
+        assert!(info.requested(&info.qualities[0]));
+        assert!(info.sources_for(&info.qualities[0]).is_empty());
+        assert!(!info.allows_direct_hls(&info.qualities[0]));
+    }
+
+    #[test]
+    fn invalid_or_missing_flv_preserves_hls_without_another_request() {
+        for (field, replacement) in [
+            ("/0", Value::Null),
+            ("/0/protocol_name", "http_hls".into()),
+            ("/0/format/0/format_name", "ts".into()),
+            ("/0/format/0/codec/0/codec_name", "hevc".into()),
+            ("/0/format/0/codec/0/current_qn", 250.into()),
+            ("/0/format/0/codec/0/current_qn", Value::Null),
+            ("/1/format/0/codec/0/current_qn", 250.into()),
+            ("/0/format/0/codec/0/base_url", "".into()),
+            (
+                "/0/format/0/codec/0/url_info",
+                serde_json::json!([
+                    {"host":"rtmp://cdn.example"}, {"host":"https://user@cdn.example"}, {"host":""}
+                ]),
+            ),
+        ] {
+            let mut root = combined_response();
+            let streams = &mut root["data"]["playurl_info"]["playurl"]["stream"];
+            *streams.pointer_mut(field).unwrap() = replacement;
+            let info = OriginalPlayInfo::combined(&root.to_string(), 400)
+                .unwrap()
+                .unwrap();
+            assert!(info.direct_flv.is_empty(), "{field}");
+            assert_eq!(info.hls.len(), 2);
+        }
+    }
+
+    #[test]
+    fn only_malformed_or_missing_hls_allows_a_combined_query_fallback() {
+        let mut root = combined_response();
+        root["data"]["playurl_info"]["playurl"]["stream"][1] = Value::Null;
+        for raw in ["not json", "{}", &root.to_string()] {
+            assert!(OriginalPlayInfo::combined(raw, 400).unwrap().is_none());
+        }
+        for data in [
+            serde_json::json!({"live_status":0}),
+            serde_json::json!({"live_status":2}),
+            serde_json::json!({"is_locked":true}),
+            serde_json::json!({"is_hidden":true}),
+        ] {
+            let raw = serde_json::json!({"data":data}).to_string();
+            assert!(OriginalPlayInfo::combined(&raw, 400).is_err());
+        }
+    }
+
+    #[test]
+    fn hls_recovery_uses_actual_quality_without_changing_legacy_selection() {
+        let mut root = combined_response();
+        root["data"]["playurl_info"]["playurl"]["stream"][1]["format"][0]["codec"][0]["current_qn"] =
+            250.into();
+        let raw = root.to_string();
+        let hls = api::parse_same_quality_hls(&raw, 400).unwrap();
+        assert_eq!(hls.len(), 1);
+        assert_eq!(hls[0].source_id, "bilibili:ts:https://cdn.example");
+        let error = api::parse_same_quality_hls(&raw, 10000).err().unwrap();
+        assert_eq!(error.code, "bilibili_same_quality_hls_unavailable");
+        let mut offline = root.clone();
+        offline["data"]["live_status"] = 0.into();
+        let offline_error = api::parse_same_quality_hls(&offline.to_string(), 10000)
+            .err()
+            .unwrap();
+        assert_eq!(offline_error.code, "bilibili_not_live");
+        assert_eq!(parse_hls_play_urls_prefer_ts(&raw).unwrap().len(), 2);
     }
 
     #[tokio::test]

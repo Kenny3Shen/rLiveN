@@ -712,7 +712,15 @@ pub fn parse_play_qualities(raw: &str) -> AppResult<Vec<LivePlayQuality>> {
     let root = parse_play_root(raw, "play qualities")?;
     let data = root.get("data").unwrap_or(&Value::Null);
     let playurl = read_playurl(&root)?;
+    let codec = playurl.pointer("/stream/0/format/0/codec/0");
+    play_qualities(data, playurl, codec)
+}
 
+fn play_qualities(
+    data: &Value,
+    playurl: &Value,
+    codec: Option<&Value>,
+) -> AppResult<Vec<LivePlayQuality>> {
     let mut qualities_map: BTreeMap<i64, String> = BTreeMap::new();
     if let Some(desc) = playurl.get("g_qn_desc").and_then(|d| d.as_array()) {
         for item in desc {
@@ -722,8 +730,8 @@ pub fn parse_play_qualities(raw: &str) -> AppResult<Vec<LivePlayQuality>> {
         }
     }
 
-    let accepted: Vec<i64> = playurl
-        .pointer("/stream/0/format/0/codec/0/accept_qn")
+    let accepted: Vec<i64> = codec
+        .and_then(|codec| codec.get("accept_qn"))
         .and_then(|a| a.as_array())
         .map(|arr| arr.iter().map(as_i64).collect())
         .unwrap_or_default();
@@ -778,76 +786,148 @@ pub fn parse_play_urls(raw: &str) -> AppResult<Vec<PlayUrl>> {
 /// `source_id` 只由 CDN origin 与上游格式组成，不包含会轮换的路径或 query。
 /// 供 HLS 直播客户端使用，旧宿主的 [`parse_play_urls`] 顺序不变。
 pub fn parse_hls_play_urls_prefer_ts(raw: &str) -> AppResult<Vec<PlayUrl>> {
-    parse_play_urls_ordered(raw, PlayUrlOrder::PreferTs)
+    parse_play_urls_ordered(raw, PlayUrlOrder::PreferTs(None))
+}
+
+pub(super) fn parse_same_quality_hls(raw: &str, qn: i64) -> AppResult<Vec<PlayUrl>> {
+    let root = parse_play_root(raw, "same quality hls")?;
+    let data = root.get("data").unwrap_or(&Value::Null);
+    let playurl = read_playurl(&root)?;
+    let has_quality = qn > 0 && hls_codecs(playurl).any(|codec| as_i64(&codec["current_qn"]) == qn);
+    if !has_quality {
+        let unavailable = play_info_unavailable(data);
+        if unavailable.code != "bilibili_play_info" {
+            return Err(unavailable);
+        }
+        return Err(AppError::new(
+            "bilibili_same_quality_hls_unavailable",
+            "B 站暂未提供当前画质的 HLS 线路，请切换画质或刷新后重试。",
+        )
+        .with_site("bilibili"));
+    }
+    play_urls(data, playurl, PlayUrlOrder::PreferTs(Some(qn)))
 }
 
 #[derive(Clone, Copy)]
 enum PlayUrlOrder {
     Upstream,
-    PreferTs,
+    PreferTs(Option<i64>),
+    DirectFlv(i64),
 }
 
 fn parse_play_urls_ordered(raw: &str, order: PlayUrlOrder) -> AppResult<Vec<PlayUrl>> {
     let root = parse_play_root(raw, "play urls")?;
     let data = root.get("data").unwrap_or(&Value::Null);
     let playurl = read_playurl(&root)?;
-    let mut candidates: Vec<PlayUrlCandidate> = Vec::new();
+    play_urls(data, playurl, order)
+}
 
-    let streams = playurl
-        .get("stream")
-        .and_then(|s| s.as_array())
-        .cloned()
-        .unwrap_or_default();
-    for stream in streams {
-        if matches!(order, PlayUrlOrder::PreferTs)
-            && stream["protocol_name"].as_str() != Some("http_hls")
-        {
+fn play_codecs(playurl: &Value) -> impl Iterator<Item = (&str, &str, &Value)> {
+    playurl["stream"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|stream| {
+            let protocol = stream["protocol_name"].as_str().unwrap_or_default();
+            stream["format"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(move |format| {
+                    let name = format["format_name"].as_str().unwrap_or_default();
+                    format["codec"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(move |codec| (protocol, name, codec))
+                })
+        })
+}
+
+fn hls_codecs(playurl: &Value) -> impl Iterator<Item = &Value> {
+    play_codecs(playurl).filter_map(|(protocol, name, codec)| {
+        (protocol == "http_hls" && matches!(name, "ts" | "fmp4")).then_some(codec)
+    })
+}
+
+pub(super) enum PlayInfoRequest {
+    HlsOnly,
+    Combined,
+}
+
+pub(super) fn parse_live_play_info(
+    raw: &str,
+    requested_qn: i64,
+    request: PlayInfoRequest,
+) -> AppResult<super::OriginalPlayInfo> {
+    let root = parse_play_root(raw, "live play info")?;
+    let data = &root["data"];
+    let playurl = read_playurl(&root)?;
+    let mut codecs = hls_codecs(playurl).peekable();
+    let quality_codec = match request {
+        PlayInfoRequest::HlsOnly => playurl.pointer("/stream/0/format/0/codec/0"),
+        PlayInfoRequest::Combined => codecs.peek().copied(),
+    };
+    let qualities = play_qualities(data, playurl, quality_codec)?;
+    let hls = play_urls(data, playurl, PlayUrlOrder::PreferTs(None));
+    let hls = match request {
+        PlayInfoRequest::HlsOnly => hls.unwrap_or_default(),
+        PlayInfoRequest::Combined => hls?,
+    };
+    let hls_matches_request = !hls.is_empty()
+        && requested_qn > 0
+        && codecs.all(|codec| as_i64(&codec["current_qn"]) == requested_qn);
+    let direct_flv = if matches!(request, PlayInfoRequest::Combined) && hls_matches_request {
+        play_urls(data, playurl, PlayUrlOrder::DirectFlv(requested_qn))?
+    } else {
+        Vec::new()
+    };
+    Ok(super::OriginalPlayInfo {
+        qualities,
+        requested_qn,
+        hls,
+        hls_matches_request,
+        direct_flv,
+    })
+}
+
+fn play_urls(data: &Value, playurl: &Value, order: PlayUrlOrder) -> AppResult<Vec<PlayUrl>> {
+    let mut candidates: Vec<PlayUrlCandidate> = Vec::new();
+    for (protocol, format_name, codec) in play_codecs(playurl) {
+        let eligible = match order {
+            PlayUrlOrder::Upstream => true,
+            PlayUrlOrder::PreferTs(qn) => {
+                protocol == "http_hls"
+                    && matches!(format_name, "ts" | "fmp4")
+                    && qn.is_none_or(|qn| qn > 0 && as_i64(&codec["current_qn"]) == qn)
+            }
+            PlayUrlOrder::DirectFlv(qn) => {
+                protocol == "http_stream"
+                    && format_name == "flv"
+                    && codec["codec_name"] == "avc"
+                    && as_i64(&codec["current_qn"]) == qn
+            }
+        };
+        if !eligible {
             continue;
         }
-        let formats = stream
-            .get("format")
-            .and_then(|f| f.as_array())
-            .cloned()
-            .unwrap_or_default();
-        for format in formats {
-            let format_name = as_str(format.get("format_name").unwrap_or(&Value::Null));
-            if matches!(order, PlayUrlOrder::PreferTs)
-                && !matches!(format_name.as_str(), "ts" | "fmp4")
-            {
+        let base_url = as_str(&codec["base_url"]);
+        for url_item in codec["url_info"].as_array().into_iter().flatten() {
+            let host = as_str(&url_item["host"]);
+            let extra = as_str(&url_item["extra"]);
+            if host.trim().is_empty() || base_url.trim().is_empty() {
                 continue;
             }
-            let codecs = format
-                .get("codec")
-                .and_then(|c| c.as_array())
-                .cloned()
-                .unwrap_or_default();
-            for codec in codecs {
-                let base_url = as_str(codec.get("base_url").unwrap_or(&Value::Null));
-                let url_list = codec
-                    .get("url_info")
-                    .and_then(|u| u.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for url_item in url_list {
-                    let host = as_str(url_item.get("host").unwrap_or(&Value::Null));
-                    let extra = as_str(url_item.get("extra").unwrap_or(&Value::Null));
-                    // 缺 host 或 base_url 的条目拼不出可用地址：空串、空白或仅
-                    // `extra` 里的 query 都不是线路，直接跳过；有效条目拼接保持原样。
-                    if host.trim().is_empty() || base_url.trim().is_empty() {
-                        continue;
-                    }
-                    candidates.push(PlayUrlCandidate {
-                        url: format!("{host}{base_url}{extra}"),
-                        format_name: format_name.clone(),
-                    });
-                }
-            }
+            candidates.push(PlayUrlCandidate {
+                url: format!("{host}{base_url}{extra}"),
+                format_name: format_name.to_owned(),
+            });
         }
     }
 
     // 上游给了 playurl 对象却没有可用线路时同样不能静默返回空列表：
     // 明确未开播/轮播给出分类错误，其余保持可重试的通用错误。
-    if candidates.is_empty() {
+    if candidates.is_empty() && !matches!(order, PlayUrlOrder::DirectFlv(_)) {
         let error = play_info_unavailable(data);
         log_play_info_failure(data, "object", "object", &error.code);
         return Err(error);
@@ -857,8 +937,8 @@ fn parse_play_urls_ordered(raw: &str, order: PlayUrlOrder) -> AppResult<Vec<Play
     // `Upstream` 只做原有的 mcdn 排序，旧宿主行为保持不变。
     candidates.sort_by(|a, b| {
         let format_order = match order {
-            PlayUrlOrder::Upstream => std::cmp::Ordering::Equal,
-            PlayUrlOrder::PreferTs => {
+            PlayUrlOrder::Upstream | PlayUrlOrder::DirectFlv(_) => std::cmp::Ordering::Equal,
+            PlayUrlOrder::PreferTs(_) => {
                 play_format_priority(&a.format_name).cmp(&play_format_priority(&b.format_name))
             }
         };
@@ -882,8 +962,8 @@ fn parse_play_urls_ordered(raw: &str, order: PlayUrlOrder) -> AppResult<Vec<Play
         .filter_map(|(index, candidate)| {
             let source_id = match order {
                 PlayUrlOrder::Upstream => format!("bilibili:{}", index + 1),
-                PlayUrlOrder::PreferTs => {
-                    anonymous_hls_source_id(&candidate.format_name, &candidate.url)?
+                PlayUrlOrder::PreferTs(_) | PlayUrlOrder::DirectFlv(_) => {
+                    anonymous_source_id(&candidate.format_name, &candidate.url)?
                 }
             };
             let play_url = PlayUrl::inferred(
@@ -893,25 +973,28 @@ fn parse_play_urls_ordered(raw: &str, order: PlayUrlOrder) -> AppResult<Vec<Play
                 candidate.url,
                 headers.clone(),
             );
-            Some(if matches!(order, PlayUrlOrder::PreferTs) {
-                play_url.with_protocol(PlaybackProtocol::Hls)
-            } else {
-                play_url
+            Some(match order {
+                PlayUrlOrder::Upstream => play_url,
+                PlayUrlOrder::PreferTs(_) => play_url.with_protocol(PlaybackProtocol::Hls),
+                PlayUrlOrder::DirectFlv(_) => play_url.with_protocol(PlaybackProtocol::Flv),
             })
         })
         .collect())
 }
 
-/// 匿名 HLS 线路身份：只由 CDN origin 与上游明确格式组成。
+/// 匿名线路身份：只由 CDN origin 与上游明确格式组成。
 ///
 /// Bilibili 的 `base_url` 路径与 query 会在短时间内轮换，不能参与线路身份；
 /// 同一 origin 下的 TS 与 fMP4 也必须区分，避免重新解析后误选另一个格式。
-fn anonymous_hls_source_id(format_name: &str, raw_url: &str) -> Option<String> {
+fn anonymous_source_id(format_name: &str, raw_url: &str) -> Option<String> {
     let format_name = format_name.to_ascii_lowercase();
-    if !matches!(format_name.as_str(), "ts" | "fmp4") {
+    if !matches!(format_name.as_str(), "ts" | "fmp4" | "flv") {
         return None;
     }
     let url = reqwest::Url::parse(raw_url).ok()?;
+    if format_name == "flv" && (!url.username().is_empty() || url.password().is_some()) {
+        return None;
+    }
     matches!(url.scheme(), "http" | "https").then(|| {
         format!(
             "bilibili:{format_name}:{}",

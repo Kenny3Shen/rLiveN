@@ -1,6 +1,6 @@
 [package]
 name = "rlive-native"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 publish = false
 
@@ -60,6 +60,15 @@ nsh-core = { version = "=0.12.0", features = ["declarations"] }
 rlive-history = { path = "../../crates/rlive-history", features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
+libloading = "0.8.9"
+nsh-platform-windows = { version = "=0.12.0", default-features = false }
+windows = { version = "0.62", features = [
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_DirectComposition",
+  "Win32_Graphics_Dxgi_Common",
+] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Media_Audio",

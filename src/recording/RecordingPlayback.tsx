@@ -38,6 +38,7 @@ const TRACK_BYTE_LIMIT = 32 * 1024 * 1024;
 const PLAYBACK_RATES = [0.25, 0.5, 1.0, 1.5, 2.0];
 const STAGE_TAP_INTERVAL_MS = 200;
 const REPLAY_SEEK_STEP = 5;
+const REPLAY_SLIDER_STEP = 0.25;
 const protocolLabels: Record<string, string> = { flv: "FLV", hls: "HLS", mpeg_ts: "MPEG-TS", native: "原生" };
 let nextReplayKey = 0;
 
@@ -203,6 +204,11 @@ export function RecordingPlayback(props: {
   }
 
   const visiblePosition = () => dragging() ?? position();
+  const sliderPosition = () => {
+    const seconds = visiblePosition();
+    if (platform.os !== "windows" || !paused() || seconds >= duration()) return seconds;
+    return Math.round(seconds / REPLAY_SLIDER_STEP) * REPLAY_SLIDER_STEP;
+  };
   const displayedEndTime = () => showTotal()
     ? formatPlaybackTime(duration())
     : `-${formatPlaybackTime(duration() - visiblePosition())}`;
@@ -328,6 +334,7 @@ export function RecordingPlayback(props: {
               return (
                 <PlaybackVideo
                   mode="vod"
+                  recording
                   testID="recording-playback-video"
                   ref={(node) => { video = node; }}
                   class="absolute inset-0 size-full object-contain"
@@ -457,8 +464,8 @@ export function RecordingPlayback(props: {
                 <Slider
                   min={0}
                   max={Math.max(1, duration())}
-                  step={0.25}
-                  value={visiblePosition()}
+                  step={REPLAY_SLIDER_STEP}
+                  value={sliderPosition()}
                   disabled={!canControl() || duration() <= 0}
                   accessibilityLabel="录制回放进度"
                   class="group min-w-16 flex-1"

@@ -54,7 +54,14 @@ fn measure() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|_| "无法启动观测")?;
-    let session = runtime.block_on(Live::open_room(site.clone(), room.clone(), None, None, None))?;
+    let session = runtime.block_on(Live::open_room(
+        site.clone(),
+        room.clone(),
+        None,
+        None,
+        None,
+        None,
+    ))?;
     let url = session.playback_url.ok_or("房间未开播或没有可用流")?;
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../integration/media-probe/Measure-Live.ps1");

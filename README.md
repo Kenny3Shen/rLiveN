@@ -42,8 +42,9 @@
 
 ## 为什么选择 rLiveN
 
-- **纯原生单进程体验**：使用 NSH 平台原生视图与系统媒体运行时，不依赖浏览器内核或 WebView2。相比旧版 Tauri + WebView2（rLive 9.8.0），Windows 启动至控件就绪提速 **77.7%**，直播播放工作集内存降低 **73.1%**（仅约 **197 MiB**），整机 CPU 占用减半。
-- **真实媒体时钟与零转码中继**：Rust 本机回环流中继统一处理代理路由、FLV 关键帧拼接转 HLS 与 B 站 DASH 字节区间映射 fMP4，全程流复制不重编码；仅在媒体时钟实际正向推进后确认起播、记录历史与切换封面过渡。
+- **原生播放**：使用 NSH 平台原生视图，不依赖浏览器内核或 WebView2。Windows 直播间、卡片预览、IPTV 和录制回放优先使用 libmpv，播放器后端不可用时回退至 NSH `Video`。Android 继续使用 Media3。
+- **B 站直播直连**：Windows 使用 libmpv 时，符合条件的匿名直播间自动选线优先直读 HTTP-FLV，其次直读同画质 HLS（fMP4 或 TS），两者都不建本机中继、不启动外部 FFmpeg。直连失败后使用同画质 HLS 中继。登录播放、预览和语音字幕仍走中继。详见[选路与实测](docs/zh/播放器技术文档.md#b-站直播直连)。
+- **真实媒体时钟与零转码中继**：只在媒体时钟正向推进后确认起播。需要中继的来源仍由 Rust 处理代理路由、FLV 关键帧拼接转 HLS 与 B 站 DASH 字节区间映射 fMP4，流复制不重编码。
 - **一站式观看、录制与无障碍理解**：同时覆盖 7 大直播平台、B 站与 AcFun 点播、短视频舞台、自定义 M3U IPTV、后台自动录制（含弹幕轨与 ASS 导出）及设备端本地 AI 语音字幕。
 - **双端协同与隐私留存本机**：所有账号凭据、观看记录和分组存储于本机 SQLite；支持从旧版 rLive 自动无损迁移，支持局域网配对与电脑到手机扫码加密同步（可选加密携带 Web Cookie）。
 
@@ -114,6 +115,8 @@
 
 ## 性能与资源占用
 
+以下 Windows 播放数据来自迁移前的 NSH `Video`，不代表 libmpv 的起播耗时或资源占用。
+
 直播飘屏在每秒输入 200 条纯文字消息的独立压测中，Windows 200 Hz 实机的 NSH 帧率均值为 **199.70 FPS**，Android 60 Hz 真机的应用主层呈现均值为 **59.93 FPS**。这不是视频解码帧率。起播仍以媒体时钟推进确认，不以拿到流地址或首包计时。详细环境、资源开销和复现步骤见 [性能实测报告](docs/zh/性能实测.md)。
 
 <div align="center">
@@ -150,7 +153,7 @@
 
 | 平台 | 直播浏览与取流 | 在线视频 / 其他内容 | 账号登录与增值能力 | 弹幕与互动能力 |
 | --- | --- | --- | --- | --- |
-| <img src="assets/site-logos/bilibili.svg" width="16" height="16" alt="" /> **[哔哩哔哩](docs/zh/哔哩哔哩平台API文档.md)** | 推荐（优先 App 授权）、分区、搜索；HLS 原画多线路 | 推荐、热门、番剧、影视、短视频（Story）、单集下载 | 一次扫码同时获取 Web + App 授权，支持手动填 Cookie | 游客/登录接收（含表情与 SC），Web 登录后可发送直播与视频弹幕 |
+| <img src="assets/site-logos/bilibili.svg" width="16" height="16" alt="" /> **[哔哩哔哩](docs/zh/哔哩哔哩平台API文档.md)** | 推荐（优先 App 授权）、分区、搜索；Windows 匿名 FLV 与 HLS 直连、HLS 原画多线路 | 推荐、热门、番剧、影视、短视频（Story）、单集下载 | 一次扫码同时获取 Web + App 授权，支持手动填 Cookie | 游客/登录接收（含表情与 SC），Web 登录后可发送直播与视频弹幕 |
 | <img src="assets/site-logos/douyu.svg" width="16" height="16" alt="" /> **[斗鱼](docs/zh/斗鱼平台API文档.md)** | 推荐、分区、搜索；纯 Rust 签名链，FLV 转本机 HLS | — | 扫码或手动填写 Cookie；支持按账号开启**自动签到** | 游客/登录接收，登录后可发送弹幕 |
 | <img src="assets/site-logos/huya.svg" width="16" height="16" alt="" /> **[虎牙](docs/zh/虎牙平台API文档.md)** | 推荐、分区、搜索，多线路清晰度解析；FLV 转本机 HLS | — | 扫码或手动填写 Cookie（凭据仅发往官方房间页） | 游客/登录接收（TARS 协议），登录后可发送弹幕 |
 | <img src="assets/site-logos/douyin-colors.svg" width="16" height="16" alt="" /> **[抖音](docs/zh/抖音平台API文档.md)** | 公开推荐首屏、数字房号或链接直达；HLS 播放 | — | 手动填写 Cookie（备用匿名请求严格隔离凭据） | 游客/登录接收，登录后可发送并等待平台回执确认 |
@@ -178,7 +181,7 @@
 
 | 平台 | 安装包 | 安装与运行说明 |
 | --- | --- | --- |
-| **Windows x64**（Win 10 1809+ / Win 11） | `rLiveN.zip` | 完整解压便携包后直接运行 `rLiveN.exe`，请保留同目录下的 `nsh/` 与录制用 FFmpeg DLL。 |
+| **Windows x64**（Win 10 1809+ / Win 11） | `rLiveN.zip` | 完整解压便携包后运行 `rLiveN.exe`，保留同目录下的 `nsh/`、`libmpv-2.dll`、录制用 FFmpeg DLL 及许可文件。 |
 | **Android 8.0 及以上** | `rLiveN.apk` | 单一 APK 同时包含 `arm64-v8a` 与 `x86_64` 原生库，下载到设备后直接安装。 |
 
 - **应用内更新与 OTA**：每个正式版都提供整包，仅界面代码和资源变更时可额外提供签名 OTA。应用启动时自动检查更新，Windows 整包和 OTA 均支持增量补丁。Windows 发现新版时会弹窗提示（也可稍后从左侧导航栏的「升级」或「设置 → 关于 rLiveN」继续），支持应用内下载并一键重启启用/安装；Android 的 OTA 更新在下次启动生效，整包更新支持按设备架构在应用内校验下载并调起系统安装器（清单回退链接仍可由浏览器下载）。需要试用未发布构建时，可按 [发布流程](docs/zh/发布流程.md) 从 GitHub Actions 下载产物。
@@ -205,7 +208,7 @@
 
 项目基于 [Native Shell](https://nsh.dev/) `0.12.0` 的 mixed 脚手架，仓库可完全独立编译，无需检出旧版工程，也无需安装任何 npm 依赖。
 
-- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.12.0 与精简 FFmpeg SDK，在隔离数据目录下运行 `nsh run --target windows`。
+- **Windows 调试**：按 [构建指南](BUILD.md) 准备 Rust（MSVC）、PowerShell 7、NSH 0.12.0、libmpv 0.42.0 和精简 FFmpeg SDK，运行 `nsh run --target windows`。
 - **Android 调试**：按 [Android 调试指南](docs/zh/Android调试.md) 在 Linux 或 WSL 中配置 Android SDK / NDK，编译原生依赖后运行 `scripts/run-android.sh`。
 - **发行打包**：正式版仅由 GitHub Actions 自动编译、校验并签名发布，流程详见 [发布流程](docs/zh/发布流程.md)。
 
@@ -218,3 +221,5 @@
 rLiveN 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。除协议第 2 条定义的排除方外，个人和组织均可按协议自由使用、复制、修改、分发和商业化本项目；分发、衍生作品和再许可须保留版权声明、授权声明及第 2 条限制条款。
 
 本协议不向 Anthropic, PBC、其关联公司及第 2 条列明的其他排除方授予任何权利。独立用户仍可为与 Anthropic 无关的自身目的自由选择工具或服务。项目所引用的第三方依赖、字体与图标各自遵循其原有许可条款。
+
+Windows 版动态链接 [mpv 0.42.0 官方 x64 LGPL 构建](https://github.com/mpv-player/mpv/releases/tag/v0.42.0)（LGPLv3）。来源及许可见随包的 `libmpv-README.txt` 和许可文件。

@@ -29,6 +29,7 @@ def native_change(path):
     return path.startswith(".cargo/") or path in {
         "Cargo.toml", "Cargo.lock", "nsh.lock", "scripts/nsh-windows.ps1",
         "scripts/prepare-android.sh", "scripts/prepare-windows-ffmpeg.ps1",
+        "scripts/prepare-windows-video.ps1", "scripts/prepare-windows-mpv.ps1",
         "scripts/build-android-qr-scanner.sh",
     }
 

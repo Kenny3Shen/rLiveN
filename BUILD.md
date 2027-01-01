@@ -22,9 +22,14 @@ nsh --version
 
 项目没有 npm 依赖，不需要安装或保留 `node_modules`。
 
-### Windows 后台视频
+### Windows 视频运行库
 
-首次启动前及更新 NSH 补丁后运行视频准备脚本，需 Git 和 Windows 自带的 `tar.exe`。WSL 同步和 `scripts/nsh-windows.ps1` 的构建入口会自动执行。脚本校验官方 `nsh-platform-windows 0.12.0` 源码，在 `.nsh/` 生成带 `.cargo/nsh-video.patch` 的构建副本，通过项目本地 `.cargo/config.toml` 使用它，不改 Cargo 缓存或已安装的 CLI。遇到自定义路径配置时先检查冲突。升级 NSH 时重新核对补丁、版本与源码校验值。
+首次启动前及更新视频依赖后运行 `scripts/prepare-windows-video.ps1`，需 Git 和 Windows 自带的 `tar.exe`。WSL 同步和 `scripts/nsh-windows.ps1` 的构建入口会自动执行。
+
+- 脚本调用 [prepare-windows-mpv.ps1](scripts/prepare-windows-mpv.ps1)，下载并校验 [mpv 0.42.0 官方 Windows x64 LGPL 构建](https://github.com/mpv-player/mpv/releases/tag/v0.42.0)。Debug 宿主从 `%LOCALAPPDATA%\rLiveN\build\libmpv-0.42.0\libmpv-2.dll` 加载，复用已校验的缓存，不查找 `PATH`，不需要安装 `mpv.exe`。
+- 为保留 NSH `Video` 的后台取帧行为，脚本校验官方 `nsh-platform-windows 0.12.0` 源码，在 `.nsh/` 生成带 `.cargo/nsh-video.patch` 的构建副本，通过项目本地 `.cargo/config.toml` 使用它，不改 Cargo 缓存或已安装的 CLI。遇到自定义路径配置时先检查冲突。升级 NSH 时重新核对补丁、版本与源码校验值。
+
+Windows 直播间、卡片预览、IPTV 和录制回放优先使用 libmpv。DLL 加载失败、接口不兼容或 D3D11 后端报错时，本机媒体地址可回退至 NSH `Video`。B 站 FLV 和 HLS 直连句柄仅供 libmpv 使用，后端故障时先换成同画质 HLS 中继，再按需回退至 NSH `Video`。对照测试可在启动前设置 `$env:RLIVE_WINDOWS_PLAYER = 'nsh'`；用 `Remove-Item Env:RLIVE_WINDOWS_PLAYER` 清除后重新启动宿主，热更新不会重新选择运行库。详见[直连与回退检查](integration/README.md#b-站直播直连与回退)。
 
 ### FFmpeg 精简范围
 

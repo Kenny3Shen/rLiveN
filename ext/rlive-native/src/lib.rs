@@ -35,6 +35,8 @@ mod live_cast;
 mod live_category_cache;
 #[cfg(any(target_os = "android", windows, test))]
 mod live_startup_cache;
+#[cfg(windows)]
+mod mpv;
 mod network;
 mod profile;
 mod qr_package;
@@ -69,8 +71,8 @@ pub use iptv::{
     IptvFavoriteGroup, IptvFavoriteLibrary, PlaybackProtocol,
 };
 pub use live::{
-    Live, LiveCategory, LivePreparedRoom, LiveRoomItem, LiveRoomPage, LiveRoomSession,
-    LiveRoomSource, LiveSubCategory,
+    Live, LiveCategory, LiveDirectProtocol, LivePlaybackRoute, LivePreparedRoom, LiveRoomItem,
+    LiveRoomPage, LiveRoomSession, LiveRoomSource, LiveSubCategory,
 };
 pub use live_captions::{LiveCaptionSnapshot, LiveCaptions};
 pub(crate) use network::run_network;
@@ -734,4 +736,10 @@ fn native(registry: &mut Registry) {
 #[native_components(android)]
 fn native_components(components: &nsh::Components) {
     media3_video::register(components);
+}
+
+#[cfg(windows)]
+#[native_components(windows)]
+fn windows_components(components: &nsh_platform_windows::Components) {
+    mpv::register(components);
 }

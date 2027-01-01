@@ -99,6 +99,7 @@ export type LiveApi = {
     quality: string | null,
     sourceId?: string | null,
     preferFmp4?: boolean,
+    route?: Native.LivePlaybackRoute,
   ) => Promise<LiveRoomSession>;
   closeRoom: (playbackUrl: string) => void;
   playbackLink?: (playbackUrl: string) => string | null;
@@ -119,7 +120,7 @@ export type LiveApi = {
   danmakuSendHistory?: LiveDanmakuSendHistoryApi;
   roomPreparation?: {
     prepare: (target: LiveRoomTarget, speculative?: boolean) => Promise<LivePreparedRoom>;
-    play: (token: string, target: LiveRoomTarget) => Promise<LiveRoomSession>;
+    play: (token: string, target: LiveRoomTarget, requireRelay?: boolean) => Promise<LiveRoomSession>;
     discard: (token: string) => void;
   };
 };
