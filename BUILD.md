@@ -69,4 +69,4 @@ cargo test --locked --manifest-path ext/rlive-native/Cargo.toml --test iptv_loca
 
 ## 发行产物
 
-Windows 发行版仅由 [GitHub Actions 工作流](.github/workflows/windows-release.yml) 编译和打包，本地不构建发行版。下载 CI 产物和发行前验收见[发布流程](docs/zh/发布流程.md)。
+Windows 发行版仅由 [GitHub Actions 工作流](.github/workflows/windows-release.yml) 编译和打包，本地不构建发行版。打包脚本检查实际发行宿主的 Cargo 依赖树，要求使用官方 `nsh-platform-windows 0.12.0`，拒绝旧视频补丁的本地路径覆盖。下载 CI 产物和发行前验收见[发布流程](docs/zh/发布流程.md)。

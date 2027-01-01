@@ -258,8 +258,8 @@ function Assert-ReleaseRunnerGraph(
             throw "release runner 依赖树缺少 $required：$treeLog"
         }
     }
-    if ($treeText -notmatch '(?m)^nsh-platform-windows v[^ ]+ \([^\r\n]*[\\/]\.nsh[\\/]nsh-platform-windows-[^)]+\)') {
-        throw "发行宿主未使用带后台视频修复的 NSH：$treeLog"
+    if ($treeText -match '(?m)^nsh-platform-windows (?!v0\.12\.0(?: \(\*\))?\r?$)') {
+        throw "发行宿主必须使用官方 nsh-platform-windows 0.12.0，不允许本地路径覆盖：$treeLog"
     }
 
     $reportPath = Join-Path $EvidenceDir "release-runner-$Stamp.json"
