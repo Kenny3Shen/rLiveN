@@ -72,7 +72,49 @@ test("首屏剩余不足预测窗口时只补一页", async () => {
   prefetch.resolve({ items: [card("b")], hasMore: true });
   await flush();
   expect(feed.current()?.id).toBe("b");
+  expect(feed.direction()).toBe(1);
+  expect(feed.lookaheadItem()).toBeUndefined();
+  expect(calls.length).toBe(2);
   expect(feed.waiting()).toBe(false);
+});
+
+test("剩余四条时提前补页，连续换片按实际滑动方向预取第二条", async () => {
+  const calls: Array<[string | null, boolean]> = [];
+  const pending = deferred<{ items: VideoCard[]; hasMore: boolean }>();
+  const feed = createShortsFeed("", () => true, {
+    fetcher: async (seed, more) => {
+      calls.push([seed, more]);
+      if (more) return pending.promise;
+      return { items: ["a", "b", "c", "d", "e", "f"].map((id) => card(id)), hasMore: true };
+    },
+  });
+  feed.start();
+  await flush();
+  feed.previous();
+  expect(feed.direction()).toBe(1);
+  expect(feed.lookaheadItem()?.id).toBe("c");
+  expect(calls).toEqual([[null, false]]);
+
+  feed.next();
+  expect(calls).toEqual([[null, false], ["f", true]]);
+  expect(feed.lookaheadItem()?.id).toBe("d");
+  feed.next();
+  feed.next();
+  feed.previous();
+  expect(feed.current()?.id).toBe("c");
+  expect(feed.direction()).toBe(-1);
+  expect(feed.lookaheadItem()?.id).toBe("a");
+  pending.resolve({ items: [card("g")], hasMore: false });
+  await flush();
+  expect(calls.length).toBe(2);
+  expect(feed.direction()).toBe(-1);
+  expect(feed.lookaheadItem()?.id).toBe("a");
+
+  feed.previous();
+  expect(feed.lookaheadItem()).toBeUndefined();
+  feed.next();
+  expect(feed.direction()).toBe(1);
+  expect(feed.lookaheadItem()?.id).toBe("e");
 });
 
 test("从当前片进入时立即展示，并用首屏请求补充去重后的队列", async () => {

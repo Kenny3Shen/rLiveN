@@ -146,6 +146,54 @@ test("短视频等待推荐、取流和缓冲时保留上下栏和进度条", as
   expect(app.enabled("role:adjustable[播放进度]")).toBe(false);
 });
 
+test("桌面短视频首片取流未完成时可连续滑入两条预取视频，复用播放器并丢弃迟到的首片", async () => {
+  let releaseFirst!: () => void;
+  const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const requests: string[] = [];
+  const closed: string[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "windows", width: 1280, height: 720, clock: {}, reducedMotion: false,
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.open": async (kind: string, id: string) => {
+        requests.push(id);
+        if (id === "BV1") await first;
+        return modules["rlive-native"]["Video.open"](kind, id);
+      },
+      "Video.close": (id: string) => { closed.push(id); },
+    } },
+  });
+  const opening = app.press("id:video-shorts-open");
+  await app.waitUntil(() => requests.length >= 3);
+  expect(requests).toEqual(["BV1", "BV2", "BV3"]);
+  expect(app.shows("id:shorts-info >> text:短片1")).toBe(true);
+  expect(app.shows("id:seekable-video")).toBe(false);
+
+  const player = (selector: string) => app.nativeProps(selector)!.props as {
+    playerId: number; src: string; paused: boolean; muted: boolean;
+  };
+  for (const index of [2, 3]) {
+    await app.dragAndHold("id:shorts-gestures", { x: 0, y: -180 });
+    const next = player("id:shorts-video-next");
+    expect(next.src).toBe(`https://example.test/BV${index}.mp4`);
+    expect(next.paused).toBe(true);
+    expect(next.muted).toBe(true);
+    await app.drop();
+    await app.waitFor(`id:shorts-info >> text:短片${index}`);
+    const current = player("id:seekable-video");
+    expect(current.playerId).toBe(next.playerId);
+    expect(current.src).toBe(next.src);
+    expect(current.paused).toBe(false);
+  }
+  releaseFirst();
+  await opening;
+  await app.waitUntil(() => closed.includes("BV1"));
+  expect(closed).toEqual(["BV1"]);
+  expect(requests).toEqual(["BV1", "BV2", "BV3"]);
+  expect(player("id:seekable-video").src).toBe("https://example.test/BV3.mp4");
+}, 15_000);
+
 test("手机短视频没有推荐时仍能从顶部返回", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,

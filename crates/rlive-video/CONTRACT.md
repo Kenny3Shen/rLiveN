@@ -357,17 +357,22 @@ export interface VideoModule {
     partId: string | null,
   ): Promise<VideoPlayerMeta>;
   subtitle(url: string): Promise<string>;
+  createOpenRequest(): number;
+  cancelOpen(id: number): void;
   open(
     kind: string,
     id: string,
     partId: string | null,
     quality: string | null,
+    requestId?: number | null,
   ): Promise<VideoPlayback>;
   close(sessionId: string): void;
 }
 ```
 
 `kind` 取值：`ugc`、`pgc`、`acfun`、`acfun-article`。
+
+短视频先同步调用 `createOpenRequest()` 取得一次性编号，再传给 `open`。`cancelOpen` 可在网络任务启动前或取流中撤销请求，重复调用无影响。它不关闭已经生成的播放会话；取消与成功返回同时发生时，调用方仍须对迟到结果调用 `close(sessionId)`。常规点播省略编号。
 
 `timelinePreview` 直接请求平台
 `https://api.bilibili.com/x/player/videoshot?index=1`，复用视频模块的代理、

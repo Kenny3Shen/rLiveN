@@ -19,6 +19,8 @@ export interface ShortsFeed {
   current: () => VideoCard | undefined;
   previousItem: () => VideoCard | undefined;
   nextItem: () => VideoCard | undefined;
+  direction: () => -1 | 1;
+  lookaheadItem: () => VideoCard | undefined;
   next: () => void;
   previous: () => void;
   hasPrevious: () => boolean;
@@ -33,6 +35,7 @@ export interface ShortsFeed {
 interface State {
   items: VideoCard[];
   index: number;
+  direction: -1 | 1;
   initialLoading: boolean;
   waiting: boolean;
   error: string;
@@ -41,7 +44,7 @@ interface State {
 }
 
 const DEFAULT_LIMIT = 24;
-const DEFAULT_PREFETCH_DISTANCE = 2;
+const DEFAULT_PREFETCH_DISTANCE = 4;
 const SEEN_LIMIT = 256;
 
 function playable(card: VideoCard): boolean {
@@ -62,6 +65,7 @@ export function createShortsFeed(
   const state = signal<State>({
     items: initial ? [initial] : [],
     index: 0,
+    direction: 1,
     initialLoading: false,
     waiting: false,
     error: "",
@@ -125,6 +129,7 @@ export function createShortsFeed(
       const advance = old.waiting && active() && page.added > 0;
       state.set({
         ...trimHistory(page.items, old.index + (advance ? 1 : 0)),
+        direction: advance ? 1 : old.direction,
         initialLoading: false,
         waiting: false,
         error: page.added ? "" : !page.items.length ? "没有可播放的短视频"
@@ -196,7 +201,7 @@ export function createShortsFeed(
     if (disposed || cancelWhenInactive()) return;
     const current = state();
     if (current.index + 1 < current.items.length) {
-      state.set({ ...current, ...trimHistory(current.items, current.index + 1), error: "", showError: false });
+      state.set({ ...current, ...trimHistory(current.items, current.index + 1), direction: 1, error: "", showError: false });
       ensurePrefetch();
       return;
     }
@@ -215,7 +220,7 @@ export function createShortsFeed(
     if (disposed || cancelWhenInactive()) return;
     const current = state();
     if (current.index <= 0) return;
-    state.set({ ...current, index: current.index - 1, waiting: false, showError: false });
+    state.set({ ...current, index: current.index - 1, direction: -1, waiting: false, showError: false });
   }
 
   function retry() {
@@ -254,6 +259,11 @@ export function createShortsFeed(
     nextItem: () => {
       const current = state();
       return current.items[current.index + 1];
+    },
+    direction: () => state().direction,
+    lookaheadItem: () => {
+      const current = state();
+      return current.items[current.index + 2 * current.direction];
     },
     next,
     previous,

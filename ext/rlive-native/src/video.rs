@@ -11,6 +11,7 @@ use rlive_live::models::live::SiteId;
 use rlive_settings::proxy::ProxyRoute;
 use rlive_stream_proxy::{DashTrack, MediaFormat};
 use rlive_video as source;
+use tokio::sync::oneshot;
 
 use crate::account::configured_site_session;
 use crate::network::{RELAY, media_client, open_media};
@@ -35,6 +36,37 @@ pub(crate) fn bind_player(id: u32, stop: impl FnOnce() + Send + 'static) {
     if let Some(stop) = previous {
         stop();
     }
+}
+
+static OPEN_REQUESTS: LazyLock<Mutex<HashMap<u32, Option<oneshot::Sender<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn open_request<T>(
+    request_id: Option<u32>,
+    task: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(id) = request_id else {
+        return task.await;
+    };
+    let cancelled = {
+        let mut requests = OPEN_REQUESTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let slot = requests
+            .get_mut(&id)
+            .filter(|slot| slot.is_none())
+            .ok_or("视频取流已取消")?;
+        let (cancel, cancelled) = oneshot::channel();
+        *slot = Some(cancel);
+        cancelled
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => Err("视频取流已取消".into()),
+        result = task => result,
+    };
+    Video::cancel_open(id);
+    result
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<PlaybackSession>>>> =
@@ -669,14 +701,34 @@ impl Video {
         .await
     }
 
-    /// 打开播放会话，只返回直连句柄或本机地址。
+    #[doc = "分配一次性取流编号，供可取消的打开请求使用。"]
+    pub fn create_open_request() -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        OPEN_REQUESTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(id, None);
+        id
+    }
+
+    #[doc = "撤销尚未开始或正在进行的取流，不关闭已返回的会话。"]
+    pub fn cancel_open(id: u32) {
+        OPEN_REQUESTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&id);
+    }
+
+    #[doc = "打开播放会话，只返回直连句柄或本机地址。可传入一次性取流编号支持取消。"]
     pub async fn open(
         kind: String,
         id: String,
         part_id: Option<String>,
         quality: Option<String>,
+        request_id: Option<u32>,
     ) -> Result<VideoPlayback, String> {
-        run_network(async move {
+        run_network(open_request(request_id, async move {
             let (route, cookie) = session(&kind).await?;
             let play = source::playback(
                 &kind,
@@ -689,7 +741,7 @@ impl Video {
             .await
             .map_err(error)?;
             open_playback(play, route, crate::live::direct::supports_platform()).await
-        })
+        }))
         .await
     }
 
@@ -863,6 +915,34 @@ fn stop_player_cancels_only_its_own_current_or_late_mount() {
     assert!(receive.try_recv().is_err());
     Video::stop_player(second);
     assert_eq!(receive.try_recv(), Ok(second));
+}
+
+#[tokio::test]
+async fn open_requests_cancel_before_or_during_resolution_and_retire_on_completion() {
+    let early = Video::create_open_request();
+    let pending = Video::create_open_request();
+    Video::cancel_open(early);
+    assert!(open_request(Some(early), async { Ok(()) }).await.is_err());
+
+    let mut opening = std::pin::pin!(open_request(
+        Some(pending),
+        std::future::pending::<Result<(), String>>()
+    ));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(opening.as_mut().poll(&mut context).is_pending());
+    Video::cancel_open(pending);
+    Video::cancel_open(pending);
+    assert!(matches!(
+        opening.poll(&mut context),
+        std::task::Poll::Ready(Err(_))
+    ));
+
+    let completed = Video::create_open_request();
+    assert_eq!(
+        open_request(Some(completed), async { Ok(42) }).await,
+        Ok(42)
+    );
+    assert!(!OPEN_REQUESTS.lock().unwrap().contains_key(&completed));
 }
 
 #[tokio::test]

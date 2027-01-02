@@ -1489,7 +1489,7 @@ test("短视频预载相邻画面，清屏保持舞台尺寸，评论停靠时�
   });
   await app.press("id:nav-video");
   const opening = app.press("id:video-shorts-open");
-  await app.waitUntil(() => opened.length === 1);
+  await app.waitUntil(() => opened.length >= 2);
   await app.waitFor("短片1");
   const moving = app.keyboard.press("down");
   await app.waitFor("短片2");

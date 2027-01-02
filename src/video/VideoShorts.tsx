@@ -51,6 +51,8 @@ export function VideoShorts(props: {
   const card = computed(feed.current);
   const prevCard = computed(feed.previousItem);
   const nextCard = computed(feed.nextItem);
+  const lookahead = computed(feed.lookaheadItem);
+  const direction = computed(feed.direction);
   const entries = computed(() => card() ? [card()!] : []);
   const clock = signal<PlaybackClock>({ position: 0, duration: 0, advanced: false, running: false, seeking: false, rate: 1 });
   const resume = linkedSignal(() => {
@@ -153,9 +155,13 @@ export function VideoShorts(props: {
     const item = card();
     const before = props.active ? prevCard() : undefined;
     const after = props.active ? nextCard() : undefined;
-    untracked(() => sessions.sync(item, before, after));
+    const ahead = props.active ? lookahead() : undefined;
+    const step = direction();
+    untracked(() => sessions.sync(item, before, after, ahead, step));
   });
   const playback = computed(() => sessions.get(card()));
+  const previousSrc = computed(() => sessions.get(prevCard())?.url);
+  const nextSrc = computed(() => sessions.get(nextCard())?.url);
   const started = computed(() => clock().advanced && playback()?.url ? card() : undefined);
 
   function onClock(current: PlaybackClock) {
@@ -265,8 +271,8 @@ export function VideoShorts(props: {
         hasPrevious={feed.hasPrevious()}
         waitingForNext={feed.waiting()}
         src={playback()?.url}
-        previousSrc={sessions.get(prevCard())?.url}
-        nextSrc={sessions.get(nextCard())?.url}
+        previousSrc={previousSrc()}
+        nextSrc={nextSrc()}
         resume={resume()}
         loadingLabel="正在加载短视频"
         error={!card() ? feed.error() : playback()?.error}
