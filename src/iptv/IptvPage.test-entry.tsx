@@ -30,7 +30,7 @@ const CHANNELS: IptvChannel[] = [
   {
     id: "headed",
     name: "带请求头的直播",
-    group: "新闻",
+    group: "新闻;Documentary;Entertainment;Lifestyle",
     logo: null,
     url: "https://example.com/headed.m3u8",
     protocol: "hls",

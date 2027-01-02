@@ -523,7 +523,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   {(item) => (
                     <ChipTab
                       label={item().value === "all" ? "全部频道" : item().value}
-                      fitLabel={isMobile}
+                      fitLabel
                       selected={effectiveGroup() === item().value}
                       testID={`iptv-group-${item().value}`}
                       onPress={() => setGroup(item().value)}

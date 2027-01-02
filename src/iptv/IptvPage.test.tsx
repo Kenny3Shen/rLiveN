@@ -224,6 +224,23 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   expect(app.storage().iptv_search_history).toBe('["直播"]');
 }, 15_000);
 
+test("IPTV 分类标签按内容宽度排列且不重叠", async () => {
+  const app = await openPage();
+  await app.waitFor("id:iptv-group-Documentary");
+  const labels = ["Documentary", "Entertainment", "Lifestyle"].map(
+    (group) => app.layout(`id:iptv-group-${group}-label`)!,
+  );
+  for (let index = 1; index < labels.length; index++) {
+    expect(labels[index].x).toBeGreaterThanOrEqual(labels[index - 1].x + labels[index - 1].width);
+  }
+  for (const group of ["Documentary", "Entertainment", "Lifestyle"]) {
+    const tab = app.layout(`id:iptv-group-${group}`)!;
+    const label = app.layout(`id:iptv-group-${group}-label`)!;
+    expect(tab.x).toBeLessThanOrEqual(label.x);
+    expect(tab.x + tab.width).toBeGreaterThanOrEqual(label.x + label.width);
+  }
+});
+
 test("手机频道卡片使用紧凑主行并在大字号下扩展高度", async () => {
   const app = await open("./IptvPage.test-entry.tsx", {
     platform: "android",
