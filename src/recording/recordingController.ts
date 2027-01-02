@@ -4,7 +4,6 @@ import type { AnchorFollowItem } from "../follow/types";
 import type { IptvChannel } from "../iptv/types";
 import { playbackHeaders } from "../iptvNative";
 import { isSiteId } from "../shared/siteId";
-import { readLivePlaybackLine } from "../live/playbackLinePreference";
 import type { LiveRoomTarget } from "../live/types";
 
 const ACTIVE_REFRESH_MS = 1000;
@@ -175,12 +174,10 @@ export function createRecordingController() {
           continueOnLeave: options.continueOnLeave,
         });
       }
-      const remembered = target.quality === undefined ? await readLivePlaybackLine(target.room) : null;
       return Recording.startLive({
         ...target.room,
         quality: target.quality,
-        sourceId: target.sourceId ?? remembered?.sourceId,
-        rememberedIndex: remembered?.index,
+        sourceId: target.sourceId,
         includeDanmaku: options.includeDanmaku,
         continueOnLeave: options.continueOnLeave,
         automatic: options.automatic,

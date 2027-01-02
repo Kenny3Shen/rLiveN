@@ -370,11 +370,7 @@ impl Live {
                 RoomPlaybackMode::Room,
                 quality.as_deref(),
                 requested_source_id.as_deref(),
-                PreparedSourcePreference::for_quality(
-                    prepared.provider.is_direct_bilibili(),
-                    requested_source_id.as_deref(),
-                    prefer_fmp4,
-                ),
+                prefer_fmp4 == Some(true),
                 route,
                 source_menu.as_deref(),
             )
@@ -406,7 +402,7 @@ impl Live {
                 RoomPlaybackMode::Preview,
                 None,
                 None,
-                None,
+                false,
                 None,
                 None,
             )
@@ -504,22 +500,15 @@ impl Live {
     /// 已完成的后台解析失败会在消费时正常重解析一次；消费时仍在进行的解析失败
     /// 则直接返回错误。
     ///
-    /// 偏好只用于这次首次进房：稳定线路 ID 优先，其次夹取保存的展示顺位；两者
-    /// 都无法定位时沿用上游默认优先级。偏好线路中继失败时，再尝试当前候选中的
-    /// 默认线路。
+    /// 每次进房按平台协议优先级自动选择第一条可用线路。
     pub async fn play_prepared_room(
         playback_token: String,
-        preferred_source_id: Option<String>,
-        preferred_source_index: Option<u32>,
         require_relay: Option<bool>,
     ) -> Result<LiveRoomSession, String> {
         let playback_token = playback_token.trim();
         if playback_token.is_empty() {
             return Err("进房凭据不能为空".into());
         }
-        let preferred_source_id = preferred_source_id
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty());
         let Some(stored) = prepared_rooms().take(playback_token, Instant::now()) else {
             return Err("进房凭据已失效，请重新进入直播间".into());
         };
@@ -552,10 +541,7 @@ impl Live {
                 RoomPlaybackMode::Room,
                 resolved,
                 None,
-                Some(PreparedSourcePreference {
-                    id: preferred_source_id.as_deref(),
-                    index: preferred_source_index,
-                }),
+                true,
             )
             .await
         })
@@ -763,7 +749,7 @@ async fn build_room_session(
     mode: RoomPlaybackMode,
     quality: Option<&str>,
     requested_source_id: Option<&str>,
-    preferred_source: Option<PreparedSourcePreference<'_>>,
+    prefer_fmp4: bool,
     playback_route: Option<LivePlaybackRoute>,
     source_menu: Option<&[LiveRoomSource]>,
 ) -> Result<LiveRoomSession, String> {
@@ -797,7 +783,7 @@ async fn build_room_session(
         mode,
         resolved,
         replacement.as_deref().or(requested_source_id),
-        preferred_source,
+        prefer_fmp4,
     )
     .await
 }
@@ -999,7 +985,7 @@ async fn build_room_session_from_resolution(
     mode: RoomPlaybackMode,
     resolved: ResolvedRoomPlayback,
     requested_source_id: Option<&str>,
-    preferred_source: Option<PreparedSourcePreference<'_>>,
+    prefer_fmp4: bool,
 ) -> Result<LiveRoomSession, String> {
     let PreparedRoom {
         detail,
@@ -1023,27 +1009,19 @@ async fn build_room_session_from_resolution(
         RoomPlaybackMode::Room if prepared.direct_bilibili().is_some() => direct,
         _ => DirectPlayback::Disabled,
     };
-    let preferred_id = requested_source_id.or(preferred_source.and_then(|source| source.id));
-    let flv = available_direct_flv(&direct, prepared, preferred_id);
+    let flv = available_direct_flv(&direct, prepared, requested_source_id);
     let explicit_flv = flv
         .as_ref()
-        .is_some_and(|(id, _)| Some(id.as_str()) == preferred_id);
-    let automatic = Some(PreparedSourcePreference {
-        id: None,
-        index: None,
-    });
+        .is_some_and(|(id, _)| Some(id.as_str()) == requested_source_id);
     let selection = if explicit_flv {
-        bilibili_room_selection(&sources, automatic)
-    } else if requested_source_id.is_some() {
-        SourceSelection {
-            selected: select_source(&sources, requested_source_id)?,
-            pinned: true,
-            ..Default::default()
-        }
-    } else if matches!(mode, RoomPlaybackMode::Room) && provider.is_direct_bilibili() {
-        bilibili_room_selection(&sources, preferred_source)
+        bilibili_room_selection(&sources, true)
     } else {
-        prepared_source_selection(&sources, preferred_source)
+        room_source_selection(
+            &sources,
+            requested_source_id,
+            matches!(mode, RoomPlaybackMode::Room) && provider.is_direct_bilibili(),
+            prefer_fmp4,
+        )?
     };
     let prefer_flv = cfg!(target_os = "android") && matches!(direct, DirectPlayback::SelectedLine);
     let Some(mut source) = selection.for_playback(&sources, prefer_flv) else {
@@ -1069,9 +1047,7 @@ async fn build_room_session_from_resolution(
         source = default_source(&sources).ok_or("没有可用的同画质 HLS 线路。")?;
     } else if let DirectPlayback::Eligible { .. } = direct {
         if let Some((id, candidate)) = flv.as_ref()
-            && (explicit_flv
-                || !selection.pinned
-                    && preferred_source.is_some_and(PreparedSourcePreference::automatic))
+            && (explicit_flv || !selection.pinned && prefer_fmp4)
             && let Some(playback_url) = direct::register(candidate, prepared)
         {
             session.sources.push(direct_flv_menu_item(id));
@@ -1079,7 +1055,7 @@ async fn build_room_session_from_resolution(
             session.hls_source_id = Some(source.id.clone());
             session.direct_protocol = Some(LiveDirectProtocol::Flv);
             session.playback_url = Some(playback_url);
-        } else if explicit_flv && requested_source_id.is_some() {
+        } else if explicit_flv {
             return Err("FLV 直连暂不可用。".into());
         } else if source.source.protocol == PlaybackProtocol::Hls
             && let Some(playback_url) = direct::register(&source.source, prepared)
@@ -1208,7 +1184,6 @@ pub(crate) async fn resolve_recording_source(
     room_id: &str,
     quality: Option<&str>,
     source_id: Option<&str>,
-    remembered_index: Option<u32>,
     settings: &rlive_settings::model::AppSettings,
     cookie: Option<String>,
 ) -> Result<(LiveRoomDetail, PlayUrl, Option<String>), String> {
@@ -1239,19 +1214,7 @@ pub(crate) async fn resolve_recording_source(
     let selected =
         select_quality(&qualities, quality, &quality_level)?.ok_or("当前没有可用的直播画质")?;
     let sources = load_playable_sources(&provider, &detail, selected, None).await?;
-    let source = if quality.is_some() {
-        select_source(&sources, source_id)?
-    } else {
-        prepared_source_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: source_id,
-                index: remembered_index,
-            }),
-        )
-        .selected
-    }
-    .ok_or("当前没有可用的直播线路")?;
+    let source = select_source(&sources, source_id)?.ok_or("当前没有可用的直播线路")?;
     let chat_id = chat_room_id(&detail);
     Ok((detail, source.source.clone(), chat_id))
 }
@@ -1790,29 +1753,6 @@ impl PlayableSource {
     }
 }
 
-#[derive(Clone, Copy)]
-struct PreparedSourcePreference<'a> {
-    id: Option<&'a str>,
-    index: Option<u32>,
-}
-
-impl PreparedSourcePreference<'_> {
-    fn automatic(self) -> bool {
-        self.id.is_none() && self.index.is_none()
-    }
-
-    fn for_quality(
-        direct_bilibili: bool,
-        source_id: Option<&str>,
-        prefer_fmp4: Option<bool>,
-    ) -> Option<Self> {
-        (direct_bilibili && source_id.is_none() && prefer_fmp4 == Some(true)).then_some(Self {
-            id: None,
-            index: None,
-        })
-    }
-}
-
 #[derive(Clone, Copy, Default)]
 struct SourceSelection<'a> {
     selected: Option<&'a PlayableSource>,
@@ -2266,11 +2206,24 @@ fn bilibili_fmp4_cdn_rank(source: &PlayableSource) -> u8 {
     }
 }
 
-fn bilibili_room_selection<'a>(
+fn room_source_selection<'a>(
     sources: &'a [PlayableSource],
-    preference: Option<PreparedSourcePreference<'_>>,
-) -> SourceSelection<'a> {
-    if preference.is_some_and(PreparedSourcePreference::automatic)
+    requested_source_id: Option<&str>,
+    bilibili_room: bool,
+    prefer_fmp4: bool,
+) -> Result<SourceSelection<'a>, String> {
+    if bilibili_room && requested_source_id.is_none() {
+        return Ok(bilibili_room_selection(sources, prefer_fmp4));
+    }
+    Ok(SourceSelection {
+        selected: select_source(sources, requested_source_id)?,
+        pinned: requested_source_id.is_some(),
+        ..Default::default()
+    })
+}
+
+fn bilibili_room_selection(sources: &[PlayableSource], prefer_fmp4: bool) -> SourceSelection<'_> {
+    if prefer_fmp4
         && let Some(fmp4) = sources
             .iter()
             .filter(|item| item.is_bilibili_fmp4())
@@ -2286,42 +2239,11 @@ fn bilibili_room_selection<'a>(
             pinned: false,
         };
     }
-    let default = sources
-        .iter()
-        .min_by_key(|source| (bilibili_fmp4_cdn_rank(source), source.source.priority));
-    select_with_default(sources, preference, default)
-}
-
-fn prepared_source_selection<'a>(
-    sources: &'a [PlayableSource],
-    preference: Option<PreparedSourcePreference<'_>>,
-) -> SourceSelection<'a> {
-    select_with_default(sources, preference, default_source(sources))
-}
-
-fn select_with_default<'a>(
-    sources: &'a [PlayableSource],
-    preference: Option<PreparedSourcePreference<'_>>,
-    default: Option<&'a PlayableSource>,
-) -> SourceSelection<'a> {
-    let preferred = preference.and_then(|preference| {
-        preference
-            .id
-            .and_then(|id| sources.iter().find(|source| source.id == id))
-            .or_else(|| {
-                let index = usize::try_from(preference.index?).ok()?;
-                let last = sources.len().checked_sub(1)?;
-                sources.get(index.min(last))
-            })
-    });
-    let Some(selected) = preferred.or(default) else {
-        return SourceSelection::default();
-    };
     SourceSelection {
-        selected: Some(selected),
-        fallback: default.filter(|default| default.id != selected.id),
-        startup_fallback: false,
-        pinned: preferred.is_some(),
+        selected: sources
+            .iter()
+            .min_by_key(|source| (bilibili_fmp4_cdn_rank(source), source.source.priority)),
+        ..Default::default()
     }
 }
 
@@ -2548,10 +2470,7 @@ mod tests {
             RoomPlaybackMode::Room,
             bilibili_resolution(),
             None,
-            Some(PreparedSourcePreference {
-                id: None,
-                index: None,
-            }),
+            true,
         )
         .await
         .unwrap();
@@ -2608,7 +2527,7 @@ mod tests {
             RoomPlaybackMode::Room,
             resolution,
             Some(&hls_id),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2625,7 +2544,7 @@ mod tests {
             RoomPlaybackMode::Room,
             bilibili_resolution(),
             Some(&flv.id),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2641,31 +2560,17 @@ mod tests {
         let room = bilibili_room();
         let resolution = bilibili_resolution();
         let id = &resolution.selected.as_ref().unwrap().sources[0].id;
-        let automatic = Some(PreparedSourcePreference {
-            id: None,
-            index: None,
-        });
-        let remembered = Some(PreparedSourcePreference {
-            id: Some(id),
-            index: None,
-        });
-        let indexed = Some(PreparedSourcePreference {
-            id: None,
-            index: Some(0),
-        });
-        for (mode, requested, preference) in [
-            (RoomPlaybackMode::Preview, None, automatic),
-            (RoomPlaybackMode::Room, Some(id.as_str()), None),
-            (RoomPlaybackMode::Room, None, remembered),
-            (RoomPlaybackMode::Room, None, indexed),
-            (RoomPlaybackMode::Room, None, None),
+        for (mode, requested, prefer_fmp4) in [
+            (RoomPlaybackMode::Preview, None, true),
+            (RoomPlaybackMode::Room, Some(id.as_str()), true),
+            (RoomPlaybackMode::Room, None, false),
         ] {
             let session = build_room_session_from_resolution(
                 &room,
                 mode,
                 bilibili_resolution(),
                 requested,
-                preference,
+                prefer_fmp4,
             )
             .await
             .unwrap();
@@ -2719,17 +2624,12 @@ mod tests {
                 public_headers(),
             );
             let id = native_source_id(SourceIdentity::BilibiliEndpoint, &hls).unwrap();
-            for (explicit, remembered, index) in [
-                (None, None, None),
-                (Some(id.as_str()), None, None),
-                (None, Some(id.as_str()), None),
-                (None, Some("removed"), Some(0)),
-            ] {
+            for explicit in [None, Some(id.as_str())] {
                 let mut resolved = bilibili_resolution();
                 let stream = resolved.selected.as_mut().unwrap();
                 stream.sources =
                     playable_sources(vec![hls.clone()], None, SourceIdentity::BilibiliEndpoint);
-                let pinned = explicit.is_some() || remembered.is_some();
+                let pinned = explicit.is_some();
                 if !pinned {
                     stream.direct = DirectPlayback::Eligible { flv: Vec::new() };
                 }
@@ -2738,10 +2638,7 @@ mod tests {
                     RoomPlaybackMode::Room,
                     resolved,
                     explicit,
-                    Some(PreparedSourcePreference {
-                        id: remembered,
-                        index,
-                    }),
+                    true,
                 )
                 .await
                 .unwrap();
@@ -2782,18 +2679,10 @@ mod tests {
         resolved.require_relay();
         let stream = resolved.selected.as_ref().unwrap();
         assert!(matches!(stream.direct, DirectPlayback::Disabled));
-        let session = build_room_session_from_resolution(
-            &room,
-            RoomPlaybackMode::Room,
-            resolved,
-            None,
-            Some(PreparedSourcePreference {
-                id: None,
-                index: None,
-            }),
-        )
-        .await
-        .unwrap();
+        let session =
+            build_room_session_from_resolution(&room, RoomPlaybackMode::Room, resolved, None, true)
+                .await
+                .unwrap();
         let url = session.playback_url.unwrap();
         assert_eq!(session.direct_protocol, None);
         assert!(RELAY.is_active_live_hls(&url));
@@ -2811,6 +2700,8 @@ mod tests {
         ] {
             let mut resolved = bilibili_resolution();
             resolved.selected.as_mut().unwrap().direct = DirectPlayback::QualityMismatch;
+            let source_id =
+                pinned.then(|| resolved.selected.as_ref().unwrap().sources[0].id.clone());
             if require_relay {
                 resolved.require_relay();
             }
@@ -2822,11 +2713,8 @@ mod tests {
                     RoomPlaybackMode::Room
                 },
                 resolved,
-                None,
-                Some(PreparedSourcePreference {
-                    id: None,
-                    index: pinned.then_some(0),
-                }),
+                source_id.as_deref(),
+                true,
             )
             .await
             .unwrap();
@@ -2885,10 +2773,7 @@ mod tests {
                 },
                 resolved,
                 None,
-                Some(PreparedSourcePreference {
-                    id: None,
-                    index: None,
-                }),
+                true,
             )
             .await
             .unwrap();
@@ -3351,6 +3236,7 @@ mod tests {
             vec![
                 candidate("backup", 3, "https://example.test/backup.m3u8"),
                 candidate("primary", 1, "https://example.test/primary.m3u8"),
+                candidate("same-priority", 1, "https://example.test/another.m3u8"),
             ],
             None,
             SourceIdentity::Actual,
@@ -3383,49 +3269,34 @@ mod tests {
             None,
             SourceIdentity::BilibiliEndpoint,
         );
-        let automatic = Some(PreparedSourcePreference {
-            id: None,
-            index: None,
-        });
-        let entry = bilibili_room_selection(&sources, automatic);
+        let entry = room_source_selection(&sources, None, true, true).unwrap();
         assert_eq!(entry.selected.unwrap().id, sources[1].id);
         assert_eq!(entry.fallback.unwrap().id, sources[0].id);
         assert!(entry.startup_fallback);
 
-        let switch = PreparedSourcePreference::for_quality(true, None, Some(true));
-        let changed = bilibili_room_selection(&sources, switch);
-        assert!(changed.selected.unwrap().is_bilibili_fmp4());
-        assert!(!changed.fallback.unwrap().is_bilibili_fmp4());
-        assert!(changed.startup_fallback);
-
-        let retry = bilibili_room_selection(&sources, None);
+        let retry = room_source_selection(&sources, None, true, false).unwrap();
         assert_eq!(retry.selected.unwrap().id, sources[0].id);
         assert!(retry.fallback.is_none());
         assert!(!retry.startup_fallback);
 
         for single in sources.chunks(1) {
-            let only = bilibili_room_selection(single, automatic);
+            let only = bilibili_room_selection(single, true);
             assert_eq!(only.selected.unwrap().id, single[0].id);
             assert!(only.fallback.is_none());
             assert!(!only.startup_fallback);
         }
 
-        for (id, index, expected) in [
-            (Some(sources[0].id.as_str()), Some(1), 0),
-            (Some(sources[1].id.as_str()), None, 1),
-            (None, Some(0), 0),
-            (Some("removed"), Some(1), 1),
-        ] {
-            let saved =
-                bilibili_room_selection(&sources, Some(PreparedSourcePreference { id, index }));
-            assert_eq!(saved.selected.unwrap().id, sources[expected].id);
-            assert_eq!(saved.selected.unwrap().is_bilibili_fmp4(), expected == 1);
-            assert!(!saved.startup_fallback);
+        for source in &sources {
+            let pinned = room_source_selection(&sources, Some(&source.id), true, true).unwrap();
+            assert_eq!(pinned.selected.unwrap().id, source.id);
+            assert!(pinned.pinned);
+            assert!(pinned.fallback.is_none());
+            assert!(!pinned.startup_fallback);
         }
     }
 
     #[test]
-    fn bilibili_automatic_fmp4_prefers_direct_edge_and_keeps_saved_lines() {
+    fn bilibili_automatic_fmp4_prefers_direct_edge_and_keeps_explicit_lines() {
         let sources = playable_sources(
             vec![
                 candidate(
@@ -3447,13 +3318,7 @@ mod tests {
             None,
             SourceIdentity::BilibiliEndpoint,
         );
-        let automatic = Some(PreparedSourcePreference {
-            id: None,
-            index: None,
-        });
-        let selected = bilibili_room_selection(&sources, automatic)
-            .selected
-            .unwrap();
+        let selected = bilibili_room_selection(&sources, true).selected.unwrap();
         assert_eq!(
             selected.source.source_id,
             "bilibili:fmp4:https://cn-jssz-cm-02-09.bilivideo.com"
@@ -3470,18 +3335,12 @@ mod tests {
             ]
         );
 
-        let saved = bilibili_room_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: None,
-                index: Some(1),
-            }),
-        );
+        let pinned = room_source_selection(&sources, Some(&sources[1].id), true, true).unwrap();
         assert_eq!(
-            saved.selected.unwrap().source.source_id,
+            pinned.selected.unwrap().source.source_id,
             "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com"
         );
-        assert!(saved.pinned);
+        assert!(pinned.pinned);
 
         let dispatch_only = playable_sources(
             vec![candidate(
@@ -3493,7 +3352,7 @@ mod tests {
             SourceIdentity::BilibiliEndpoint,
         );
         assert_eq!(
-            bilibili_room_selection(&dispatch_only, automatic)
+            bilibili_room_selection(&dispatch_only, true)
                 .selected
                 .unwrap()
                 .source
@@ -3518,7 +3377,7 @@ mod tests {
             SourceIdentity::BilibiliEndpoint,
         );
         assert_eq!(
-            bilibili_room_selection(&direct_and_mcdn, automatic)
+            bilibili_room_selection(&direct_and_mcdn, true)
                 .selected
                 .unwrap()
                 .source
@@ -3545,33 +3404,15 @@ mod tests {
             None,
             SourceIdentity::BilibiliEndpoint,
         );
-        let automatic = Some(PreparedSourcePreference {
-            id: None,
-            index: None,
-        });
-        for preference in [None, automatic] {
-            let room = bilibili_room_selection(&sources, preference);
+        for prefer_fmp4 in [false, true] {
+            let room = room_source_selection(&sources, None, true, prefer_fmp4).unwrap();
             assert_eq!(room.selected.unwrap().id, sources[1].id);
             assert!(room.fallback.is_none());
-            let shared = prepared_source_selection(&sources, preference);
+            let shared = room_source_selection(&sources, None, false, prefer_fmp4).unwrap();
             assert_eq!(shared.selected.unwrap().id, sources[0].id);
         }
         let recording = select_source(&sources, None).unwrap().unwrap();
         assert_eq!(recording.id, sources[0].id);
-    }
-
-    #[test]
-    fn quality_switch_only_keeps_fmp4_on_opted_in_bilibili_without_a_line() {
-        for (direct_bilibili, source_id, prefer_fmp4) in [
-            (false, None, Some(true)),
-            (true, Some("chosen"), Some(true)),
-            (true, None, Some(false)),
-            (true, None, None),
-        ] {
-            let preference =
-                PreparedSourcePreference::for_quality(direct_bilibili, source_id, prefer_fmp4);
-            assert!(preference.is_none());
-        }
     }
 
     #[test]
@@ -3587,7 +3428,7 @@ mod tests {
             label: "FLV 直连".into(),
             source: flv,
         });
-        let automatic = prepared_source_selection(&sources, None);
+        let automatic = room_source_selection(&sources, None, false, true).unwrap();
         assert_eq!(
             automatic.for_playback(&sources, true).unwrap().id,
             sources[1].id
@@ -3596,13 +3437,7 @@ mod tests {
             automatic.for_playback(&sources, false).unwrap().id,
             sources[0].id
         );
-        let pinned = prepared_source_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: Some(&sources[0].id),
-                index: None,
-            }),
-        );
+        let pinned = room_source_selection(&sources, Some(&sources[0].id), false, true).unwrap();
         assert_eq!(
             pinned.for_playback(&sources, true).unwrap().id,
             sources[0].id
@@ -3620,53 +3455,6 @@ mod tests {
         assert!(matches!(stream.direct, DirectPlayback::Disabled));
         assert_eq!(stream.sources.len(), 1);
         assert_eq!(stream.sources[0].source.protocol, PlaybackProtocol::Hls);
-    }
-
-    #[test]
-    fn prepared_selection_prefers_stable_id_then_clamps_display_index() {
-        let sources = playable_sources(
-            vec![
-                candidate("backup", 3, "https://example.test/backup.m3u8"),
-                candidate("primary", 1, "https://example.test/primary.m3u8"),
-                candidate("overflow", 2, "https://example.test/overflow.m3u8"),
-            ],
-            None,
-            SourceIdentity::Actual,
-        );
-
-        let by_id = prepared_source_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: Some("overflow"),
-                index: Some(0),
-            }),
-        );
-        assert_eq!(by_id.selected.unwrap().id, "overflow");
-        assert_eq!(by_id.fallback.unwrap().id, "primary");
-
-        let clamped = prepared_source_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: Some("removed"),
-                index: Some(u32::MAX),
-            }),
-        );
-        assert_eq!(clamped.selected.unwrap().id, "overflow");
-        assert_eq!(clamped.fallback.unwrap().id, "primary");
-
-        let no_position = prepared_source_selection(
-            &sources,
-            Some(PreparedSourcePreference {
-                id: Some("removed"),
-                index: None,
-            }),
-        );
-        assert_eq!(no_position.selected.unwrap().id, "primary");
-        assert!(no_position.fallback.is_none());
-
-        let no_preference = prepared_source_selection(&sources, None);
-        assert_eq!(no_preference.selected.unwrap().id, "primary");
-        assert!(no_preference.fallback.is_none());
     }
 
     #[test]
@@ -4026,7 +3814,7 @@ mod tests {
                 RoomPlaybackMode::Room,
                 resolved,
                 Some(&id),
-                None,
+                false,
             )
             .await
             .unwrap();

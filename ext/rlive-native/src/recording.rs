@@ -62,7 +62,6 @@ pub struct LiveRecordingRequest {
     pub room_id: String,
     pub quality: Option<String>,
     pub source_id: Option<String>,
-    pub remembered_index: Option<u32>,
     pub include_danmaku: Option<bool>,
     pub continue_on_leave: Option<bool>,
     pub automatic: Option<bool>,
@@ -266,7 +265,6 @@ impl Recording {
                 &room_id,
                 request.quality.as_deref(),
                 request.source_id.as_deref(),
-                request.remembered_index,
                 &settings,
                 cookie.clone(),
             )

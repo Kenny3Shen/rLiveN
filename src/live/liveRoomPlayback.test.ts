@@ -22,7 +22,6 @@ function sessionFor(room: LiveRoomTarget, sourceId = "first"): LiveRoomSession {
 
 function setup(overrides: Partial<LiveApi> = {}) {
   const closed: string[] = [];
-  const remembered: (string | null)[] = [];
   const opened: string[] = [];
   const playback = createLiveRoomPlayback({
     api: {
@@ -31,11 +30,10 @@ function setup(overrides: Partial<LiveApi> = {}) {
         return sessionFor(room, sourceId ?? "first");
       },
       closeRoom: (url) => closed.push(url),
-      rememberSource: (_site, session) => remembered.push(session.selectedSourceId),
       ...overrides,
     },
   });
-  return { playback, closed, remembered, opened };
+  return { playback, closed, opened };
 }
 
 const loaded = { duration: 0, size: { width: 1920, height: 1080 } };
@@ -220,8 +218,8 @@ test("直播飘屏丢弃回退前的待发消息和晚于媒体时钟的消息",
   playback.stop();
 });
 
-test("手动换线仅在新时钟推进后记忆一次，旧流回调全部失效", async () => {
-  const { playback, remembered, closed } = setup();
+test("手动换线仅在新时钟推进后确认起播，旧流回调全部失效", async () => {
+  const { playback, closed } = setup();
   await playback.open(target);
   const old = playback.stream()!;
   await playback.chooseSource("second");
@@ -241,13 +239,31 @@ test("手动换线仅在新时钟推进后记忆一次，旧流回调全部失�
   current.onProgress(position(10));
   current.onProgress(position(10));
   expect(playback.playbackConfirmed()).toBe(false);
-  expect(remembered).toEqual([]);
   current.onProgress(position(10.1));
   current.onProgress(position(10.2));
   expect(playback.playbackConfirmed()).toBe(true);
-  expect(remembered).toEqual(["second"]);
   playback.stop();
   expect(closed).toEqual([old.session.playbackUrl, current.session.playbackUrl]);
+});
+
+test("手动换线起播后重连保留当前线路，离房后立即重进同房恢复默认首线", async () => {
+  const { playback } = setup();
+  await playback.open(target);
+  expect(playback.session()?.selectedSourceId).toBe("first");
+  await playback.chooseSource("second");
+  const switched = playback.stream()!;
+  expect(switched.session.selectedSourceId).toBe("second");
+  switched.onProgress(position(1));
+  switched.onProgress(position(2));
+  expect(playback.playbackConfirmed()).toBe(true);
+
+  await playback.reconnect();
+  expect(playback.stream()?.id).not.toBe(switched.id);
+  expect(playback.session()?.selectedSourceId).toBe("second");
+  playback.stop();
+  await playback.open(target);
+  expect(playback.session()?.selectedSourceId).toBe("first");
+  playback.stop();
 });
 
 function directSession(room: LiveRoomTarget, quality = "高清"): LiveRoomSession {
@@ -320,10 +336,10 @@ test("非 B 站直连不启用 TS 追赶，断流同档同线切到中继，停�
   }
 });
 
-test("非 B 站手选线路可往返，失败保留旧流，回退中继后才记忆推进的线路", async () => {
+test("非 B 站手选线路可往返，失败保留旧流，回退同线中继后重新确认起播", async () => {
   const room: LiveRoomTarget = { siteId: "douyu", roomId: "100" };
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
-  const { playback, remembered } = setup({
+  const { playback } = setup({
     openRoom: async (...args) => {
       const [, quality, sourceId, , route] = args;
       if (quality) requests.push(args);
@@ -341,13 +357,16 @@ test("非 B 站手选线路可往返，失败保留旧流，回退中继后才�
   const second = playback.stream()!;
   second.onProgress(position(0));
   second.onProgress(position(1));
+  expect(playback.session()?.selectedSourceId).toBe("second");
+  expect(playback.playbackConfirmed()).toBe(true);
   await playback.chooseSource("first");
   playback.stream()!.onStartupTimeout!();
   for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
   playback.stream()!.onProgress(position(0));
-  expect(remembered).toEqual(["second"]);
+  expect(playback.playbackConfirmed()).toBe(false);
   playback.stream()!.onProgress(position(1));
-  expect(remembered).toEqual(["second", "first"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(playback.session()?.selectedSourceId).toBe("first");
   expect(requests).toEqual([
     [room, "高清", "gone", false, "preferDirect"],
     [room, "高清", "second", false, "preferDirect"],
@@ -357,14 +376,14 @@ test("非 B 站手选线路可往返，失败保留旧流，回退中继后才�
   playback.stop();
 });
 
-test("抖音手选使用原菜单，轮换后只记忆已推进的新 ID，自动回退严格使用同档 HLS", async () => {
+test("抖音手选使用原菜单，轮换后采用新 ID，自动回退严格使用同档 HLS", async () => {
   const room: LiveRoomTarget = { siteId: "douyin", roomId: "100" };
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
   const lines = (id: string): LiveRoomSession["sources"] => [
     { id: "hls", label: "线路1", protocol: "hls" },
     { id, label: "FLV 直连", protocol: "flv", flvDirect: true },
   ];
-  const { playback, remembered } = setup({
+  const { playback } = setup({
     openRoom: async (...args) => {
       const route = args[4];
       if (route) requests.push(args);
@@ -381,9 +400,10 @@ test("抖音手选使用原菜单，轮换后只记忆已推进的新 ID，自�
   await playback.chooseSource("old");
   const direct = playback.stream()!;
   direct.onProgress(position(0));
-  expect(remembered).toEqual([]);
+  expect(playback.playbackConfirmed()).toBe(false);
   direct.onProgress(position(1));
-  expect(remembered).toEqual(["new"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(playback.session()?.selectedSourceId).toBe("new");
   direct.onEnd();
   for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
   playback.stream()!.onEnd();
@@ -408,7 +428,7 @@ for (const [siteId, protocol, hlsFormat] of [
       { id: "flv", label: "FLV 直连", flvDirect: true },
     ] : [{ id: protocol, label: "线路1", protocol }];
     const requests: Parameters<LiveApi["openRoom"]>[] = [];
-    const { playback, closed, remembered } = setup({
+    const { playback, closed } = setup({
       openRoom: async (...args) => {
         const initial = {
           ...sessionFor(room, protocol), sources, directProtocol: protocol,
@@ -448,7 +468,6 @@ for (const [siteId, protocol, hlsFormat] of [
     playback.stream()!.onProgress(position(0));
     playback.stream()!.onProgress(position(1));
     expect(playback.playbackConfirmed()).toBe(true);
-    expect(remembered).toEqual([]);
     playback.stop();
   });
 }
@@ -890,7 +909,7 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     const relayReads: string[] = [];
     const read = (url: string) => { relayReads.push(url); return null; };
     const stages: string[] = [];
-    const { playback, first, closed, remembered } = await setupDirectFlv({
+    const { playback, first, closed } = await setupDirectFlv({
       openRoom: async (...args) => {
         requests.push(args);
         if (args[4] === "directHls") {
@@ -950,7 +969,6 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     playback.stop();
     await Promise.resolve();
     expect(closed).toEqual([first.session.playbackUrl, direct.session.playbackUrl, relay.session.playbackUrl]);
-    expect(remembered).toEqual([]);
   }
 });
 
@@ -1149,7 +1167,7 @@ test("匿名取流档位不符时仅用户主动换档可重试直连，保留�
   }
 });
 
-test("手动切线带上同次协议菜单，轮换后记忆实际起播的线路", async () => {
+test("手动切线带上同次协议菜单，轮换后使用实际起播的线路", async () => {
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
   const sources: LiveRoomSession["sources"] = [
     { id: "first", label: "线路1", hlsFormat: "ts" },
@@ -1157,7 +1175,7 @@ test("手动切线带上同次协议菜单，轮换后记忆实际起播的线�
     { id: "flv", label: "FLV 直连", flvDirect: true },
   ];
   const updated = [sources[0], { ...sources[1], id: "rotated" }, sources[2]];
-  const { playback, remembered } = setup({
+  const { playback } = setup({
     async openRoom(...args) {
       requests.push(args);
       if (!args[2]) return { ...directSession(bilibili), sources };
@@ -1170,24 +1188,26 @@ test("手动切线带上同次协议菜单，轮换后记忆实际起播的线�
   expect(requests[1]).toEqual([bilibili, "高清", "fmp4", false, "switchDirect", sources]);
   const hls = playback.stream()!;
   hls.onProgress(position(0));
-  expect(remembered).toEqual([]);
+  expect(playback.playbackConfirmed()).toBe(false);
   hls.onProgress(position(1));
-  expect(remembered).toEqual(["rotated"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(playback.session()?.selectedSourceId).toBe("rotated");
   await playback.chooseSource("flv");
   expect(requests[2]).toEqual([bilibili, "高清", "flv", false, "switchDirect", updated]);
   const flv = playback.stream()!;
   flv.onProgress(position(0));
   flv.onProgress(position(1));
-  expect(remembered).toEqual(["rotated", "flv"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(playback.session()?.selectedSourceId).toBe("flv");
   playback.stop();
 });
 
-test("手动指定或记忆的 HLS 直连在换画质和中继回退时都保持线路", async () => {
+test("手选 HLS 直连在换画质和中继回退时保持线路，重新进房后恢复自动选线", async () => {
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
-  const { playback, remembered } = setup({
+  const { playback } = setup({
     roomPreparation: {
       prepare: async (room) => ({ room: sessionFor(room).room, playbackToken: "prepared" }),
-      play: async (_token, room) => directHlsSession(room, "first"),
+      play: async (_token, room) => directHlsSession(room),
       discard: () => {},
     },
     openRoom: async (...args) => {
@@ -1199,6 +1219,7 @@ test("手动指定或记忆的 HLS 直连在换画质和中继回退时都保持
     },
   });
   await playback.open(bilibili);
+  await playback.chooseSource("first");
   await playback.chooseQuality("原画");
   expect(playback.session()?.selectedSourceId).toBe("first");
   const prior = playback.stream()!;
@@ -1208,12 +1229,14 @@ test("手动指定或记忆的 HLS 直连在换画质和中继回退时都保持
   const current = playback.stream()!;
   expect(current.session.directProtocol).toBe("hls");
   current.onProgress(position(0));
-  expect(remembered).toEqual([]);
+  expect(playback.playbackConfirmed()).toBe(false);
   current.onProgress(position(1));
-  expect(remembered).toEqual(["second"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  expect(playback.session()?.directHlsSourcePinned).toBe(true);
   current.onEnd();
   for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
   expect(requests).toEqual([
+    [bilibili, "高清", "first", false, "preferDirect"],
     [bilibili, "原画", "first", false, "directHls"],
     [bilibili, "原画", "second", false, "preferDirect"],
     [bilibili, "原画", "second", false, "relayHls"],
@@ -1222,18 +1245,22 @@ test("手动指定或记忆的 HLS 直连在换画质和中继回退时都保持
   const relay = playback.stream()!;
   relay.onProgress(position(2));
   relay.onProgress(position(3));
-  expect(remembered).toEqual(["second"]);
+  expect(playback.playbackConfirmed()).toBe(true);
+  playback.stop();
+  await playback.open(bilibili);
+  expect(playback.session()?.selectedSourceId).toBe("fmp4");
+  expect(playback.session()?.directHlsSourcePinned).toBe(false);
   playback.stop();
 });
 
-test("手选 HLS 直连未起播时只在同档同线中继的时钟推进后记忆", async () => {
+test("手选 HLS 直连未起播时只在同档同线中继的时钟推进后确认起播", async () => {
   for (const result of [
     sessionFor(bilibili, "second"),
     sessionFor(bilibili, "first"),
     { ...sessionFor(bilibili, "second"), selectedQuality: "流畅" },
     directHlsSession(bilibili, "second"),
   ]) {
-    const { playback, remembered } = await setupDirectFlv({
+    const { playback } = await setupDirectFlv({
       openRoom: async (room, _quality, sourceId, _preferFmp4, route) => route === "preferDirect"
         ? directHlsSession(room, sourceId)
         : result,
@@ -1243,17 +1270,18 @@ test("手选 HLS 直连未起播时只在同档同线中继的时钟推进后记
     direct.onProgress(position(0));
     direct.onStartupTimeout!();
     for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
-    expect(remembered).toEqual([]);
+    expect(playback.playbackConfirmed()).toBe(false);
     if (result.directProtocol || result.selectedSourceId !== "second" || result.selectedQuality !== "高清") {
       expect(playback.stream()).toBe(null);
       expect(playback.playerError()).toBe("无法取得当前画质的 HLS 线路。");
     } else {
       const relay = playback.stream()!;
       relay.onProgress(position(0));
-      expect(remembered).toEqual([]);
+      expect(playback.playbackConfirmed()).toBe(false);
       relay.onProgress(position(1));
       relay.onProgress(position(2));
-      expect(remembered).toEqual(["second"]);
+      expect(playback.playbackConfirmed()).toBe(true);
+      expect(playback.session()?.selectedSourceId).toBe("second");
     }
     playback.stop();
   }
@@ -1322,7 +1350,7 @@ test("直连仅用媒体时钟推进弹幕，停钟只回退同档 HLS 并保留
   const relayReads: string[] = [];
   const read = (url: string) => { relayReads.push(url); return null; };
   const stages: string[] = [];
-  const { playback, first, requests, remembered, closed } = await setupDirectFlv({
+  const { playback, first, requests, closed } = await setupDirectFlv({
     liveRemuxTimeMs: read,
     liveSegmentStartMs: read,
     liveRemuxAheadMs: read,
@@ -1362,7 +1390,6 @@ test("直连仅用媒体时钟推进弹幕，停钟只回退同档 HLS 并保留
   fallback.onEnd();
   expect(requests).toHaveLength(1);
   expect(playback.playerError()).toBe("直播播放已结束。");
-  expect(remembered).toEqual([]);
   playback.stop();
 });
 
@@ -1579,7 +1606,7 @@ test("未起播或已下播不补试，换房丢弃旧房间的网络补试", as
 
 test("直连切画质延续 FLV，断流后依次回退到 HLS 直连和中继", async () => {
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
-  const { playback, remembered } = await setupDirectFlv({
+  const { playback } = await setupDirectFlv({
     openRoom: async (...args) => {
       requests.push(args);
       const [room, quality, sourceId, , route] = args;
@@ -1604,7 +1631,6 @@ test("直连切画质延续 FLV，断流后依次回退到 HLS 直连和中继",
     [bilibili, "高清", null, true, "directHls"],
     [bilibili, "高清", null, false, "relayHls"],
   ]);
-  expect(remembered).toEqual([]);
   playback.stop();
 
   const switching = await setupDirectFlv();
@@ -1687,8 +1713,8 @@ test("直连回退拒绝降档或再次直连，离房后关闭迟到的中继",
   expect(closed).toEqual([first.session.playbackUrl, sessionFor(bilibili).playbackUrl]);
 });
 
-test("自动线路起播失败按同画质回退一次，不记忆且不占用起播后的自然重连", async () => {
-  const { playback, first, requests, remembered, closed } = await setupStartupFallback();
+test("自动线路起播失败按同画质回退一次，不占用起播后的自然重连", async () => {
+  const { playback, first, requests, closed } = await setupStartupFallback();
   first.onLoad(loaded);
   first.onProgress(position(1));
   first.onProgress(position(1));
@@ -1707,7 +1733,6 @@ test("自动线路起播失败按同画质回退一次，不记忆且不占用�
   fallback.onProgress(position(0));
   fallback.onProgress(position(0.1));
   expect(playback.playbackConfirmed()).toBe(true);
-  expect(remembered).toEqual([]);
   fallback.onEnd();
   expect(requests).toEqual([[bilibili, "高清", null], [bilibili, "高清", "ts"]]);
   playback.stop();
@@ -1715,7 +1740,7 @@ test("自动线路起播失败按同画质回退一次，不记忆且不占用�
 
 test("切画质延续 fMP4，起播失败时回退新画质，后续切换不强制 fMP4", async () => {
   const requests: Parameters<LiveApi["openRoom"]>[] = [];
-  const { playback, remembered } = setup({
+  const { playback } = setup({
     openRoom: async (...args) => {
       requests.push(args);
       const [room, quality, , preferFmp4] = args;
@@ -1744,7 +1769,6 @@ test("切画质延续 fMP4，起播失败时回退新画质，后续切换不强
     [bilibili, "超清", null],
     [bilibili, "高清"],
   ]);
-  expect(remembered).toEqual([]);
   playback.stop();
 });
 
@@ -1805,10 +1829,10 @@ test("首选线路起播确认后忽略超时并按原线路重连", async () =>
   playback.stop();
 });
 
-test("斗鱼和虎牙短窗未起播只回退一次，保持画质与线路且不改线路记忆", async () => {
+test("斗鱼和虎牙短窗未起播只回退一次，保持画质与线路", async () => {
   for (const siteId of ["douyu", "huya"] as const) {
     const room = { ...target, siteId };
-    const { playback, first, requests, remembered } = await setupStartupFallback({}, room);
+    const { playback, first, requests } = await setupStartupFallback({}, room);
     first.onProgress(position(1));
     first.onProgress(position(1));
     first.onStallTimeout!();
@@ -1823,7 +1847,6 @@ test("斗鱼和虎牙短窗未起播只回退一次，保持画质与线路且�
     fallback.onEnd();
     expect(playback.playerError()).toBe("直播播放已结束。");
     expect(requests).toHaveLength(1);
-    expect(remembered).toEqual([]);
     playback.stop();
   }
 });
@@ -1961,7 +1984,7 @@ function setupHlsWatchdog() {
 }
 
 test("普通 HLS 只加载未推进时同档同线路重新取流一次，仍未推进则提示", async () => {
-  const { playback, requests, remembered, stages } = setupHlsWatchdog();
+  const { playback, requests, stages } = setupHlsWatchdog();
   await playback.open(target);
   const first = playback.stream()!;
   first.onLoadStart();
@@ -1983,12 +2006,11 @@ test("普通 HLS 只加载未推进时同档同线路重新取流一次，仍未
   retry.onStartupTimeout!();
   expect(playback.playerError()).toBe("等待直播起播超时。");
   expect(requests).toEqual([[target, null], [target, "高清", "first"]]);
-  expect(remembered).toEqual([]);
   playback.stop();
 });
 
 test("普通 HLS 停钟忽略暂停与切线，自动恢复后推进未满五秒不会再次重连", async () => {
-  const { playback, requests, remembered } = setupHlsWatchdog();
+  const { playback, requests } = setupHlsWatchdog();
   await playback.open(target);
   const first = playback.stream()!;
   first.onProgress(position(0));
@@ -2013,7 +2035,7 @@ test("普通 HLS 停钟忽略暂停与切线，自动恢复后推进未满五秒
   retry.onStartupTimeout!();
   expect(playback.playerError()).toBe("等待直播起播超时。");
   expect(requests).toEqual([[target, null], [target, "高清", "second", false, "preferDirect"], [target, "高清", "second"]]);
-  expect(remembered).toEqual(["second"]);
+  expect(retry.session.selectedSourceId).toBe("second");
   playback.stop();
   retry.onStartupTimeout!();
   expect(requests).toHaveLength(3);

@@ -282,14 +282,15 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
         "browse(siteId: string, page: number, keyword?: string | null): Promise<LiveRoomPage>;",
         "lookupRoom(siteId: string, roomId: string): Promise<LiveRoomItem>;",
         "prepareRoom(siteId: string, roomId: string): Promise<LivePreparedRoom>;",
-        "playPreparedRoom(playbackToken: string, preferredSourceId?: string | null, preferredSourceIndex?: number | null, requireRelay?: boolean | null): Promise<LiveRoomSession>;",
+        "playPreparedRoom(playbackToken: string, requireRelay?: boolean | null): Promise<LiveRoomSession>;",
         "discardPreparedRoom(playbackToken: string): void;",
-        "openRoom(siteId: string, roomId: string, quality?: string | null, sourceId?: string | null, preferFmp4?: boolean | null, route?: LivePlaybackRoute | null): Promise<LiveRoomSession>;",
-        r#"export type LivePlaybackRoute = "preferDirect" | "directHls" | "relayHls";"#,
+        "openRoom(siteId: string, roomId: string, quality?: string | null, sourceId?: string | null, preferFmp4?: boolean | null, route?: LivePlaybackRoute | null, sourceMenu?: (LiveRoomSource)[] | null): Promise<LiveRoomSession>;",
+        r#"export type LivePlaybackRoute = "preferDirect" | "directHls" | "switchDirect" | "relayHls" | "relay";"#,
         r#"export type LiveDirectProtocol = "flv" | "hls";"#,
         "closeRoom(playbackUrl: string): void;",
         "liveSegmentStartMs(playbackUrl: string, sinceMs: number): number | null;",
         "liveRemuxTimeMs(playbackUrl: string, sinceMs: number, elapsedMs: number): number | null;",
+        "liveRemuxAheadMs(playbackUrl: string, sinceMs: number, elapsedMs: number): number | null;",
         "export interface LivePreparedRoom {",
         "export interface LiveRoomSource {",
         "children: (LiveSubCategory)[];",
@@ -311,31 +312,35 @@ fn live_bridge_exposes_categories_searches_and_local_playback_only() {
             "missing {line:?} in\n{typescript}"
         );
     }
-    let (_, prepared_room) = typescript
-        .split_once("export interface LivePreparedRoom {")
-        .unwrap();
-    let (prepared_room, _) = prepared_room.split_once('}').unwrap();
-    assert!(!prepared_room.contains("playbackUrl"));
-    let (_, live_room_item) = typescript
-        .split_once("export interface LiveRoomItem {")
-        .unwrap();
-    let (live_room_item, _) = live_room_item.split_once('}').unwrap();
+    let interface = |name: &str| {
+        let (_, declaration) = typescript
+            .split_once(&format!("export interface {name} {{"))
+            .unwrap_or_else(|| panic!("缺少 {name} 声明"));
+        declaration.split_once('}').unwrap().0
+    };
+    assert!(!interface("LivePreparedRoom").contains("playbackUrl"));
     assert!(
-        live_room_item.contains("roomUrl?: string | null;"),
+        interface("LiveRoomItem").contains("roomUrl?: string | null;"),
         "LiveRoomItem 缺少 roomUrl，声明为\n{typescript}"
     );
+    let recording = interface("LiveRecordingRequest");
+    assert!(recording.contains("sourceId?: string | null;"));
+    assert!(!recording.contains("rememberedIndex"));
     for name in [
+        "LiveModule",
+        "LiveCategory",
+        "LiveSubCategory",
+        "LiveRoomPage",
+        "LiveRecordingRequest",
         "LivePreparedRoom",
         "LiveRoomItem",
         "LiveRoomSource",
         "LiveRoomSession",
     ] {
-        let (_, declaration) = typescript
-            .split_once(&format!("export interface {name} {{"))
-            .unwrap();
-        let (declaration, _) = declaration.split_once('}').unwrap();
-        for field in declaration.lines().map(str::trim_start) {
-            if field.starts_with(['/', '*']) {
+        for field in interface(name).lines().map(str::trim_start) {
+            if field.starts_with(['/', '*'])
+                || (name == "LiveSubCategory" && field == "pic?: string | null;")
+            {
                 continue;
             }
             let field = field.to_ascii_lowercase().replace("?:", ":");

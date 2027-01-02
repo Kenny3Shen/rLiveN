@@ -51,6 +51,17 @@ const baseNativeModules = {
   "History.danmakuSendHistoryClearAll": async () => undefined,
 };
 
+test("启动清理旧版直播线路记忆，不影响搜索历史", async () => {
+  const legacyKey = "rlive-playback-line-preferences";
+  const app = await open("./App.tsx", {
+    ...desktop,
+    storage: { [legacyKey]: '[{"sourceId":"second"}]', live_search_history: '["直播"]' },
+    modules: { "rlive-native": baseNativeModules },
+  });
+  await app.waitUntil(() => app.storage()[legacyKey] === undefined);
+  expect(app.storage().live_search_history).toBe('["直播"]');
+});
+
 async function checkStartupPreferences(platform: "android" | "windows") {
   let snapshots = 0;
   let individualReads = 0;

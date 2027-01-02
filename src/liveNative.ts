@@ -21,7 +21,6 @@ import type {
   LiveSiteId,
 } from "./live/types";
 import { normalizeLiveRoomError, normalizePublicRoomUrl } from "./live/liveModel";
-import { readLivePlaybackLine, rememberLivePlaybackLine } from "./live/playbackLinePreference";
 
 const CATEGORY_ALL_ID = "0";
 
@@ -152,15 +151,9 @@ export const liveApi: LiveApi = {
     },
     async play(playbackToken, target, requireRelay) {
       const startedAt = Date.now();
-      const preference = await readLivePlaybackLine(target);
       let session: LiveRoomSession;
       try {
-        session = toRoomSession(await diagnose("live-source", Live.playPreparedRoom(
-          playbackToken,
-          preference?.sourceId ?? null,
-          preference ? Math.min(preference.index, 0xffff_ffff) : null,
-          requireRelay,
-        )));
+        session = toRoomSession(await diagnose("live-source", Live.playPreparedRoom(playbackToken, requireRelay)));
       } catch (error) {
         void AppDiagnostics.liveStage("request-failed", Date.now() - startedAt);
         throw error;
@@ -193,7 +186,6 @@ export const liveApi: LiveApi = {
       cover: room.cover,
       watchedAt: Date.now(),
     }),
-  rememberSource: rememberLivePlaybackLine,
   cast: {
     searchDevices: LiveCast.searchDevices,
     cast: (location, target) =>

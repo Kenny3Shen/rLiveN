@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "rlive-native",
-      "version": "0.1.10",
+      "version": "0.2.0",
       "path": "ext/rlive-native",
       "module": "rlive-native"
     }

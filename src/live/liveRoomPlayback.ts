@@ -26,14 +26,13 @@ type RoomStatus = "idle" | "preparing" | "opening" | "ready" | "request-error";
 type SwitchFailure = { value: string; message: string };
 type PlaybackApi = Pick<LiveApi,
   "roomPreparation" | "openRoom" | "closeRoom" | "waitForRoomEnd" | "closeRoomsForExit" |
-  "recordWatch" | "rememberSource" | "liveSegmentStartMs" | "liveRemuxTimeMs" | "liveRemuxAheadMs" | "liveStage"
+  "recordWatch" | "liveSegmentStartMs" | "liveRemuxTimeMs" | "liveRemuxAheadMs" | "liveStage"
 >;
 type LiveStream = {
   id: number;
   session: LiveRoomSession;
   pendingStop?: { message: string; canReconnect: boolean; retryDirect: boolean; networkRetry: boolean };
   fallback?: PlaybackFallback;
-  pendingSourceId?: string;
   startupTimeoutMs: number;
   onProgress: (event: PlaybackProgress) => void;
   onStartupTimeout?: () => void;
@@ -189,10 +188,6 @@ export function createLiveRoomPlayback(options: {
     const shortFlv = !direct && startupFallback && (target.siteId === "douyu" || target.siteId === "huya");
     const hlsWatchdog = direct === "hls" || next.hlsWatchdog === true || (!direct && !!fallback);
     const stallTimeoutMs = hlsWatchdog ? HLS_STALL_TIMEOUT_MS : direct || shortFlv ? FLV_STALL_TIMEOUT_MS : undefined;
-    const requestedSourceId = request.kind === "source" && !request.refresh ? request.sourceId
-      : fallback === relay ? stream()?.pendingSourceId : undefined;
-    const rotated = request.kind === "source" && !request.refresh &&
-      next.sources.some((line) => line.id === next.selectedSourceId && (line.protocol || line.hlsFormat || line.flvDirect));
     let loadStartedAt = Date.now();
     let previousTime: number | null = null;
     let firstMediaMs = 0;
@@ -252,7 +247,6 @@ export function createLiveRoomPlayback(options: {
       id: ++nextStreamId,
       session: next,
       fallback: direct === "flv" && (bilibili || (target.siteId === "douyin" && next.hlsSourceId)) ? "directHls" : direct || fallback ? relay : undefined,
-      pendingSourceId: rotated || requestedSourceId === next.selectedSourceId ? next.selectedSourceId ?? undefined : undefined,
       onDirectRetry: canRetryDirect ? () => stage("hls-reconnect") : undefined,
       onDirectFallback: direct ? (route) => stage(bilibili ? `direct-${direct}-fallback`
         : route === "directHls" ? "douyin-flv-fallback" : "direct-relay-fallback") : undefined,
@@ -331,10 +325,6 @@ export function createLiveRoomPlayback(options: {
         everConfirmed = true;
         playbackConfirmed.set(true);
         buffering.set(false);
-        if (media.pendingSourceId) {
-          media.pendingSourceId = undefined;
-          api.rememberSource?.(target.siteId, next);
-        }
       },
       onBuffer({ isBuffering }) {
         if (!current()) return;

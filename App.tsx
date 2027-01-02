@@ -1,4 +1,4 @@
-import { cleanup, linkedSignal, mount, platform, resource, signal, Text, View } from "nsh";
+import { cleanup, linkedSignal, mount, platform, resource, signal, Storage, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -84,6 +84,7 @@ function App(props: { recording: RecordingController }) {
     dismiss: toasts.dismissBilibiliTvExpired,
   });
   const backgroundFrame = requestAnimationFrame(() => {
+    void Storage.removeItem("rlive-playback-line-preferences").catch(() => {});
     initializePlayerAudioPreference();
     initializeLiveRoomPrefetchPreference(startup);
     webAccounts.check();

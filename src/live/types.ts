@@ -114,7 +114,6 @@ export type LiveApi = {
   roomPreview?: LiveRoomPreviewApi;
   cast?: LiveCastApi;
   recordWatch?: (siteId: LiveSiteId, room: LiveRoomItem) => Promise<void>;
-  rememberSource?: (siteId: LiveSiteId, session: LiveRoomSession) => void;
   chat?: LiveChatApi;
   danmakuFavorites?: DanmakuFavoritesApi;
   danmakuSend?: LiveDanmakuSendApi;
