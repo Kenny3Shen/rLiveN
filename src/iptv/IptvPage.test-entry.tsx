@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { mount, platform, setColorScheme, signal, Text, View } from "nsh";
 import { mediaPreview } from "../iptvNative";
 import { Button } from "../ui";
 import { IptvPage } from "./IptvPage";
@@ -86,10 +86,11 @@ function availabilityFor(check: IptvChannelCheck): IptvChannelAvailability {
 }
 
 function TestEntry() {
+  setColorScheme("system");
   const calls = signal<string[]>([]);
   const mounted = signal(true);
+  const nested = signal(false);
   const customUrl = signal<string | null>("https://example.test/first.m3u");
-  const failSaves = signal(false);
 
   function record(call: string) {
     calls.update((current) => [...current, call]);
@@ -109,15 +110,16 @@ function TestEntry() {
 
   return (
     <View class="min-h-0 flex-1 flex-col">
-      <View class="flex-row items-start justify-between gap-4 border-b border-border px-5 py-2">
+      <View class="h-16 shrink-0 flex-row items-start justify-between gap-4 overflow-hidden border-b border-border px-5 py-2">
         <Text testID="iptv-test-calls" class="min-w-0 flex-1 text-sm text-muted-foreground">
-          {calls().join(" || ")}
+          {nested() ? "隐藏底栏 " : ""}{calls().join(" || ")}
         </Text>
-        <Button
-          label="模拟保存失败"
-          size="sm"
-          onPress={() => failSaves.set(true)}
-        />
+        <If when={platform.desktop}>
+          <Button label="更新自定义源地址" size="sm" testID="iptv-test-update-custom-source"
+            onPress={() => customUrl.set("https://example.test/updated.m3u")} />
+          <Button label="清除自定义源地址" size="sm" testID="iptv-test-clear-custom-source"
+            onPress={() => customUrl.set(null)} />
+        </If>
         <Button
           label="卸载 IPTV 测试页面"
           size="sm"
@@ -128,15 +130,11 @@ function TestEntry() {
       </View>
       <If when={mounted()}>
         <IptvPage
+          onMobilePlayerChange={nested.set}
           mediaPreview={mediaPreview}
           loadPlaylist={loadPlaylist}
           checkChannels={checkChannels}
-          getCustomM3uUrl={async () => customUrl()}
-          setCustomM3uUrl={async (url) => {
-            if (failSaves()) throw new Error("只读数据库");
-            record(`save:${url ?? "null"}`);
-            customUrl.set(url);
-          }}
+          customSourceUrl={customUrl()}
         />
       </If>
     </View>

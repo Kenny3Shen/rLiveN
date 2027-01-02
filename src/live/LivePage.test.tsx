@@ -1117,6 +1117,7 @@ test("用原生浮层重用、删除和清空最近搜索，改变范围立即�
 
   await app.press("id:live-search-back");
   await app.press("id:live-search-open");
+  app.onDialog(() => "清空");
   await app.press("id:live-search-history-clear");
   await app.waitFor("id:live-search-history", { state: "gone" });
   expect(app.storage().live_search_history).toBe("[]");
@@ -1178,7 +1179,6 @@ test("外部进房期间不套用默认平台，返回后仍使用原大厅站�
 
 test("首次使用没有数据库时默认 B站且不显示设置错误", async () => {
   const writes: string[] = [];
-  app.onDialog(() => "清空");
   const app = await openPage(
     settingsModule(async () => {
       throw new Error("history_database_missing: 未找到 rLive 数据库");

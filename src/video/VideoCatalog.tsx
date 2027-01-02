@@ -33,7 +33,8 @@ import { formatOnline } from "../live/liveModel";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
-import { VideoSearchBar } from "./VideoSearchBar";
+import { BrowseSearchField } from "../ui/BrowseSearchField";
+import { videoSearchHistory } from "./videoSearchHistory";
 import { VideoSearchFilterButton, VideoSearchFiltersBar, videoSearchOrders } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { videoCardKey as cardKey } from "./videoFavorites";
@@ -421,10 +422,15 @@ export function VideoCatalog(props: {
             accessibilityLabel="视频搜索"
             class={`${browseSearchRowClass} mx-auto w-full max-w-3xl shrink-0`}
           >
-            <VideoSearchBar
-              site={catalog.site()}
-              article={searchArticle()}
-              target={searchTarget()}
+            <BrowseSearchField
+              testID="video-search"
+              source={catalog.site()}
+              history={videoSearchHistory}
+              historyType="视频"
+              suggest={searchArticle() ? undefined : NativeVideo.searchSuggestions}
+              placeholder={searchArticle() ? "搜索 AcFun 文章" : "搜索视频或输入链接"}
+              label={"搜索" + searchTarget()}
+              submitLabel={searchArticle() ? "搜索文章" : "搜索视频"}
               direct={Boolean(direct())}
               value={catalog.input()}
               query={catalog.query()}

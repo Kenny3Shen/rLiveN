@@ -8,18 +8,15 @@ import {
   type IptvAvailabilityFilter,
   type IptvAvailabilityState,
 } from "../features/iptv/availability";
-import { filterIptvChannels, getIptvChannelSummary } from "../features/iptv/filterChannels";
+import { filterIptvChannels, getIptvGroupOptions } from "../features/iptv/filterChannels";
 import {
   DEFAULT_PLAYLIST_SOURCE,
   type PlaylistSource,
 } from "../features/iptv/playlistSource";
-import { iptvPlaybackSupport } from "./playback";
 import type { IptvChannel, IptvPageProps } from "./types";
 
 const EMPTY_CHANNELS: readonly IptvChannel[] = [];
 const EMPTY_AVAILABILITY: ReadonlyMap<string, IptvAvailabilityState> = new Map();
-
-export type IptvBrowseMode = "all" | "favorites";
 
 type IptvCheckProgress = {
   completed: number;
@@ -31,6 +28,21 @@ type IptvCheckResult =
   | { status: "busy" | "empty" | "cancelled" | "failed" };
 
 export type IptvBrowseSession = ReturnType<typeof createIptvBrowseSession>;
+
+function createChannelView() {
+  const group = signal("all");
+  const availabilityFilter = signal<IptvAvailabilityFilter>("all");
+  const position = { channels: 0 };
+  function clearFilters() {
+    position.channels = 0;
+    availabilityFilter.set("all");
+  }
+  function reset() {
+    group.set("all");
+    clearFilters();
+  }
+  return { group, availabilityFilter, position, clearFilters, reset };
+}
 
 export function createIptvBrowseSession(
   loadPlaylist: IptvPageProps["loadPlaylist"],
@@ -45,15 +57,17 @@ export function createIptvBrowseSession(
       channels: await loadPlaylist(sourceUrl, refetching),
     }),
   );
+  const browse = createChannelView();
+  const search = createChannelView();
+  const searching = signal(false);
+  const draft = signal("");
   const query = signal("");
-  const group = signal("all");
-  const browseMode = signal<IptvBrowseMode>("all");
-  const availabilityFilter = signal<IptvAvailabilityFilter>("all");
+  const current = () => searching() ? search : browse;
+  const group = () => current().group();
+  const availabilityFilter = () => current().availabilityFilter();
   const availability = signal<ReadonlyMap<string, IptvAvailabilityState>>(EMPTY_AVAILABILITY);
   const progress = signal<IptvCheckProgress | null>(null);
 
-  let channelOffset = 0;
-  let groupOffset = 0;
   let disposed = false;
   let checkGeneration = 0;
 
@@ -94,49 +108,37 @@ export function createIptvBrowseSession(
 
   function selectSource(next: PlaylistSource) {
     if (next.id === source().id && next.url === source().url) return false;
-    channelOffset = 0;
-    groupOffset = 0;
     batch(() => {
       resetAvailability();
-      browseMode.set("all");
+      browse.reset();
+      search.reset();
       source.set(next);
-      query.set("");
-      group.set("all");
-      availabilityFilter.set("all");
     });
     return true;
   }
 
-  function selectBrowseMode(next: IptvBrowseMode) {
-    cancelCheck();
-    channelOffset = 0;
-    groupOffset = 0;
-    browseMode.set(next);
-  }
-
-  function setQuery(next: string) {
-    query.set(next);
-    channelOffset = 0;
+  function submitSearch(value: string) {
+    const next = value.trim();
+    batch(() => {
+      draft.set(value);
+      if (next !== query()) search.clearFilters();
+      search.position.channels = 0;
+      query.set(next);
+    });
   }
 
   function setGroup(next: string) {
-    group.set(next);
-    channelOffset = 0;
+    current().position.channels = 0;
+    current().group.set(next);
   }
 
   function setAvailabilityFilter(next: IptvAvailabilityFilter) {
-    availabilityFilter.set(next);
-    channelOffset = 0;
+    current().position.channels = 0;
+    current().availabilityFilter.set(next);
   }
 
   function clearFilters() {
-    batch(() => {
-      query.set("");
-      group.set("all");
-      availabilityFilter.set("all");
-    });
-    channelOffset = 0;
-    groupOffset = 0;
+    batch(current().clearFilters);
   }
 
   function refreshPlaylist() {
@@ -197,27 +199,17 @@ export function createIptvBrowseSession(
     }
   }
 
-  function saveChannelOffset(offset: number) {
-    channelOffset = Math.max(0, offset);
-  }
-
-  function saveGroupOffset(offset: number) {
-    groupOffset = offset;
-  }
-
   function createChannelFilters(baseChannels: Accessor<readonly IptvChannel[]>) {
-    const summary = computed(() =>
-      getIptvChannelSummary(baseChannels(), (channel) => iptvPlaybackSupport(channel).playable),
-    );
-    const groupOptions = () => summary().groupOptions;
+    const groupOptions = computed(() => getIptvGroupOptions(baseChannels()));
     const effectiveGroup = computed(() =>
       group() === "all" || groupOptions().some((option) => option.value === group())
         ? group()
         : "all",
     );
-    const matchingChannels = computed(() =>
-      filterIptvChannels(baseChannels(), { group: effectiveGroup(), query: query() }),
-    );
+    const matchingChannels = computed(() => {
+      if (searching() && !query()) return EMPTY_CHANNELS;
+      return filterIptvChannels(baseChannels(), { group: effectiveGroup(), query: searching() ? query() : "" });
+    });
     const channels = computed(() => {
       const filter = availabilityFilter();
       const matches = matchingChannels();
@@ -225,10 +217,7 @@ export function createIptvBrowseSession(
         ? matches
         : filterIptvChannelsByAvailability(matches, availability(), filter);
     });
-    const hasFilters = computed(
-      () => query().trim().length > 0 || effectiveGroup() !== "all" || availabilityFilter() !== "all",
-    );
-    return { summary, groupOptions, effectiveGroup, matchingChannels, channels, hasFilters };
+    return { groupOptions, effectiveGroup, matchingChannels, channels };
   }
 
   return {
@@ -238,16 +227,17 @@ export function createIptvBrowseSession(
     playlistLoading,
     playlistRefreshing,
     playlistFailed,
+    searching: () => searching(),
+    openSearch: () => searching.set(true),
+    closeSearch: () => searching.set(false),
+    draft,
     query: () => query(),
-    browseMode: () => browseMode(),
-    availabilityFilter: () => availabilityFilter(),
+    submitSearch,
+    availabilityFilter,
     availability: () => availability(),
     progress: () => progress(),
-    channelOffset: () => channelOffset,
-    groupOffset: () => groupOffset,
+    position: () => current().position,
     selectSource,
-    selectBrowseMode,
-    setQuery,
     setGroup,
     setAvailabilityFilter,
     clearFilters,
@@ -255,8 +245,6 @@ export function createIptvBrowseSession(
     cancelCheck,
     resetAvailability,
     checkChannels,
-    saveChannelOffset,
-    saveGroupOffset,
     createChannelFilters,
   };
 }

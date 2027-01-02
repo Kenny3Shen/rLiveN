@@ -26,14 +26,16 @@ export type IptvPageProps = {
   loadPlaylist: (url: string, forceRefresh?: boolean) => Promise<IptvChannel[]>;
   /** 检测一批频道的网络可达性；结果顺序与 `checks` 一致。 */
   checkChannels: (checks: IptvChannelCheck[]) => Promise<IptvChannelAvailability[]>;
-  /** 当前频道源的全部频道与已关注快照；缺省时不显示关注入口。 */
+  /** 当前频道源的已关注频道；缺省时不显示关注入口。 */
   favorites?: IptvPageFavorites;
   mediaPreview: {
     open: (channel: IptvChannel) => Promise<string>;
     close: (url: string) => void;
   };
-  getCustomM3uUrl?: () => Promise<string | null>;
-  setCustomM3uUrl?: (url: string | null) => Promise<void>;
+  /** 已保存的自定义 M3U 地址；空值表示暂无自定义源。 */
+  customSourceUrl?: string | null;
+  /** 自定义源设置尚未读取完成时为 true，此时不应把已选自定义源视为已移除。 */
+  customSourceLoading?: boolean;
   /** 测试观察原生播放器的真实进度；生产调用方不传。 */
   onMediaProgress?: (progress: { currentTime: number; duration: number }) => void;
 };

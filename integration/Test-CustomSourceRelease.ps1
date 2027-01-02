@@ -150,6 +150,41 @@ function Invoke-Control($value, $property = 'AutomationId') {
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Set-IptvCustomSource([string] $value) {
+    $field = Find-Control 'iptv-m3u-url'
+    $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    Invoke-Control 'iptv-m3u-save'
+    $expected = if ([string]::IsNullOrEmpty($value)) { '自定义 M3U 地址已清除' } else { '自定义 M3U 地址已保存' }
+    $null = Find-Control $expected 'Name'
+}
+
+function Open-IptvSourceSettings {
+    Invoke-Control 'nav-settings'
+    Invoke-Control 'settings-open-network'
+    $null = Find-Control 'iptv-m3u-url'
+}
+
+function Wait-ChannelNameChange([string] $automationId, [string] $previous, [int] $timeout = 40) {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty,
+        $automationId
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds($timeout)
+    do {
+        $script:process.Refresh()
+        if ($script:process.HasExited) { throw "应用退出 $($script:process.ExitCode)，正在等待频道更新" }
+        if ($script:process.MainWindowHandle -ne 0) {
+            $root = [Windows.Automation.AutomationElement]::FromHandle($script:process.MainWindowHandle)
+            $control = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($control -and $control.Current.IsEnabled -and $control.Current.Name -and $control.Current.Name -ne $previous) {
+                return $control
+            }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "频道 $automationId 未从 $previous 更新"
+}
+
 function Get-FavoriteToggleId($channel) {
     $channelId = $channel.Current.AutomationId
     $prefix = 'iptv-channel-'
@@ -648,10 +683,9 @@ assert settings['proxy_mode'] == sys.argv[2] and settings['proxy'].rstrip('/') =
 '@
         & $Python -c $verifyProxy $env:RLIVE_DB_PATH custom $address
         if ($LASTEXITCODE) { throw '重启后代理设置与隔离库不符' }
+        Set-IptvCustomSource "http://$address/list.m3u"
         Invoke-Control 'nav-iptv'
-        Invoke-Control 'iptv-edit-custom-source'
-        (Find-Control 'iptv-custom-source-url').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("http://$address/list.m3u")
-        Invoke-Control '保存地址' 'Name'
+        $null = Wait-ControlExists 'iptv-source-custom' 'AutomationId' 30
         Invoke-Control 'iptv-source-custom'
         $null = Find-ChannelByName 'ProxyChannel'
         Invoke-Control 'nav-settings'
@@ -669,11 +703,10 @@ assert settings['proxy_mode'] == sys.argv[2] and settings['proxy'].rstrip('/') =
     }
 
     Launch
-    Invoke-Control 'iptv-edit-custom-source'
-    $field = Find-Control 'iptv-custom-source-url'
-    $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($url)
-    Invoke-Control '保存地址' 'Name'
-    $null = Find-Control 'iptv-source-custom'
+    Open-IptvSourceSettings
+    Set-IptvCustomSource $url
+    Invoke-Control 'nav-iptv'
+    $null = Wait-ControlExists 'iptv-source-custom' 'AutomationId' 30
     if ((Db-Value) -ne $url) { throw '保存后的数据库值不符' }
     Write-Output '发布包：已从窗口保存，并校验数据库中的地址。'
 
@@ -701,7 +734,6 @@ assert settings['proxy_mode'] == sys.argv[2] and settings['proxy'].rstrip('/') =
 
     Stop-App
     Launch
-    Invoke-Control 'iptv-browse-favorites'
     $restoredChannel = Find-ChannelByName $favorite.name
     $restoredToggleId = Get-FavoriteToggleId $restoredChannel
     $unfollow = Wait-ControlNamePrefix $restoredToggleId '取消关注 '
@@ -710,28 +742,28 @@ assert settings['proxy_mode'] == sys.argv[2] and settings['proxy'].rstrip('/') =
         throw '重启后的收藏快照或时间戳发生了变化'
     }
     $unfollow.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $null = Wait-ControlExists 'iptv-favorites-empty'
+    $null = Wait-ControlNamePrefix $restoredToggleId '关注 '
     $null = Wait-Favorite $false
-    Invoke-Control 'iptv-browse-all'
 
     $null = Find-Control 'iptv-source-custom'
     $defaultChannel = (Find-Control 'iptv-channel-0' 'AutomationId' 40).Current.Name
-    Write-Output '发布包：重启后已关注视图读回相同收藏快照与时间戳，取消后显示空态，记录已删除。'
+    Write-Output '发布包：重启后默认来源频道心形恢复为已关注，收藏快照与时间戳不变，取消后心形恢复为未关注，记录已删除。'
 
-    Invoke-Control 'iptv-edit-custom-source'
-    $field = Find-Control 'iptv-custom-source-url'
+    Open-IptvSourceSettings
+    $field = Find-Control 'iptv-m3u-url'
     if ($field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $url) { throw '重启后的地址不符' }
-    Invoke-Control '取消' 'Name'
+    Invoke-Control 'nav-iptv'
+    $null = Wait-ControlExists 'iptv-source-custom' 'AutomationId' 30
     Invoke-Control 'iptv-source-custom'
-    $null = Find-Control '自定义 M3U 地址' 'Name'
-    $customChannel = (Find-Control 'iptv-channel-0' 'AutomationId' 40).Current.Name
+    $customChannel = (Wait-ChannelNameChange 'iptv-channel-0' $defaultChannel 40).Current.Name
     if (!$customChannel -or $customChannel -eq $defaultChannel) { throw '自定义列表未出现不同的首个频道' }
     Write-Output '发布包：重启读回地址，手动切换自定义源，真实网络返回频道。'
 
-    Invoke-Control 'iptv-edit-custom-source'
-    Invoke-Control '清除地址' 'Name'
-    $null = Find-Control '自定义地址已清除' 'Name'
+    Open-IptvSourceSettings
+    Set-IptvCustomSource ''
     if ((Db-Value) -ne 'None') { throw '清除后的数据库值不为空' }
+    Invoke-Control 'nav-iptv'
+    Wait-ControlGone 'iptv-source-custom' 'AutomationId' 30
     Write-Output '发布包：清除成功，数据库字段已置空。'
 } finally {
     Stop-App

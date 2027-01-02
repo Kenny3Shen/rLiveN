@@ -37,6 +37,7 @@ export function SettingsPage(props: {
   webAccounts: WebAccountSession;
   loadProxySettings: ProxySettingsApi["load"];
   saveProxySettings: ProxySettingsApi["save"];
+  onIptvCustomM3uUrlChange?: (url: string | null) => void;
   homeEntry?: HomeEntryControls;
   liveStartNotifications?: LiveStartNotificationControls;
   onBilibiliChange?: (appChanged: boolean) => void;
@@ -161,6 +162,7 @@ export function SettingsPage(props: {
                 loadProxySettings={props.loadProxySettings}
                 saveProxySettings={props.saveProxySettings}
                 onPlayDirect={props.onPlayDirect}
+                onIptvCustomM3uUrlChange={props.onIptvCustomM3uUrlChange}
               />
             </If>
 

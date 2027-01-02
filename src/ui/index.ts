@@ -1,6 +1,7 @@
 export { Badge, type BadgeTone } from "./Badge";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
 export { ChipTab, ChipTabs } from "./ChipTabs";
+export { Combobox, type ComboboxProps, type ComboboxRef } from "./Combobox";
 export {
   CollectionFilterHeader,
   CollectionFilters,

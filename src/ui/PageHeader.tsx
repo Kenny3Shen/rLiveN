@@ -1,4 +1,4 @@
-import { effect, fontScale, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { effect, fontScale, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./Icon";
@@ -12,7 +12,9 @@ export function PageHeader(props: {
   leading?: JSX.Element;
   trailing?: JSX.Element;
   trailingPair?: boolean;
+  fitDesktopActions?: boolean;
 }) {
+  const trailingWidth = signal(0);
   const actionPadding = () => {
     if (!isMobile) return fontScale() > 1.25 ? "px-36" : "px-28";
     const left = Boolean(props.leading);
@@ -23,14 +25,22 @@ export function PageHeader(props: {
     if (right) return "pl-3 pr-14";
     return "";
   };
+  const desktopPadding = () => !props.fitDesktopActions || !props.trailing ? undefined : {
+    paddingLeft: trailingWidth() + 24,
+    paddingRight: trailingWidth() + 24,
+  };
   return (
-    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle bg-card ${actionPadding()}`}>
+    <View class={`relative h-14 shrink-0 flex-row items-stretch justify-center border-b border-border-subtle bg-card ${actionPadding()}`}
+      style={isMobile ? undefined : desktopPadding()}>
       {props.children}
       <If when={props.leading}>
         <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "left-1" : "left-5"}`}>{props.leading}</View>
       </If>
       <If when={props.trailing}>
-        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "right-1" : "right-5"}`}>{props.trailing}</View>
+        <View class={`absolute inset-y-0 z-10 flex-row items-center ${isMobile ? "right-1" : "right-5"}`}
+          onLayout={!isMobile && props.fitDesktopActions ? ({ bounds }) => trailingWidth.set(bounds.size.width) : undefined}>
+          {props.trailing}
+        </View>
       </If>
     </View>
   );

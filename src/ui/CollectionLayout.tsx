@@ -32,10 +32,10 @@ export type CollectionFilterHeaderSlot = {
 
 export const CollectionFilterHeader = context<CollectionFilterHeaderSlot | undefined>(undefined);
 
-export function collectionColumns(minimumWidth = 272): number {
+export function collectionColumns(minimumWidth = 272, filterSidebar = true): number {
   const availableWidth = isMobile
     ? windowSize().width - safeArea().left - safeArea().right - 24
-    : windowSize().width - layout.sidebarWidth - 40 - 208 - 16;
+    : windowSize().width - layout.sidebarWidth - 40 - (filterSidebar ? 208 + 16 : 0);
   return Math.max(1, Math.floor((availableWidth + 10) / (minimumWidth + 10)));
 }
 

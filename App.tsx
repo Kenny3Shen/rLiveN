@@ -1,4 +1,4 @@
-import { cleanup, linkedSignal, mount, platform, signal, Text, View } from "nsh";
+import { cleanup, linkedSignal, mount, platform, resource, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { AppStorage, DouyuCheckin, Settings } from "rlive-native";
 import "./assets/geist-latin-wght-normal.woff2";
@@ -61,6 +61,21 @@ function App(props: { recording: RecordingController }) {
   const videoCatalog = createVideoCatalog();
   const downloads = createDownloadsSession();
   const iptvBrowse = createIptvBrowseSession(loadPlaylist);
+  const iptvCustomSource = resource(async () => (await Settings.getIptvCustomM3uUrl())?.trim() || null);
+  const iptvCustomSourceOverride = signal<string | null | undefined>(undefined);
+  const iptvCustomSourceUrl = () => {
+    const override = iptvCustomSourceOverride();
+    return override !== undefined ? override : iptvCustomSource() ?? null;
+  };
+  const iptvCustomSourceLoading = () => {
+    if (iptvCustomSourceOverride() !== undefined) return false;
+    const state = iptvCustomSource.state();
+    return state !== "ready" && state !== "refreshing";
+  };
+  function updateIptvCustomSource(url: string | null) {
+    iptvCustomSource.mutate(url);
+    iptvCustomSourceOverride.set(url);
+  }
   const videoFollowGroup = signal<string | null>(null);
   const updateDialogOpen = linkedSignal(() => !isMobile && updateNotice() !== null);
   const webAccounts = createWebAccountSession();
@@ -189,8 +204,8 @@ function App(props: { recording: RecordingController }) {
           mediaPreview={mediaPreview}
           loadPlaylist={loadPlaylist}
           checkChannels={checkChannels}
-          getCustomM3uUrl={() => Settings.getIptvCustomM3uUrl()}
-          setCustomM3uUrl={(url) => Settings.setIptvCustomM3uUrl(url)}
+          customSourceUrl={iptvCustomSourceUrl()}
+          customSourceLoading={iptvCustomSourceLoading()}
           onWindowFillChange={actions.onWindowFillChange}
           onMobilePlayerChange={actions.onMobilePlayerChange}
         />
@@ -207,6 +222,7 @@ function App(props: { recording: RecordingController }) {
               homeEntry={homeEntry}
               loadProxySettings={proxySettingsApi.load}
               saveProxySettings={proxySettingsApi.save}
+              onIptvCustomM3uUrlChange={updateIptvCustomSource}
               liveStartNotifications={liveStartNotifications}
               onBilibiliChange={(appChanged) => {
                 if (appChanged) bilibiliTvExpiryNotice.authorizationChanged();

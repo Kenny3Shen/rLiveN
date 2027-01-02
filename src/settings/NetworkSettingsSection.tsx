@@ -277,7 +277,9 @@ function ProxySettingsSection(props: {
   );
 }
 
-function IptvSourceSettingsSection() {
+function IptvSourceSettingsSection(props: {
+  onCustomM3uUrlChange?: (url: string | null) => void;
+}) {
   const loaded = resource(async () => normalizeM3uUrl(await Settings.getIptvCustomM3uUrl()));
   const draft = signal<string | undefined>(undefined);
   const notify = useFeedback("iptv-m3u-save");
@@ -301,6 +303,7 @@ function IptvSourceSettingsSection() {
       const readBack = normalizeM3uUrl(await Settings.getIptvCustomM3uUrl());
       if (readBack !== next) throw new Error("m3u readback mismatch");
       loaded.mutate(readBack);
+      props.onCustomM3uUrlChange?.(readBack);
       draft.set(undefined);
       notify({ kind: "success", text: next === null ? "自定义 M3U 地址已清除" : "自定义 M3U 地址已保存" });
     } catch {
@@ -416,6 +419,7 @@ export function NetworkSettingsSection(props: {
   loadProxySettings: ProxySettingsApi["load"];
   saveProxySettings: ProxySettingsApi["save"];
   onPlayDirect?: (url: string) => void;
+  onIptvCustomM3uUrlChange?: (url: string | null) => void;
 }) {
   return (
     <View class="w-full flex-col gap-4">
@@ -423,7 +427,7 @@ export function NetworkSettingsSection(props: {
         loadProxySettings={props.loadProxySettings}
         saveProxySettings={props.saveProxySettings}
       />
-      <IptvSourceSettingsSection />
+      <IptvSourceSettingsSection onCustomM3uUrlChange={props.onIptvCustomM3uUrlChange} />
       <DirectPlaybackSettingsSection onPlayDirect={props.onPlayDirect} />
     </View>
   );

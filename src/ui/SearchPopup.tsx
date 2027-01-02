@@ -13,7 +13,7 @@ export function SearchPopup(props: {
   inputFocused: boolean;
   items: readonly string[];
   history?: { clear: () => void; remove: (keyword: string) => void };
-  historyType: "直播" | "视频";
+  historyType: "直播" | "视频" | "IPTV";
   testID: string;
   onSelect: (keyword: string) => void;
   onClose: (returnFocus: boolean) => void;

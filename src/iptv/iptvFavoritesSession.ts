@@ -98,7 +98,6 @@ export function createIptvFavoritesSession(options: {
         loaded.state() === "pending" ||
         loaded.state() === "refreshing"),
   );
-  const refreshing = computed(() => loaded.state() === "refreshing");
   const unavailable = computed(
     () => api !== undefined && snapshot() === null && loaded.state() === "errored",
   );
@@ -203,11 +202,6 @@ export function createIptvFavoritesSession(options: {
   }
 
   return {
-    channels,
-    loading,
-    refreshing,
-    unavailable,
-    unavailableText,
     refreshWarning,
     rowState,
     toggle,

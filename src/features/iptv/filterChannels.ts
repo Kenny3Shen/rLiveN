@@ -10,12 +10,6 @@ export type IptvChannelFilter = {
   query: string;
 };
 
-export type IptvChannelSummary = {
-  groupOptions: IptvGroupOption[];
-  playableCount: number;
-  headerCount: number;
-};
-
 type ChannelMetadata = {
   name: string;
   group: string;
@@ -86,21 +80,12 @@ function sortedGroupOptions(counts: Map<string, IptvGroupOption>): IptvGroupOpti
   });
 }
 
-export function getIptvChannelSummary(
-  channels: readonly IptvChannel[],
-  isPlayable: (channel: IptvChannel) => boolean,
-): IptvChannelSummary {
+export function getIptvGroupOptions(channels: readonly IptvChannel[]): IptvGroupOption[] {
   const counts = new Map<string, IptvGroupOption>();
-  let playableCount = 0;
-  let headerCount = 0;
   for (const channel of channels) {
     countChannelGroups(channelMetadata(channel), counts);
-    if (isPlayable(channel)) playableCount += 1;
-    if (Object.values(channel.headers ?? {}).some((value) => value.trim().length > 0)) {
-      headerCount += 1;
-    }
   }
-  return { groupOptions: sortedGroupOptions(counts), playableCount, headerCount };
+  return sortedGroupOptions(counts);
 }
 
 /**

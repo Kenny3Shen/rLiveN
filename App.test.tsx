@@ -1330,7 +1330,7 @@ test("主导航切页保留直播和 IPTV 的在途列表请求，但取消离�
   expect(requests).toEqual({ rooms: 1, playlist: 1, checks: 2 });
 });
 
-test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新请求", async () => {
+test("主导航往返复用浏览结果和频道搜索，手动刷新仍重新请求", async () => {
   const requests = { live: 0, categories: 0, video: 0, iptv: 0 };
   const app = await open("./App.tsx", {
     ...desktop,
@@ -1357,10 +1357,17 @@ test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新�
   await app.waitFor("id:video-browse-empty");
   await app.press("id:nav-iptv");
   await app.waitFor("id:iptv-channel-nav-1");
-  await app.type("id:iptv-search", "体育");
-  await app.waitFor("id:iptv-channel-nav-1", { state: "gone" });
+  await app.scroll("id:iptv-channel-list", 240);
+  const browseCard = "id:iptv-channel-nav-16";
+  await app.waitFor(browseCard);
+  const browsePosition = app.layout(browseCard);
+  await app.press("id:iptv-search-open");
+  await app.type("id:iptv-search-input", "体育");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:iptv-channel-nav-0");
+  expect(app.shows("id:iptv-channel-nav-1")).toBe(false);
   await app.scroll("id:iptv-channel-list", 450);
-  const visibleCard = "id:iptv-channel-nav-22";
+  const visibleCard = "id:iptv-channel-nav-27";
   await app.waitFor(visibleCard);
   const position = app.layout(visibleCard);
   await app.press("id:nav-live");
@@ -1370,8 +1377,11 @@ test("主导航往返复用浏览结果和频道筛选，手动刷新仍重新�
   await app.press("id:nav-iptv");
   await app.waitFor(visibleCard);
   expect(requests).toEqual({ live: 1, categories: 1, video: 1, iptv: 1 });
-  expect(app.shows("id:iptv-clear-filters")).toBe(true);
+  expect(app.value("id:iptv-search-input")).toBe("体育");
   expect(app.layout(visibleCard)).toEqual(position);
+  await app.press("id:iptv-search-back");
+  await app.waitFor(browseCard);
+  expect(app.layout(browseCard)).toEqual(browsePosition);
   await app.keyboard.press("f5");
   await app.waitUntil(() => requests.iptv === 2);
 }, 15_000);
@@ -2073,36 +2083,116 @@ test("窗口背景与亮暗模式同步更新搜索框和范围选择框", async
   await app.waitFor("id:live-search-scope >> text:主播");
 });
 
-test("窗口背景覆盖弹窗和嵌套字段，切换系统亮暗保留草稿", async () => {
-  const dialog = "id:iptv-custom-source-dialog";
-  const backdrop = "id:iptv-custom-source-backdrop";
-  const field = "id:iptv-custom-source-url";
+test("窗口背景覆盖弹窗字段，切换系统亮暗保留草稿", async () => {
+  const dialog = "id:iptv-follow-group-dialog";
+  const field = "id:iptv-follow-group-name-input";
   for (const background of ["solid", "mica", "mica-alt", "acrylic"]) {
     const app = await open("./App.tsx", {
       ...minimumWindow, reducedMotion: true, colorScheme: "light",
       storage: { "appearance.windowBackground": background },
       modules: { "rlive-native": baseNativeModules },
     });
-    await app.press("id:nav-iptv");
-    await app.press("id:iptv-edit-custom-source");
+    await app.press("id:nav-follow");
+    await app.press("id:follow-tab-iptv");
+    await app.waitUntil(() => app.enabled("id:iptv-follow-manage-groups"));
+    await app.press("id:iptv-follow-manage-groups");
     await app.waitFor(field);
     await app.type(field, "draft");
-    const lightOverlay = backgroundAlpha(app, backdrop);
     const lightField = app.viewStyle(field)?.backgroundColor;
     await app.setColorScheme("dark");
     expect(app.value(field)).toBe("draft");
     expect(app.viewStyle(field)?.backgroundColor).not.toBe(lightField);
     if (background === "solid") {
-      expect(backgroundAlpha(app, backdrop)).toBe(lightOverlay);
       expect(backgroundAlpha(app, field)).toBe(255);
     } else {
-      expect(backgroundAlpha(app, backdrop)).toBeGreaterThan(lightOverlay);
       expect(backgroundAlpha(app, field)).toBeLessThan(255);
     }
     await app.keyboard.press("escape");
     await app.waitFor(dialog, { state: "gone" });
   }
-});
+}, 20_000);
+
+test("设置保存和清除 IPTV 自定义源后即时同步频道源", async () => {
+  let customUrl: string | null = null;
+  const loads: string[] = [];
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Iptv.listFavorites": async () => [],
+        "Iptv.loadPlaylist": async (url: string) => {
+          loads.push(url);
+          const id = url.includes("first") ? "first" : url.includes("updated") ? "updated" : "builtin";
+          return [{
+            id,
+            name: id === "builtin" ? "默认频道" : `自定义频道 ${id}`,
+            group: "测试",
+            protocol: "hls",
+            logo: null,
+            url: `https://example.test/${id}.m3u8`,
+          }];
+        },
+        "Settings.getIptvCustomM3uUrl": async () => customUrl,
+        "Settings.setIptvCustomM3uUrl": async (url?: string | null) => {
+          customUrl = url?.trim() || null;
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-builtin");
+  expect(app.shows("id:iptv-source-custom")).toBe(false);
+
+  await app.press("id:nav-settings");
+  await app.press("id:settings-open-network");
+  await app.waitFor("id:iptv-m3u-url");
+  await app.type("id:iptv-m3u-url", "https://example.test/first.m3u");
+  await app.press("id:iptv-m3u-save");
+  await app.waitFor("id:iptv-m3u-save-success");
+  expect(app.accessibility("id:iptv-m3u-save-success")?.name).toBe("自定义 M3U 地址已保存");
+
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-source-custom");
+  await app.press("id:iptv-source-custom");
+  await app.waitFor("id:iptv-channel-first");
+  expect(app.accessibility("id:iptv-source-custom")?.selected).toBe(true);
+
+  await app.press("id:nav-settings");
+  await app.press("id:settings-open-network");
+  await app.waitFor("id:iptv-m3u-url");
+  expect(app.value("id:iptv-m3u-url")).toBe("https://example.test/first.m3u");
+  await app.clear("id:iptv-m3u-url");
+  await app.type("id:iptv-m3u-url", "https://example.test/updated.m3u");
+  await app.press("id:iptv-m3u-save");
+  await app.waitFor("id:iptv-m3u-save-success");
+  expect(customUrl).toBe("https://example.test/updated.m3u");
+
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-source-custom");
+  await app.waitUntil(() => app.accessibility("id:iptv-source-chinese")?.selected === true);
+  await app.waitFor("id:iptv-channel-builtin");
+  await app.press("id:iptv-source-custom");
+  await app.waitFor("id:iptv-channel-updated");
+  expect(loads).toContain("https://example.test/first.m3u");
+  expect(loads).toContain("https://example.test/updated.m3u");
+
+  await app.press("id:nav-settings");
+  await app.press("id:settings-open-network");
+  await app.waitFor("id:iptv-m3u-url");
+  expect(app.value("id:iptv-m3u-url")).toBe("https://example.test/updated.m3u");
+  await app.clear("id:iptv-m3u-url");
+  await app.press("id:iptv-m3u-save");
+  await app.waitFor("id:iptv-m3u-save-success");
+  expect(app.accessibility("id:iptv-m3u-save-success")?.name).toBe("自定义 M3U 地址已清除");
+  expect(customUrl).toBeNull();
+
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-source-custom", { state: "gone" });
+  await app.waitUntil(() => app.accessibility("id:iptv-source-chinese")?.selected === true);
+  await app.waitFor("id:iptv-channel-builtin");
+}, 20_000);
 
 test("窗口背景可切换四种材质，重启恢复偏好且不改变亮暗模式", async () => {
   const start = async (storage: Record<string, string>) => {

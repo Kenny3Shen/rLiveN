@@ -27,7 +27,7 @@ function TestEntry() {
   return (
     <View class="min-h-0 flex-1 flex-col">
       <Text class="px-5 py-2 text-sm text-muted-foreground">
-        播放列表网络失败时，已关注快照仍可浏览。
+        播放列表网络失败，关注快照可读取。
       </Text>
       <IptvPage
         loadPlaylist={async () => {

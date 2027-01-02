@@ -496,11 +496,9 @@ function Test-ReleaseWindowMedia {
         Invoke-Control 'create-local-database'
         $null = Wait-ControlExists '暂无观看记录' 'Name' 30
         $null = Wait-ControlExists 'nav-iptv' 'AutomationId' 30
+        Open-IptvSourceSettings
+        Set-IptvCustomSource $playlistUrl
         Invoke-Control 'nav-iptv'
-        Invoke-Control 'iptv-edit-custom-source'
-        $field = Find-Control 'iptv-custom-source-url'
-        $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($playlistUrl)
-        Invoke-Control '保存地址' 'Name'
         $null = Wait-ControlExists 'iptv-source-custom' 'AutomationId' 30
         Invoke-Control 'iptv-source-custom'
         if ($Recovery) { Test-ReleaseRecovery; return }
@@ -619,12 +617,16 @@ function Test-ReleaseWindowMedia {
         Invoke-PlayerAction 'iptv-player-back'
         $null = Wait-Ui 'IPTV 播放页' $false 20 'Name'
         Wait-AppRelayClosed $script:process.Id $relayPort
-        $search = Wait-Ui 'iptv-search' $true 20
         $null = Wait-Ui 'iptv-source-custom' $true 20
+        Invoke-Control 'iptv-search-open'
+        $search = Wait-Ui 'iptv-search-input' $true 20
         $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('带头频道')
+        Invoke-Control 'iptv-search-submit'
         $null = Wait-Ui "iptv-channel-$($channelKeys['带头频道'])" $true 10
         $null = Wait-Ui "iptv-channel-$($channelKeys['集成测试频道'])" $false 5
-        $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
+        Invoke-Control 'iptv-search-clear'
+        $null = Wait-Ui "iptv-channel-$($channelKeys['带头频道'])" $false 5
+        Invoke-Control 'iptv-search-back'
         $null = Wait-Ui "iptv-channel-$($channelKeys['集成测试频道'])" $true 10
         Invoke-Control 'iptv-source-custom'
         $null = Wait-Ui "iptv-channel-$($channelKeys['集成测试频道'])" $true 10

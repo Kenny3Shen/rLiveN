@@ -1,6 +1,7 @@
 import { fontScale, Keyboard, resource, safeArea, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Video, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, Icon, Radio, RadioGroup, Select, Sheet } from "../ui";
+import { Button, ChipTab, ChipTabs, Radio, RadioGroup, Select, Sheet } from "../ui";
+import { SearchFilterToggle } from "../ui/SearchField";
 import { isMobile } from "../shell/device";
 
 export const videoSearchOrders = [
@@ -37,21 +38,13 @@ export function VideoSearchFilterButton(props: FilterProps) {
   const count = () => [props.filters.order, props.filters.duration, props.filters.zone, props.filters.pubTime].filter(Boolean).length;
   return (
     <View class="relative shrink-0">
-      <Button
-        size="compact"
-        variant={open() || count() ? "ghost" : "secondary"}
-        selected={open() || count() > 0}
-        class="w-14 gap-1 rounded-(--radius) px-1"
+      <SearchFilterToggle
+        label="视频筛选"
+        count={count()}
+        open={open()}
         testID="video-search-filter-toggle"
-        accessibilityLabel={count() ? `视频筛选，已选 ${count()} 项` : "视频筛选"}
-        accessibilityState={{ expanded: open() }}
         onPress={() => { Keyboard.dismiss(); open.set(true); }}
-      >
-        <Icon name="list-filter" size={18} tone={open() || count() ? "selection-foreground" : "foreground"} />
-        <If when={count() > 0}>
-          <Text class="text-sm font-medium text-selection-foreground" maxFontSizeMultiplier={1.25}>{count()}</Text>
-        </If>
-      </Button>
+      />
       <Sheet
         class="absolute"
         open={open()}

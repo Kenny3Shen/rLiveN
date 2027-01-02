@@ -176,8 +176,7 @@ function TestEntry() {
         checkChannels={checkChannels}
         favorites={favoritesApi}
         mediaPreview={mediaPreview}
-        getCustomM3uUrl={async () => "https://example.test/custom.m3u"}
-        setCustomM3uUrl={async () => {}}
+        customSourceUrl="https://example.test/custom.m3u"
       />
     </View>
   );
