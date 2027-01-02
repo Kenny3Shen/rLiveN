@@ -1330,6 +1330,35 @@ test("主导航切页保留直播和 IPTV 的在途列表请求，但取消离�
   expect(requests).toEqual({ rooms: 1, playlist: 1, checks: 2 });
 });
 
+test("IPTV 分批检测在同一条 Toast 更新进度，失败后显示告警", async () => {
+  let releaseCheck = () => {};
+  const app = await open("./App.tsx", {
+    ...desktop,
+    modules: {
+      "rlive-native": {
+        ...baseNativeModules,
+        "Iptv.loadPlaylist": async () => Array.from({ length: 25 }, (_, index) => ({
+          id: String(index), name: "测试频道 " + index, group: "测试", protocol: "hls", url: "https://example.test/" + index + ".m3u8",
+        })),
+        "Iptv.checkChannels": async (checks: unknown[]) => {
+          if (checks.length === 24) return checks.map(() => ({ available: true, latencyMs: 15, httpStatus: 200 }));
+          await new Promise<void>((resolve) => { releaseCheck = resolve; });
+          throw new Error("检测失败");
+        },
+      },
+    },
+  });
+  await app.press("id:nav-iptv");
+  await app.waitFor("id:iptv-channel-list");
+  const checking = app.press("id:iptv-check");
+  await app.waitFor("text:正在检测频道网络可达性 24/25");
+  releaseCheck();
+  await checking;
+  await app.waitFor("id:iptv-check-error");
+  expect(app.accessibility("id:iptv-check-error")).toMatchObject({ role: "alert", label: "频道检测失败，请稍后重试" });
+  expect(app.shows("id:iptv-check-progress")).toBe(false);
+});
+
 test("主导航往返复用浏览结果和频道搜索，手动刷新仍重新请求", async () => {
   const requests = { live: 0, categories: 0, video: 0, iptv: 0 };
   const app = await open("./App.tsx", {

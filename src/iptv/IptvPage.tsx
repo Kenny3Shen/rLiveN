@@ -18,8 +18,8 @@ import { BackHandler } from "nsh/mobile";
 import { createSearchHistoryStore } from "../shared/searchHistoryStore";
 import {
   Button, ChipTab, ChipTabs, collectionColumns, Combobox,
-  EmptyState, FloatingAction, Icon, IconButton, PageAction, PageHeader, PageTab, PageTabs,
-  RefreshEmpty, RefreshList, Select,
+  EmptyState, FeedbackToasts, FloatingAction, Icon, IconButton, PageAction, PageHeader, PageTab, PageTabs,
+  RefreshEmpty, RefreshList, Select, useFeedback,
 } from "../ui";
 import { BrowseSearchField } from "../ui/BrowseSearchField";
 import { compactSearchLayout } from "../ui/SearchField";
@@ -75,6 +75,11 @@ type IptvPageIntegrationProps = IptvPageProps & {
 };
 
 export function IptvPage(props: IptvPageIntegrationProps) {
+  return <FeedbackToasts><IptvContent {...props} /></FeedbackToasts>;
+}
+
+function IptvContent(props: IptvPageIntegrationProps) {
+  const notifyCheck = useFeedback("iptv-check", { info: "iptv-check-progress" });
   const session = props.session ?? createIptvBrowseSession(props.loadPlaylist, true);
   const {
     source,
@@ -195,6 +200,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
         previews.set(source().id, channels().slice(0, CHANNEL_SKELETONS.length));
       }
       if (!session.selectSource(next)) return;
+      notifyCheck(null);
       favorites.selectSource();
       closeChannel();
       notice.set(null);
@@ -257,6 +263,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   function refreshBrowse() {
     session.resetAvailability();
+    notifyCheck(null);
     closeChannel();
     notice.set(null);
     session.refreshPlaylist();
@@ -276,11 +283,12 @@ export function IptvPage(props: IptvPageIntegrationProps) {
 
   async function checkChannels() {
     if (progress() !== null || matchingChannels().length === 0) return;
-    notice.set(null);
-    const result = await session.checkChannels(matchingChannels(), props.checkChannels);
+    const pending = session.checkChannels(matchingChannels(), props.checkChannels);
+    if (progress()) notifyCheck({ kind: "info", text: "正在检测频道网络可达性", progress });
+    const result = await pending;
     if (disposed) return;
-    if (result.status === "complete") showNotice(`已检测 ${result.count} 个频道`);
-    else if (result.status === "failed") showNotice("频道检测失败，请稍后重试");
+    if (result.status === "complete") notifyCheck({ kind: "success", text: `已检测 ${result.count} 个频道` });
+    else if (result.status === "failed") notifyCheck({ kind: "error", text: "频道检测失败，请稍后重试" });
   }
 
   type ChannelListProps = { position: ReturnType<IptvBrowseSession["position"]> };
@@ -344,19 +352,8 @@ export function IptvPage(props: IptvPageIntegrationProps) {
         <If when={favorites.refreshWarning() !== null}>
           <IptvFavoritesWarning text={favorites.refreshWarning() ?? ""} onRetry={favorites.refresh} />
         </If>
-        <If when={progress() || notice()}>
-          <View testID="iptv-browse-status" class="shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            <If when={progress()}>
-              {(current) => (
-                <Text testID="iptv-check-progress" class="text-sm text-primary">
-                  检测中 {current().completed}/{current().total}
-                </Text>
-              )}
-            </If>
-            <If when={notice()}>
-              <Text accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">{notice()}</Text>
-            </If>
-          </View>
+        <If when={notice()}>
+          <Text accessibilityLiveRegion="polite" class="shrink-0 text-sm text-muted-foreground">{notice()}</Text>
         </If>
       </>
     );

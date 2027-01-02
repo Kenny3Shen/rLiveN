@@ -9,6 +9,7 @@ import { popupClass } from "./styles";
 type Feedback = {
   kind: "success" | "error" | "info";
   text: string;
+  progress?: () => { completed: number; total: number } | null;
   retry?: () => void;
   retryLabel?: string;
 };
@@ -16,6 +17,10 @@ type Feedback = {
 type Notice = Feedback & { testID: string };
 type Notify = (id: string, message: Notice | null) => void;
 const Notifications = context<Notify | null>(null);
+
+function persistent(message: Feedback) {
+  return Boolean(message.retry || message.progress);
+}
 
 export function useFeedback(id: string, ids: Partial<Record<Feedback["kind"], string>> = {}) {
   const notify = Notifications();
@@ -54,13 +59,13 @@ export function FeedbackToasts(props: { children?: JSX.Element }) {
     if (!message) return dismiss(id);
     notices.set(id, message);
     manager.push(id, id, {
-      timeout: message.retry ? null : message.kind === "error" || message.text.length > 30 ? 8000 : 3200,
+      timeout: persistent(message) ? null : message.kind === "error" || message.text.length > 30 ? 8000 : 3200,
     });
     sync();
   };
 
   effect(() => {
-    if (!entries().some((entry) => entry.status !== "present" || !entry.notice.retry)) return;
+    if (!entries().some((entry) => entry.status !== "present" || !persistent(entry.notice))) return;
     const timer = setInterval(() => {
       const result = manager.advance(expanded);
       for (const entry of result.removed) notices.delete(entry.id);
@@ -91,13 +96,17 @@ export function FeedbackToasts(props: { children?: JSX.Element }) {
             <Each of={entries()} key={(entry) => entry.id}>
               {(entry) => {
                 const message = () => entry().notice;
+                const label = () => {
+                  const progress = message().progress?.();
+                  return progress ? `${message().text} ${progress.completed}/${progress.total}` : message().text;
+                };
                 const error = () => message().kind === "error";
                 const close = () => dismiss(entry().id);
                 return (
                   <Toast
                     testID={message().testID}
                     role={error() ? "alert" : "status"}
-                    accessibilityLabel={message().text}
+                    accessibilityLabel={label()}
                     transitionStatus={entry().status}
                     startingClass={reduceMotion() ? undefined : toastMotion.starting}
                     endingClass={reduceMotion() ? undefined : toastMotion.ending}
@@ -107,7 +116,7 @@ export function FeedbackToasts(props: { children?: JSX.Element }) {
                   >
                     <Icon name={error() ? "circle-alert" : message().kind === "success" ? "check" : "info"}
                       size={16} tone={error() ? "destructive" : "foreground"} />
-                    <Text class="min-w-0 flex-1 text-sm leading-5 text-popover-foreground">{message().text}</Text>
+                    <Text class="min-w-0 flex-1 text-sm leading-5 text-popover-foreground">{label()}</Text>
                     <If when={message().retry}>
                       <Button label="重试" size="compact" testID={entry().id + "-retry"}
                         accessibilityLabel={message().retryLabel ?? "重试"}

@@ -374,6 +374,9 @@ test("桌面 IPTV 搜索与浏览分别保存分组，仅提交后匹配，清�
   expect(app.accessibility("id:iptv-group-新闻")?.selected).toBe(true);
   await app.press("id:iptv-check");
   await app.waitFor("text:已检测 2 个频道");
+  await app.keyboard.press("escape");
+  await waitForGone(app, "id:iptv-check-success");
+  expect(app.shows(input)).toBe(true);
   expect(app.texts().join("")).not.toContain("check:https://example.com/sports.flv");
   await app.press("id:iptv-group-all");
   await app.waitFor("id:iptv-channel-sports");
@@ -436,8 +439,13 @@ test("载入真实列表，按分组和可用状态筛选，并把检测请求�
     "load:https://iptv-org.github.io/iptv/languages/zho.m3u",
   );
 
+  const listTop = app.layout("id:iptv-channel-list")!.y;
   await app.press("id:iptv-check");
-  await app.waitFor("text:已检测 5 个频道");
+  await app.waitFor("id:iptv-check-success");
+  expect(app.accessibility("id:iptv-check-success")).toMatchObject({ role: "status", label: "已检测 5 个频道" });
+  expect(app.layout("id:iptv-channel-list")!.y).toBe(listTop);
+  await app.press("id:iptv-check-dismiss");
+  await waitForGone(app, "id:iptv-check-success");
   await app.waitFor("text:不可用：HTTP 404");
 
   const calls = app.texts().join("\n");
@@ -534,8 +542,12 @@ test("卸载页面会取消检测并阻止后续批次请求", async () => {
   await app.waitFor("text:批次频道 1");
   await app.press("id:iptv-check");
   await app.waitFor("id:iptv-cancel-test-first-batch");
+  await app.waitFor("id:iptv-check-progress");
+  expect(app.accessibility("id:iptv-check-progress")?.label).toContain("0/30");
+  expect(app.shows("id:iptv-browse-status")).toBe(false);
   await app.press("id:iptv-cancel-test-unmount");
   await waitForGone(app, "id:iptv-page");
+  expect(app.shows("id:iptv-check-progress")).toBe(false);
   await app.press("id:iptv-cancel-test-release-batch");
   await app.waitFor("id:iptv-cancel-test-first-batch-finished");
 
@@ -543,6 +555,20 @@ test("卸载页面会取消检测并阻止后续批次请求", async () => {
   expect(calls).toContain("batch:24");
   expect(calls).not.toContain("batch:6");
 }, 15_000);
+
+test("手机关闭检测进度 Toast 后仍继续检测并提示结果", async () => {
+  const app = await open("./IptvPage.cancel-test-entry.tsx", {
+    platform: "android", width: 411, height: 891, reducedMotion: true,
+  });
+  await app.waitFor("id:iptv-channel-list");
+  await app.press("id:iptv-check");
+  await app.waitFor("id:iptv-check-progress");
+  await app.press("id:iptv-check-dismiss");
+  await waitForGone(app, "id:iptv-check-progress");
+  await app.press("id:iptv-cancel-test-release-batch");
+  await app.waitFor("id:iptv-check-success");
+  expect(app.accessibility("id:iptv-check-success")?.label).toBe("已检测 30 个频道");
+});
 
 test("播放列表网络失败时可重试，不以关注快照代替列表", async () => {
   const app = await open("./IptvPage.playlist-error-test-entry.tsx", {
