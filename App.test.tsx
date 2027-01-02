@@ -1513,10 +1513,10 @@ test("短视频预载相邻画面，清屏保持舞台尺寸，评论停靠时�
   expect(info.y + info.height).toBeLessThanOrEqual(app.layout("id:shorts-bottom-bar")!.y);
   expect(comments).toBe(0);
   expect(details).toBe(0);
-  await app.press("label:清屏，隐藏视频信息与互动栏");
+  await app.press("label:隐藏界面");
   expect(app.accessibility("id:shorts-author-name")).toBe(null);
   expect(app.layout("id:seekable-video")).toEqual(media);
-  await app.press("label:退出清屏，显示视频信息与互动栏");
+  await app.press("id:shorts-gestures");
   expect(app.accessibility("id:shorts-author-name")?.name).toBe("测试作者");
   expect(app.accessibility("label:关闭飘屏")?.selected).toBe(true);
   await app.press("label:关闭飘屏");

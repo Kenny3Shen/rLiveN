@@ -29,6 +29,7 @@ const modules = {
     "Video.close": () => undefined,
     "VideoLibrary.videoFollowList": async () => [],
     "VideoLibrary.videoFavoriteList": async () => [],
+    "VideoLibrary.videoFavoriteSet": async () => undefined,
     "VideoLibrary.videoFavoriteGroups": async () => [],
     "VideoLibrary.videoFollowGroupList": async () => [],
     "VideoLibrary.videoFollowUpsert": async () => undefined,
@@ -56,19 +57,21 @@ async function openShorts(platform: "android" | "windows" = "android", reducedMo
   expect(app.shows("id:shorts-portrait")).toBe(false);
   expect(app.shows("id:shorts-mixed")).toBe(false);
   expect(app.shows("id:shorts-step-capsule")).toBe(false);
-  expect(app.shows("id:shorts-danmaku-button")).toBe(false);
+  expect(app.shows("id:shorts-bottom-bar >> id:shorts-danmaku-toggle")).toBe(false);
   expect(app.shows("id:shorts-action-rail >> text:12")).toBe(true);
   for (const text of ["评论", "复制链接", "详情"]) {
     expect(app.shows(`id:shorts-action-rail >> text:${text}`)).toBe(false);
   }
-  const buttons = ["shorts-author-avatar", "shorts-comment-button", "shorts-share-button"];
-  if (!mobile) buttons.push("shorts-detail-button");
+  const buttons = ["shorts-author-avatar", "shorts-comment-button", "shorts-danmaku-toggle", "shorts-favorite-toggle", "shorts-share-button"];
   const portrait = app.layout("id:shorts-author-portrait")!;
   const center = portrait.x + portrait.width / 2;
   expect(portrait.width).toBe(32);
   expect(portrait.height).toBe(32);
+  let lastBottom = 0;
   for (const id of buttons) {
-    const button = app.layout(`id:${id}`)!;
+    const button = app.layout(`id:shorts-action-rail >> id:${id}`)!;
+    expect(button.y).toBeGreaterThanOrEqual(lastBottom);
+    lastBottom = button.y + button.height;
     expect(button.width).toBe(48);
     expect(button.height).toBe(48);
     expect(button.x + button.width / 2).toBe(center);
@@ -89,6 +92,59 @@ async function openShorts(platform: "android" | "windows" = "android", reducedMo
   expect(app.viewStyle("id:shorts-follow-button")!.backgroundColor).not.toBe(undefined);
   return app;
 }
+
+test("短视频等待推荐、取流和缓冲时保留上下栏和进度条", async () => {
+  let showCards!: () => void;
+  let openStream!: () => void;
+  const feed = new Promise<void>((resolve) => { showCards = resolve; });
+  const stream = new Promise<void>((resolve) => { openStream = resolve; });
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {},
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Video.shorts": () => feed.then(() => ({ items: cards, hasMore: false })),
+      "Video.open": (_kind: string, id: string) => stream.then(() => ({ sessionId: id, url: `https://example.test/${id}.mp4` })),
+    } },
+  });
+  const opening = app.press("id:video-shorts-open");
+  await app.waitFor("label:正在加载短视频");
+  const controls = ["seekable-player-hud", "media-timeline", "seekable-player-controls", "video-danmaku-composer", "shorts-clean-toggle"];
+  const frames = () => controls.map((id) => {
+    const selector = `id:${id}`;
+    expect(app.viewStyle(selector)?.effectiveOpacity).toBe(1);
+    const frame = app.layout(selector)!;
+    expect(frame.width).toBeGreaterThan(0);
+    expect(frame.height).toBeGreaterThan(0);
+    expect(frame.y + frame.height).toBeLessThanOrEqual(780);
+    return frame;
+  });
+  const initial = frames();
+  expect(app.enabled("role:adjustable[播放进度]")).toBe(false);
+  await app.dragAndHold("id:shorts-gestures", { x: 0, y: 180 });
+  expect(frames()).toEqual(initial);
+  await app.drop();
+  showCards();
+  await app.waitFor("id:shorts-info >> text:短片1");
+  expect(frames()).toEqual(initial);
+  openStream();
+  await opening;
+  const video = "id:seekable-video";
+  await app.waitFor(video);
+  expect(frames()).toEqual(initial);
+  await app.nativeEvent(video, "load", { duration: 60, size: { width: 720, height: 1280 } });
+  expect(app.enabled("role:adjustable[播放进度]")).toBe(true);
+  await app.nativeEvent(video, "progress", { currentTime: 0, duration: 60 });
+  await app.nativeEvent(video, "progress", { currentTime: 0.25, duration: 60 });
+  await app.nativeEvent(video, "buffer", { isBuffering: true });
+  await app.waitFor("label:正在缓冲");
+  expect(frames()).toEqual(initial);
+  await app.drag("id:shorts-gestures", { x: 0, y: -160 });
+  await app.waitFor("id:shorts-ui-current >> text:短片2");
+  expect(frames()).toEqual(initial);
+  expect(Number(app.accessibility("role:adjustable[播放进度]")?.value)).toBe(0);
+  expect(app.enabled("role:adjustable[播放进度]")).toBe(false);
+});
 
 test("手机短视频没有推荐时仍能从顶部返回", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
@@ -154,6 +210,9 @@ test("手机竖滑时上下栏和互动信息随画面移动，回弹或落位�
 
   await app.dragAndHold(stage, { x: 0, y: 240 });
   expect(app.shows(bar)).toBe(false);
+  expect(app.shows(`${previous} >> id:media-timeline`)).toBe(true);
+  expect(app.shows(`${previous} >> id:seekable-player-controls`)).toBe(true);
+  expect(app.enabled(`${previous} >> id:shorts-clean-toggle`)).toBe(false);
   expect(app.shows(`${previous} >> text:短片1`)).toBe(true);
   expect(app.enabled(`${previous} >> id:shorts-comment-button`)).toBe(false);
   await app.drop();
@@ -166,7 +225,63 @@ test("手机竖滑时上下栏和互动信息随画面移动，回弹或落位�
   await app.waitFor("role:button[下一条短视频]", { state: "gone" });
 }, 15_000);
 
-test("手机短视频底栏不溢出，右上角更多操作可切换条目、清屏和全屏", async () => {
+test("短视频收藏跟随当前条目，飘屏开关跨条目保留", async () => {
+  const app = await openShorts();
+  await app.press("label:收藏视频");
+  await app.waitFor("label:取消收藏");
+  await app.waitFor("已收藏到本机");
+  await app.press("label:关闭飘屏");
+  await app.drag("id:shorts-gestures", { x: 0, y: -100 });
+  await app.waitFor("id:shorts-info >> text:短片2");
+  expect(app.accessibility("id:shorts-favorite-toggle")?.name).toBe("收藏视频");
+  expect(app.accessibility("id:shorts-danmaku-toggle")?.name).toBe("开启飘屏");
+  await app.press("label:复制视频链接");
+  expect(app.clipboard()).toBe("https://www.bilibili.com/video/BV2");
+  await app.drag("id:shorts-gestures", { x: 0, y: 100 });
+  await app.press("label:取消收藏");
+  await app.waitFor("label:收藏视频");
+});
+
+test("短视频长按三倍速临时隐藏界面，松手恢复原倍速和手动隐藏状态", async () => {
+  const app = await openShorts();
+  const video = "id:seekable-video";
+  const gestures = "id:shorts-gestures";
+  const playback = () => app.nativeProps(video)!.props as { rate: number; paused: boolean };
+  await app.nativeEvent(video, "load", { duration: 60, size: { width: 720, height: 1280 } });
+  await app.nativeEvent(video, "progress", { currentTime: 0, duration: 60 });
+  await app.nativeEvent(video, "progress", { currentTime: 0.25, duration: 60 });
+  await app.press("id:shorts-more-actions");
+  await app.press("role:button[1.5 倍]");
+  await app.waitUntil(() => playback().rate === 1.5);
+  for (const manual of [false, true]) {
+    if (manual) await app.press("label:隐藏界面");
+    await app.dragAndHold(gestures, { x: 0, y: 0 }, { hold: 600 });
+    expect(playback().rate).toBe(3);
+    await app.nativeEvent(video, "buffer", { isBuffering: true });
+    expect(app.shows("3 倍速播放中")).toBe(true);
+    for (const id of ["shorts-author-name", "shorts-favorite-toggle"]) {
+      expect(app.viewStyle(`id:${id}`)?.effectiveOpacity ?? 0).toBe(0);
+      expect(app.accessibility(`id:${id}`)).toBe(null);
+      expect(app.enabled(`id:${id}`)).toBe(false);
+    }
+    expect(app.enabled("role:adjustable[播放进度]")).toBe(true);
+    for (const control of ["id:shorts-more-actions", "id:media-timeline", "id:shorts-clean-toggle", "id:shorts-detail-button"]) {
+      expect(app.viewStyle(control)?.effectiveOpacity).toBe(1);
+      expect(app.enabled(control)).toBe(true);
+    }
+    await app.nativeEvent(video, "buffer", { isBuffering: false });
+    await app.drop();
+    expect(playback().rate).toBe(1.5);
+    expect(app.enabled("id:shorts-favorite-toggle")).toBe(!manual);
+    expect(app.accessibility("id:shorts-clean-toggle")?.selected).toBe(manual);
+  }
+  await app.press(gestures);
+  expect(app.viewStyle("id:shorts-bottom-bar")?.effectiveOpacity).toBe(1);
+  expect(app.enabled("id:shorts-clean-toggle")).toBe(true);
+  expect(playback().paused).toBe(false);
+});
+
+test("手机短视频底栏不溢出，隐藏界面后返回可恢复，更多操作可换片和全屏", async () => {
   const app = await openShorts();
   expect(app.shows("id:shorts-action-rail >> label:下一条短视频")).toBe(false);
   expect(app.shows("id:shorts-rate-toggle")).toBe(false);
@@ -192,7 +307,7 @@ test("手机短视频底栏不溢出，右上角更多操作可切换条目、�
   const bar = app.layout("id:shorts-bottom-bar")!;
   const controls = app.layout("id:seekable-player-controls")!;
   const composer = app.layout("id:video-danmaku-composer")!;
-  const toggle = app.layout("id:shorts-danmaku-toggle")!;
+  const toggle = app.layout("id:shorts-bottom-bar >> id:shorts-clean-toggle")!;
   const detailLayout = app.layout(detail)!;
   expect(controls.x).toBeGreaterThanOrEqual(bar.x);
   expect(controls.x + controls.width).toBeLessThanOrEqual(bar.x + bar.width);
@@ -209,7 +324,7 @@ test("手机短视频底栏不溢出，右上角更多操作可切换条目、�
   const rate = "role:button[1.5 倍]";
   await app.waitFor(rate);
   expect(app.shows("label:关闭播放操作")).toBe(true);
-  const tiles = ["auto", "clean", "mute", "prev"].map((id) => app.layout(`id:shorts-more-${id}`)!);
+  const tiles = ["auto", "mute", "prev", "next"].map((id) => app.layout(`id:shorts-more-${id}`)!);
   expect(tiles[0].height).toBe(64);
   expect(tiles[0].y).toBe(tiles[2].y);
   expect(tiles[0].x).toBe(tiles[3].x);
@@ -222,13 +337,16 @@ test("手机短视频底栏不溢出，右上角更多操作可切换条目、�
   await app.press(more);
   await app.waitFor(rate);
   expect(app.accessibility(rate)?.selected).toBe(true);
-  await app.press("role:button[清屏]");
-  await app.waitUntil(() => app.accessibility("id:shorts-author-name") === null);
+  await app.back();
+  await app.press("role:button[隐藏界面]");
+  expect(app.accessibility("id:shorts-author-name")).toBe(null);
   expect(app.enabled(detail)).toBe(true);
-
   await app.press(more);
-  await app.press("role:button[退出清屏]");
-  await app.waitFor("id:shorts-author-name");
+  await app.waitFor(rate);
+  await app.back();
+  await app.waitFor("role:button[显示界面]");
+  await app.back();
+  await app.waitFor("role:button[隐藏界面]");
   await app.press(more);
   await app.press("role:button[下一条短视频]");
   await app.waitFor("id:shorts-info >> text:短片2");
@@ -251,21 +369,18 @@ test("手机短视频点头像中心进入作者投稿，不误触关注徽标",
   await app.waitFor("id:video-author");
 });
 
-test("桌面短视频按列表顺序播放，换片与互动同列且底栏只保留图标", async () => {
+test("桌面短视频顶部换片和打开详情，右侧只显示互动按钮", async () => {
   const app = await openShorts("windows");
   expect(app.shows("id:shorts-bottom-bar >> label:暂停")).toBe(true);
   expect(app.shows("id:shorts-more-actions")).toBe(false);
-  const previous = app.layout("id:shorts-action-rail >> label:上一条短视频")!;
-  const next = app.layout("id:shorts-action-rail >> label:下一条短视频")!;
-  const avatar = app.layout("id:shorts-author-avatar")!;
-  const center = avatar.x + avatar.width / 2;
-  expect(previous.x + previous.width / 2).toBe(center);
-  expect(next.x + next.width / 2).toBe(center);
-  expect(next.y).toBeGreaterThanOrEqual(previous.y + previous.height);
-  expect(avatar.y - (next.y + next.height)).toBeGreaterThanOrEqual(16);
+  const previous = app.layout("id:seekable-player-hud >> label:上一条短视频")!;
+  const next = app.layout("id:seekable-player-hud >> label:下一条短视频")!;
+  const detail = app.layout("id:seekable-player-hud >> id:shorts-detail-button")!;
+  expect(next.x).toBeGreaterThanOrEqual(previous.x + previous.width);
+  expect(detail.x).toBeGreaterThanOrEqual(next.x + next.width);
   expect(app.enabled("label:上一条短视频")).toBe(false);
-  await app.hover("label:下一条短视频");
-  const hovered = app.viewStyle("label:下一条短视频")!;
+  await app.hover("id:shorts-favorite-toggle");
+  const hovered = app.viewStyle("id:shorts-favorite-toggle")!;
   expect(hovered.backgroundColor).toBe(undefined);
   expect(hovered.borderWidths).toBe(undefined);
   expect(hovered.opacity).toBeLessThan(1);
@@ -274,14 +389,19 @@ test("桌面短视频按列表顺序播放，换片与互动同列且底栏只�
   expect(app.accessibility("id:shorts-detail-button")?.name).toBe("打开视频详情");
 
   const bar = app.layout("id:shorts-bottom-bar")!;
-  const toggle = app.layout("id:shorts-danmaku-toggle")!;
+  const toggle = app.layout("id:shorts-clean-toggle")!;
   expect(toggle.y).toBeGreaterThanOrEqual(bar.y);
   expect(toggle.y + toggle.height).toBeLessThanOrEqual(bar.y + bar.height);
   expect(app.shows("id:shorts-rate-toggle >> text:倍速")).toBe(false);
   expect(app.shows("id:shorts-autonext-toggle >> text:循环")).toBe(false);
-  expect(app.shows("id:shorts-clean-toggle >> text:清屏")).toBe(false);
+  expect(app.shows("id:shorts-clean-toggle >> text:隐藏界面")).toBe(false);
   expect(app.accessibility("id:shorts-rate-toggle")?.name).toBe("播放倍速 1 倍");
-  expect(app.accessibility("id:shorts-clean-toggle")?.name).toContain("清屏");
+  await app.press("label:隐藏界面");
+  expect(app.enabled("id:shorts-favorite-toggle")).toBe(false);
+  expect(app.enabled("label:下一条短视频")).toBe(true);
+  expect(app.enabled("id:shorts-rate-toggle")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.enabled("id:shorts-favorite-toggle"));
   await app.press("id:shorts-rate-toggle");
   await app.waitFor("text:1.5x");
   await app.press("text:1.5x");
@@ -301,13 +421,14 @@ test("桌面短视频按列表顺序播放，换片与互动同列且底栏只�
   await app.waitFor("label:开启飘屏");
 }, 15_000);
 
-test("短视频暂停时拖动进度条立即更新位置并保持暂停", async () => {
+test("短视频暂停并隐藏界面后仍能拖动进度条，恢复界面保持暂停", async () => {
   const app = await openShorts();
   const video = "id:seekable-video";
   await app.nativeEvent(video, "load", { duration: 60, size: { width: 720, height: 1280 } });
   await app.press("id:shorts-gestures");
   const paused = () => (app.nativeProps(video)!.props as { paused: boolean }).paused;
   await app.waitUntil(paused);
+  await app.press("label:隐藏界面");
   const thumb = app.layout("role:adjustable[播放进度]")!;
   await app.touch([{ id: 1, actions: [
     { type: "down", target: "role:adjustable[播放进度]" },
@@ -319,5 +440,7 @@ test("短视频暂停时拖动进度条立即更新位置并保持暂停", async
   const target = seeks[0].args as number;
   expect(target).toBeGreaterThan(10);
   expect(Number(app.accessibility("role:adjustable[播放进度]")?.value)).toBeCloseTo(target, 1);
+  await app.press("label:显示界面");
+  expect(app.enabled("id:shorts-favorite-toggle")).toBe(true);
   expect(paused()).toBe(true);
 });

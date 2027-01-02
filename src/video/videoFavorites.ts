@@ -84,7 +84,7 @@ export function createVideoFavorites() {
     }
   }
 
-  async function setFavorite(item: VideoFavoriteItem, favorite: boolean, group?: VideoFavoriteGroup) {
+  async function setFavorite(item: VideoFavoriteItem, favorite: boolean, group?: VideoFavoriteGroup, onSuccess?: (text: string) => void) {
     if (has(item) === favorite) return;
     try {
       const updated = await write("favorite", async (current) => {
@@ -92,10 +92,14 @@ export function createVideoFavorites() {
         const items = favorite ? [item, ...current.items] : current.items.filter((entry) => videoCardKey(entry) !== videoCardKey(item));
         return { ...current, items };
       });
-      if (updated) notify({ kind: "success", text: group ? "已收藏到「" + group.name + "」" : favorite ? "已收藏到本机" : "已取消收藏" });
+      if (updated) {
+        const text = group ? "已收藏到「" + group.name + "」" : favorite ? "已收藏到本机" : "已取消收藏";
+        if (onSuccess) onSuccess(text);
+        else notify({ kind: "success", text });
+      }
     } catch {
       notify({ kind: "error", text: favorite ? "收藏视频失败，请重试。" : "取消收藏失败，请重试。",
-        retry: () => void setFavorite(item, favorite, group) });
+        retry: () => void setFavorite(item, favorite, group, onSuccess) });
     }
   }
 
@@ -114,7 +118,7 @@ export function createVideoFavorites() {
     }
   }
 
-  function toggle(work: VideoFavoriteItem, target?: VideoFavoriteGroup) {
+  function toggle(work: VideoFavoriteItem, target?: VideoFavoriteGroup, onSuccess?: (text: string) => void) {
     if (busy() || !videoWorkKind(work.kind) || !work.id) return;
     if (saved.state() === "errored") {
       notify({ kind: "error", text: "无法读取视频收藏，请重试。", retry: saved.refetch });
@@ -124,7 +128,7 @@ export function createVideoFavorites() {
     if (target && has(work)) return void move(work, target);
     const item: VideoFavoriteItem = { kind, id, title, cover, author, authorId, duration };
     if (target?.id) item.groupId = target.id;
-    void setFavorite(item, !has(work), target);
+    void setFavorite(item, !has(work), target, onSuccess);
   }
 
   function saveGroup(name: string, id: string | null) {

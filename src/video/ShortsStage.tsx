@@ -48,6 +48,7 @@ export function ShortsStage(props: {
   previousItem?: VideoCard;
   nextItem?: VideoCard;
   hasPrevious: boolean;
+  waitingForNext: boolean;
   src?: string;
   previousSrc?: string;
   nextSrc?: string;
@@ -56,8 +57,6 @@ export function ShortsStage(props: {
   loadingLabel?: string;
   clean: boolean;
   onToggleClean: () => void;
-  showDanmaku: boolean;
-  onToggleDanmaku: () => void;
   fullscreen: ReturnType<typeof createPlayerFullscreen>;
   dialogOpen?: boolean;
   onDialogOpenChange?: (open: boolean) => void;
@@ -65,13 +64,12 @@ export function ShortsStage(props: {
   onOpenDetail: () => void;
   onRetry: (position: number) => void;
   onStep: (direction: -1 | 1) => void;
-  onStepReady?: (trigger: (direction: -1 | 1) => void) => void;
   onClock?: (clock: PlaybackClock) => void;
   onSeekReady?: (seek: (position: number) => void) => void;
   renderMediaInfo: (item: () => VideoCard) => JSX.Element;
   renderActionRail: (item: () => VideoCard, current: () => boolean) => JSX.Element;
   statusBanner?: JSX.Element;
-  centerAction?: JSX.Element;
+  renderCenterAction: (current: () => boolean) => JSX.Element;
   renderOverlay?: (clock: () => PlaybackClock) => JSX.Element;
 }) {
   const mobile = isMobile;
@@ -98,7 +96,7 @@ export function ShortsStage(props: {
     outputRange: [-4000, 0, 64, 110],
     extrapolate: "clamp",
   });
-  const slideY = () => reduceMotion() ? 0 : props.hasPrevious ? drag : dampedDown;
+  const slideY = () => !props.currentItem || reduceMotion() ? 0 : props.hasPrevious ? drag : dampedDown;
   const overlays = computed(() => {
     const current = props.currentItem;
     if (!current || !mobile || reduceMotion()) return [current];
@@ -118,9 +116,11 @@ export function ShortsStage(props: {
   const running = computed(() => isActive() && advanced() && !paused() && !buffering() && seekTarget() === null && available());
   const holdingSpeed = linkedSignal(() => {
     props.currentItem?.id;
+    props.active;
     return false;
   });
-  const accelerated = computed(() => holdingSpeed() && running() && !popupOpen());
+  const accelerated = computed(() => holdingSpeed() && advanced() && available() && !effectivePaused() && !popupOpen());
+  const infoHidden = () => props.clean || accelerated();
   const playbackRate = () => accelerated() ? 3 : rate();
   const clock = computed((): PlaybackClock => ({
     position: position(),
@@ -268,8 +268,13 @@ export function ShortsStage(props: {
   function pressStage(clickCount: number) {
     if (!clickCount || popupOpen()) return;
     stage?.focus();
-    if (clickCount === 1) togglePause();
+    if (props.clean) props.onToggleClean();
+    else if (clickCount === 1) togglePause();
   }
+
+  effect(() => {
+    if (isActive() && props.clean && !popupOpen()) return keymap.bind("escape", props.onToggleClean);
+  });
 
   effect(() => {
     props.currentItem?.id;
@@ -278,7 +283,7 @@ export function ShortsStage(props: {
   });
 
   effect(() => {
-    const show = paused() && available() && !failure();
+    const show = paused() && available();
     if (reduceMotion()) pauseBadgeProgress.set(show ? 1 : 0);
     else void pauseBadgeProgress.timing(show ? 1 : 0, { duration: motionDuration.fast, easing: "easeOut" });
   });
@@ -299,7 +304,6 @@ export function ShortsStage(props: {
     untracked(() => props.onClock?.(current));
   });
   effect(() => { props.onSeekReady?.(seek); });
-  effect(() => { props.onStepReady?.((dir) => animateStep(dir)); });
   effect(() => {
     const open = ownPopupOpen();
     untracked(() => props.onDialogOpenChange?.(open));
@@ -353,16 +357,13 @@ export function ShortsStage(props: {
           <MediaActionTile testID="shorts-more-auto" icon={autoNext() ? "list-video" : "repeat-1"}
             label="自动连播" accessibleName="自动连播" selected={autoNext()}
             onPress={() => moreAction(() => autoNext.update((value) => !value))} />
-          <MediaActionTile testID="shorts-more-clean" icon={props.clean ? "eye" : "eye-off"}
-            label={props.clean ? "退出清屏" : "清屏"} accessibleName={props.clean ? "退出清屏" : "清屏"} selected={props.clean}
-            onPress={() => moreAction(props.onToggleClean)} />
           <MediaActionTile testID="shorts-more-mute" icon={playerAudioMuted() ? "volume-2" : "volume-x"}
             label={playerAudioMuted() ? "取消静音" : "静音"} accessibleName={playerAudioMuted() ? "取消静音" : "静音"}
             selected={playerAudioMuted()} onPress={() => moreAction(togglePlayerAudioMute)} />
           <MediaActionTile testID="shorts-more-prev" icon="chevron-up" label="上一条" accessibleName="上一条短视频"
             disabled={!props.hasPrevious} onPress={() => moreAction(() => animateStep(-1))} />
           <MediaActionTile testID="shorts-more-next" icon="chevron-down" label="下一条" accessibleName="下一条短视频"
-            onPress={() => moreAction(() => animateStep(1))} />
+            disabled={props.waitingForNext} onPress={() => moreAction(() => animateStep(1))} />
           <MediaActionTile testID="shorts-more-refresh" icon="refresh-cw" label="刷新播放" accessibleName="刷新播放"
             onPress={() => moreAction(() => props.onRetry(position()))} />
           <MediaActionTile testID="shorts-more-fullscreen" icon={fullScreen() ? "minimize-2" : "expand"}
@@ -382,17 +383,172 @@ export function ShortsStage(props: {
     );
   }
 
+  function bottomBar(current: () => boolean) {
+    return (
+      <View
+        testID={current() ? "shorts-bottom-bar" : "shorts-bottom-preview"}
+        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
+        style={{
+          pointerEvents: "box-none",
+          ...(mobileFullscreenActive() ? {
+            paddingBottom: Math.max(8, safeArea().bottom),
+            paddingLeft: Math.max(12, safeArea().left),
+            paddingRight: Math.max(12, safeArea().right),
+          } : {}),
+        }}
+      >
+        <Slider
+          testID="media-timeline"
+          accessibilityLabel="播放进度"
+          class="group w-full"
+          trackClass="h-4 w-full justify-center"
+          indicatorClass="h-[3px] rounded-full bg-media-controls-foreground/25 group-hover:h-[5px]"
+          rangeClass="rounded-full bg-media-controls-foreground/90"
+          thumbClass={`size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${fadeMotion}`}
+          min={0}
+          max={current() ? Math.max(0.1, duration()) : 0.1}
+          value={current() ? displayPosition() : 0}
+          step={0.1}
+          disabled={!current() || !loaded() || !available() || duration() <= 0}
+          onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
+          onChangeEnd={({ value }) => {
+            preview.set(null);
+            if (typeof value === "number") seek(value);
+          }}
+        />
+
+        <View class="min-w-0 flex-row items-center justify-between gap-2 pt-0.5" testID="seekable-player-controls">
+          <View class={`${mobile ? "min-w-0 flex-1" : "shrink-0"} flex-row items-center gap-1`}>
+            <If when={!mobile}>
+              <IconButton
+                icon={paused() ? "play" : "pause"}
+                label={paused() ? "播放" : "暂停"}
+                size="media"
+                tone="media"
+                disabled={!available()}
+                onPress={togglePause}
+              />
+              <Text class="min-w-0 shrink px-1 text-xs tabular-nums text-media-controls-foreground/85">
+                {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
+              </Text>
+              <IconButton
+                icon="refresh-cw"
+                label="刷新播放"
+                size="media"
+                tone="media"
+                disabled={!props.src && !failure()}
+                onPress={() => props.onRetry(position())}
+              />
+              <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
+            </If>
+            <If when={mobile}>
+              <View class="min-w-0 flex-1">{props.renderCenterAction(current)}</View>
+            </If>
+          </View>
+
+          <If when={!mobile}>
+            <View class="min-w-0 flex-1 items-center px-2">
+              <View class="w-full max-w-72 min-w-0">{props.renderCenterAction(current)}</View>
+            </View>
+          </If>
+
+          <View class={`shrink-0 ${playerControlGroupClass}`}>
+            <IconButton
+              icon={props.clean ? "eye" : "eye-off"}
+              label={props.clean ? "显示界面" : "隐藏界面"}
+              accessibilityHint={props.clean ? "显示视频信息和互动栏" : "隐藏视频信息和互动栏"}
+              selected={props.clean}
+              size="media"
+              testID="shorts-clean-toggle"
+              onPress={props.onToggleClean}
+            />
+            <If when={!mobile}>
+              <MediaHoverPopover
+                open={rateOpen()}
+                disabled={() => !available()}
+                onCancel={() => rateTrigger?.focus()}
+                onOpenChange={({ open }) => rateOpen.set(open)}
+                placement="top"
+                radiusClass="rounded-xl"
+                popupClass="w-28 gap-0.5 p-1.5"
+                trigger={(events) => (
+                  <IconButton
+                    {...events}
+                    icon="gauge"
+                    size="media"
+                    testID="shorts-rate-toggle"
+                    label={`播放倍速 ${rate()} 倍`}
+                    disabled={!available()}
+                    viewRef={(node) => { rateTrigger = node; }}
+                  />
+                )}
+              >
+                <View class="gap-0.5">
+                  <Each of={RATES} key={(value) => value}>
+                    {(value) => (
+                      <Button
+                        variant="media"
+                        size="compact"
+                        label={`${value()}x`}
+                        selected={rate() === value()}
+                        class="selected:bg-media-control-hover"
+                        onPress={() => {
+                          rate.set(value());
+                          rateOpen.set(false);
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </MediaHoverPopover>
+
+              <IconButton
+                icon={autoNext() ? "list-video" : "repeat-1"}
+                size="media"
+                testID="shorts-autonext-toggle"
+                label={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
+                tooltip={autoNext() ? "切换为单集循环" : "切换为自动连播"}
+                selected={autoNext()}
+                onPress={() => autoNext.update((value) => !value)}
+              />
+
+              <IconButton
+                icon={fullScreen() ? "minimize-2" : "expand"}
+                label={fullScreen() ? "退出全屏" : "全屏"}
+                size="media"
+                tone="media"
+                disabled={!available() && !fullScreen()}
+                onPress={toggleNativeFullScreen}
+              />
+            </If>
+            <If when={mobile}>
+              <IconButton
+                icon="external-link"
+                label="返回详情页"
+                size="media"
+                testID="shorts-detail-button"
+                disabled={!props.currentItem || Boolean(incoming())}
+                onPress={props.onOpenDetail}
+              />
+            </If>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
       testID="seekable-player"
       ref={(node) => { stage = node; }}
       focusable
       accessibilityLabel="短视频播放画面"
-      accessibilityActions={mobile && available() ? [{ name: "activate", label: paused() ? "继续播放" : "暂停" }] : undefined}
+      accessibilityActions={props.clean ? [{ name: "activate", label: "显示界面" }]
+        : mobile && available() ? [{ name: "activate", label: paused() ? "继续播放" : "暂停" }] : undefined}
       onAccessibilityAction={({ actionName }) => {
-        if (mobile && actionName === "activate" && isActive() && !popupOpen()) togglePause();
+        if ((mobile || props.clean) && actionName === "activate" && isActive()) pressStage(1);
       }}
-      accessibilityHint={mobile
+      accessibilityHint={props.clean ? "轻点画面或按 Escape 显示界面" : mobile
         ? "上下滑动换片，轻点暂停或继续，长按画面临时三倍速"
         : "上下方向键或滚轮换片，空格或 K 暂停，长按画面临时三倍速，M 静音，F 全屏"}
       class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-media-stage"
@@ -507,7 +663,7 @@ export function ShortsStage(props: {
       {/* 舞台手势层：单击暂停、长按 3x、滚轮切条、跟手上下拖拽 */}
       <ShortsGestures
         drag={drag}
-        disabled={() => !isActive() || popupOpen() || Boolean(incoming())}
+        disabled={() => !isActive() || !props.currentItem || popupOpen() || Boolean(incoming())}
         onPress={pressStage}
         onStep={(dir, velocityY) => animateStep(dir, velocityY)}
         onCancelDrag={springBack}
@@ -521,7 +677,8 @@ export function ShortsStage(props: {
             const current = () => item() === props.currentItem;
             const offset = () => current() ? 0 : item() === props.previousItem ? -1 : 1;
             return (
-              <View class="absolute inset-x-0" testID={current() ? "shorts-ui-current" : offset() < 0 ? "shorts-ui-prev" : "shorts-ui-next"}
+              <View class="absolute inset-x-0"
+                testID={current() ? "shorts-ui-current" : offset() < 0 ? "shorts-ui-prev" : "shorts-ui-next"}
                 disabled={!current()} accessibilityElementsHidden={!current()}
                 importantForAccessibility={current() ? "auto" : "no-hide-descendants"}
                 style={{ top: offset() * stageHeight(), height: stageHeight(), pointerEvents: current() ? "box-none" : "none" }}>
@@ -533,7 +690,7 @@ export function ShortsStage(props: {
                 />
                 <View
                   accessible={false}
-                  class={`absolute inset-x-0 bottom-0 bg-linear-to-t from-media-stage/85 via-media-stage/40 via-45% to-transparent ${props.clean ? "h-24" : "h-60"}`}
+                  class={`absolute inset-x-0 bottom-0 bg-linear-to-t from-media-stage/85 via-media-stage/40 via-45% to-transparent ${infoHidden() ? "h-24" : "h-60"}`}
                   style={{ pointerEvents: "none" }}
                 />
 
@@ -558,8 +715,17 @@ export function ShortsStage(props: {
                     class={mobile ? undefined : "bg-media-stage/40"}
                     onPress={back}
                   />
-                  <If when={mobile}>
-                    <View class="min-w-0 flex-1" style={{ pointerEvents: "none" }} />
+                  <View class="min-w-0 flex-1" style={{ pointerEvents: "none" }} />
+                  <If when={mobile} else={
+                    <View class={playerControlGroupClass}>
+                      <IconButton icon="chevron-up" label="上一条短视频" tooltip="上一条短视频 (↑)" size="media" placement="bottom"
+                        disabled={!props.hasPrevious || Boolean(incoming())} onPress={() => animateStep(-1)} />
+                      <IconButton icon="chevron-down" label="下一条短视频" tooltip="下一条短视频 (↓)" size="media" placement="bottom"
+                        disabled={!props.currentItem || props.waitingForNext || Boolean(incoming())} onPress={() => animateStep(1)} />
+                      <IconButton testID="shorts-detail-button" icon="external-link" label="打开视频详情" size="media" placement="bottom"
+                        disabled={!props.currentItem || Boolean(incoming())} onPress={props.onOpenDetail} />
+                    </View>
+                  }>
                     <If when={current()} else={
                       <IconButton icon="ellipsis" label="更多操作" size="media" placement="bottom" />
                     }>
@@ -568,36 +734,40 @@ export function ShortsStage(props: {
                   </If>
                 </View>
 
-                {/* 右侧竖排互动栏（清屏时淡出） */}
-                <View
-                  class={`absolute z-20 items-center ${mobile ? "bottom-[84px] right-3" : "bottom-20 right-4"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-                  style={{
-                    pointerEvents: props.clean ? "none" : "box-none",
-                    ...(mobile && mobileFullscreenActive() ? {
-                      bottom: MOBILE_RAIL_CLEARANCE + safeArea().bottom,
-                      right: 12 + safeArea().right,
-                    } : {}),
-                  }}
-                  accessibilityElementsHidden={props.clean}
-                >
-                  <If when={item()}>{(card) => props.renderActionRail(card, current)}</If>
-                </View>
+                <View class={`absolute inset-0 ${fadeMotion} ${infoHidden() ? "opacity-0" : "opacity-100"}`}
+                  disabled={infoHidden()} accessibilityElementsHidden={infoHidden()}
+                  importantForAccessibility={infoHidden() ? "no-hide-descendants" : "auto"}
+                  style={{ pointerEvents: infoHidden() ? "none" : "box-none" }}>
+                  {/* 右侧竖排互动栏（清屏时淡出） */}
+                  <View
+                    class={`absolute z-20 items-center ${mobile ? "bottom-[84px] right-3" : "bottom-20 right-4"}`}
+                    style={{
+                      pointerEvents: "box-none",
+                      ...(mobile && mobileFullscreenActive() ? {
+                        bottom: MOBILE_RAIL_CLEARANCE + safeArea().bottom,
+                        right: 12 + safeArea().right,
+                      } : {}),
+                    }}
+                  >
+                    <If when={item()}>{(card) => props.renderActionRail(card, current)}</If>
+                  </View>
 
-                {/* 左下悬浮信息区（清屏时淡出） */}
-                <View
-                  class={`absolute z-20 ${mobile ? "bottom-[76px] left-3 right-20" : "bottom-16 left-5 right-20"} ${fadeMotion} ${props.clean ? "opacity-0" : "opacity-100"}`}
-                  style={{
-                    pointerEvents: props.clean ? "none" : "box-none",
-                    ...(mobile && mobileFullscreenActive() ? {
-                      bottom: MOBILE_INFO_CLEARANCE + safeArea().bottom,
-                      left: 12 + safeArea().left,
-                      right: 80 + safeArea().right,
-                    } : {}),
-                  }}
-                  accessibilityElementsHidden={props.clean}
-                >
-                  <If when={item()}>{(card) => props.renderMediaInfo(card)}</If>
+                  {/* 左下悬浮信息区（清屏时淡出） */}
+                  <View
+                    class={`absolute z-20 ${mobile ? "bottom-[76px] left-3 right-20" : "bottom-16 left-5 right-20"}`}
+                    style={{
+                      pointerEvents: "box-none",
+                      ...(mobile && mobileFullscreenActive() ? {
+                        bottom: MOBILE_INFO_CLEARANCE + safeArea().bottom,
+                        left: 12 + safeArea().left,
+                        right: 80 + safeArea().right,
+                      } : {}),
+                    }}
+                  >
+                    <If when={item()}>{(card) => props.renderMediaInfo(card)}</If>
+                  </View>
                 </View>
+                <If when={mobile}>{bottomBar(current)}</If>
               </View>
             );
           }}
@@ -641,169 +811,8 @@ export function ShortsStage(props: {
 
         {/* 顶部通知/等待横幅 */}
         {props.statusBanner}
-
       </View>
-
-      {/* 底部极细进度条 + 紧凑控制栏 */}
-      <View
-        testID="shorts-bottom-bar"
-        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
-        style={{
-          pointerEvents: "box-none",
-          translate: [0, mobile ? slideY() : 0],
-          ...(mobileFullscreenActive() ? {
-            paddingBottom: Math.max(8, safeArea().bottom),
-            paddingLeft: Math.max(12, safeArea().left),
-            paddingRight: Math.max(12, safeArea().right),
-          } : {}),
-        }}
-      >
-        <Slider
-          testID="media-timeline"
-          accessibilityLabel="播放进度"
-          class="group w-full"
-          trackClass="h-4 w-full justify-center"
-          indicatorClass="h-[3px] rounded-full bg-media-controls-foreground/25 group-hover:h-[5px]"
-          rangeClass="rounded-full bg-media-controls-foreground/90"
-          thumbClass={`size-3 rounded-full bg-media-controls-foreground opacity-0 group-hover:opacity-100 active:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${fadeMotion}`}
-          min={0}
-          max={Math.max(0.1, duration())}
-          value={displayPosition()}
-          step={0.1}
-          disabled={!loaded() || !available() || duration() <= 0}
-          onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
-          onChangeEnd={({ value }) => {
-            preview.set(null);
-            if (typeof value === "number") seek(value);
-          }}
-        />
-
-        <View class="min-w-0 flex-row items-center justify-between gap-2 pt-0.5" testID="seekable-player-controls">
-          <View class={`${mobile ? "min-w-0 flex-1" : "shrink-0"} flex-row items-center gap-1`}>
-            <If when={!mobile}>
-              <IconButton
-                icon={paused() ? "play" : "pause"}
-                label={paused() ? "播放" : "暂停"}
-                size="media"
-                tone="media"
-                disabled={!available()}
-                onPress={togglePause}
-              />
-              <Text class="min-w-0 shrink px-1 text-xs tabular-nums text-media-controls-foreground/85">
-                {`${formatMediaTime(displayPosition())} / ${formatMediaTime(duration())}`}
-              </Text>
-              <IconButton
-                icon="refresh-cw"
-                label="刷新播放"
-                size="media"
-                tone="media"
-                disabled={!props.src && !failure()}
-                onPress={() => props.onRetry(position())}
-              />
-              <PlayerAudioControls scope="video" onOpenChange={audioOpen.set} />
-            </If>
-            <If when={mobile && Boolean(props.centerAction)}>
-              <View class="min-w-0 flex-1">{props.centerAction}</View>
-            </If>
-          </View>
-
-          <If when={!mobile && Boolean(props.centerAction)}>
-            <View class="min-w-0 flex-1 items-center px-2">
-              <View class="w-full max-w-72 min-w-0">{props.centerAction}</View>
-            </View>
-          </If>
-
-          <View class={`shrink-0 ${playerControlGroupClass}`}>
-            <IconButton
-              icon={props.showDanmaku ? "message-square-text" : "message-square-off"}
-              label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
-              size="media"
-              selected={props.showDanmaku}
-              testID="shorts-danmaku-toggle"
-              onPress={props.onToggleDanmaku}
-            />
-            <If when={!mobile}>
-              <MediaHoverPopover
-                open={rateOpen()}
-                disabled={() => !available()}
-                onCancel={() => rateTrigger?.focus()}
-                onOpenChange={({ open }) => rateOpen.set(open)}
-                placement="top"
-                radiusClass="rounded-xl"
-                popupClass="w-28 gap-0.5 p-1.5"
-                trigger={(events) => (
-                  <IconButton
-                    {...events}
-                    icon="gauge"
-                    size="media"
-                    testID="shorts-rate-toggle"
-                    label={`播放倍速 ${rate()} 倍`}
-                    disabled={!available()}
-                    viewRef={(node) => { rateTrigger = node; }}
-                  />
-                )}
-              >
-                <View class="gap-0.5">
-                  <Each of={RATES} key={(value) => value}>
-                    {(value) => (
-                      <Button
-                        variant="media"
-                        size="compact"
-                        label={`${value()}x`}
-                        selected={rate() === value()}
-                        class="selected:bg-media-control-hover"
-                        onPress={() => {
-                          rate.set(value());
-                          rateOpen.set(false);
-                        }}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </MediaHoverPopover>
-
-              <IconButton
-                icon={autoNext() ? "list-video" : "repeat-1"}
-                size="media"
-                testID="shorts-autonext-toggle"
-                label={autoNext() ? "播完自动连播，点击切换单集循环" : "单集循环，点击切换自动连播"}
-                tooltip={autoNext() ? "切换为单集循环" : "切换为自动连播"}
-                selected={autoNext()}
-                onPress={() => autoNext.update((value) => !value)}
-              />
-
-              <IconButton
-                icon={props.clean ? "eye" : "eye-off"}
-                size="media"
-                testID="shorts-clean-toggle"
-                label={props.clean ? "退出清屏，显示视频信息与互动栏" : "清屏，隐藏视频信息与互动栏"}
-                tooltip={props.clean ? "退出清屏" : "清屏"}
-                selected={props.clean}
-                onPress={props.onToggleClean}
-              />
-
-              <IconButton
-                icon={fullScreen() ? "minimize-2" : "expand"}
-                label={fullScreen() ? "退出全屏" : "全屏"}
-                size="media"
-                tone="media"
-                disabled={!available() && !fullScreen()}
-                onPress={toggleNativeFullScreen}
-              />
-            </If>
-            <If when={mobile}>
-              <IconButton
-                icon="external-link"
-                label="返回详情页"
-                size="media"
-                testID="shorts-detail-button"
-                disabled={!props.currentItem || Boolean(incoming())}
-                onPress={props.onOpenDetail}
-              />
-            </If>
-          </View>
-        </View>
-      </View>
+      <If when={!mobile}>{bottomBar(() => true)}</If>
     </View>
   );
 }
@@ -836,6 +845,7 @@ function ShortsGestures(props: {
         props.onHold(true);
       }}
       onPressUp={() => { held = false; props.onHold(false); }}
+      onTouchCancel={() => { held = false; props.onHold(false); }}
       onPress={({ clickCount }) => {
         if (!held && !longPressConsumed && !props.disabled()) props.onPress(clickCount);
       }}

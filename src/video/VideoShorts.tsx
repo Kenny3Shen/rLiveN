@@ -17,6 +17,7 @@ import { videoPageUrl, type VideoRoute } from "./routes";
 import { VideoComments } from "./VideoComments";
 import { createVideoDanmaku } from "./VideoDanmaku";
 import { VideoDanmakuComposer } from "./VideoDanmakuComposer";
+import { useVideoFavorites } from "./videoFavorites";
 import { VideoOverlays } from "./VideoOverlays";
 import { isVideoProgressWorthKeeping, savePlaybackProgress, shouldReportVideoProgress, videoLibrary } from "./videoLibrary";
 
@@ -33,12 +34,12 @@ export function VideoShorts(props: {
   const popup = signal(false);
   const clean = signal(false);
   const showDanmaku = signal(true);
+  const favorites = useVideoFavorites();
   const followedIds = signal<Set<string>>(new Set());
   const followBusy = signal(false);
   const notice = signal<string | null>(null);
 
   let refreshDanmaku: ((seconds: number) => void) | undefined;
-  let triggerStageStep: ((direction: -1 | 1) => void) | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   const popupOpen = () => popup() || dialog() || (isMobile && comments());
@@ -65,6 +66,7 @@ export function VideoShorts(props: {
   let watch: { item: VideoCard; clock: PlaybackClock } | undefined;
 
   function showNotice(text: string) {
+    if (disposed) return;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
     notice.set(text);
     noticeTimer = setTimeout(() => {
@@ -87,7 +89,7 @@ export function VideoShorts(props: {
 
   const fullscreen = createPlayerFullscreen({
     canEnter: () => props.active,
-    popupOpen: () => !props.active || popupOpen(),
+    popupOpen: () => !props.active || popupOpen() || clean(),
     onEscape: back,
     mobileOrientation: () => "portrait",
   });
@@ -100,7 +102,8 @@ export function VideoShorts(props: {
       }
       return BackHandler.on("press", () => {
         if (popupOpen()) return false;
-        if (fullscreen.fullScreen()) fullscreen.restoreWindowMode(true);
+        if (clean()) clean.set(false);
+        else if (fullscreen.fullScreen()) fullscreen.restoreWindowMode(true);
         else back();
         return true;
       });
@@ -245,12 +248,6 @@ export function VideoShorts(props: {
     else feed.next();
   }
 
-  function requestStep(direction: -1 | 1) {
-    if (!canStep() || !card()) return;
-    if (triggerStageStep) triggerStageStep(direction);
-    else commitStep(direction);
-  }
-
   const followed = (item: VideoCard) => Boolean(item.authorId && followedIds().has(item.authorId));
 
   return (
@@ -266,6 +263,7 @@ export function VideoShorts(props: {
         previousItem={prevCard()}
         nextItem={nextCard()}
         hasPrevious={feed.hasPrevious()}
+        waitingForNext={feed.waiting()}
         src={playback()?.url}
         previousSrc={sessions.get(prevCard())?.url}
         nextSrc={sessions.get(nextCard())?.url}
@@ -274,8 +272,6 @@ export function VideoShorts(props: {
         error={!card() ? feed.error() : playback()?.error}
         clean={clean()}
         onToggleClean={() => clean.update((value) => !value)}
-        showDanmaku={showDanmaku()}
-        onToggleDanmaku={() => showDanmaku.update((shown) => !shown)}
         fullscreen={fullscreen}
         dialogOpen={popupOpen()}
         onDialogOpenChange={popup.set}
@@ -283,7 +279,6 @@ export function VideoShorts(props: {
         onOpenDetail={openDetail}
         onRetry={retry}
         onStep={commitStep}
-        onStepReady={(fn) => { triggerStageStep = fn; }}
         onClock={onClock}
         onSeekReady={(jump) => { seek = jump; }}
         statusBanner={
@@ -310,23 +305,7 @@ export function VideoShorts(props: {
         renderMediaInfo={(item) => <ShortsInfo item={item()} onOpenAuthor={() => openAuthor(item())} />}
         renderActionRail={(item, current) => (
           <ShortsActionRail>
-            <If when={!isMobile}>
-              <ShortsRailButton
-                icon="chevron-up"
-                label="上一条短视频"
-                tooltip="上一条短视频 (↑)"
-                disabled={!feed.hasPrevious()}
-                onPress={() => requestStep(-1)}
-              />
-              <ShortsRailButton
-                icon="chevron-down"
-                label="下一条短视频"
-                tooltip="下一条短视频 (↓)"
-                disabled={feed.waiting()}
-                onPress={() => requestStep(1)}
-              />
-            </If>
-            <View class={isMobile ? "relative items-center pb-8" : "relative mt-2 items-center pb-4"}>
+            <View class={isMobile ? "relative items-center pb-8" : "relative items-center pb-4"}>
               <Button
                 variant="mediaPlain"
                 size="touchIcon"
@@ -369,19 +348,26 @@ export function VideoShorts(props: {
               onPress={() => comments() ? closeComments() : comments.set(true)}
             />
             <ShortsRailButton
+              testID="shorts-danmaku-toggle"
+              icon={showDanmaku() ? "message-square-text" : "message-square-off"}
+              label={showDanmaku() ? "关闭飘屏" : "开启飘屏"}
+              selected={showDanmaku()}
+              onPress={() => showDanmaku.update((shown) => !shown)}
+            />
+            <ShortsRailButton
+              testID="shorts-favorite-toggle"
+              icon={favorites.has(item()) ? "star-filled" : "star"}
+              label={favorites.has(item()) ? "取消收藏" : "收藏视频"}
+              selected={favorites.has(item())}
+              disabled={favorites.busy()}
+              onPress={() => favorites.toggle(item(), undefined, showNotice)}
+            />
+            <ShortsRailButton
               testID="shorts-share-button"
               icon="link-2"
               label="复制视频链接"
               onPress={() => void copyLink(item())}
             />
-            <If when={!isMobile}>
-              <ShortsRailButton
-                testID="shorts-detail-button"
-                icon="external-link"
-                label="打开视频详情"
-                onPress={openDetail}
-              />
-            </If>
           </ShortsActionRail>
         )}
         renderOverlay={(mediaClock) => (
@@ -391,20 +377,22 @@ export function VideoShorts(props: {
             </Each>
           </If>
         )}
-        centerAction={
-          <Each of={entries()} key={(item) => item.id}>
-            {(item) => (
-              <VideoDanmakuComposer
-                playback={item().aid && item().cid ? {
-                  aid: item().aid!,
-                  cid: item().cid!,
-                  clock,
-                  onSent: (seconds) => refreshDanmaku?.(seconds),
-                } : null}
-              />
-            )}
-          </Each>
-        }
+        renderCenterAction={(current) => (
+          <If when={current() && card()} else={<VideoDanmakuComposer />}>
+            <Each of={entries()} key={(item) => item.id}>
+              {(item) => (
+                <VideoDanmakuComposer
+                  playback={item().aid && item().cid ? {
+                    aid: item().aid!,
+                    cid: item().cid!,
+                    clock,
+                    onSent: (seconds) => refreshDanmaku?.(seconds),
+                  } : null}
+                />
+              )}
+            </Each>
+          </If>
+        )}
       />
 
       <If when={isMobile || (comments() && card() && !fullscreen.fullScreen())}>
@@ -449,7 +437,6 @@ function ShortsActionRail(props: { children: JSX.Element }) {
 function ShortsRailButton(props: {
   icon: IconName;
   label: string;
-  tooltip?: string;
   count?: number | null;
   disabled?: boolean;
   selected?: boolean;
@@ -466,7 +453,7 @@ function ShortsRailButton(props: {
       viewRef={props.viewRef}
       accessibilityLabel={props.label}
       accessibilityDescription={count() ? `${count()} 条评论` : undefined}
-      tooltip={isMobile ? undefined : <TooltipHint label={props.tooltip ?? props.label} placement="left" />}
+      tooltip={isMobile ? undefined : <TooltipHint label={props.label} placement="left" />}
       disabled={props.disabled}
       selected={props.selected}
       onPress={props.onPress}
