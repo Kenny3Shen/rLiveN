@@ -86,9 +86,9 @@ test("手机竖滑调亮度与音量不唤醒控制栏，横滑、取消和锁�
   await app.nativeEvent(video, "load", { duration: 120, size: { width: 1280, height: 720 } });
   await app.nativeEvent(video, "progress", { currentTime: 0, duration: 120 });
   await app.nativeEvent(video, "progress", { currentTime: 1, duration: 120 });
-  const audioOnly = app.layout("id:video-audio-only")!;
+  const favorite = app.layout("id:video-favorite-toggle")!;
   const settings = app.layout("id:seekable-player-playback-settings")!;
-  expect(app.layout("label:看短视频")!.x - audioOnly.x - audioOnly.width).toBe(2);
+  expect(app.layout("label:看短视频")!.x - favorite.x - favorite.width).toBe(2);
   expect(app.layout("id:video-captions-toggle")!.x - settings.x - settings.width).toBe(0);
   await app.clock!.fastForward(2_100);
   expectControls(0);
@@ -1194,6 +1194,39 @@ test("视频首页可将未收藏的视频直接收藏到自定义栏", async ()
   expect(app.shows("id:video-playback")).toBe(false);
 }, 15_000);
 
+test("手机点播可从顶部收藏和取消收藏，从更多操作切换仅播声音", async () => {
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true, modules,
+  });
+  const toggle = "id:seekable-player-hud >> id:video-favorite-toggle";
+  const more = "id:video-more-actions";
+  const audioOnly = "id:video-more-audio-only";
+  const indicator = "id:seekable-audio-only-indicator";
+  await app.waitUntil(() => app.enabled(toggle));
+  expect(app.shows("id:video-audio-only")).toBe(false);
+  await app.press(toggle);
+  await app.waitFor("label:取消收藏");
+  await app.press(toggle);
+  await app.waitFor("label:收藏视频");
+  await app.press(more);
+  await app.waitFor(audioOnly);
+  expect(app.enabled(audioOnly)).toBe(false);
+  expect(app.shows("id:video-more-favorite")).toBe(false);
+  await app.back();
+  await app.waitFor(audioOnly, { state: "gone" });
+  const video = "id:seekable-video";
+  await app.waitFor(video);
+  await app.nativeEvent(video, "load", { duration: 120, size: { width: 1280, height: 720 } });
+  await app.nativeEvent(video, "progress", { currentTime: 0, duration: 120 });
+  await app.nativeEvent(video, "progress", { currentTime: 1, duration: 120 });
+  await app.press(more);
+  await app.press("label:仅播声音");
+  await app.waitFor(indicator);
+  await app.press(more);
+  await app.press("label:恢复画面");
+  await app.waitFor(indicator, { state: "gone" });
+});
+
 test("播放页顶部控制栏与更多操作共用作品收藏状态，按作品身份保存", async () => {
   const saved: { item: { kind: string; id: string; title: string; duration: number }; favorite: boolean }[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
@@ -1207,6 +1240,7 @@ test("播放页顶部控制栏与更多操作共用作品收藏状态，按作�
   });
   const toggle = "id:seekable-player-hud >> id:video-favorite-toggle";
   await app.waitUntil(() => app.enabled(toggle));
+  expect(app.shows("id:seekable-player-hud >> id:video-audio-only")).toBe(true);
   expect(app.shows("id:video-playback-actions >> id:video-favorite-toggle")).toBe(false);
   expect(app.shows("label:收藏视频")).toBe(true);
   await app.waitUntil(() => app.enabled("id:video-window-fill"));

@@ -234,16 +234,19 @@ function VideoHudActions(props: {
   onFavorite?: () => void;
   children?: JSX.Element;
 }) {
+  const favoriteButton = () => (
+    <IconButton icon={props.favorite ? "star-filled" : "star"} label={props.favorite ? "取消收藏" : "收藏视频"}
+      placement="bottom" size="media" selected={props.favorite} disabled={!props.onFavorite || props.favoriteBusy}
+      testID="video-favorite-toggle" onPress={props.onFavorite} />
+  );
   return <>
-    <PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />
+    <If when={isMobile} else={<PlayerAudioOnlyButton active={props.audioOnly} disabled={!props.onAudioOnly} testID="video-audio-only" onPress={() => props.onAudioOnly?.()} />}>
+      {favoriteButton()}
+    </If>
     <If when={props.kind === "ugc"}>
       <IconButton icon="smartphone" label="看短视频" placement="bottom" size="media" disabled={!props.onOpenShorts} onPress={props.onOpenShorts} />
     </If>
-    <If when={!isMobile}>
-      <IconButton icon={props.favorite ? "star-filled" : "star"} label={props.favorite ? "取消收藏" : "收藏视频"}
-        placement="bottom" size="media" selected={props.favorite} disabled={!props.onFavorite || props.favoriteBusy}
-        testID="video-favorite-toggle" onPress={props.onFavorite} />
-    </If>
+    <If when={!isMobile}>{favoriteButton()}</If>
     {props.children ?? <IconButton icon="ellipsis" label="更多播放操作" placement="bottom" size="media" disabled testID="video-more-actions" />}
   </>;
 }
@@ -647,7 +650,13 @@ function VideoPartPlayback(props: {
               <View testID="video-more-actions-menu" accessibilityLabel="播放操作" class="flex-col">
                 <If when={!isMobile}><Text role="header" class="text-sm font-semibold leading-5 text-media-controls-foreground">播放操作</Text></If>
                 <View role="group" accessibilityLabel="播放操作" class={isMobile ? "mt-2 grid w-full grid-cols-3 gap-1" : kind === "acfun" ? "mt-2 grid w-full grid-cols-4 gap-1.5" : "mt-2 grid w-full grid-cols-5 gap-1.5"}>
-                  <MediaActionTile icon="star" label={favorite() ? "取消收藏" : "收藏视频"} accessibleName={favorite() ? "取消收藏" : "收藏视频"} selected={favorite()} disabled={favorites.busy()} testID="video-more-favorite" onPress={() => moreAction(toggleFavorite)} />
+                  <If when={isMobile} else={
+                    <MediaActionTile icon="star" label={favorite() ? "取消收藏" : "收藏视频"} accessibleName={favorite() ? "取消收藏" : "收藏视频"} selected={favorite()} disabled={favorites.busy()} testID="video-more-favorite" onPress={() => moreAction(toggleFavorite)} />
+                  }>
+                    <MediaActionTile icon={props.audioOnly ? "headphones" : "video-off"} label={props.audioOnly ? "恢复画面" : "仅播声音"}
+                      accessibleName={props.audioOnly ? "恢复画面" : "仅播声音"} selected={props.audioOnly} disabled={!clock().advanced}
+                      testID="video-more-audio-only" onPress={() => moreAction(props.onAudioOnly)} />
+                  </If>
                   <MediaActionTile icon="settings" label="弹幕设置" accessibleName="弹幕设置" disabled={props.immersive} testID="video-more-danmaku-settings" onPress={() => moreAction(props.onDanmakuSettings)} />
                   <If when={kind !== "acfun"}><MediaActionTile icon="download" label="下载当前集" accessibleName="下载当前集" disabled={!canDownload()} testID="video-more-download" onPress={() => moreAction(chooseDownload)} /></If>
                   <MediaActionTile icon="link-2" label="复制链接" accessibleName="复制链接" testID="video-more-copy-link" onPress={() => moreAction(copyLink)} />
