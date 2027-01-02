@@ -126,7 +126,7 @@ test("桌面 IPTV 顶部输入筛选状态，Escape 收起选项并保留原状�
   expect(app.shows("id:iptv-channel-news")).toBe(true);
 }, 15_000);
 
-test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除筛选保留关键词", async () => {
+test("手机 IPTV 搜索隐藏分类栏，筛选按钮无底色，返回恢复浏览分组", async () => {
   const app = await open("./IptvPage.test-entry.tsx", {
     platform: "android", width: 360, height: 780, fontScale: 1.3, reducedMotion: true,
     storage: { iptv_search_history: '["直播","电影"]' },
@@ -134,6 +134,7 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   await app.waitFor("text:体育直播");
   const input = "id:iptv-search-input";
   const filter = "id:iptv-availability-filter";
+  const trigger = "id:iptv-availability-trigger";
   expect(app.shows(input)).toBe(false);
   await app.waitFor("id:iptv-group-tabs");
   const groupTabs = app.layout("id:iptv-group-tabs")!;
@@ -141,6 +142,7 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   expect(groupTabs.height).toBe(40);
   expect(firstGroup).toMatchObject({ x: groupTabs.x + 17, height: 32 });
   expect(app.shows(filter)).toBe(true);
+  expect(app.viewStyle(trigger)!.backgroundColor).toBe(undefined);
   expect(app.shows("id:collection-filters-done")).toBe(false);
   await app.press(filter);
   await app.waitFor("text:不可用");
@@ -158,9 +160,7 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   expect(app.shows("id:iptv-browse-favorites")).toBe(false);
   await app.press("id:iptv-search-open");
   await app.waitFor("id:iptv-search-history");
-  expect(app.shows("id:iptv-group-tabs")).toBe(true);
-  expect(app.accessibility("id:iptv-group-all")?.selected).toBe(true);
-  expect(app.accessibility("id:iptv-group-体育")?.selected).toBe(false);
+  expect(app.shows("id:iptv-group-tabs")).toBe(false);
   expect(app.texts().join("")).toContain("隐藏底栏");
   await app.setKeyboardHeight(300);
   await app.setViewport(780, 420);
@@ -172,7 +172,7 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   await app.setViewport(360, 780);
   await app.setKeyboardHeight(0);
   await app.waitFor("id:iptv-search-history");
-  await app.waitFor("id:iptv-group-tabs");
+  expect(app.shows("id:iptv-group-tabs")).toBe(false);
   expect(app.shows(filter)).toBe(false);
   await app.press("label:删除最近搜索 电影");
   await waitForGone(app, "label:复用最近搜索 电影");
@@ -189,8 +189,9 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   expect(frame.x + frame.width).toBeLessThanOrEqual(app.layout(filter)!.x);
   expect(app.layout(filter)!.x + app.layout(filter)!.width).toBeLessThanOrEqual(360);
 
-  await app.press("id:iptv-group-体育");
-  expect(app.shows("text:新闻直播")).toBe(false);
+  expect(app.shows("id:iptv-group-tabs")).toBe(false);
+  expect(app.viewStyle(trigger)!.backgroundColor).toBe(undefined);
+  expect(app.shows("text:新闻直播")).toBe(true);
   expect(app.shows("text:体育直播")).toBe(true);
   expect(app.value(input)).toBe("直播");
   await app.press(filter);
@@ -198,21 +199,21 @@ test("手机 IPTV 分类栏与搜索独立，搜索框和筛选同排，清除�
   expect(app.shows("id:collection-filters-done")).toBe(false);
   await app.press("不可用");
   await app.waitFor("label:IPTV 筛选，当前 不可用");
+  expect(app.viewStyle(trigger)!.backgroundColor).toBe(undefined);
+  expect(app.shows("id:iptv-empty")).toBe(true);
   await app.press(filter);
   await app.press("全部状态");
   await app.waitFor("label:IPTV 筛选，当前 全部状态");
   await app.waitFor("text:体育直播");
-  expect(app.shows("text:新闻直播")).toBe(false);
+  expect(app.shows("text:新闻直播")).toBe(true);
   expect(app.shows("id:iptv-channel-movie")).toBe(false);
   expect(app.value(input)).toBe("直播");
-  expect(app.accessibility("id:iptv-group-体育")?.selected).toBe(true);
 
-  await app.press("id:iptv-group-all");
-  await app.waitFor("id:iptv-channel-news");
   await app.press("id:iptv-channel-news");
   await app.waitFor("id:iptv-player");
   await app.back();
   await app.waitFor(input);
+  expect(app.shows("id:iptv-group-tabs")).toBe(false);
   expect(app.texts().join("")).toContain("隐藏底栏");
   expect(app.value(input)).toBe("直播");
   expect(app.shows("id:iptv-channel-movie")).toBe(false);

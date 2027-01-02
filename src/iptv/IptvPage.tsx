@@ -24,7 +24,7 @@ import {
 import { BrowseSearchField } from "../ui/BrowseSearchField";
 import { compactSearchLayout } from "../ui/SearchField";
 import { createPageTransition, createTabTransition, skeletonMotion } from "../ui/motion";
-import { browseSearchRowClass, browseWidthClass, searchHitSlop, selectTriggerClass, skeletonGridClass } from "../ui/styles";
+import { browseSearchRowClass, browseWidthClass, focusClass, searchHitSlop, skeletonGridClass } from "../ui/styles";
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
@@ -334,10 +334,9 @@ function IptvContent(props: IptvPageIntegrationProps) {
           <View
             testID="iptv-availability-trigger"
             hitSlop={props.compact ? searchHitSlop : undefined}
-            class={`${selectTriggerClass} flex-row items-center justify-center rounded-(--radius) ${props.compact ? "h-8 w-14 gap-1 px-1" : "size-12"}`}
-            classList={{ "border-primary": hasFilters() }}
+            class={`${focusClass} flex-row items-center justify-center rounded-(--radius) active:opacity-70 ${props.compact ? "h-8 w-14 gap-1 px-1" : "size-12"}`}
           >
-            <Icon name="list-filter" size={props.compact ? 18 : 20} tone="foreground" />
+            <Icon name="list-filter" size={props.compact ? 18 : 20} tone={hasFilters() ? "primary" : "foreground"} />
             <If when={props.compact && hasFilters()}>
               <Text class="text-sm font-medium text-primary" maxFontSizeMultiplier={1.25}>1</Text>
             </If>
@@ -510,7 +509,7 @@ function IptvContent(props: IptvPageIntegrationProps) {
             </PageHeader>
           </If>
 
-          <If when={!compactSearch()}>
+          <If when={!isMobile || !searching()}>
             <View
               testID="iptv-group-tabs"
               class={`${browseWidthClass} h-10 shrink-0 flex-row items-center gap-2 border-b border-border-subtle ${isMobile ? "px-4" : "px-5"}`}
