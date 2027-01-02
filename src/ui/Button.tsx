@@ -3,7 +3,7 @@ import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/b
 import { colorMotion, controlMotion, iconMotion } from "./motion";
 
 export type ButtonVariant = "primary" | "commit" | "follow" | "followPlain" | "secondary" | "tinted" | "ghost" | "row" | "media" | "mediaPlain" | "danger" | "card";
-export type ButtonSize = "touch" | "touchIcon" | "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "media" | "mediaCompact" | "fab";
+export type ButtonSize = "touch" | "touchIcon" | "compact" | "sm" | "md" | "icon" | "iconSm" | "iconXs" | "searchIcon" | "media" | "mediaCompact" | "fab";
 
 function variantClass(variant: ButtonVariant) {
   switch (variant) {
@@ -52,6 +52,8 @@ function sizeClass(size: ButtonSize) {
       return platform.desktop ? "size-8 rounded-lg p-0" : "size-9 rounded-lg p-0";
     case "iconXs":
       return "size-6 rounded-lg p-0";
+    case "searchIcon":
+      return "h-8 w-10 rounded-lg p-0";
     case "media":
       return platform.desktop ? "size-[32.4px] rounded-full p-0" : "size-9 rounded-full p-0";
     case "mediaCompact":
@@ -78,6 +80,8 @@ function mobileHitSlop(size: ButtonSize) {
       return 6;
     case "iconXs":
       return 12;
+    case "searchIcon":
+      return { top: 8, bottom: 8, left: 4, right: 4 };
     case "media":
       return 6;
     case "mediaCompact":

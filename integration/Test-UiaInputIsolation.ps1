@@ -933,14 +933,11 @@ function Test-LivePlayback([pscustomobject] $Baseline) {
     $address = Find-Control 'live-search-input' -Baseline $Baseline
     try {
         Assert-IsolationNow $Baseline '准备填写直播间地址'
-        $room = if (!$LiveRoomUrl) { $BilibiliRoomId } elseif ($site -eq 'youtube') {
-            $LiveRoomUrl
-        } else { ([uri]$LiveRoomUrl).Segments[-1] }
+        $room = if ($LiveRoomUrl) { $LiveRoomUrl } else { "https://live.bilibili.com/$BilibiliRoomId" }
         $script:uia.SetValue($address, $room)
     } finally { $script:uia.Release($address) }
     Assert-IsolationNow $Baseline '填写直播间地址'
     Assert-PlaybackIsolation $Baseline '填写直播间地址'
-    Invoke-PlaybackControl 'live-direct-submit' $Baseline
     if ($CheckBilibiliFallback) {
         Test-BilibiliFallback $Baseline
         return

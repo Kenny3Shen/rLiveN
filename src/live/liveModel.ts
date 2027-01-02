@@ -304,74 +304,56 @@ function directError(siteId: LiveSiteId, detail: string): DirectTargetResult {
   };
 }
 
-const BILIBILI_ROOM_HOST = "live.bilibili.com";
-const BILIBILI_ROOM_PATH_PREFIXES = new Set(["h5", "blanc"]);
-const DOUYIN_ROOM_HOST = "live.douyin.com";
-
-/**
- * B站直查只接受数字房间号，或 live.bilibili.com 上的房间链接。
- *
- * 链接允许省略协议、使用 http/https 或协议相对写法，并忽略查询串和 fragment；
- * 但主机必须精确为 live.bilibili.com，路径必须落到一个纯数字房间号。这样既保留
- * 分享链接的常见形态，也不会把其他站点或任意文本当成 B站房间交给桥。
- */
-function parseBilibiliRoomId(input: string): string | null {
-  if (/^\d+$/.test(input)) return input;
-
-  let candidate = input;
-  if (input.startsWith("//")) candidate = `https:${input}`;
-  else if (!/^[a-z][a-z\d+.-]*:/i.test(input)) candidate = `https://${input}`;
-
-  let url: URL;
-  try {
-    url = new URL(candidate);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (url.username || url.password || url.port) return null;
-  if (url.hostname.toLowerCase() !== BILIBILI_ROOM_HOST) return null;
-
-  const segments = url.pathname.split("/").filter(Boolean);
-  let room: string | undefined;
-  if (segments.length === 1) {
-    room = segments[0];
-  } else if (
-    segments.length === 2 &&
-    BILIBILI_ROOM_PATH_PREFIXES.has(segments[0].toLowerCase())
-  ) {
-    room = segments[1];
-  }
-  return room && /^\d+$/.test(room) ? room : null;
+export function looksLikeRoomLink(input: string): boolean {
+  return /^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|[\w.-]+\.[a-z]+\/)/i.test(input.trim());
 }
 
-/**
- * 抖音直查只接受数字房号，或 live.douyin.com 上的公开房间链接。
- *
- * 协议、查询串和 fragment 按常见分享形态兼容；主机必须精确匹配，
- * 路径只能是一段数字房间号。
- */
-function parseDouyinRoomId(input: string): string | null {
-  if (/^\d+$/.test(input)) return input;
-
-  let candidate = input;
-  if (input.startsWith("//")) candidate = `https:${input}`;
-  else if (!/^[a-z][a-z\d+.-]*:/i.test(input)) candidate = `https://${input}`;
-
-  let url: URL;
-  try {
-    url = new URL(candidate);
-  } catch {
-    return null;
+export function parseRoomLink(input: string): LiveRoomTarget | null {
+  const value = input.trim();
+  if (!looksLikeRoomLink(value) || /[\s\\]/.test(value)) return null;
+  const candidate = value.startsWith("//") ? "https:" + value : value.includes("://") ? value : "https://" + value;
+  const url = URL.parse(candidate);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  const room = path.slice(1);
+  switch (url.hostname.toLowerCase()) {
+    case "live.bilibili.com": {
+      const roomId = /^\/(?:(?:h5|blanc)\/)?(\d+)$/i.exec(path)?.[1];
+      return roomId ? { siteId: "bilibili", roomId } : null;
+    }
+    case "live.douyin.com":
+      return /^\d+$/.test(room) ? { siteId: "douyin", roomId: room } : null;
+    case "douyu.com":
+    case "www.douyu.com":
+    case "m.douyu.com":
+      return /^\d+$/.test(room) ? { siteId: "douyu", roomId: room } : null;
+    case "huya.com":
+    case "www.huya.com":
+    case "m.huya.com":
+      return /^[\w-]{1,64}$/.test(room) ? { siteId: "huya", roomId: room } : null;
+    case "twitch.tv":
+    case "www.twitch.tv":
+    case "m.twitch.tv":
+      return /^\w{1,25}$/.test(room) ? { siteId: "twitch", roomId: room } : null;
+    case "live.acfun.cn":
+      return /^live\/[1-9]\d*$/.test(room) ? { siteId: "acfun", roomId: url.href } : null;
+    case "youtu.be":
+    case "www.youtu.be":
+      return /^[\w-]{11}$/.test(room) ? { siteId: "youtube", roomId: room } : null;
+    case "youtube.com":
+    case "www.youtube.com":
+    case "m.youtube.com":
+    case "music.youtube.com": {
+      const video = path === "/watch" ? url.searchParams.get("v") : /^\/(?:live|embed|shorts)\/([\w-]+)$/.exec(path)?.[1];
+      if (video && /^[\w-]{11}$/.test(video)) return { siteId: "youtube", roomId: video };
+      if (/^(?:@[^/]+|(?:channel|c|user)\/[\w-]+)(?:\/live)?$/.test(room)) {
+        return { siteId: "youtube", roomId: "https://www.youtube.com/" + room };
+      }
+      return null;
+    }
+    default:
+      return null;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (url.username || url.password || url.port) return null;
-  if (url.hostname.toLowerCase() !== DOUYIN_ROOM_HOST) return null;
-
-  const segments = url.pathname.split("/").filter(Boolean);
-  return segments.length === 1 && /^\d+$/.test(segments[0])
-    ? segments[0]
-    : null;
 }
 
 export function parseDirectTarget(siteId: LiveSiteId, input: string): DirectTargetResult {
@@ -379,17 +361,13 @@ export function parseDirectTarget(siteId: LiveSiteId, input: string): DirectTarg
   if (!value) {
     return directError(siteId, `请输入${DIRECT_ROOM_HINT[siteId]}。`);
   }
-  if (siteId === "bilibili") {
-    const roomId = parseBilibiliRoomId(value);
-    return roomId
-      ? { target: { siteId, roomId }, error: null }
-      : directError(siteId, "只支持数字房间号或 live.bilibili.com 直播间链接。");
-  }
-  if (siteId === "douyin") {
-    const roomId = parseDouyinRoomId(value);
-    return roomId
-      ? { target: { siteId, roomId }, error: null }
-      : directError(siteId, "只支持数字房号或 live.douyin.com 直播间链接。");
+  if (siteId === "bilibili" || siteId === "douyin") {
+    const target = /^\d+$/.test(value) ? { siteId, roomId: value } : parseRoomLink(value);
+    return target?.siteId === siteId
+      ? { target, error: null }
+      : directError(siteId, siteId === "bilibili"
+        ? "只支持数字房间号或 live.bilibili.com 直播间链接。"
+        : "只支持数字房号或 live.douyin.com 直播间链接。");
   }
   return {
     target: { siteId, roomId: value },

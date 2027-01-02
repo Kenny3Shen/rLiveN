@@ -175,7 +175,6 @@ except BaseException:
 
 $douyinRoomInput = $null
 $douyinRoomIsLink = $false
-$douyinRecommendationInput = $null
 if ($Site -eq 'douyin' -and $RoomId) {
     $douyinRoomInput = $RoomId.Trim()
     $douyinRoomIsLink = $douyinRoomInput -notmatch '^\d{1,16}$'
@@ -542,8 +541,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     }
     Invoke-Id 'nav-live'
     Select-Tab "live-site-$Site"
-    $null = Get-Input
     if ($searchMode) {
+        Invoke-Id 'live-search-open'
         $searchTitle = '搜索“{0}”' -f $SearchKeyword
         (Get-Input).SetValue($SearchKeyword)
         Invoke-Id 'live-search-submit'
@@ -554,9 +553,10 @@ with sqlite3.connect(sys.argv[1]) as db:
         $otherSite = Get-OtherLiveSite
         Select-Tab "live-site-$otherSite"
         $null = Wait-Control {
-            $args[0].AutomationId -eq 'live-search-input' -and
-                !$args[1].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-        } '切换到另一平台后的空搜索输入'
+            $args[0].AutomationId -eq "live-site-$otherSite" -and
+                $args[1].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+        } '切换到另一平台'
+        if ((Get-Input).Current.Value -ne $SearchKeyword) { throw '切换到另一平台后未保留搜索关键词' }
         Select-Tab "live-site-$Site"
         Wait-BrowseResults $searchTitle 1
         if ((Get-Input).Current.Value -ne $SearchKeyword) { throw '切站返回后未保留搜索关键词' }
@@ -729,7 +729,6 @@ with sqlite3.connect(db_path, timeout=5) as db:
         $card = Wait-Control { $args[0].AutomationId -like "$prefix*" } "$siteLabel 公开推荐结果"
         $cardRoomId = $card.Current.AutomationId.Substring($prefix.Length)
         if ($Site -eq 'douyin') {
-            $douyinRecommendationInput = [string](Get-Input).Current.Value
             if ($cardRoomId -match '^[0-9]{1,16}$') {
                 $RoomId = $cardRoomId
                 Write-Output "抖音：推荐页首张卡片为公开短房号 $RoomId。"
@@ -745,6 +744,7 @@ with sqlite3.connect(db_path, timeout=5) as db:
             Write-Output "${siteLabel}：收到公开推荐结果 $RoomId。"
         }
         if ($Site -eq 'twitch') {
+            Invoke-Id 'live-search-open'
             (Get-Input).SetValue($RoomId)
             Invoke-Id 'live-search-submit'
             $label = '搜索“{0}”，第 1 页' -f $RoomId
@@ -759,16 +759,26 @@ with sqlite3.connect(db_path, timeout=5) as db:
         Write-Output "抖音：使用${douyinInputLabel}直达原生直播，不经过 IPTV。"
     }
 
-    $roomInput = if ($douyinOpenRecommendation) { $douyinRecommendationInput }
-        elseif ($Site -eq 'douyin') { $douyinRoomInput }
-        elseif ($Site -eq 'acfun' -and $fromRecommendation) { "https://live.acfun.cn/live/$RoomId" }
-        elseif ($Site -eq 'bilibili' -and $fromRecommendation) { "https://live.bilibili.com/$RoomId" }
-        else { $RoomId }
     if ($douyinOpenRecommendation) {
         $null = $card.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     } else {
+        if (!$fromRecommendation -or $Site -ne 'twitch') { Invoke-Id 'live-search-open' }
+        $roomInput = if ($Site -eq 'douyin') { $douyinRoomInput }
+        elseif ($RoomId -match '^(?:https?://|//|[^/]+\.[^/]+/)') { $RoomId.Trim() }
+        elseif ($Site -eq 'youtube' -and $RoomId -match '^/?(@|channel/|user/|c/)') { "https://www.youtube.com/$($RoomId.TrimStart('/'))" }
+        else {
+            $baseUrl = @{
+                acfun = 'https://live.acfun.cn/live/'
+                bilibili = 'https://live.bilibili.com/'
+                douyu = 'https://www.douyu.com/'
+                huya = 'https://www.huya.com/'
+                twitch = 'https://www.twitch.tv/'
+                youtube = 'https://www.youtube.com/watch?v='
+            }
+            $baseUrl[$Site] + $RoomId.Trim()
+        }
         (Get-Input).SetValue($roomInput)
-        Invoke-Id 'live-direct-submit'
+        if ($Site -eq 'douyin' -and !$douyinRoomIsLink) { Invoke-Id 'live-search-submit' }
     }
     Wait-Room
     if ($CheckRoomLinkButton) {
@@ -826,7 +836,8 @@ with sqlite3.connect(db_path, timeout=5) as db:
     }
 
     Invoke-Id 'live-back'
-    if ((Get-Input).Current.Value -ne $roomInput) { throw '返回大厅未保留先前输入' }
+    if ($douyinOpenRecommendation) { $null = Find-Id 'live-search-open' }
+    elseif ((Get-Input).Current.Value -ne $roomInput) { throw '返回大厅未保留先前输入' }
     Wait-Relay $false
     if ($checkRemux) { Wait-Remux $false }
     Invoke-Id 'nav-history'

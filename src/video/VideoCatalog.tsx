@@ -28,13 +28,13 @@ import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
 import { CoverLabels } from "../ui/CoverLabels";
-import { browseWidthClass, skeletonGridClass } from "../ui/styles";
+import { browseSearchRowClass, browseWidthClass, skeletonGridClass } from "../ui/styles";
 import { formatOnline } from "../live/liveModel";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
 import { VideoSearchBar } from "./VideoSearchBar";
-import { VideoSearchFiltersBar, videoSearchOrders } from "./VideoSearchFiltersBar";
+import { VideoSearchFilterButton, VideoSearchFiltersBar, videoSearchOrders } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { videoCardKey as cardKey } from "./videoFavorites";
 import { SwipePages } from "../ui/SwipePages";
@@ -260,6 +260,7 @@ export function VideoCatalog(props: {
   const searchNoun = () => searchArticle() ? "文章" : "视频";
   const searchTarget = () => searchArticle() ? "AcFun 文章" : `${siteLabel(catalog.site())}视频`;
   const direct = computed(() => parseVideoRoute(catalog.input()));
+  const showFilters = () => view() === "search" && catalog.site() === "bilibili" && !!catalog.query();
   const resultIdentity = () =>
     `${view()}:${catalog.site()}:${catalog.section()}:${catalog.query()}:${state().generation}`;
   const feedLabel = () => view() === "search" ? "搜索结果" : "视频";
@@ -410,13 +411,13 @@ export function VideoCatalog(props: {
         </View>
       </If>
 
-      <View class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 overflow-hidden ${view() === "browse" ? (isMobile ? "pt-2" : "pt-3") : "pt-4"} ${isMobile ? "px-4 pb-4" : "pb-5 pl-5 pr-[30px]"}`}>
+      <View class={`${browseWidthClass} min-h-0 flex-1 flex-col overflow-hidden ${isMobile ? "gap-2 px-4 pb-4" : "gap-3 pb-5 pl-5 pr-[30px]"} ${view() === "browse" ? (isMobile ? "pt-2" : "pt-3") : isMobile ? "" : "pt-4"}`}>
         <If when={view() === "search"}>
           <View
             testID="video-search-bar"
             role="search"
             accessibilityLabel="视频搜索"
-            class={`mx-auto w-full max-w-3xl shrink-0 gap-2 ${isMobile ? "flex-col" : "flex-row items-center"}`}
+            class={`${browseSearchRowClass} mx-auto w-full max-w-3xl shrink-0`}
           >
             <VideoSearchBar
               site={catalog.site()}
@@ -427,15 +428,21 @@ export function VideoCatalog(props: {
               query={catalog.query()}
               inputRef={(node) => { searchInput = node; }}
               onChange={catalog.input.set}
-              onSearch={catalog.runSearch}
+              onSearch={() => {
+                const route = direct();
+                if (isMobile && route) props.onOpen(route);
+                else catalog.runSearch();
+              }}
               onClear={clearSearch}
             />
-            <If when={direct()}>
+            <If when={isMobile && showFilters()}>
+              <VideoSearchFilterButton filters={catalog.filters()} onChange={catalog.changeFilters} />
+            </If>
+            <If when={isMobile ? null : direct()}>
               {(route) => (
                 <Button
-                  label={isMobile ? "打开识别到的内容" : "打开"}
-                  size={isMobile ? "md" : "sm"}
-                  class={isMobile ? "w-full" : undefined}
+                  label="打开"
+                  size="sm"
                   accessibilityLabel="打开识别到的内容"
                   testID="video-search-direct-open"
                   onPress={() => props.onOpen(route())}
@@ -445,7 +452,7 @@ export function VideoCatalog(props: {
           </View>
         </If>
 
-        <If when={view() === "search" && catalog.site() === "bilibili" && catalog.query()}>
+        <If when={!isMobile && showFilters()}>
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 

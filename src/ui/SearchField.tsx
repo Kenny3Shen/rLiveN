@@ -1,11 +1,30 @@
+import { cleanup } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { isMobile } from "../shell/device";
 import { Input as Field } from "./Input";
+import { searchHitSlop } from "./styles";
+
+export function createSearchLinkTimer() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function cancel() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+  cleanup(cancel);
+  return {
+    cancel,
+    schedule(open: () => void) {
+      cancel();
+      timer = setTimeout(open, 500);
+    },
+  };
+}
 
 export function SearchInput(props: InputProps) {
   return (
     <Input
       {...props}
+      hitSlop={searchHitSlop}
       class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground focus-visible:outline-none ${isMobile ? "text-base" : "text-sm"}`}
     />
   );

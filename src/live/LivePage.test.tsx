@@ -174,25 +174,28 @@ test("分类在长会话中按需复查，加载期间保留已有目录", async
   expect(categoryCalls()).toBe(2);
 }, 15_000);
 
-test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操作", async () => {
+test("手机直播搜索和两项筛选同排且与分类栏等高，最近搜索可直接操作", async () => {
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),
     storage: { live_search_history: '["原神","英雄联盟"]' },
     clock: {},
     reducedMotion: true,
     platform: "android",
-    width: 411,
+    width: 360,
     height: 891,
   });
 
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
+  const category = app.layout("id:live-category-bar")!;
+  const chip = app.layout("id:live-category-recommend")!;
   await app.press("id:live-search-open");
   await app.waitFor("id:live-search-history");
 
   const search = app.layout("role:search[直播搜索]")!;
   const history = app.layout("id:live-search-history")!;
   expect(search.x).toBeGreaterThanOrEqual(0);
-  expect(search.x + search.width).toBeLessThanOrEqual(411);
+  expect(search.x + search.width).toBeLessThanOrEqual(360);
+  expect(search).toMatchObject({ y: category.y, height: category.height });
   expect(Math.abs(history.width - search.width)).toBeLessThanOrEqual(2);
 
   const reuse = app.layout("label:复用最近搜索 原神")!;
@@ -213,21 +216,21 @@ test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操�
   expect(app.value("id:live-search-input")).toBe("原神");
 
   const scope = app.layout("id:live-search-scope")!;
-  const direct = app.layout("id:live-direct-submit")!;
+  const status = app.layout("id:live-search-status-filter")!;
   const clear = app.layout("id:live-search-clear")!;
   const submit = app.layout("id:live-search-submit")!;
-  const field = app.layout("role:search[直播搜索]")!;
-  expect(scope.height).toBeGreaterThanOrEqual(48);
-  expect(direct.height).toBeGreaterThanOrEqual(48);
-  expect(scope.y).toBe(direct.y);
-  expect(scope.x + scope.width).toBeLessThanOrEqual(direct.x);
-  expect(direct.x + direct.width).toBeLessThanOrEqual(field.x + field.width);
-  expect(clear).toMatchObject({ width: 48, height: 48 });
-  expect(submit).toMatchObject({ width: 48, height: 48 });
-  expect(clear.y).toBe(submit.y);
+  const field = app.layout("id:live-search-frame")!;
+  const row = app.layout("role:search[直播搜索]")!;
+  expect(app.shows("id:live-direct-submit")).toBe(false);
+  for (const control of [field, scope, status, clear, submit]) {
+    expect(control).toMatchObject({ y: row.y + chip.y - category.y, height: chip.height });
+  }
+  expect(app.layout("id:live-search-input")!.width).toBeGreaterThan(80);
+  expect(field.x + field.width).toBeLessThanOrEqual(scope.x);
+  expect(scope.x + scope.width).toBeLessThanOrEqual(status.x);
+  expect(status.x + status.width).toBeLessThanOrEqual(search.x + search.width);
   expect(clear.x + clear.width).toBeLessThanOrEqual(submit.x);
   expect(submit.x + submit.width).toBeLessThanOrEqual(field.x + field.width);
-  expect(app.spanStyle("id:live-search-scope >> text:全部").fontSize).toBe(16);
 
   await app.press("id:live-search-scope");
   await app.waitFor("role:option[主播]");
@@ -235,7 +238,14 @@ test("手机直播搜索对齐触屏热区，范围与最近搜索可直接操�
   expect(app.spanStyle("role:option[主播] >> text:主播").fontSize).toBe(16);
   await app.press("role:option[主播]");
   await app.waitFor("role:option[主播]", { state: "gone" });
-  expect(app.spanStyle("id:live-search-scope >> text:主播").fontSize).toBe(16);
+  await app.press("id:live-search-status-filter");
+  await app.press("role:option[未开播]");
+  await app.waitFor("role:option[未开播]", { state: "gone" });
+  expect(app.shows("label:搜索范围，当前 主播")).toBe(true);
+  expect(app.shows("label:直播状态筛选，当前 未开播")).toBe(true);
+  expect(app.shows("id:live-search-scope >> text:主播")).toBe(true);
+  expect(app.shows("id:live-search-status-filter >> text:未开播")).toBe(true);
+  expect(app.layout("role:search[直播搜索]")).toMatchObject({ height: category.height, width: search.width });
 }, 15_000);
 
 test("桌面搜索结果与搜索栏保持间距", async () => {
@@ -322,7 +332,7 @@ test("手机横屏键盘弹出时保留搜索动作，收起后恢复平台栏�
   await app.type("id:live-search-input", "游戏");
   const field = app.layout("id:live-search-input")!;
   expect(app.shows("id:live-site-bilibili")).toBe(false);
-  for (const action of ["live-search-back", "live-search-submit", "live-search-scope", "live-direct-submit"]) {
+  for (const action of ["live-search-back", "live-search-submit", "live-search-scope", "live-search-status-filter"]) {
     const bounds = app.layout("id:" + action)!;
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(120);
     expect(bounds.y).toBeLessThan(field.y + field.height);
@@ -330,6 +340,14 @@ test("手机横屏键盘弹出时保留搜索动作，收起后恢复平台栏�
   await app.setKeyboardHeight(0);
   await app.waitFor("id:live-site-bilibili");
   expect(app.value("id:live-search-input")).toBe("游戏");
+  await app.setViewport(320, 780);
+  const row = app.layout("id:live-search-frame")!;
+  expect(app.layout("id:live-search-input")!.width).toBeGreaterThanOrEqual(48);
+  for (const id of ["live-search-scope", "live-search-status-filter"]) {
+    const bounds = app.layout("id:" + id)!;
+    expect(bounds).toMatchObject({ y: row.y, height: 32, clipped: false });
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  }
 });
 
 test("手机横屏搜索显示自动续载尾部，竖屏保持列表滚动", async () => {
@@ -742,7 +760,6 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
     "id:live-search-input",
     "https://live.bilibili.com/23058?from=share",
   );
-  await app.press("id:live-direct-submit");
   await app.waitFor("id:live-room");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("open:bilibili:23058"),
@@ -752,12 +769,10 @@ test("仅启用 B站时可直接浏览、搜索、分类并用房间链接进房
   await app.waitFor("id:live-search-input");
   await app.clear("id:live-search-input");
   await app.type("id:live-search-input", "https://example.com/live/23058");
-  await app.press("id:live-direct-submit");
+  await app.submit("id:live-search-input");
   await app.waitFor("id:live-direct-error");
   const calls = app.texts().join("\n");
-  expect(calls).toContain(
-    "B站：只支持数字房间号或 live.bilibili.com 直播间链接。",
-  );
+  expect(calls).toContain("请输入受支持的直播间链接。");
   expect(calls).not.toContain("open:bilibili:https");
 }, 20_000);
 
@@ -884,6 +899,53 @@ test("重试读取平台设置、分类横栏和全部分类时用转圈等待�
   await app.waitFor("id:live-catalog-option-game-strategy");
 }, 15_000);
 
+test("手机粘贴跨平台房间链接直接进房，返回不重复跳转，不写入最近搜索", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("huya", ["douyu"])));
+  const input = "id:live-search-input";
+  await app.press("id:live-search-open");
+  await app.paste(input, { text: "https://www.douyu.com/123" });
+  await app.waitFor("id:live-direct-error");
+  expect(app.shows("id:live-room")).toBe(false);
+  await app.clear(input);
+  await app.type(input, "https://live.bilibili.com/");
+  await app.clock!.fastForward(1000);
+  expect(app.shows("id:live-direct-error")).toBe(false);
+  await app.type(input, "23");
+  await app.clear(input);
+  await app.clock!.fastForward(1000);
+  expect(app.shows("id:live-room")).toBe(false);
+  const link = "https://live.bilibili.com/23058?from=share";
+  await app.paste(input, { text: link });
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() => app.texts().join("\n").includes("open:bilibili:23058"));
+  await app.press("id:live-back");
+  await app.waitFor(input);
+  await app.clock!.fastForward(1000);
+  expect(app.value(input)).toBe(link);
+  expect(app.accessibility("id:live-site-huya")?.selected).toBe(true);
+  expect(app.shows("id:live-room")).toBe(false);
+  expect(app.texts().join("\n")).not.toContain("browse:huya:https");
+  expect(app.storage().live_search_history).toBe(undefined);
+  await app.clear(input);
+  await app.type(input, "https://www.huya.com/234");
+  await app.press("id:live-search-back");
+  await app.clock!.fastForward(1000);
+  expect(app.shows("id:live-search-open")).toBe(true);
+});
+
+test("链接按回车立即进房，返回后不会再次执行延迟跳转", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])));
+  await app.press("id:live-search-open");
+  await app.type("id:live-search-input", "https://www.douyu.com/123");
+  await app.submit("id:live-search-input");
+  await app.waitFor("id:live-room");
+  await app.waitUntil(() => app.texts().join("\n").includes("open:douyu:123"));
+  await app.press("id:live-back");
+  await app.clock!.fastForward(1000);
+  expect(app.shows("id:live-room")).toBe(false);
+  expect(app.shows("id:live-search-input")).toBe(true);
+});
+
 test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async () => {
   const app = await openPage(
     settingsModule(async () =>
@@ -899,13 +961,14 @@ test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async
   expect(app.texts().join("\n")).toContain("browse:douyin::1");
   await app.press("id:live-search-open");
   await app.waitFor("id:live-search-input");
-  expect(app.shows("id:live-search-submit")).toBe(false);
+  expect(app.shows("id:live-direct-submit")).toBe(false);
+  expect(app.shows("id:live-search-scope")).toBe(false);
   expect(app.shows("id:live-category-bar")).toBe(false);
   expect(app.shows("id:live-search-page-prev")).toBe(false);
   expect(app.shows("id:live-search-page-next")).toBe(false);
 
   await app.type("id:live-search-input", "123456");
-  await app.press("id:live-direct-submit");
+  await app.press("id:live-search-submit");
   await app.waitFor("id:live-room");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("open:douyin:123456"),
@@ -918,7 +981,6 @@ test("仅启用抖音时显示公开推荐首屏，只提供房间直查", async
     "id:live-search-input",
     "https://live.douyin.com/654321?from=share",
   );
-  await app.press("id:live-direct-submit");
   await app.waitFor("id:live-room");
   await app.waitUntil(() =>
     app.texts().join("\n").includes("open:douyin:654321"),

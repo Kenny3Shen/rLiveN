@@ -1,6 +1,6 @@
-import { resource, View } from "nsh";
+import { Keyboard, resource, Scroll, signal, Text, View } from "nsh";
 import { Video, type VideoSearchFilters } from "rlive-native";
-import { ChipTab, ChipTabs, Select } from "../ui";
+import { Button, ChipTab, ChipTabs, Icon, Select, Sheet } from "../ui";
 import { isMobile } from "../shell/device";
 
 export const videoSearchOrders = [
@@ -27,10 +27,53 @@ const pubTimes = [
   { value: "halfYear", title: "最近半年" },
 ];
 
-export function VideoSearchFiltersBar(props: {
+type FilterProps = {
   filters: VideoSearchFilters;
   onChange: (filters: VideoSearchFilters) => void;
-}) {
+};
+
+export function VideoSearchFilterButton(props: FilterProps) {
+  const open = signal(false);
+  const count = () => [props.filters.order, props.filters.duration, props.filters.zone, props.filters.pubTime].filter(Boolean).length;
+  return (
+    <>
+      <Button
+        size="compact"
+        variant={open() || count() ? "ghost" : "secondary"}
+        selected={open() || count() > 0}
+        class="w-14 gap-1"
+        testID="video-search-filter-toggle"
+        accessibilityLabel={count() ? `视频筛选，已选 ${count()} 项` : "视频筛选"}
+        accessibilityState={{ expanded: open() }}
+        onPress={() => { Keyboard.dismiss(); open.set(true); }}
+      >
+        <Icon name="list-filter" size={16} tone={count() ? "selection-foreground" : "foreground"} />
+        <If when={count() > 0}>
+          <Text class="text-sm font-medium text-selection-foreground" maxFontSizeMultiplier={1.25}>{count()}</Text>
+        </If>
+      </Button>
+      <Sheet
+        open={open()}
+        onOpenChange={({ open: next }) => open.set(next)}
+        accessibilityLabel="视频筛选"
+        closeOnSwipe
+        grabber
+        grabberAccessibilityLabel="调整筛选面板高度"
+        popupClass="rounded-t-2xl pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      >
+        <View class="shrink-0 flex-row items-center border-b border-border-subtle pl-4 pr-2">
+          <Text role="header" class="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">视频筛选</Text>
+          <Button label="完成" size="touch" variant="ghost" testID="video-search-filter-done" onPress={() => open.set(false)} />
+        </View>
+        <Scroll class="min-h-0 shrink" contentClass="p-4">
+          <VideoSearchFiltersBar filters={props.filters} onChange={props.onChange} />
+        </Scroll>
+      </Sheet>
+    </>
+  );
+}
+
+export function VideoSearchFiltersBar(props: FilterProps) {
   const allZones = { value: "0", title: "全部分区" };
   const zones = resource(async () => [
     allZones,
@@ -40,7 +83,7 @@ export function VideoSearchFiltersBar(props: {
   return (
     <View testID="video-search-filters" class={isMobile ? "shrink-0 gap-2" : "h-12 shrink-0 flex-row items-center gap-3"}>
       <View class={`h-12 min-w-0 flex-row items-center ${isMobile ? "shrink-0" : "flex-1"}`}>
-        <ChipTabs label="排序方式" align="start">
+        <ChipTabs label="排序方式" align="start" compact={isMobile}>
           <Each of={videoSearchOrders} key={(order) => order.value}>
             {(order) => (
               <ChipTab
@@ -53,9 +96,9 @@ export function VideoSearchFiltersBar(props: {
           </Each>
         </ChipTabs>
       </View>
-      <View class="shrink-0 flex-row items-center gap-2">
+      <View class={isMobile ? "shrink-0 gap-2" : "shrink-0 flex-row items-center gap-2"}>
         <Select
-          class={isMobile ? "min-w-0 flex-1" : "w-32"}
+          class={isMobile ? "w-full" : "w-32"}
           accessibilityLabel="按时长筛选"
           items={durations}
           value={String(props.filters.duration)}
@@ -63,7 +106,7 @@ export function VideoSearchFiltersBar(props: {
           onChange={({ value }) => props.onChange({ ...props.filters, duration: Number(value) })}
         />
         <Select
-          class={isMobile ? "min-w-0 flex-1" : "w-28"}
+          class={isMobile ? "w-full" : "w-28"}
           accessibilityLabel="按分区筛选"
           items={zones()}
           value={String(props.filters.zone)}
@@ -71,7 +114,7 @@ export function VideoSearchFiltersBar(props: {
           onChange={({ value }) => props.onChange({ ...props.filters, zone: Number(value) })}
         />
         <Select
-          class={isMobile ? "min-w-0 flex-1" : "w-28"}
+          class={isMobile ? "w-full" : "w-28"}
           accessibilityLabel="按发布时间筛选"
           items={pubTimes}
           value={props.filters.pubTime}

@@ -222,6 +222,58 @@ test("相关视频右键屏蔽 UP 主只更新推荐，不切换当前播放", a
   expect(opened).toEqual(["BV1"]);
 });
 
+test("手机点播搜索与分类栏同高同位置，筛选同排，粘贴作品链接直接播放", async () => {
+  const searches: string[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, fontScale: 1.3, reducedMotion: true, clock: {},
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.searchSuggestions": async () => [],
+      "Video.searchZones": async () => [{ id: "3", label: "音乐" }],
+      "Video.browse": async (_site: string, section: string, keyword: string) => {
+        if (section === "search") searches.push(keyword);
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  const category = app.layout("id:video-category-bar")!;
+  const chip = app.layout("id:video-section-bilibili-recommend")!;
+  await app.press("id:video-search-open");
+  const input = "id:video-search-input";
+  const toggle = "id:video-search-filter-toggle";
+  expect(app.shows(toggle)).toBe(false);
+  await app.type(input, "动画");
+  await app.press("id:video-search-submit");
+  await app.waitFor(toggle);
+  expect(app.layout("id:video-search-bar")).toMatchObject({ height: category.height, y: category.y });
+  for (const control of ["id:video-search-frame", "id:video-search-clear", "id:video-search-submit", toggle]) {
+    expect(app.layout(control)).toMatchObject({ height: chip.height, y: chip.y, clipped: false });
+  }
+  const frame = app.layout("id:video-search-frame")!;
+  expect(frame.x + frame.width).toBeLessThanOrEqual(app.layout(toggle)!.x);
+  await app.press(toggle);
+  await app.waitFor("id:video-search-filters");
+  await app.press("label:最新发布");
+  await app.press("label:按分区筛选");
+  await app.press("role:option[音乐]");
+  await app.press("id:video-search-filter-done");
+  await app.waitFor("label:视频筛选，已选 2 项");
+  expect(searches).toEqual(["动画", "动画", "动画"]);
+  await app.press("id:video-search-clear");
+  const link = "https://www.bilibili.com/video/BV1GJ411x7h7";
+  await app.paste(input, { text: link });
+  expect(app.shows("id:video-search-direct-open")).toBe(false);
+  await app.waitFor("id:video-playback");
+  await app.back();
+  await app.waitFor(input);
+  await app.clock!.fastForward(1000);
+  expect(app.value(input)).toBe(link);
+  expect(app.shows("id:video-playback")).toBe(false);
+  expect(app.storage().video_search_history).toBe('["动画"]');
+});
+
 test("手机大字号视频卡片的长短标题共用两行高度，署名对齐", async () => {
   let release!: () => void;
   const loading = new Promise<void>((resolve) => { release = resolve; });

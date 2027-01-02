@@ -20,10 +20,14 @@ import {
   initialBrowseBySite,
   isHistoryDatabaseMissingError,
   isLiveSiteEnabled,
+  LIVE_SITE_LABELS,
   liveCategoryKey,
   liveSiteCapabilities,
+  looksLikeRoomLink,
   parseDirectTarget,
+  parseRoomLink,
   resolveInitialLiveSiteId,
+  searchInputPlaceholder,
   type BrowseSnapshot,
   type CategoryDirectory,
   type LiveBrowseView,
@@ -378,13 +382,29 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     }
   }
 
-  function submitSearch(reusedKeyword?: string) {
-    if (!liveSiteCapabilities(siteId()).keywordSearch) return;
+  function submitSearch(reusedKeyword?: string): LiveRoomTarget | null {
+    const site = siteId();
+    if (!settingsLoaded() || !isLiveSiteEnabled(site, disabledSiteIds())) return null;
     const current = search();
     const keyword = (reusedKeyword ?? current.draft).trim();
-    if (!keyword) return;
+    const isLink = looksLikeRoomLink(keyword);
+    if (isLink || !liveSiteCapabilities(site).keywordSearch) {
+      const target = isLink ? parseRoomLink(keyword) : parseDirectTarget(site, keyword).target;
+      if (!target || !isLiveSiteEnabled(target.siteId, disabledSiteIds())) {
+        const directError = target
+          ? LIVE_SITE_LABELS[target.siteId] + "直播平台已停用。"
+          : isLink ? "请输入受支持的直播间链接。" : searchInputPlaceholder(site);
+        search.set({ ...current, draft: keyword, directError });
+        return null;
+      }
+      dismissLiveRoomPreview();
+      search.set({ ...current, draft: keyword, directError: null });
+      return target;
+    }
+    if (!keyword) return null;
     if (reusedKeyword === undefined) rememberLiveSearch(keyword);
     search.set({ ...current, draft: keyword, keyword, directError: null });
+    return null;
   }
 
   function clearSearch() {
@@ -396,19 +416,6 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     clearCategoryTimer();
     clearSearch();
     view.set("search");
-  }
-
-  function openDirect(): LiveRoomTarget | null {
-    const currentSite = siteId();
-    if (!settingsLoaded() || !isLiveSiteEnabled(currentSite, disabledSiteIds())) return null;
-    dismissLiveRoomPreview();
-    const parsed = parseDirectTarget(currentSite, search().draft);
-    if (!parsed.target) {
-      search.update((current) => ({ ...current, directError: parsed.error }));
-      return null;
-    }
-    search.update((current) => ({ ...current, directError: null }));
-    return parsed.target;
   }
 
   function refresh() {
@@ -515,7 +522,6 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
     submitSearch,
     clearSearch,
     openSearch,
-    openDirect,
     retryCategories: () => { void loadCategories(siteId()); },
     refresh,
     previousPage,

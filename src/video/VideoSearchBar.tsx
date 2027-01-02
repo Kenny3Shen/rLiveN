@@ -2,9 +2,9 @@ import { computed, effect, Keyboard, linkedSignal, resource, signal, View, type 
 import { Video } from "rlive-native";
 import { isMobile } from "../shell/device";
 import { IconButton } from "../ui";
-import { SearchInput } from "../ui/SearchField";
+import { createSearchLinkTimer, SearchInput } from "../ui/SearchField";
 import { SearchPopup } from "../ui/SearchPopup";
-import { searchFrameClass } from "../ui/styles";
+import { browseSearchFrameClass } from "../ui/styles";
 import type { VideoSearchRoute } from "./routes";
 import { videoSearchHistory } from "./videoSearchHistory";
 
@@ -51,6 +51,7 @@ export function VideoSearchBar(props: {
   const open = () => editing() && !composing() && items().length > 0;
   let input: InputRef | null = null;
   let suppressFocus = false;
+  const linkTimer = createSearchLinkTimer();
 
   effect(videoSearchHistory.initialize);
 
@@ -64,6 +65,7 @@ export function VideoSearchBar(props: {
 
   function submit(selected?: string) {
     if (composing()) return;
+    linkTimer.cancel();
     close(selected !== undefined && !isMobile);
     if (selected !== undefined) props.onChange(selected);
     if (!isLink()) videoSearchHistory.remember(keyword());
@@ -71,20 +73,29 @@ export function VideoSearchBar(props: {
     if (isMobile) Keyboard.dismiss();
   }
 
+  function scheduleLink(value: string) {
+    if (!isMobile || composing() || !value.includes("://")) return linkTimer.cancel();
+    const site = props.site;
+    linkTimer.schedule(() => {
+      if (props.site === site && props.value === value && props.direct) submit();
+    });
+  }
+
   return (
     <View
+      testID="video-search-frame"
       ref={(node) => anchor.set(node)}
       onLayout={({ bounds }) => width.set(bounds.size.width)}
       onFocusOut={() => close(false)}
-      class={`${searchFrameClass} gap-1 pl-2.5 pr-1 ${isMobile ? "min-h-12 w-full" : "h-8 flex-1"}`}
+      class={browseSearchFrameClass}
     >
       <SearchInput
         testID="video-search-input"
         ref={(node) => { input = node; props.inputRef(node); }}
         value={props.value}
-        onChange={({ value }) => { props.onChange(value); editing.set(true); }}
+        onChange={({ value }) => { props.onChange(value); editing.set(true); scheduleLink(value); }}
         onTouchStart={() => editing.set(true)}
-        onCompositionChange={({ composing: active }) => composing.set(active)}
+        onCompositionChange={({ composing: active }) => { composing.set(active); scheduleLink(props.value); }}
         onFocus={() => {
           inputFocused.set(true);
           if (!suppressFocus && (!keyword() || keyword() !== props.query)) editing.set(true);
@@ -104,16 +115,16 @@ export function VideoSearchBar(props: {
       <If when={props.value.length > 0}>
         <IconButton
           icon="x"
-          size={isMobile ? "iconSm" : "iconXs"}
+          size={isMobile ? "searchIcon" : "iconXs"}
           iconSize={14}
           label="清除视频搜索输入"
           testID="video-search-clear"
-          onPress={() => { props.onClear(); editing.set(true); }}
+          onPress={() => { linkTimer.cancel(); props.onClear(); editing.set(true); }}
         />
       </If>
       <IconButton
         icon="search"
-        size={isMobile ? "iconSm" : "iconXs"}
+        size={isMobile ? "searchIcon" : "iconXs"}
         iconSize={16}
         label={props.article ? "搜索文章" : "搜索视频"}
         testID="video-search-submit"

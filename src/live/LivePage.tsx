@@ -32,8 +32,9 @@ export function LivePage(props: LivePageProps) {
   effect(() => session.ensureLoaded(props.target !== null));
   cleanup(dismissLiveRoomPreview);
 
-  function directOpen() {
-    const target = session.openDirect();
+  function submitSearch(reusedKeyword?: string) {
+    if (props.target !== null) return;
+    const target = session.submitSearch(reusedKeyword);
     if (target !== null) props.onOpen(target);
   }
 
@@ -78,10 +79,8 @@ export function LivePage(props: LivePageProps) {
           onDraftChange={session.updateDraft}
           onScopeChange={session.changeScope}
           onStatusFilterChange={session.changeStatusFilter}
-          onSearch={() => session.submitSearch()}
-          onReuseSearch={session.submitSearch}
+          onSearch={submitSearch}
           onClearSearch={session.clearSearch}
-          onDirectOpen={directOpen}
           onRefresh={session.refresh}
           onLoadMore={loadMore}
           onOpenCategoryCatalog={session.openCategoryCatalog}

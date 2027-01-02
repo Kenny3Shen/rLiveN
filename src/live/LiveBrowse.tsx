@@ -400,10 +400,8 @@ export function LiveBrowse(props: {
   onDraftChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
   onStatusFilterChange: (filter: SearchStatusFilter) => void;
-  onSearch: () => void;
-  onReuseSearch: (keyword: string) => void;
+  onSearch: (reusedKeyword?: string) => void;
   onClearSearch: () => void;
-  onDirectOpen: () => void;
   onRefresh: () => void;
   onLoadMore: (site: LiveSiteId, kind: LiveResultKind, revision: number, retry: boolean) => void;
   onOpenCategoryCatalog: () => void;
@@ -596,13 +594,13 @@ export function LiveBrowse(props: {
       </If>
 
       <View
-        class={`${browseWidthClass} flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pt-2" : "pl-5 pr-[30px] pt-4"}`}
+        class={`${browseWidthClass} flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pb-2" : "pl-5 pr-[30px] pt-4"}`}
         classList={{ hidden: !isMobile && (catalogOpen() || (showCategoryBar() && !refreshWarning())) }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>
-          <View class="mx-auto w-full max-w-3xl flex-row items-start gap-1 pt-1">
+          <View class={`mx-auto w-full max-w-3xl flex-row items-center gap-1 ${isMobile ? "" : "pt-1"}`}>
             <If when={compactSearch()}>
-              <IconButton icon="arrow-left" label="返回直播列表" size="touchIcon" tone="foreground" testID="live-search-back" onPress={closeOverlay} />
+              <IconButton icon="arrow-left" label="返回直播列表" size="searchIcon" tone="foreground" testID="live-search-back" onPress={closeOverlay} />
             </If>
             <LiveSearchBar
               compact={compactSearch()}
@@ -619,8 +617,6 @@ export function LiveBrowse(props: {
               onScopeChange={props.onScopeChange}
               onStatusFilterChange={props.onStatusFilterChange}
               onSearch={props.onSearch}
-              onDirectOpen={props.onDirectOpen}
-              onReuseSearch={props.onReuseSearch}
               inputRef={(node) => { searchInput = node; }}
             />
           </View>

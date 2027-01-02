@@ -1,6 +1,6 @@
 import { fontScale, Keyboard, linkedSignal, signal, Text, View, windowSize } from "nsh";
 import type { InputRef, ViewRef } from "nsh";
-import { SearchInput } from "../ui/SearchField";
+import { createSearchLinkTimer, SearchInput } from "../ui/SearchField";
 import {
   SEARCH_SCOPES,
   searchScopeLabel,
@@ -16,9 +16,10 @@ import {
   removeLiveSearch,
 } from "./liveSearchHistory";
 import type { LiveSiteId } from "./types";
-import { Button, Icon, IconButton, Select } from "../ui";
+import { Icon, IconButton, Select } from "../ui";
+import { looksLikeRoomLink, parseRoomLink } from "./liveModel";
 import { SearchPopup } from "../ui/SearchPopup";
-import { searchFrameClass, selectTriggerClass } from "../ui/styles";
+import { browseSearchFrameClass, browseSearchRowClass, searchHitSlop, selectTriggerClass } from "../ui/styles";
 import { isMobile } from "../shell/device";
 
 function isSearchScope(value: string): value is SearchScope {
@@ -39,9 +40,7 @@ export function LiveSearchBar(props: {
   onDraftChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
   onStatusFilterChange: (filter: SearchStatusFilter) => void;
-  onSearch: () => void;
-  onDirectOpen: () => void;
-  onReuseSearch: (keyword: string) => void;
+  onSearch: (reusedKeyword?: string) => void;
   inputRef: (node: InputRef | null) => void;
 }) {
   initializeLiveSearchHistory();
@@ -61,11 +60,18 @@ export function LiveSearchBar(props: {
     SEARCH_SCOPES.map((scope) => ({ value: scope.value, title: scope.label }));
   const statusItems = () =>
     SEARCH_STATUS_FILTERS.map((filter) => ({ value: filter.value, title: filter.label }));
-  const phoneLayout = () => isMobile && windowSize().width < (props.compact ? 500 : 600);
-  const filterClass = () =>
-    `${selectTriggerClass} flex-row items-center gap-2 rounded-(--radius) px-3 text-foreground ${phoneLayout() ? "w-full min-w-28" : "min-w-[92px]"} ${isMobile ? "min-h-12" : "h-8"}`;
+  const narrow = () => isMobile && windowSize().width < 560 * Math.max(1, fontScale());
   let input: InputRef | null = null;
   let suppressHistoryFocus = false;
+  const linkTimer = createSearchLinkTimer();
+
+  function scheduleLink(value: string) {
+    if (composing() || !looksLikeRoomLink(value)) return linkTimer.cancel();
+    const site = props.siteId();
+    linkTimer.schedule(() => {
+      if (props.active() && props.siteId() === site && props.draft() === value && parseRoomLink(value)) submit();
+    });
+  }
 
   function focusInput(keepHistoryClosed = false) {
     if (!props.active() || inputFocused() || !input) return;
@@ -73,15 +79,11 @@ export function LiveSearchBar(props: {
     input.focus();
   }
 
-  function submitKeyword() {
+  function submit() {
+    if (composing() || !props.active()) return;
+    linkTimer.cancel();
     historyOpen.set(false);
     props.onSearch();
-    if (isMobile) Keyboard.dismiss();
-  }
-
-  function submitDirect() {
-    historyOpen.set(false);
-    props.onDirectOpen();
     if (isMobile) Keyboard.dismiss();
   }
 
@@ -90,32 +92,61 @@ export function LiveSearchBar(props: {
     if (returnFocus) focusInput(true);
   }
 
+  function onFilterOpen({ open }: { open: boolean }) {
+    if (!open) return;
+    linkTimer.cancel();
+    if (isMobile) Keyboard.dismiss();
+  }
+
+  function filterTrigger(icon: "list-filter" | "radio", label: () => string, filtered: () => boolean) {
+    return (
+      <View
+        testID={icon === "list-filter" ? "live-search-scope-trigger" : "live-search-status-trigger"}
+        hitSlop={searchHitSlop}
+        class={`${selectTriggerClass} h-8 flex-row items-center rounded-(--radius) ${narrow() ? "w-14 justify-center" : "min-w-[92px] gap-2 px-3"}`}
+        classList={{ "border-primary": isMobile && filtered() }}
+      >
+        <If when={narrow() && filtered()} else={
+          <Icon name={icon} size={isMobile ? 16 : 14} tone="foreground" />
+        }>
+          <Text class="truncate text-sm font-medium text-primary" maxFontSizeMultiplier={1.25}>{label()}</Text>
+        </If>
+        <If when={!narrow()}>
+          <Text class={`text-foreground ${isMobile ? "text-base" : "text-sm"}`}>{label()}</Text>
+          <Icon name="chevron-down" size={14} tone="muted" />
+        </If>
+      </View>
+    );
+  }
+
   return (
     <View
       role="search"
       accessibilityLabel="直播搜索"
-      class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2"
+      ref={(node) => anchor.set(node)}
+      onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
+      class={`${browseSearchRowClass} flex-1`}
     >
       <View
         testID="live-search-frame"
-        ref={(node) => anchor.set(node)}
-        onLayout={({ bounds }) => anchorWidth.set(bounds.size.width)}
         onFocusOut={() => closeHistory(false)}
-        class={`${searchFrameClass} pl-3 pr-1 ${phoneLayout() ? "w-full" : "flex-1"} ${isMobile ? "min-h-12 gap-2" : "h-8 gap-1"}`}
+        class={browseSearchFrameClass}
       >
         <SearchInput
           testID="live-search-input"
           ref={(node) => { input = node; props.inputRef(node); }}
           value={props.draft()}
-          onChange={({ value }) => props.onDraftChange(value)}
+          onChange={({ value }) => {
+            props.onDraftChange(value);
+            scheduleLink(value);
+          }}
           submitBehavior="submit"
           returnKeyType={props.keywordSearch() ? "search" : "go"}
-          onCompositionChange={({ composing: active }) => composing.set(active)}
-          onSubmit={() => {
-            if (composing()) return;
-            if (props.keywordSearch()) submitKeyword();
-            else submitDirect();
+          onCompositionChange={({ composing: active }) => {
+            composing.set(active);
+            scheduleLink(props.draft());
           }}
+          onSubmit={submit}
           autoFocus={!props.hasQuery()}
           onFocus={() => {
             inputFocused.set(true);
@@ -123,7 +154,7 @@ export function LiveSearchBar(props: {
             suppressHistoryFocus = false;
           }}
           onBlur={() => inputFocused.set(false)}
-          placeholder={isMobile ? (props.keywordSearch() ? "搜索直播或输入房间链接" : "输入数字房号或直播间链接") : props.placeholder()}
+          placeholder={isMobile ? (props.keywordSearch() ? "搜索直播或输入链接" : "输入数字房号或直播间链接") : props.placeholder()}
           accessibilityLabel={
             props.keywordSearch()
               ? `在${props.siteLabel()}按${searchScopeLabel(props.scope())}搜索直播，或输入频道、主播、直播链接`
@@ -135,25 +166,22 @@ export function LiveSearchBar(props: {
         <If when={props.draft().length > 0}>
           <IconButton
             icon="x"
-            size={isMobile ? "touchIcon" : "iconXs"}
-            iconSize={isMobile ? 20 : 14}
+            size={isMobile ? "searchIcon" : "iconXs"}
+            iconSize={14}
             label="清除直播搜索输入"
             placement="top"
             testID="live-search-clear"
-            onPress={() => { props.onDraftChange(""); focusInput(); }}
+            onPress={() => { linkTimer.cancel(); props.onDraftChange(""); focusInput(); }}
           />
         </If>
-        <If when={props.keywordSearch()}>
-          <IconButton
-            icon="search"
-            size={isMobile ? "touchIcon" : "iconXs"}
-            iconSize={isMobile ? 20 : 16}
-            label={`按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播`}
-            testID="live-search-submit"
-            placement="top"
-            onPress={submitKeyword}
-          />
-        </If>
+        <IconButton
+          icon="search"
+          size={isMobile ? "searchIcon" : "iconXs"}
+          label={props.keywordSearch() ? `按${searchScopeLabel(props.scope())}搜索 ${props.siteLabel()} 直播` : "按房号进入抖音直播间"}
+          testID="live-search-submit"
+          placement="top"
+          onPress={submit}
+        />
         <SearchPopup
           anchor={anchor()}
           width={anchorWidth()}
@@ -166,78 +194,42 @@ export function LiveSearchBar(props: {
           onClose={closeHistory}
           onSelect={(keyword) => {
             closeHistory(!isMobile);
-            props.onReuseSearch(keyword);
+            linkTimer.cancel();
+            props.onSearch(keyword);
             if (isMobile) Keyboard.dismiss();
           }}
         />
       </View>
       <If when={props.keywordSearch()}>
-        <View class={phoneLayout() ? "min-w-0 flex-1" : "shrink-0"}>
-          <Select
-            class={phoneLayout() ? "w-full" : undefined}
-            items={scopeItems()}
-            value={props.scope()}
-            onOpenChange={({ open }) => { if (isMobile && open) Keyboard.dismiss(); }}
-            onChange={({ value }) => {
-              if (value !== null && isSearchScope(value)) props.onScopeChange(value);
-            }}
-            accessibilityLabel={`搜索范围，当前 ${searchScopeLabel(props.scope())}`}
-            testID="live-search-scope"
-            offset={4}
-            popupClass={isMobile ? undefined : "min-w-40"}
-            itemClass={isMobile ? "text-base" : undefined}
-            trigger={
-              <View
-                testID="live-search-scope-trigger"
-                class={filterClass()}
-                style={isMobile && !phoneLayout() ? { minWidth: Math.ceil(72 + 48 * fontScale()) } : undefined}
-              >
-                <Icon name="list-filter" size={isMobile ? 16 : 14} tone="foreground" />
-                <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
-                  {searchScopeLabel(props.scope())}
-                </Text>
-                <Icon name="chevron-down" size={14} tone="muted" />
-              </View>
-            }
-          />
-        </View>
-        <View class={phoneLayout() ? "min-w-0 flex-1" : "shrink-0"}>
-          <Select
-            class={phoneLayout() ? "w-full" : undefined}
-            items={statusItems()}
-            value={props.statusFilter()}
-            onOpenChange={({ open }) => { if (isMobile && open) Keyboard.dismiss(); }}
-            onChange={({ value }) => {
-              if (value === "all" || value === "live" || value === "offline") props.onStatusFilterChange(value);
-            }}
-            accessibilityLabel={`直播状态筛选，当前 ${searchStatusFilterLabel(props.statusFilter())}`}
-            testID="live-search-status-filter"
-            offset={4}
-            popupClass={isMobile ? undefined : "min-w-32"}
-            itemClass={isMobile ? "text-base" : undefined}
-            trigger={
-              <View
-                class={filterClass()}
-              >
-                <Icon name="radio" size={isMobile ? 16 : 14} tone="foreground" />
-                <Text class={`min-w-0 flex-1 truncate text-foreground ${isMobile ? "text-base" : "text-sm"}`}>
-                  {searchStatusFilterLabel(props.statusFilter())}
-                </Text>
-                <Icon name="chevron-down" size={14} tone="muted" />
-              </View>
-            }
-          />
-        </View>
-      </If>
-      <If when={props.draft().length > 0 || !props.keywordSearch()}>
-        <Button
-          label="打开"
-          variant="secondary"
-          size={isMobile ? "touch" : "sm"}
-          class={phoneLayout() && !props.keywordSearch() ? "w-full" : undefined}
-          accessibilityLabel={`打开 ${props.siteLabel()} 直播间`}
-          testID="live-direct-submit"
-          onPress={submitDirect}
+        <Select
+          class="shrink-0"
+          items={scopeItems()}
+          value={props.scope()}
+          onOpenChange={onFilterOpen}
+          onChange={({ value }) => {
+            if (value !== null && isSearchScope(value)) props.onScopeChange(value);
+          }}
+          accessibilityLabel={`搜索范围，当前 ${searchScopeLabel(props.scope())}`}
+          testID="live-search-scope"
+          offset={4}
+          popupClass={isMobile ? undefined : "min-w-40"}
+          itemClass={isMobile ? "text-base" : undefined}
+          trigger={filterTrigger("list-filter", () => searchScopeLabel(props.scope()), () => props.scope() !== "all")}
+        />
+        <Select
+          class="shrink-0"
+          items={statusItems()}
+          value={props.statusFilter()}
+          onOpenChange={onFilterOpen}
+          onChange={({ value }) => {
+            if (value === "all" || value === "live" || value === "offline") props.onStatusFilterChange(value);
+          }}
+          accessibilityLabel={`直播状态筛选，当前 ${searchStatusFilterLabel(props.statusFilter())}`}
+          testID="live-search-status-filter"
+          offset={4}
+          popupClass={isMobile ? undefined : "min-w-32"}
+          itemClass={isMobile ? "text-base" : undefined}
+          trigger={filterTrigger("radio", () => searchStatusFilterLabel(props.statusFilter()), () => props.statusFilter() !== "all")}
         />
       </If>
     </View>

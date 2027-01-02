@@ -258,6 +258,16 @@ function Select-ViewTab([string] $View) {
     }
 }
 
+function Wait-LiveSite([string] $Site) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $tab = Find-Control "live-site-$Site"
+        if ($tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "直播平台未选中：$Site"
+}
+
 function Test-HistoryRoomReturn {
     $seed = @'
 import sqlite3, sys, time
@@ -524,18 +534,17 @@ with sqlite3.connect(sys.argv[1]) as db:
         db.execute("UPDATE settings_kv SET value=json_set(value,'$.default_site',?) WHERE key='app_settings'", (sys.argv[2],))
     print(db.execute("SELECT value FROM settings_kv WHERE key='app_settings'").fetchone()[0])
 '@
-        foreach ($site in @(@('huya','虎牙'), @('youtube','YouTube'))) {
-            $env:RLIVE_DB_PATH = Join-Path $dir.FullName ($site[0] + '.db')
+        foreach ($site in @('huya', 'youtube')) {
+            $env:RLIVE_DB_PATH = Join-Path $dir.FullName ($site + '.db')
             Copy-Item $template $env:RLIVE_DB_PATH
-            $before = & $Python -c $preference $env:RLIVE_DB_PATH $site[0]
+            $before = & $Python -c $preference $env:RLIVE_DB_PATH $site
             if ($LASTEXITCODE) { throw '隔离库设置准备失败' }
             Launch 'nav-live'
-            $actual = (Find-Control 'live-direct-submit').Current.Name
-            if ($actual -cne "打开 $($site[1]) 直播间") { throw "默认平台 $($site[0]) 未生效，窗口按钮：$actual" }
+            Wait-LiveSite $site
             $after = & $Python -c $preference $env:RLIVE_DB_PATH
             if ($LASTEXITCODE -or $before -cne $after) { throw '浏览大厅改写了隔离库的平台设置' }
             Select-ViewTab 'live-site-douyu'
-            $null = Find-Control '打开 斗鱼 直播间' 'Name'
+            Wait-LiveSite 'douyu'
             $checkSwitch = @'
 import json, sqlite3, sys, time
 expected = json.load(sys.stdin)
@@ -553,14 +562,14 @@ with sqlite3.connect(sys.argv[1]) as db:
             if ($LASTEXITCODE) { throw '手动切站没有单独保存默认平台' }
             Stop-App
             Launch 'nav-live'
-            $null = Find-Control '打开 斗鱼 直播间' 'Name'
+            Wait-LiveSite 'douyu'
             Stop-App
-            Write-Output "从 $($site[0]) 切换到斗鱼：仅 default_site 变化，重启后仍为斗鱼。"
+            Write-Output "从 $site 切换到斗鱼：仅 default_site 变化，重启后仍为斗鱼。"
         }
         $env:RLIVE_DB_PATH = Join-Path $dir.FullName 'missing.db'
         Launch 'nav-live'
         Select-ViewTab 'live-site-huya'
-        $null = Find-Control '打开 虎牙 直播间' 'Name'
+        Wait-LiveSite 'huya'
         Stop-App
         if (Test-Path -LiteralPath $env:RLIVE_DB_PATH) { throw '无库切站意外创建了文件' }
         Write-Output '无库时可切换到虎牙，没有创建数据库。'

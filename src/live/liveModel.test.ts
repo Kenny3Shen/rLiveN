@@ -13,6 +13,7 @@ import {
   livePlayerAccessibilityLabel,
   nextLiveMediaPosition,
   parseDirectTarget,
+  parseRoomLink,
   resolveInitialLiveSiteId,
   searchInputPlaceholder,
 } from "./liveModel";
@@ -181,6 +182,30 @@ test("只把精确的 history_database_missing 视为首次使用", () => {
   expect(
     isHistoryDatabaseMissingError(new Error("settings_schema_unsupported")),
   ).toBe(false);
+});
+
+test("直播间链接按完整域名和房间路径路由，不依赖当前页签", () => {
+  for (const [link, siteId, roomId] of [
+    ["live.bilibili.com/blanc/23058?from=share", "bilibili", "23058"],
+    ["//live.douyin.com/123456#chat", "douyin", "123456"],
+    ["https://www.douyu.com/123?from=share", "douyu", "123"],
+    ["https://m.huya.com/room_123/", "huya", "room_123"],
+    ["https://www.twitch.tv/example_1", "twitch", "example_1"],
+    ["https://live.acfun.cn/live/123", "acfun", "https://live.acfun.cn/live/123"],
+    ["https://youtu.be/abcDEFG_123", "youtube", "abcDEFG_123"],
+    ["https://www.youtube.com/watch?v=abcDEFG_123&feature=share", "youtube", "abcDEFG_123"],
+    ["https://www.youtube.com/@example/live", "youtube", "https://www.youtube.com/@example/live"],
+  ]) {
+    expect(parseRoomLink(link)).toEqual({ siteId, roomId });
+  }
+  for (const input of [
+    "直播", "23058", "example_1", "https://", "https://www.douyu.com/",
+    "https://live.bilibili.com.evil.test/1", "https://www.huya.com/123/extra",
+    "https://www.twitch.tv:8080/example", "ftp://live.douyin.com/123",
+    "https://www.youtube.com/watch?v=short", "https://live.acfun.cn/u/123",
+  ]) {
+    expect(parseRoomLink(input)).toBeNull();
+  }
 });
 
 test("AcFun 短号与公开链接原样交给共享站点客户端解析", () => {

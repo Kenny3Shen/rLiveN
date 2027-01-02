@@ -20,6 +20,14 @@ export const fieldSurfaceClass = "border border-input bg-field";
 export const searchFrameClass =
   `min-w-0 flex-row items-center rounded-(--radius) ${fieldSurfaceClass} focus-within:ring-2 focus-within:ring-ring ${colorMotion}`;
 
+export const browseSearchRowClass =
+  `min-w-0 flex-row items-center gap-2 ${isMobile ? "h-10" : ""}`;
+
+export const browseSearchFrameClass =
+  `${searchFrameClass} h-8 flex-1 pr-1 ${isMobile ? "gap-2 pl-2" : "gap-1 pl-3"}`;
+
+export const searchHitSlop = isMobile ? { top: 8, bottom: 8 } : undefined;
+
 export const selectTriggerClass =
   `${fieldSurfaceClass} hover:bg-interactive-hover active:bg-interactive-pressed aria-expanded:bg-interactive-hover ${focusClass} ${disabledClass} ${colorMotion}`;
 
