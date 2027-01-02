@@ -244,6 +244,61 @@ test("视频卡片长按只开菜单，文章链接与编号保留平台前缀",
   expect(app.shows(article)).toBe(true);
 }, 15_000);
 
+test("手机从加载或播放状态返回时撤销原生实例，迟到的取流结果只关闭会话", async () => {
+  const card = { kind: "ugc", siteId: "bilibili", id: "BV1test", title: "返回测试", author: "作者", cover: "", duration: 120 };
+  const closed: string[] = [];
+  const stopped: number[] = [];
+  let release: (() => void) | undefined;
+  let requests = 0;
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {},
+    host: { params: { catalog: true } },
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "Settings.getVideoRecommendApi": async () => "app",
+      "Video.browse": async () => ({ items: [card], hasMore: false }),
+      "Video.open": async () => {
+        const id = String(++requests);
+        if (id === "1") await new Promise<void>((resolve) => { release = resolve; });
+        return { ...await modules["rlive-native"]["Video.open"](), sessionId: id };
+      },
+      "Video.close": (id: string) => { closed.push(id); },
+      "Video.stopPlayer": (id: number) => { stopped.push(id); },
+    } },
+  });
+  const target = "label:打开 返回测试";
+  const video = "id:seekable-video";
+  await app.waitFor(target);
+  const firstOpen = app.press(target);
+  await app.waitUntil(() => Boolean(release));
+  await app.back();
+  await app.waitFor(target);
+  release!();
+  await firstOpen;
+  await app.waitUntil(() => closed.length === 1);
+  expect(app.shows(video)).toBe(false);
+  expect(stopped).toEqual([]);
+
+  const mounted: number[] = [];
+  for (const playing of [false, true]) {
+    await app.press(target);
+    await app.waitFor(video);
+    const { playerId } = app.nativeProps(video)!.props as { playerId: number };
+    mounted.push(playerId);
+    if (playing) {
+      await app.nativeEvent(video, "load", { duration: 120, size: { width: 1280, height: 720 } });
+      await app.nativeEvent(video, "progress", { currentTime: 0, duration: 120 });
+      await app.nativeEvent(video, "progress", { currentTime: 1, duration: 120 });
+    }
+    await app.back();
+    await app.waitFor(target);
+    expect(stopped).toEqual(mounted);
+    expect(app.shows(video)).toBe(false);
+  }
+  expect(mounted[0]).not.toBe(mounted[1]);
+  expect(closed).toEqual(["1", "2", "3"]);
+}, 15_000);
+
 test("短视频按请求顺序播放，评论从底部展开，详情返回保留当前条目", async () => {
   const requests: unknown[][] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {

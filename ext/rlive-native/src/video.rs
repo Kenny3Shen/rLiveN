@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use nsh_core::prelude::*;
@@ -16,6 +17,25 @@ use crate::network::{RELAY, media_client, open_media};
 use crate::{close_media, run_network};
 
 pub(crate) mod direct;
+
+type PlayerStop = Box<dyn FnOnce() + Send>;
+static PLAYERS: LazyLock<Mutex<HashMap<u32, Option<PlayerStop>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(any(windows, target_os = "android", test))]
+pub(crate) fn bind_player(id: u32, stop: impl FnOnce() + Send + 'static) {
+    let previous = {
+        let mut players = PLAYERS.lock().unwrap_or_else(|error| error.into_inner());
+        let stop: PlayerStop = Box::new(stop);
+        match players.get_mut(&id) {
+            Some(slot) => slot.replace(stop),
+            None => Some(stop),
+        }
+    };
+    if let Some(stop) = previous {
+        stop();
+    }
+}
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<PlaybackSession>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -340,6 +360,28 @@ pub struct Video;
 
 #[module]
 impl Video {
+    #[doc = "为一次原生播放器挂载分配独立编号，换源或重挂载不复用。"]
+    pub fn create_player() -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        PLAYERS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(id, None);
+        id
+    }
+
+    #[doc = "撤销播放器挂载，停止已绑定或迟到的原生实例，不影响其他播放器。"]
+    pub fn stop_player(id: u32) {
+        let stop = PLAYERS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&id);
+        if let Some(Some(stop)) = stop {
+            stop();
+        }
+    }
+
     /// 返回内置视频站点及其栏目。
     pub async fn sites() -> Result<Vec<VideoSite>, String> {
         Ok(source::sites().into_iter().map(site).collect())
@@ -802,6 +844,25 @@ fn dash_track(track: &source::VideoPlaybackTrack) -> Result<DashTrack, String> {
         initialization: track.initialization.clone(),
         index_range: track.index_range.clone(),
     })
+}
+
+#[test]
+fn stop_player_cancels_only_its_own_current_or_late_mount() {
+    let first = Video::create_player();
+    let second = Video::create_player();
+    let (send, receive) = std::sync::mpsc::channel();
+    let bind = |id| {
+        let send = send.clone();
+        bind_player(id, move || send.send(id).unwrap());
+    };
+    bind(second);
+    Video::stop_player(first);
+    bind(first);
+    assert_eq!(receive.try_recv(), Ok(first));
+    Video::stop_player(first);
+    assert!(receive.try_recv().is_err());
+    Video::stop_player(second);
+    assert_eq!(receive.try_recv(), Ok(second));
 }
 
 #[tokio::test]

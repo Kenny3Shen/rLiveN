@@ -233,7 +233,8 @@ impl Player {
     pub(super) fn run(&self, ctx: &ComponentContext, rx: Receiver<Message>) {
         let mut session = Session::new(self, ctx);
         let result = session.listen(rx);
-        if session.direct.is_some() && !self.stopped() {
+        if session.started && !self.stopped() {
+            let _ = self.set(c"mute", "yes");
             let args = [c"stop".as_ptr(), ptr::null()];
             unsafe { (self.api.command)(self.handle, args.as_ptr()) };
         }
@@ -252,6 +253,7 @@ enum Direct {
 
 struct Session<'a> {
     player: &'a Player,
+    detached: Arc<AtomicBool>,
     ctx: &'a ComponentContext,
     direct: Option<Direct>,
     source: Option<String>,
@@ -275,6 +277,7 @@ impl<'a> Session<'a> {
     fn new(player: &'a Player, ctx: &'a ComponentContext) -> Self {
         Self {
             player,
+            detached: Arc::new(AtomicBool::new(false)),
             ctx,
             direct: None,
             source: None,
@@ -297,6 +300,7 @@ impl<'a> Session<'a> {
 
     fn cancelled(&self) -> bool {
         self.player.stopped()
+            || self.detached.load(Ordering::Acquire)
             || match &self.direct {
                 Some(Direct::Live(stream)) => stream.closed() || self.mode != "live",
                 Some(Direct::Vod(stream)) => {
@@ -493,6 +497,14 @@ impl<'a> Session<'a> {
 
     fn prop(&mut self, name: &str, value: Value) -> Result<(), String> {
         match name {
+            "playerId" => {
+                if let Some(id) = value.as_f64() {
+                    let detached = self.detached.clone();
+                    crate::video::bind_player(id as u32, move || {
+                        detached.store(true, Ordering::Release);
+                    });
+                }
+            }
             "src" if !self.started => {
                 self.source = value
                     .as_str()

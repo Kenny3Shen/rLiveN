@@ -56,6 +56,7 @@ public final class Media3Video extends FrameLayout {
     private final Runnable liveTimeout = this::liveTimeout;
     private final Timeline.Window window = new Timeline.Window();
     private ExoPlayer player;
+    private volatile boolean stopped;
     private String mode = "vod";
     private String source;
     private boolean paused;
@@ -277,6 +278,7 @@ public final class Media3Video extends FrameLayout {
     private static native DirectSource resolveDirect(String token, String mode);
 
     private void prepare() {
+        if (stopped || source == null) return;
         DirectSource direct = null;
         if (source.startsWith("rlive-")) {
             direct = resolveDirect(source, mode);
@@ -326,11 +328,16 @@ public final class Media3Video extends FrameLayout {
         } else {
             player.setMediaItem(MediaItem.fromUri(uri));
         }
+        if (stopped) {
+            releasePlayer();
+            return;
+        }
         player.setPlayWhenReady(!paused);
         player.prepare();
     }
 
     public void setProp(String name, Object value) {
+        if (stopped) return;
         switch (name) {
             case "mode":
                 String next = value instanceof String ? (String) value : "vod";
@@ -364,7 +371,7 @@ public final class Media3Video extends FrameLayout {
     }
 
     public void command(String name, Object args) {
-        if (!"seek".equals(name)) {
+        if (stopped || !"seek".equals(name)) {
             return;
         }
         double seconds = number(args, 0);
@@ -390,14 +397,26 @@ public final class Media3Video extends FrameLayout {
         emitProgress();
     }
 
+    public void stopPlayback() {
+        stopped = true;
+        main.postAtFrontOfQueue(this::releasePlayer);
+    }
+
     public void destroy() {
+        stopped = true;
+        releasePlayer();
+    }
+
+    private void releasePlayer() {
         main.removeCallbacksAndMessages(null);
         ExoPlayer current = player;
         if (current != null) {
-            current.removeListener(listener);
-            current.clearVideoTextureView(texture);
-            current.release();
             player = null;
+            current.removeListener(listener);
+            current.setVolume(0);
+            current.setPlayWhenReady(false);
+            current.stop();
+            current.release();
         }
     }
 
@@ -413,7 +432,7 @@ public final class Media3Video extends FrameLayout {
     }
 
     private void resetPlayer() {
-        destroy();
+        releasePlayer();
         loaded = false;
         buffering = false;
         sizeReportedZero = false;
@@ -422,7 +441,7 @@ public final class Media3Video extends FrameLayout {
         videoHeight = 0;
         pendingSeek = C.TIME_UNSET;
         recoveringLive = false;
-        if (source != null) {
+        if (!stopped && source != null) {
             main.post(prepare);
         }
     }
@@ -547,7 +566,7 @@ public final class Media3Video extends FrameLayout {
     }
 
     private void send(String event, String data) {
-        emit(handle, event, data);
+        if (!stopped) emit(handle, event, data);
     }
 
     private static float number(Object value, float fallback) {

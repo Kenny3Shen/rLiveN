@@ -20,11 +20,11 @@ type PlaybackEvents = {
 };
 
 const playbackSpec = {
-  props: ["mode", "src", "paused", "muted", "volume", "rate", "progressUpdateInterval"],
+  props: ["playerId", "mode", "src", "paused", "muted", "volume", "rate", "progressUpdateInterval"],
   events: ["loadStart", "firstFrame", "load", "progress", "buffer", "end", "error"],
 } as const;
 
-type NativePlaybackProps = Pick<PlaybackVideoProps, (typeof playbackSpec.props)[number]>;
+type NativePlaybackProps = Pick<PlaybackVideoProps & { playerId?: number }, (typeof playbackSpec.props)[number]>;
 
 const Media3Video = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/Media3Video", playbackSpec);
 const MpvVideo = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/MpvVideo", playbackSpec);
@@ -107,6 +107,8 @@ function DirectPlayback(props: PlaybackVideoProps & { handle: string }) {
 function NativePlayback(props: PlaybackVideoProps) {
   const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart"]);
   const Player = platform.os === "windows" ? MpvVideo : Media3Video;
+  const playerId = NativeVideo?.createPlayer?.();
+  if (playerId !== undefined) cleanup(() => NativeVideo.stopPlayer?.(playerId));
   const firstFrame = signal(false);
   const setRef = (node: NativeComponentRef | undefined) => {
     const requestedRef = own.ref;
@@ -125,6 +127,7 @@ function NativePlayback(props: PlaybackVideoProps) {
   return (
     <>
       <Player
+        playerId={playerId}
         {...nativeProps}
         ref={setRef}
         onLoadStart={() => {

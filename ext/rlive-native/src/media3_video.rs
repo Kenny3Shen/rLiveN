@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use crate::live::direct;
 use nsh::jni::JNIEnv;
@@ -27,7 +27,7 @@ pub(crate) fn register(components: &Components) {
 
 struct Media3Video {
     handle: jlong,
-    view: GlobalRef,
+    view: Arc<GlobalRef>,
 }
 
 impl Media3Video {
@@ -48,7 +48,10 @@ impl Media3Video {
             })
             .unwrap_or_else(|error| panic!("无法创建 Android Media3 播放器：{error}"));
         contexts().insert(handle, context);
-        Self { handle, view }
+        Self {
+            handle,
+            view: Arc::new(view),
+        }
     }
 
     fn call_with_value(
@@ -61,7 +64,7 @@ impl Media3Video {
         let name = env.new_string(name)?;
         let value = java_value(env, value)?;
         env.call_method(
-            &self.view,
+            self.view.as_ref(),
             method,
             "(Ljava/lang/String;Ljava/lang/Object;)V",
             &[JValue::Object(&name), JValue::Object(&value)],
@@ -152,6 +155,19 @@ impl NativeComponent for Media3Video {
     }
 
     fn set_prop(&mut self, env: &mut JNIEnv<'_>, name: &str, value: Option<&JsonValue>) {
+        if name == "playerId" {
+            if let Some(id) = value.and_then(JsonValue::as_f64) {
+                let view = Arc::downgrade(&self.view);
+                crate::video::bind_player(id as u32, move || {
+                    let Some(view) = view.upgrade() else { return };
+                    let _ = nsh::with_env(|env| {
+                        env.call_method(view.as_ref(), "stopPlayback", "()V", &[])?;
+                        Ok(())
+                    });
+                });
+            }
+            return;
+        }
         let _ = self.call_with_value(env, "setProp", name, value);
     }
 
@@ -160,7 +176,7 @@ impl NativeComponent for Media3Video {
     }
 
     fn destroy(&mut self, env: &mut JNIEnv<'_>) {
-        let _ = env.call_method(&self.view, "destroy", "()V", &[]);
+        let _ = env.call_method(self.view.as_ref(), "destroy", "()V", &[]);
         contexts().remove(&self.handle);
     }
 }

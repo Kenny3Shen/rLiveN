@@ -357,6 +357,7 @@ export function LiveRoomView(props: {
     if (disposed || exiting()) return;
     if (transition?.current()?.avatar && !sidebarVisible()) transition.reset();
     batch(() => {
+      exiting.set(true);
       restoreWindowMode();
       sidebarOverlay.set(null);
       setSidebarOpen(false);

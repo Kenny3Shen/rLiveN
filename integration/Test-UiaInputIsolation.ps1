@@ -1103,30 +1103,36 @@ function Test-RecordingSeek([pscustomobject] $Baseline) {
     Write-Output "回放进度步进通过：暂停时 $before → $target 秒，恢复后推进至 $advanced 秒，输入隔离不变。"
 }
 
-function Test-RecordingAudio([pscustomobject] $Baseline) {
+function Get-RecordingPeaks([pscustomobject] $Baseline, [string] $Phase, [int] $Count = 10) {
     $probe = @'
 import json, sys, time
 sys.path.insert(0, sys.argv[1])
 from observe_session_audio import session_peak
 peaks = []
-for index in range(10):
+for index in range(int(sys.argv[3])):
     time.sleep(0.09)
     peaks.append(session_peak(int(sys.argv[2])))
 print(json.dumps(peaks))
 '@
+    $output = & $RecordingAudioPython -B -c $probe $PSScriptRoot $script:app.Id $Count
+    Assert-IsolationNow $Baseline "采样回放音频：$Phase"
+    if ($LASTEXITCODE -ne 0) { throw '无法采样进程音频，请确认 Python 已安装 pycaw。' }
+    $peaks = $output | ConvertFrom-Json -NoEnumerate
+    if ($peaks.Count -ne $Count) { throw "回放$Phase 时音频读数不完整。" }
+    return ,$peaks
+}
+
+function Test-RecordingAudio([pscustomobject] $Baseline) {
     Invoke-PlaybackControl 'recording-playback-pause' $Baseline
     foreach ($phase in '初始静音', '恢复声音', '再次静音') {
         if ($phase -ne '初始静音') { Invoke-PlaybackControl 'recording-volume-toggle' $Baseline }
         $before = Get-RecordingPosition $Baseline
         Invoke-PlaybackControl 'recording-playback-pause' $Baseline
-        $output = & $RecordingAudioPython -B -c $probe $PSScriptRoot $script:app.Id
-        Assert-IsolationNow $Baseline "采样回放音频：$phase"
-        if ($LASTEXITCODE -ne 0) { throw '无法采样进程音频，请确认 Python 已安装 pycaw。' }
+        $peaks = Get-RecordingPeaks $Baseline $phase
         Invoke-PlaybackControl 'recording-playback-pause' $Baseline
         $after = Get-RecordingPosition $Baseline
         if ($after -le $before -or $after -ge 16) { throw "回放音频检查期间未确认持续播放：$before → $after 秒。" }
-        $peaks = @($output | ConvertFrom-Json)
-        if ($peaks.Count -ne 10 -or $peaks -contains $null) { throw "回放$phase 时未持续检测到宿主的活动音频会话。" }
+        if ($peaks -contains $null) { throw "回放$phase 时未持续检测到宿主的活动音频会话。" }
         $nonzero = @($peaks | Where-Object { $_ -gt 0 }).Count
         Write-Output "回放$phase：$before → $after 秒，非零峰值 $nonzero/10，最大值 $(($peaks | Measure-Object -Maximum).Maximum)。"
         if ($phase -eq '恢复声音' ? $nonzero -lt 2 : $nonzero -ne 0) { throw "回放$phase 时音频峰值不符合预期。" }
@@ -1155,9 +1161,20 @@ function Test-RecordingReplay([pscustomobject] $Baseline) {
     Invoke-PlaybackControl 'recording-play' $Baseline
     $second = Wait-RecordingAdvance $Baseline $saved
     Test-RecordingSeek $Baseline
-    if ($RecordingAudioPython) { Test-RecordingAudio $Baseline }
+    if ($RecordingAudioPython) {
+        Test-RecordingAudio $Baseline
+        Invoke-PlaybackControl 'recording-volume-toggle' $Baseline
+        Invoke-PlaybackControl 'recording-playback-pause' $Baseline
+        $beforeExit = Get-RecordingPeaks $Baseline '离页前' 4
+        if (@($beforeExit | Where-Object { $_ -gt 0 }).Count -lt 2) { throw '离页前未确认有声播放。' }
+    }
     $backend = Get-PlaybackBackend
     Invoke-PlaybackControl 'recording-playback-back' $Baseline
+    if ($RecordingAudioPython) {
+        $afterExit = Get-RecordingPeaks $Baseline '离页后'
+        if (@($afterExit | Where-Object { $_ -gt 0 }).Count) { throw '退出回放后仍有音频输出。' }
+        Write-Output '有声回放返回后，宿主非零音频峰值 0/10。'
+    }
     $button = Find-Control 'recording-play' -Baseline $Baseline
     $script:uia.Release($button)
     Write-Output "$backend 本机回放通过：7 → $first 秒，暂停保持 $paused 秒，恢复至 $saved 秒，重新打开后 $saved → $second 秒。"
