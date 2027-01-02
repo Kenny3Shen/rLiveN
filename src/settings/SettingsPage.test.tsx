@@ -654,7 +654,7 @@ test("Windows 启动恢复强调色，调色板只在应用后保存", async () 
   expect(blue.x).toBeGreaterThanOrEqual(info.x + info.width);
 });
 
-test("手机强调色支持预设、自定义和重启恢复，不加载 Windows 窗口材质", async () => {
+test("手机强调色单行显示，按钮与亮暗模式等高，支持预设、自定义和重启恢复", async () => {
   const key = "appearance.accentColor";
   const start = async (storage: Record<string, string>) => {
     const app = await open("./SettingsPage.test-entry.tsx", {
@@ -671,6 +671,19 @@ test("手机强调色支持预设、自定义和重启恢复，不加载 Windows
   expect(app.shows("id:accent-windows")).toBe(false);
   const selection = () => app.viewStyle("id:theme-system")?.backgroundColor;
   const original = selection();
+  const theme = app.layout("id:theme-dark")!;
+  const info = app.layout("label:查看强调色说明")!;
+  const presets = app.layout("id:accent-presets")!;
+  const custom = app.layout("id:accent-custom")!;
+  expect(presets.height).toBe(theme.height);
+  expect(custom.height).toBe(theme.height);
+  expect(custom.y).toBe(presets.y);
+  expect(info.y + info.height / 2).toBe(custom.y + custom.height / 2);
+  expect(presets.x).toBeGreaterThanOrEqual(info.x + info.width);
+  expect(custom.x + custom.width).toBe(theme.x + theme.width);
+  expect(app.shows("id:accent-preset-0078D4")).toBe(false);
+  await app.press("id:accent-presets");
+  await app.waitFor("id:accent-preset-0078D4");
   expect(app.layout("id:accent-preset-F7630C")?.y).toBe(app.layout("id:accent-preset-0078D4")?.y);
   expect(app.layout("id:accent-preset-69797E")?.y).toBe(app.layout("id:accent-preset-FFB900")?.y);
   for (const color of ["0078D4", "69797E"]) {
@@ -683,6 +696,20 @@ test("手机强调色支持预设、自定义和重启恢复，不加载 Windows
     expect(app.accessibility(preset)?.checked).toBe("true");
     expect(app.storage()[key]).toBe("#" + color);
   }
+  await app.back();
+  await app.waitFor("id:accent-preset-0078D4", { state: "gone" });
+  expect(app.accessibility("id:accent-presets")?.selected).toBe(true);
+  expect(app.shows("label:当前强调色：灰色")).toBe(true);
+  await app.press("id:accent-presets");
+  expect(app.accessibility("id:accent-preset-69797E")?.checked).toBe("true");
+  await app.keyboard.press("right");
+  expect(app.accessibility("id:accent-preset-0078D4")?.checked).toBe("true");
+  await app.keyboard.press("left");
+  expect(app.accessibility("id:accent-preset-69797E")?.checked).toBe("true");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:accent-preset-69797E")).toBe(false);
+  await app.keyboard.press("right");
+  expect(app.storage()[key]).toBe("#69797E");
   expect(selection()).not.toBe(original);
   await app.press("id:accent-custom");
   await app.clear("id:accent-hex");
@@ -691,6 +718,7 @@ test("手机强调色支持预设、自定义和重启恢复，不加载 Windows
   await app.waitUntil(() => app.storage()[key] === "#CC4411");
   const restored = await start(app.storage());
   expect(restored.accessibility("id:accent-custom")?.selected).toBe(true);
+  expect(restored.shows("label:当前强调色：#CC4411")).toBe(true);
   expect(restored.viewStyle("id:theme-system")?.backgroundColor).toBe(selection());
   await restored.press("id:accent-custom");
   expect(restored.value("id:accent-hex")).toBe("#CC4411");
@@ -700,12 +728,21 @@ test("手机强调色支持预设、自定义和重启恢复，不加载 Windows
 
 test("手机强调色横屏输入时保留操作，系统返回只取消调色", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
-    platform: "ios", width: 360, height: 800, fontScale: 1.3, modules: nativeModules(),
+    platform: "ios", width: 320, height: 800, fontScale: 1.3, modules: nativeModules(),
   });
   await app.press("id:settings-open-appearance");
   await app.waitFor("id:accent-custom");
+  const custom = app.layout("id:accent-custom")!;
+  const label = app.layout("强调色")!;
+  expect(label.height).toBeLessThanOrEqual(custom.height);
+  expect(Math.abs(label.y + label.height / 2 - custom.y - custom.height / 2)).toBeLessThanOrEqual(1);
+  expect(custom.x + custom.width).toBeLessThanOrEqual(320);
+  await app.press("id:accent-presets");
+  await app.waitFor("id:accent-preset-E81123");
   expect(app.shows("id:accent-system")).toBe(false);
   await app.press("id:accent-preset-E81123");
+  await app.press("label:关闭预设强调色");
+  await app.waitFor("id:accent-preset-E81123", { state: "gone" });
   await app.press("id:accent-custom");
   await app.waitFor("id:accent-hex");
   await app.setViewport(800, 360);

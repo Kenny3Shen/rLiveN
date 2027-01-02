@@ -1,6 +1,6 @@
-import { effect, keyboardFrame, safeArea, Scroll, signal, Text, View, windowSize, type InputRef, type ViewRef } from "nsh";
+import { effect, keyboardFrame, keymap, safeArea, Scroll, signal, Text, View, windowSize, type InputRef, type ViewRef } from "nsh";
 import { isMobile } from "../shell/device";
-import { Button, Dialog, Input, RadioGroup, useFeedback } from "../ui";
+import { Button, Dialog, IconButton, Input, RadioGroup, Sheet, useFeedback } from "../ui";
 import { ColorChoice, ColorPicker } from "../ui/ColorPicker";
 import { dialogFooterClass } from "../ui/styles";
 import {
@@ -10,15 +10,23 @@ import {
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
 import { SettingsLabel, SettingsRow } from "./SettingsSectionFrame";
 
+type AccentPanel = "presets" | "custom" | null;
+
 export function AccentColorSetting(props: { onDialogOpenChange: (open: boolean) => void }) {
-  const open = signal(false);
+  const panel = signal<AccentPanel>(null);
   const draft = signal("");
   const tried = signal(false);
   const error = signal<ViewRef | null>(null);
   let input: InputRef | undefined;
   const hex = () => normalizeAccentHex(draft());
   const invalid = () => tried() && !hex();
-  const custom = () => accentPreference().startsWith("#") && !accentPresets.some(option => option.color === accentPreference());
+  const preset = () => accentPresets.find(option => option.color === accentPreference());
+  const custom = () => accentPreference().startsWith("#") && !preset();
+  const colorName = () => {
+    if (accentPreference() === "system") return "系统颜色";
+    if (accentPreference() === "default") return "默认";
+    return preset()?.label ?? currentAccentColor();
+  };
   const notify = useFeedback("accent-write");
   const availableHeight = () => windowSize().height - safeArea().top - Math.max(safeArea().bottom, keyboardFrame().height);
   const compact = () => isMobile && availableHeight() < 440;
@@ -35,13 +43,25 @@ export function AccentColorSetting(props: { onDialogOpenChange: (open: boolean) 
     } : null);
   });
 
-  function show(next: boolean) {
-    if (next) {
+  effect(() => {
+    if (panel() !== "presets") return;
+    return keymap.bind({ left: () => stepPreset(-1), right: () => stepPreset(1) });
+  });
+
+  function stepPreset(direction: -1 | 1) {
+    const index = accentPresets.findIndex(option => option.color === accentPreference());
+    const start = index < 0 && direction < 0 ? 0 : index;
+    const next = (start + direction + accentPresets.length) % accentPresets.length;
+    setAccentPreference(accentPresets[next].color);
+  }
+
+  function show(next: AccentPanel) {
+    if (next === "custom") {
       draft.set(currentAccentColor());
       tried.set(false);
     }
-    open.set(next);
-    props.onDialogOpenChange(next);
+    panel.set(next);
+    props.onDialogOpenChange(next !== null);
   }
 
   function apply(value: string | null) {
@@ -51,8 +71,13 @@ export function AccentColorSetting(props: { onDialogOpenChange: (open: boolean) 
       return;
     }
     setAccentPreference(value);
-    show(false);
+    show(null);
   }
+
+  const customButton = (
+    <SettingsChoiceButton label={isMobile ? "自定义…" : "自定义颜色…"} accessibilityLabel="自定义颜色"
+      selected={custom() || panel() === "custom"} testID="accent-custom" onPress={() => show("custom")} />
+  );
 
   const presets = (
     <RadioGroup axis="horizontal" accessibilityLabel="预设强调色"
@@ -88,11 +113,10 @@ export function AccentColorSetting(props: { onDialogOpenChange: (open: boolean) 
       <SettingsRow
         last={isMobile}
         compact={!isMobile}
-        wrap={isMobile}
         class="py-2"
-        title={
+        title={isMobile ? "强调色" : (
           <View class="flex-row flex-wrap items-center gap-2">
-            <SettingsLabel title="强调色" hint={isMobile ? "用于按钮、选中项和高亮显示。" : "用于按钮、选中项和高亮显示。可跟随 Windows、选择预设或自定义颜色。"} />
+            <SettingsLabel title="强调色" hint="用于按钮、选中项和高亮显示。可跟随 Windows、选择预设或自定义颜色。" />
             <If when={accentPreference() === "default"}>
               <Text class="text-xs text-muted-foreground">默认</Text>
             </If>
@@ -101,43 +125,58 @@ export function AccentColorSetting(props: { onDialogOpenChange: (open: boolean) 
               <Text class="font-mono text-xs text-muted-foreground">{currentAccentColor()}</Text>
             </If>
           </View>
-        }
+        )}
+        hint="用于按钮、选中项和高亮显示。"
         control={isMobile ? (
-          <View class="w-full gap-1">
-            {presets}
-            <View class="flex-row flex-wrap justify-end gap-2">
-              <If when={systemAccentAvailable()}>
-                <Button size="touch" label="系统颜色" testID="accent-system" selected={accentPreference() === "system"}
-                  variant={accentPreference() === "system" ? "tinted" : "secondary"} onPress={() => setAccentPreference("system")} />
-              </If>
-              <Button size="touch" label="自定义颜色…" accessibilityLabel="自定义颜色" testID="accent-custom"
-                selected={custom() || open()} variant={custom() || open() ? "tinted" : "secondary"} onPress={() => show(true)} />
-            </View>
+          <View class="shrink-0 flex-row items-center gap-1">
+            <View class="mr-1 size-4 rounded-full border border-foreground/20" style={{ backgroundColor: currentAccentColor() }}
+              accessible accessibilityLabel={"当前强调色：" + colorName()} />
+            <SettingsChoiceButton label="预设…" accessibilityLabel="预设强调色" testID="accent-presets"
+              selected={panel() === "presets" || !!preset() || accentPreference() === "system"} onPress={() => show("presets")} />
+            {customButton}
           </View>
         ) : (
           <View class="max-w-[75%] shrink flex-row flex-wrap items-center justify-end gap-1">
             <SettingsChoiceButton label="Windows 颜色" selected={accentPreference() === "windows"}
               testID="accent-windows" onPress={() => setAccentPreference("windows")} />
             {presets}
-            <SettingsChoiceButton label="自定义颜色…" accessibilityLabel="自定义颜色" selected={custom() || open()}
-              testID="accent-custom" onPress={() => show(true)} />
+            {customButton}
           </View>
         )}
       />
-      <Dialog open={open()} testID="accent-dialog" accessibilityLabel="自定义强调色"
+      <If when={isMobile}>
+        <Sheet open={panel() === "presets"} closeOnSwipe grabber accessibilityLabel="预设强调色"
+          onOpenChange={({ open }) => show(open ? "presets" : null)}>
+          <View class="gap-2 px-4" style={{ paddingBottom: Math.max(16, safeArea().bottom) }}>
+            <View class="flex-row items-center gap-2">
+              <Text role="header" class="flex-1 text-base font-medium text-popover-foreground">预设强调色</Text>
+              <Text class="text-sm text-muted-foreground">{colorName()}</Text>
+              <IconButton icon="x" size="touchIcon" label="关闭预设强调色" onPress={() => show(null)} />
+            </View>
+            {presets}
+            <If when={systemAccentAvailable()}>
+              <View class="flex-row justify-end py-2">
+                <SettingsChoiceButton label="系统颜色" testID="accent-system" selected={accentPreference() === "system"}
+                  onPress={() => setAccentPreference("system")} />
+              </View>
+            </If>
+          </View>
+        </Sheet>
+      </If>
+      <Dialog open={panel() === "custom"} testID="accent-dialog" accessibilityLabel="自定义强调色"
         class={`m-auto overflow-hidden rounded-(--radius-card) ${inline() ? "w-[640px] max-w-[92%] flex-row items-center" : isMobile ? "w-96 max-w-[92%]" : "w-96 max-w-full"}`}
         style={isMobile ? {
           height: dialogHeight(),
           marginTop: safeArea().top + (availableHeight() - dialogHeight()) / 2,
         } : undefined}
-        onOpenChange={({ open }) => show(open)}>
+        onOpenChange={({ open }) => show(open ? "custom" : null)}>
         <If when={isMobile} else={body}>
           <Scroll class="min-h-0 min-w-0 flex-1 self-stretch">{body}</Scroll>
         </If>
         <View class={inline() ? "shrink-0 flex-row gap-1 pr-2" : `${dialogFooterClass} ${isMobile ? "shrink-0 p-2" : "py-3"}`}>
           <Button variant="ghost" size={isMobile ? "touch" : "sm"} label="恢复默认" testID="accent-reset" onPress={() => apply("default")} />
           <If when={!inline()}><View class="flex-1" /></If>
-          <Button size={isMobile ? "touch" : "sm"} label="取消" testID="accent-cancel" onPress={() => show(false)} />
+          <Button size={isMobile ? "touch" : "sm"} label="取消" testID="accent-cancel" onPress={() => show(null)} />
           <Button variant="commit" size={isMobile ? "touch" : "sm"} label="应用" testID="accent-apply" onPress={() => apply(hex())} />
         </View>
       </Dialog>
