@@ -38,6 +38,7 @@ import { VideoSearchFilterButton, VideoSearchFiltersBar, videoSearchOrders } fro
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { videoCardKey as cardKey } from "./videoFavorites";
 import { SwipePages } from "../ui/SwipePages";
+import { compactSearchLayout } from "../ui/SearchField";
 import { isMobile } from "../shell/device";
 
 export { videoErrorText } from "./videoFeed";
@@ -227,6 +228,7 @@ export function VideoCatalog(props: {
 }) {
   const catalog = props.catalog;
   const view = () => catalog.view();
+  const compactSearch = () => view() === "search" && compactSearchLayout();
   const navigation = isMobile ? createPageTransition() : undefined;
   const siteIndex = () => SITES.indexOf(catalog.site());
   const results = createTabTransition(
@@ -333,7 +335,7 @@ export function VideoCatalog(props: {
           <IconButton
             icon="arrow-left"
             label={props.onSearchBack ? "返回视频播放" : "返回视频发现"}
-            size="iconSm"
+            size={isMobile ? "touchIcon" : "iconSm"}
             tone="foreground"
             testID="video-search-back"
             onPress={closeSearch}
@@ -457,6 +459,7 @@ export function VideoCatalog(props: {
         </If>
 
         <SwipePages index={siteIndex()} count={SITES.length} transition={results} preview={previewSite}
+          hidden={compactSearch()}
           onIndexChange={(index) => catalog.selectSite(SITES[index])} class={isMobile ? "-mx-4" : "-mr-[30px] overflow-hidden"}
           contentClass={isMobile ? "gap-3 pl-4" : "gap-3"}>
           <If when={searchHint()}>

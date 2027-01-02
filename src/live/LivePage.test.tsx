@@ -178,6 +178,7 @@ test("手机直播搜索和两项筛选同排且与分类栏等高，最近搜�
   const app = await open("./LivePage.test-entry.tsx", {
     modules: settingsModule(async () => preferences("bilibili", [])),
     storage: { live_search_history: '["原神","英雄联盟"]' },
+    keyboardHeight: 300,
     clock: {},
     reducedMotion: true,
     platform: "android",
@@ -196,16 +197,22 @@ test("手机直播搜索和两项筛选同排且与分类栏等高，最近搜�
   expect(search.x).toBeGreaterThanOrEqual(0);
   expect(search.x + search.width).toBeLessThanOrEqual(360);
   expect(search).toMatchObject({ y: category.y, height: category.height });
+  expect(history.y).toBeGreaterThanOrEqual(search.y + search.height);
   expect(Math.abs(history.width - search.width)).toBeLessThanOrEqual(2);
 
   const reuse = app.layout("label:复用最近搜索 原神")!;
   const remove = app.layout("label:删除最近搜索 原神")!;
-  expect(app.layout("id:live-search-history-clear")!.height).toBeGreaterThanOrEqual(48);
+  expect(app.layout("label:清空最近搜索")).toMatchObject({ x: remove.x, width: 48, height: 48 });
   expect(reuse.height).toBeGreaterThanOrEqual(48);
   expect(remove).toMatchObject({ width: 48, height: 48 });
   expect(reuse.x + reuse.width).toBeLessThanOrEqual(remove.x);
   expect(app.spanStyle("label:复用最近搜索 原神 >> text:原神").fontSize).toBe(16);
 
+  app.onDialog(() => null);
+  await app.press("label:清空最近搜索");
+  expect(app.dialogs()[0]).toMatchObject({ title: "清空最近搜索？", buttons: ["取消", "清空"] });
+  await app.waitFor("id:live-search-history");
+  expect(app.storage().live_search_history).toBe('["原神","英雄联盟"]');
   await app.press("label:删除最近搜索 英雄联盟");
   await app.waitFor("label:复用最近搜索 英雄联盟", { state: "gone" });
   expect(app.shows("label:复用最近搜索 原神")).toBe(true);
@@ -214,6 +221,9 @@ test("手机直播搜索和两项筛选同排且与分类栏等高，最近搜�
   await app.waitFor("id:live-search-history", { state: "gone" });
   await app.waitUntil(() => app.texts().join("\n").includes("browse:bilibili:原神:1"));
   expect(app.value("id:live-search-input")).toBe("原神");
+  await app.setKeyboardHeight(0);
+  await app.waitFor("id:live-room-list");
+  expect(app.layout("id:live-room-list")!.y).toBeGreaterThanOrEqual(search.y + search.height + 8);
 
   const scope = app.layout("id:live-search-scope")!;
   const status = app.layout("id:live-search-status-filter")!;
@@ -1107,6 +1117,7 @@ test("外部进房期间不套用默认平台，返回后仍使用原大厅站�
 
 test("首次使用没有数据库时默认 B站且不显示设置错误", async () => {
   const writes: string[] = [];
+  app.onDialog(() => "清空");
   const app = await openPage(
     settingsModule(async () => {
       throw new Error("history_database_missing: 未找到 rLive 数据库");

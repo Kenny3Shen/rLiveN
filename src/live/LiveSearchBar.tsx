@@ -188,6 +188,7 @@ export function LiveSearchBar(props: {
           open={showHistory()}
           inputFocused={inputFocused() && !composing()}
           items={history()}
+          historyType="直播"
           history={{ clear: clearLiveSearchHistory, remove: removeLiveSearch }}
           testID="live-search-history"
           onFocusInput={focusInput}

@@ -1,4 +1,5 @@
 import { effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { AlertDialog } from "nsh/base";
 import { isMobile } from "../shell/device";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -12,6 +13,7 @@ export function SearchPopup(props: {
   inputFocused: boolean;
   items: readonly string[];
   history?: { clear: () => void; remove: (keyword: string) => void };
+  historyType: "直播" | "视频";
   testID: string;
   onSelect: (keyword: string) => void;
   onClose: (returnFocus: boolean) => void;
@@ -50,6 +52,23 @@ export function SearchPopup(props: {
     requestAnimationFrame(() => history.remove(keyword));
   }
 
+  async function confirmClear() {
+    const history = props.history;
+    if (!history) return;
+    const { action } = await AlertDialog.show({
+      title: "清空最近搜索？",
+      description: `将删除本机的全部${props.historyType}搜索记录，清空后无法恢复。`,
+      closeOnEscape: true,
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "clear", label: "清空", role: "destructive" },
+      ],
+    });
+    if (action !== "clear") return;
+    history.clear();
+    props.onClose(true);
+  }
+
   return (
     <Popover
       class="absolute"
@@ -64,23 +83,22 @@ export function SearchPopup(props: {
         if (!open) props.onClose(reason === "cancel");
       }}
     >
-      <View testID={props.testID} role="group" accessibilityLabel={props.history ? "最近搜索" : "搜索联想"}>
+      <View class="min-h-0 shrink" testID={props.testID} role="group" accessibilityLabel={props.history ? "最近搜索" : "搜索联想"}>
         <If when={props.history}>
           <View class={`flex-row items-center justify-between gap-2 border-b border-border-subtle ${isMobile ? "min-h-12 pl-3 pr-1" : "px-3 py-1.5"}`}>
             <Text role="header" accessibilityLevel={2} class="text-xs text-muted-foreground">
               最近搜索
             </Text>
-            <Button
-              label="清空"
-              variant="ghost"
-              size={isMobile ? "touch" : "compact"}
-              accessibilityLabel="清空最近搜索"
+            <IconButton
+              icon="x"
+              label="清空最近搜索"
+              size={isMobile ? "touchIcon" : "iconXs"}
               testID={props.testID + "-clear"}
-              onPress={() => { props.history?.clear(); props.onClose(true); }}
+              onPress={() => void confirmClear()}
             />
           </View>
         </If>
-        <Scroll class="max-h-60" contentClass="px-1 py-1">
+        <Scroll keyboardShouldPersistTaps="handled" class="min-h-0 max-h-60 shrink" contentClass="px-1 py-1">
           <Each of={props.items} key={(keyword) => keyword}>
             {(keyword) => (
               <View class={`flex-row items-center ${isMobile ? "gap-2" : "gap-1"}`}>

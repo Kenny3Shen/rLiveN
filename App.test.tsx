@@ -2433,6 +2433,11 @@ test("视频搜索联想支持键盘选词和点击，最近搜索独立保存�
   expect(searches).toEqual(["动画电影", "电影"]);
   expect(app.storage().video_search_history).toBe('["电影","动画电影"]');
   await app.press("id:video-search-clear");
+  app.onDialog(() => "取消");
+  await app.press("id:video-search-history-clear");
+  await app.waitFor("id:video-search-history");
+  expect(app.storage().video_search_history).toBe('["电影","动画电影"]');
+  app.onDialog(() => "清空");
   await app.press("id:video-search-history-clear");
   await app.waitFor("id:video-search-history", { state: "gone" });
   expect(app.storage().video_search_history).toBe("[]");

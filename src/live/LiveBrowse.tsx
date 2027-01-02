@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Image, keyboardFrame, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, Image, keymap, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
@@ -30,6 +30,7 @@ import { browseWidthClass, popupClass, skeletonGridClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
 import { SwipePages } from "../ui/SwipePages";
+import { compactSearchLayout } from "../ui/SearchField";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
@@ -438,8 +439,7 @@ export function LiveBrowse(props: {
   const catalogOpen = () => props.view() === "catalog";
   const showCategoryBar = () => (props.view() === "browse" || (isMobile && catalogOpen())) &&
     hasBrowsableSites() && capabilities().categories;
-  const compactSearch = () => isMobile && searchOpen() && keyboardFrame().height > 0 &&
-    windowSize().height - safeArea().top - keyboardFrame().height < 180;
+  const compactSearch = () => searchOpen() && compactSearchLayout();
   const hasQuery = () => capabilities().keywordSearch && props.search().keyword !== null;
   const loading = () => snapshot().status === "loading";
   const showingResults = () => (!catalogOpen() || isMobile) && (!searchOpen() || (
@@ -594,7 +594,7 @@ export function LiveBrowse(props: {
       </If>
 
       <View
-        class={`${browseWidthClass} flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pb-2" : "pl-5 pr-[30px] pt-4"}`}
+        class={`${browseWidthClass} shrink-0 flex-col gap-4 ${compactSearch() ? "pl-1 pr-3" : isMobile ? "px-4 pb-2" : "pl-5 pr-[30px] pt-4"}`}
         classList={{ hidden: !isMobile && (catalogOpen() || (showCategoryBar() && !refreshWarning())) }}
       >
         <If when={searchOpen() && hasBrowsableSites()}>

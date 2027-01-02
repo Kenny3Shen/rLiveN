@@ -1,6 +1,6 @@
-import { Keyboard, resource, Scroll, signal, Text, View } from "nsh";
+import { fontScale, Keyboard, resource, safeArea, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Video, type VideoSearchFilters } from "rlive-native";
-import { Button, ChipTab, ChipTabs, Icon, Select, Sheet } from "../ui";
+import { Button, ChipTab, ChipTabs, Icon, Radio, RadioGroup, Select, Sheet } from "../ui";
 import { isMobile } from "../shell/device";
 
 export const videoSearchOrders = [
@@ -36,23 +36,24 @@ export function VideoSearchFilterButton(props: FilterProps) {
   const open = signal(false);
   const count = () => [props.filters.order, props.filters.duration, props.filters.zone, props.filters.pubTime].filter(Boolean).length;
   return (
-    <>
+    <View class="relative shrink-0">
       <Button
         size="compact"
         variant={open() || count() ? "ghost" : "secondary"}
         selected={open() || count() > 0}
-        class="w-14 gap-1"
+        class="w-14 gap-1 rounded-(--radius) px-1"
         testID="video-search-filter-toggle"
         accessibilityLabel={count() ? `视频筛选，已选 ${count()} 项` : "视频筛选"}
         accessibilityState={{ expanded: open() }}
         onPress={() => { Keyboard.dismiss(); open.set(true); }}
       >
-        <Icon name="list-filter" size={16} tone={count() ? "selection-foreground" : "foreground"} />
+        <Icon name="list-filter" size={18} tone={open() || count() ? "selection-foreground" : "foreground"} />
         <If when={count() > 0}>
           <Text class="text-sm font-medium text-selection-foreground" maxFontSizeMultiplier={1.25}>{count()}</Text>
         </If>
       </Button>
       <Sheet
+        class="absolute"
         open={open()}
         onOpenChange={({ open: next }) => open.set(next)}
         accessibilityLabel="视频筛选"
@@ -69,7 +70,32 @@ export function VideoSearchFilterButton(props: FilterProps) {
           <VideoSearchFiltersBar filters={props.filters} onChange={props.onChange} />
         </Scroll>
       </Sheet>
-    </>
+    </View>
+  );
+}
+
+function MobileSearchOrders(props: FilterProps) {
+  const columns = () => {
+    const width = windowSize().width - safeArea().left - safeArea().right - 32;
+    const itemWidth = Math.ceil(56 * fontScale()) + 24;
+    return width >= 3 * itemWidth + 16 ? "grid-cols-3" : width >= 2 * itemWidth + 8 ? "grid-cols-2" : "grid-cols-1";
+  };
+  return (
+    <RadioGroup accessibilityLabel="排序方式" class={`grid w-full ${columns()}`}>
+      <Each of={videoSearchOrders} key={(order) => order.value}>
+        {(order) => (
+          <Radio
+            indicator={null}
+            class="min-h-12 justify-center bg-muted checked:bg-selection"
+            checked={props.filters.order === order().value}
+            accessibilityLabel={order().label}
+            onChange={() => props.onChange({ ...props.filters, order: order().value })}
+          >
+            <Text class="text-center text-sm font-medium text-foreground group-checked:text-selection-foreground">{order().label}</Text>
+          </Radio>
+        )}
+      </Each>
+    </RadioGroup>
   );
 }
 
@@ -81,21 +107,23 @@ export function VideoSearchFiltersBar(props: FilterProps) {
   ], { initialValue: [allZones] });
 
   return (
-    <View testID="video-search-filters" class={isMobile ? "shrink-0 gap-2" : "h-12 shrink-0 flex-row items-center gap-3"}>
-      <View class={`h-12 min-w-0 flex-row items-center ${isMobile ? "shrink-0" : "flex-1"}`}>
-        <ChipTabs label="排序方式" align="start" compact={isMobile}>
-          <Each of={videoSearchOrders} key={(order) => order.value}>
-            {(order) => (
-              <ChipTab
-                compact
-                label={order().label}
-                selected={props.filters.order === order().value}
-                onPress={() => props.onChange({ ...props.filters, order: order().value })}
-              />
-            )}
-          </Each>
-        </ChipTabs>
-      </View>
+    <View testID="video-search-filters" class={isMobile ? "shrink-0 gap-4" : "h-12 shrink-0 flex-row items-center gap-3"}>
+      {isMobile ? <MobileSearchOrders filters={props.filters} onChange={props.onChange} /> : (
+        <View class="h-12 min-w-0 flex-1 flex-row items-center">
+          <ChipTabs label="排序方式" align="start">
+            <Each of={videoSearchOrders} key={(order) => order.value}>
+              {(order) => (
+                <ChipTab
+                  compact
+                  label={order().label}
+                  selected={props.filters.order === order().value}
+                  onPress={() => props.onChange({ ...props.filters, order: order().value })}
+                />
+              )}
+            </Each>
+          </ChipTabs>
+        </View>
+      )}
       <View class={isMobile ? "shrink-0 gap-2" : "shrink-0 flex-row items-center gap-2"}>
         <Select
           class={isMobile ? "w-full" : "w-32"}

@@ -226,6 +226,7 @@ test("手机点播搜索与分类栏同高同位置，筛选同排，粘贴作�
   const searches: string[] = [];
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, fontScale: 1.3, reducedMotion: true, clock: {},
+    storage: { video_search_history: '["动画"]' },
     host: { params: { catalog: true } },
     modules: { "rlive-native": {
       ...modules["rlive-native"],
@@ -234,7 +235,7 @@ test("手机点播搜索与分类栏同高同位置，筛选同排，粘贴作�
       "Video.searchZones": async () => [{ id: "3", label: "音乐" }],
       "Video.browse": async (_site: string, section: string, keyword: string) => {
         if (section === "search") searches.push(keyword);
-        return { items: [], hasMore: false };
+        return { items: [{ id: "1", kind: "ugc", siteId: "bilibili", title: "动画短片", cover: "", author: "作者", duration: 30 }], hasMore: false };
       },
     } },
   });
@@ -244,17 +245,48 @@ test("手机点播搜索与分类栏同高同位置，筛选同排，粘贴作�
   const input = "id:video-search-input";
   const toggle = "id:video-search-filter-toggle";
   expect(app.shows(toggle)).toBe(false);
-  await app.type(input, "动画");
-  await app.press("id:video-search-submit");
+  await app.setKeyboardHeight(300);
+  await app.waitFor("id:video-search-history");
+  expect(app.layout("id:video-search-history")!.y).toBeGreaterThanOrEqual(category.y + category.height);
+  await app.setViewport(780, 420);
+  await app.waitFor("id:video-search-history", { state: "gone" });
+  expect(app.shows("id:video-search-hint")).toBe(false);
+  expect(app.shows(input)).toBe(true);
+  await app.setViewport(360, 780);
+  await app.waitFor("id:video-search-history");
+  await app.press("label:复用最近搜索 动画");
+  await app.setKeyboardHeight(0);
+  await app.waitFor("id:video-search-history", { state: "gone" });
+  expect(app.value(input)).toBe("动画");
   await app.waitFor(toggle);
+  await app.waitFor("id:video-cards");
+  expect(app.layout("id:video-cards")!.y).toBeGreaterThanOrEqual(category.y + category.height + 8);
   expect(app.layout("id:video-search-bar")).toMatchObject({ height: category.height, y: category.y });
   for (const control of ["id:video-search-frame", "id:video-search-clear", "id:video-search-submit", toggle]) {
     expect(app.layout(control)).toMatchObject({ height: chip.height, y: chip.y, clipped: false });
   }
   const frame = app.layout("id:video-search-frame")!;
   expect(frame.x + frame.width).toBeLessThanOrEqual(app.layout(toggle)!.x);
+  expect(app.layout(toggle)!.x + app.layout(toggle)!.width).toBe(category.width - frame.x);
+  await app.touch([{ id: 1, actions: [{ type: "down", target: input }, { type: "up" }] }]);
+  await app.clock!.fastForward(400);
+  expect(app.shows("id:video-search-suggestions")).toBe(false);
   await app.press(toggle);
   await app.waitFor("id:video-search-filters");
+  const first = app.layout("label:综合排序")!;
+  const last = app.layout("label:评论最多")!;
+  expect(first.height).toBeGreaterThanOrEqual(48);
+  expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
+  expect(last.x + last.width).toBeLessThanOrEqual(344);
+  for (const label of ["按时长筛选", "按分区筛选", "按发布时间筛选"]) {
+    const field = app.layout("label:" + label)!;
+    expect(field.height).toBeGreaterThanOrEqual(48);
+    expect(field.x).toBe(first.x);
+    expect(field.y).toBeGreaterThanOrEqual(last.y + last.height);
+  }
+  await app.setViewport(320, 780);
+  expect(app.layout("label:最新发布")!.y).toBeGreaterThan(app.layout("label:综合排序")!.y);
+  await app.setViewport(360, 780);
   await app.press("label:最新发布");
   await app.press("label:按分区筛选");
   await app.press("role:option[音乐]");

@@ -1,8 +1,12 @@
-import { cleanup } from "nsh";
+import { cleanup, keyboardFrame, safeArea, windowSize } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { isMobile } from "../shell/device";
 import { Input as Field } from "./Input";
 import { searchHitSlop } from "./styles";
+
+export function compactSearchLayout() {
+  return isMobile && keyboardFrame().height > 0 && windowSize().height - safeArea().top - keyboardFrame().height < 180;
+}
 
 export function createSearchLinkTimer() {
   let timer: ReturnType<typeof setTimeout> | undefined;
