@@ -122,6 +122,30 @@ test("手机竖滑调亮度与音量不唤醒控制栏，横滑、取消和锁�
   expect(app.shows("媒体音量 33%")).toBe(false);
 });
 
+test("自动亮度下左侧竖滑无需系统写权限，退到后台释放窗口亮度", async () => {
+  const writes: (number | null)[] = [];
+  const app = await open("./VideoPlayback.test-entry.tsx", {
+    platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
+    modules: { "rlive-native": {
+      ...modules["rlive-native"],
+      "DeviceLevels.read": { brightness: 40, volume: 60, automaticBrightness: true, brightnessWritable: false },
+      "DeviceLevels.setWindowBrightness": (value: number | null) => { writes.push(value); },
+    } },
+  });
+  await app.waitFor("id:seekable-video");
+  await app.touch([{ id: 1, actions: [
+    { type: "down", target: "id:video-touch-surface", position: { x: 70, y: 120 } },
+    { type: "move", position: { x: 70, y: 80 } },
+    { type: "up" },
+  ] }]);
+  await app.waitFor("亮度 62%");
+  expect(app.dialogs()).toHaveLength(0);
+  await app.setLifecycle("inactive");
+  expect(writes).toEqual([62]);
+  await app.setLifecycle("background");
+  expect(writes).toEqual([62, null]);
+});
+
 test("旧宿主没有 DeviceLevels 时仍可打开播放器，竖滑不会请求系统权限或报错", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,

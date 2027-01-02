@@ -1,4 +1,4 @@
-import { cleanup, platform, View, type PressEvent } from "nsh";
+import { cleanup, effect, lifecycle, platform, View, type PressEvent } from "nsh";
 import { AlertDialog } from "../ui";
 import { createMobileSystemLevels, type MobileSystemSide } from "./mobileSystemLevels";
 import { preparePlayerAudioForSystemVolume } from "./playerAudioPreference";
@@ -27,7 +27,13 @@ export function PlayerTouchSurface(props: {
   const levels = createMobileSystemLevels();
   const feedback = createPlayerTouchFeedback();
   let disposed = false;
-  cleanup(() => { disposed = true; });
+  if (levels.supported) effect(() => {
+    if (lifecycle() === "background") levels.releaseBrightness();
+  });
+  cleanup(() => {
+    disposed = true;
+    levels.releaseBrightness();
+  });
   let stageWidth = 0;
   let originX = 0;
   let originPageX = 0;

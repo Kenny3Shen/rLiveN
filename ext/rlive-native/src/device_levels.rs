@@ -1,7 +1,7 @@
 //! Android 系统亮度与媒体音量。
 //!
-//! 亮度写入 `Settings.System`，需要用户在系统设置页授予修改系统设置权限；
-//! 本模块不会改亮度模式。音量直接修改媒体流，不改变铃声、闹钟或通知音量。
+//! 自动亮度下只覆盖播放窗口；手动亮度写入 `Settings.System`，需要修改系统设置权限。
+//! 不改变亮度模式。音量直接修改媒体流，不改变铃声、闹钟或通知音量。
 
 use nsh_core::prelude::*;
 
@@ -9,6 +9,8 @@ use nsh_core::prelude::*;
 pub struct SystemLevelsSnapshot {
     /// 系统亮度百分比。
     pub brightness: u32,
+    /// 系统是否正在自动调整亮度。
+    pub automatic_brightness: bool,
     /// 媒体音量百分比。
     pub volume: u32,
     /// 当前应用是否有权修改系统亮度。
@@ -78,6 +80,9 @@ mod platform {
             Ok(SystemLevelsSnapshot {
                 brightness: index_to_percent(read_index("brightness")?, 0, 255),
                 volume: index_to_percent(read_index("volume")?, 0, read_index("maxVolume")?),
+                automatic_brightness: env
+                    .call_method(device, "automaticBrightness", "()Z", &[])?
+                    .z()?,
                 brightness_writable: env
                     .call_method(device, "canWriteBrightness", "()Z", &[])?
                     .z()?,
@@ -98,6 +103,19 @@ mod platform {
         } else {
             Err(WRITE_BRIGHTNESS_ERROR.to_owned())
         }
+    }
+
+    pub(super) fn set_window_brightness(percent: Option<u32>) {
+        let brightness = percent.map_or(-1.0, |value| value.clamp(1, 100) as f32 / 100.0);
+        with_activity(|env, device, activity| {
+            env.call_method(
+                device,
+                "setWindowBrightness",
+                "(Landroid/app/Activity;F)V",
+                &[JValue::Object(activity), JValue::Float(brightness)],
+            )?;
+            Ok(true)
+        });
     }
 
     pub(super) fn set_volume(percent: u32) -> Result<u32, String> {
@@ -143,6 +161,14 @@ impl DeviceLevels {
     /// 将系统亮度设为百分比；未授予修改系统设置权限时返回错误且不改变亮度模式。
     pub fn set_brightness(percent: u32) -> Result<u32, String> {
         platform::set_brightness(percent)
+    }
+
+    /// 设置当前播放窗口的亮度百分比，传 null 恢复跟随系统。
+    pub fn set_window_brightness(percent: Option<u32>, cx: &mut ModuleCx) {
+        #[cfg(target_os = "android")]
+        drop(cx.run_on_main_thread(move || platform::set_window_brightness(percent)));
+        #[cfg(not(target_os = "android"))]
+        let _ = (percent, cx);
     }
 
     /// 将媒体音量设为百分比，返回硬件档位取整后的音量。

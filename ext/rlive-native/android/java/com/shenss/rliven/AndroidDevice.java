@@ -27,6 +27,19 @@ public final class AndroidDevice {
         return Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
     }
 
+    public boolean automaticBrightness() {
+        return Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
+    }
+
+    public void setWindowBrightness(Activity activity, float brightness) {
+        Window window = activity.getWindow();
+        if (window == null) return;
+        WindowManager.LayoutParams attributes = window.getAttributes();
+        attributes.screenBrightness = brightness < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : brightness;
+        window.setAttributes(attributes);
+    }
+
     public boolean canWriteBrightness() {
         return Settings.System.canWrite(context);
     }

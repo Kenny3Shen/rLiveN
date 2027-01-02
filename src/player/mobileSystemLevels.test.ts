@@ -83,6 +83,33 @@ test("授予权限后按累计目标写入系统亮度", () => {
   expect(reads).toBe(1);
 });
 
+test("自动亮度跨手势沿用窗口值，恢复后重新读取系统，切为手动时释放窗口", () => {
+  let automatic = true;
+  const windowWrites: (number | null)[] = [];
+  const systemWrites: number[] = [];
+  const levels = createMobileSystemLevels({
+    supported: true,
+    adapter: {
+      read: () => ({ brightness: 40, automaticBrightness: automatic, volume: 30, brightnessWritable: true }),
+      setBrightness: (percent) => { systemWrites.push(percent); return percent; },
+      setWindowBrightness: (percent) => { windowWrites.push(percent); },
+      setVolume: (percent) => percent,
+      requestBrightnessAccess: () => false,
+    },
+  });
+  expect(levels.adjust("brightness", 20, true).value).toBe(60);
+  levels.adjust("volume", 5, true);
+  expect(levels.adjust("brightness", -10, true).value).toBe(50);
+  expect(levels.adjust("brightness", -80, false).value).toBe(1);
+  levels.releaseBrightness();
+  levels.releaseBrightness();
+  expect(levels.adjust("brightness", 5, true).value).toBe(45);
+  automatic = false;
+  expect(levels.adjust("brightness", -5, true).value).toBe(35);
+  expect(windowWrites).toEqual([60, 50, 1, null, 45, null]);
+  expect(systemWrites).toEqual([35]);
+});
+
 test("不支持的平台不调用系统接口", () => {
   let calls = 0;
   const levels = createMobileSystemLevels({

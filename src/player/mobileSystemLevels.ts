@@ -6,6 +6,7 @@ export type MobileSystemIssue = "permission" | "read" | "brightness" | "volume" 
 
 export interface MobileSystemSnapshot {
   brightness: number;
+  automaticBrightness?: boolean;
   volume: number;
   brightnessWritable: boolean;
 }
@@ -13,6 +14,7 @@ export interface MobileSystemSnapshot {
 export interface MobileSystemLevelsAdapter {
   read: () => MobileSystemSnapshot;
   setBrightness: (percent: number) => number;
+  setWindowBrightness?: (percent: number | null) => void;
   setVolume: (percent: number) => number;
   requestBrightnessAccess: () => boolean | Promise<boolean>;
 }
@@ -47,6 +49,14 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
   const lastTarget: Partial<Record<MobileSystemSide, number>> = {};
   let loaded = false;
   let brightnessWritable = false;
+  let useWindow = false;
+  let windowActive = false;
+
+  function releaseBrightness() {
+    if (!windowActive) return;
+    adapter?.setWindowBrightness?.(null);
+    windowActive = false;
+  }
 
   function fail(
     side: MobileSystemSide,
@@ -59,7 +69,9 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
   function sync(side: MobileSystemSide, source: MobileSystemLevelsAdapter): MobileSystemAdjustment | null {
     try {
       const snapshot = source.read();
-      values.brightness = clampPercent(snapshot.brightness);
+      useWindow = !!snapshot.automaticBrightness && !!source.setWindowBrightness;
+      if (!useWindow) releaseBrightness();
+      if (!windowActive) values.brightness = clampPercent(snapshot.brightness);
       values.volume = clampPercent(snapshot.volume);
       brightnessWritable = snapshot.brightnessWritable;
       loaded = true;
@@ -78,21 +90,26 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
       accumulated[side] = values[side];
       lastTarget[side] = undefined;
     }
-    if (side === "brightness" && !brightnessWritable) {
+    const windowBrightness = side === "brightness" && useWindow;
+    if (side === "brightness" && !windowBrightness && !brightnessWritable) {
       return fail(side, "permission", "需要允许 rLiveN 修改系统设置后才能调整亮度。");
     }
 
     const delta = Number.isFinite(deltaPercent) ? deltaPercent : 0;
-    accumulated[side] = Math.max(0, Math.min(100, accumulated[side] + delta));
+    accumulated[side] = Math.max(windowBrightness ? 1 : 0, Math.min(100, accumulated[side] + delta));
     const target = Math.round(accumulated[side]);
     if (lastTarget[side] === target) {
       return { ok: true, side, value: values[side], issue: null, message: null };
     }
     try {
-      const actual = side === "brightness"
-        ? adapter.setBrightness(target)
-        : adapter.setVolume(target);
-      const value = clampPercent(actual);
+      let value: number;
+      if (windowBrightness) {
+        adapter.setWindowBrightness?.(target);
+        windowActive = true;
+        value = target;
+      } else {
+        value = clampPercent(side === "brightness" ? adapter.setBrightness(target) : adapter.setVolume(target));
+      }
       values[side] = value;
       lastTarget[side] = target;
       return { ok: true, side, value, issue: null, message: null };
@@ -106,6 +123,7 @@ export function createMobileSystemLevels(options: MobileSystemLevelsOptions = {}
   return {
     supported: !!adapter,
     adjust,
+    releaseBrightness,
     requestBrightnessAccess: () => adapter?.requestBrightnessAccess() ?? false,
   };
 }
