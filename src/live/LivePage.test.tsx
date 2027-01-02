@@ -566,6 +566,67 @@ test("直播卡片悬停或聚焦时预取，离开、右键和进房时取消",
   );
 }, 20_000);
 
+test("直播悬停预览与封面对齐，首帧和媒体时钟推进都确认后才露出画面", async () => {
+  const app = await openPage(settingsModule(async () => preferences("bilibili", [])), { preview: true });
+  const first = "id:live-room-cover-bilibili-bilibili-1";
+  const second = "id:live-room-cover-bilibili-bilibili-2";
+  const video = "id:live-room-preview-video";
+  const loading = "id:live-room-preview-loading";
+  const poster = (room: number) => app.viewStyle(`id:live-room-poster-bilibili-bilibili-${room}`)?.opacity;
+  const progress = (currentTime: number) => app.nativeEvent(video, "progress", { currentTime, duration: 0 });
+
+  await app.waitFor(first);
+  await app.hover(first);
+  await app.clock!.fastForward(300);
+  expect(app.layout(loading)).toBeNull();
+  await app.waitFor(loading);
+  expect(app.layout(video)).toBeNull();
+  const cover = app.layout(first)!;
+  const spinner = app.layout(loading)!;
+  expect(Math.abs(spinner.x + spinner.width / 2 - cover.x - cover.width / 2)).toBeLessThan(1);
+  expect(Math.abs(spinner.y + spinner.height / 2 - cover.y - cover.height / 2)).toBeLessThan(1);
+  await app.waitFor(video);
+  expect(app.layout(video)).toEqual(app.layout(first));
+  expect(app.viewStyle(video)?.cornerRadii).toEqual(app.viewStyle(first)?.cornerRadii);
+  expect(app.viewStyle(video)?.effectiveOpacity).toBe(1);
+  expect(poster(1)).toBe(1);
+  await app.nativeEvent(video, "load", { duration: 0, size: { width: 1280, height: 720 } });
+  await app.nativeEvent(video, "firstFrame", {});
+  await progress(5);
+  await progress(5);
+  expect(app.shows(loading)).toBe(true);
+  expect(poster(1)).toBe(1);
+  await progress(5.25);
+  expect(app.layout(loading)).toBeNull();
+  expect(poster(1)).toBe(0);
+
+  await app.hover(second);
+  expect(poster(1)).toBe(1);
+  expect(app.layout(video)).toBeNull();
+  await app.waitFor(video);
+  expect(app.layout(video)).toEqual(app.layout(second));
+  expect(app.texts().join("\n")).toContain("close:preview:bilibili-1");
+  await progress(0);
+  await progress(0.25);
+  expect(poster(2)).toBe(1);
+  expect(app.shows(loading)).toBe(true);
+  await app.nativeEvent(video, "firstFrame", {});
+  expect(app.layout(loading)).toBeNull();
+  expect(poster(2)).toBe(0);
+
+  await app.clock!.fastForward(12_001);
+  expect(app.layout(video)).toBeNull();
+  expect(poster(2)).toBe(1);
+  expect(app.texts().join("\n")).toContain("close:preview:bilibili-2");
+
+  await app.hover(first);
+  await app.waitFor(loading);
+  await app.hover("id:live-search-open");
+  expect(app.layout(loading)).toBeNull();
+  await app.clock!.fastForward(500);
+  expect(app.layout(video)).toBeNull();
+}, 15_000);
+
 test("桌面 Escape 先关闭房间操作，再返回原搜索页和直播列表", async () => {
   const app = await openPage(settingsModule(async () => preferences("bilibili", [])));
   await app.waitFor("id:live-search-open");

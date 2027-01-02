@@ -1,4 +1,4 @@
-import { reduceMotion } from "nsh";
+import { reduceMotion, signal } from "nsh";
 import type { LiveRoomPreviewApi, LiveSiteId } from "./types";
 
 export const LIVE_ROOM_PREVIEW_DELAY_MS = 600;
@@ -7,14 +7,19 @@ const LIVE_ROOM_PREVIEW_OPEN_TIMEOUT_MS = 35_000;
 
 export type LiveRoomPreviewHandle = {
   stop: () => void;
+  ready: () => boolean;
+  onFirstFrame: () => void;
   updateMediaTime: (position: number) => void;
 };
 
-type PreviewSession = {
+type PreviewRequest = {
   api: LiveRoomPreviewApi;
   siteId: LiveSiteId;
   roomId: string;
-  onSnapshot: (url: string | null) => void;
+  onSnapshot: (snapshot: { url: string | null } | null) => void;
+};
+
+type PreviewSession = PreviewRequest & {
   stopped: boolean;
   url: string | null;
   position: number | null;
@@ -63,19 +68,11 @@ export function dismissLiveRoomPreview() {
  * 卡片悬停预览的唯一入口。请求会立即让上一张卡片退场，但真正的桥调用
  * 延后到指针停留满足延迟之后，并通过串行队列避免本机多媒体中继并发启动。
  */
-export function requestLiveRoomPreview(request: {
-  api: LiveRoomPreviewApi;
-  siteId: LiveSiteId;
-  roomId: string;
-  onSnapshot: (url: string | null) => void;
-}): LiveRoomPreviewHandle {
+export function requestLiveRoomPreview(request: PreviewRequest): LiveRoomPreviewHandle {
   if (activeSession !== null) stopSession(activeSession);
 
   const session: PreviewSession = {
-    api: request.api,
-    siteId: request.siteId,
-    roomId: request.roomId,
-    onSnapshot: request.onSnapshot,
+    ...request,
     stopped: false,
     url: null,
     position: null,
@@ -103,6 +100,7 @@ export function requestLiveRoomPreview(request: {
           return;
         }
 
+        session.onSnapshot({ url: null });
         openedUrl = await request.api.open(request.siteId, request.roomId);
         if (!openedUrl) {
           if (!session.stopped && activeSession === session) stopSession(session);
@@ -115,7 +113,7 @@ export function requestLiveRoomPreview(request: {
 
         session.url = openedUrl;
         resetPlaybackTimeout(session);
-        session.onSnapshot(openedUrl);
+        session.onSnapshot({ url: openedUrl });
       } catch {
         if (openedUrl !== null && session.url !== openedUrl) {
           request.api.close(openedUrl);
@@ -125,13 +123,30 @@ export function requestLiveRoomPreview(request: {
     });
   }, LIVE_ROOM_PREVIEW_DELAY_MS);
 
+  const ready = signal(false);
+  let presented = false;
+  let advanced = false;
+  function confirmPlayback() {
+    if (!presented || !advanced) return;
+    ready.set(true);
+    resetPlaybackTimeout(session);
+  }
+
   return {
     stop: () => stopSession(session),
+    ready,
+    onFirstFrame: () => {
+      if (session.stopped || activeSession !== session || presented) return;
+      presented = true;
+      confirmPlayback();
+    },
     updateMediaTime: (position) => {
       if (session.stopped || activeSession !== session || !Number.isFinite(position) || position < 0) return;
       const previous = session.position;
       session.position = position;
-      if (previous !== null && position > previous) resetPlaybackTimeout(session);
+      if (previous === null || position <= previous) return;
+      advanced = true;
+      confirmPlayback();
     },
   };
 }

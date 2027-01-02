@@ -64,6 +64,7 @@ function TestEntry() {
     cacheDelay?: number;
     failBrowseOnce?: boolean;
     prefetch?: boolean;
+    preview?: boolean;
   };
   if (params.followSystemTheme) setColorScheme("system");
   const target = signal<LiveRoomTarget | null>(
@@ -104,6 +105,10 @@ function TestEntry() {
     if (!params.infinite) {
       const room = roomFor(siteId, page);
       const item = { ...room, cover: params.cover ?? room.cover };
+      if (params.preview) {
+        const items = [item, roomFor(siteId, page + 1)].map((room) => ({ ...room, liveStatus: true, online: 12_345 }));
+        return { items, hasMore: false };
+      }
       return { items: [params.hot ? { ...item, online: 12_345, liveStatus: true } : item], hasMore: false };
     }
     const items = Array.from(
@@ -115,6 +120,14 @@ function TestEntry() {
   }
 
   const api: LiveApi = {
+    roomPreview: params.preview ? {
+      enabled: async () => true,
+      open: async (_, roomId) => {
+        await delay(400);
+        return `preview:${roomId}`;
+      },
+      close: (url) => record(`close:${url}`),
+    } : undefined,
     browse: async (siteId, keyword, page) => {
       record(`browse:${siteId}:${keyword ?? ""}:${page}`);
       browseAttempts += 1;

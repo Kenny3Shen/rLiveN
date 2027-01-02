@@ -118,6 +118,14 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
   );
 }
 
+type CardPreview = {
+  cover: ViewRef;
+  siteId: LiveSiteId;
+  roomId: string;
+  url: string | null;
+  handle: LiveRoomPreviewHandle;
+};
+
 function LiveRoomResults(props: {
   active: () => boolean;
   siteId: LiveSiteId;
@@ -144,75 +152,39 @@ function LiveRoomResults(props: {
   let viewportRef: ViewRef | null = null;
   let hoveredCover: ViewRef | null = null;
   let previewHandle: LiveRoomPreviewHandle | null = null;
-  let previewVersion = 0;
   const cardActions = createLiveRoomCardActions(props);
-  const mediaLoaded = signal(false);
-  const previewLayer = signal<{
-    url: string;
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    audience: string | null;
-  } | null>(null);
+  const preview = signal<CardPreview | null>(null);
 
   function stopPreview(cover?: ViewRef) {
     if (cover && cover !== hoveredCover) return;
-    previewVersion += 1;
-    hoveredCover = null;
     previewHandle?.stop();
-    previewHandle = null;
-    previewLayer.set(null);
-    mediaLoaded.set(false);
   }
 
-  function startPreview(cover: ViewRef, room: LiveRoomItem, audience: string | null) {
+  function startPreview(cover: ViewRef, room: LiveRoomItem) {
     const api = props.preview;
-    const viewport = viewportRef;
     if (
-      !props.active() ||
-      !api || !viewport || room.liveStatus === false || reduceMotion() ||
+      !props.active() || !api || room.liveStatus === false || reduceMotion() ||
       hoveredCover === cover || cardActions.menuOpen()
     ) return;
     stopPreview();
     hoveredCover = cover;
-    const version = previewVersion;
-    previewHandle = requestLiveRoomPreview({
+    const siteId = props.siteId;
+    const roomId = room.roomId;
+    const handle = requestLiveRoomPreview({
       api,
-      siteId: props.siteId,
-      roomId: room.roomId,
-      onSnapshot: (url) => {
-        if (version !== previewVersion) return;
-        if (!url) {
+      siteId,
+      roomId,
+      onSnapshot: (snapshot) => {
+        if (snapshot) {
+          preview.set({ cover, siteId, roomId, url: snapshot.url, handle });
+        } else {
           hoveredCover = null;
           previewHandle = null;
-          previewLayer.set(null);
-          mediaLoaded.set(false);
-          return;
+          preview.set(null);
         }
-        void Promise.all([viewport.measure(), cover.measure()]).then(([area, target]) => {
-          if (version !== previewVersion || hoveredCover !== cover) return;
-          if (!area || !target || target.bounds.size.width <= 0 || target.bounds.size.height <= 0) {
-            stopPreview(cover);
-            return;
-          }
-          previewLayer.set({
-            url,
-            left: target.pagePosition.x - area.pagePosition.x,
-            top: target.pagePosition.y - area.pagePosition.y,
-            width: target.bounds.size.width,
-            height: target.bounds.size.height,
-            audience,
-          });
-        }).catch(() => {
-          if (version === previewVersion) stopPreview(cover);
-        });
       },
     });
-  }
-
-  function stopPreviewForUrl(url: string) {
-    if (previewLayer()?.url === url) stopPreview();
+    previewHandle = handle;
   }
 
   cleanup(() => {
@@ -288,6 +260,7 @@ function LiveRoomResults(props: {
               room={room}
               prefetch={props.prefetch}
               failed={() => props.failedCovers().has(coverKey(props.siteId, room()))}
+              preview={preview}
               onPreviewEnter={startPreview}
               onPreviewLeave={stopPreview}
               onCoverError={() => props.onCoverError?.(room())}
@@ -297,48 +270,6 @@ function LiveRoomResults(props: {
           </CollectionRevealItem>
         )}
       </RefreshList>
-      <If when={previewLayer()}>
-        {(layer) => (
-          <View
-            accessible={false}
-            accessibilityElementsHidden
-            class="absolute z-10 overflow-hidden rounded-t-(--radius-card)"
-            style={{
-              left: layer().left,
-              top: layer().top,
-              width: layer().width,
-              height: layer().height,
-              pointerEvents: "none",
-            }}
-          >
-            <PlaybackVideo
-              mode="preview"
-              src={layer().url}
-              paused={false}
-              muted
-              volume={0}
-              controls={false}
-              focusable={false}
-              testID="live-room-preview-video"
-              class="size-full object-cover"
-              style={{ pointerEvents: "none" }}
-              onLoad={() => {
-                if (previewLayer()?.url === layer().url) mediaLoaded.set(true);
-              }}
-              onProgress={(event) => {
-                if (previewLayer()?.url === layer().url) {
-                  previewHandle?.updateMediaTime(event.currentTime);
-                }
-              }}
-              onError={() => stopPreviewForUrl(layer().url)}
-              onEnd={() => stopPreviewForUrl(layer().url)}
-            />
-            <If when={mediaLoaded() ? layer().audience : null}>
-              {(label) => <CoverLabels audience={label()} />}
-            </If>
-          </View>
-        )}
-      </If>
       <If when={cardActions.notice()}>
         {(notice) => (
           <View
@@ -840,7 +771,8 @@ function LiveRoomCard(props: {
   siteId: LiveSiteId;
   room: () => LiveRoomItem;
   prefetch?: LiveRoomPrefetch;
-  onPreviewEnter: (cover: ViewRef, room: LiveRoomItem, audience: string | null) => void;
+  preview: () => CardPreview | null;
+  onPreviewEnter: (cover: ViewRef, room: LiveRoomItem) => void;
   onPreviewLeave: (cover: ViewRef) => void;
   failed: () => boolean;
   onCoverError: () => void;
@@ -869,6 +801,25 @@ function LiveRoomCard(props: {
   const coverKey = () => `room:live:${props.siteId}:${props.room().roomId}`;
   const transition = RoomTransition();
   const offline = () => props.room().liveStatus === false;
+  const preview = () => {
+    const current = props.preview();
+    return current && current.cover === coverRef && current.siteId === props.siteId &&
+      current.roomId === props.room().roomId && !offline() ? current : null;
+  };
+  const previewSource = () => {
+    const current = preview();
+    return current?.url ? { url: current.url, handle: current.handle } : null;
+  };
+  const loadingPreview = () => {
+    const current = preview();
+    return current !== null && !current.handle.ready();
+  };
+  effect(() => {
+    props.siteId;
+    props.room().roomId;
+    if (offline()) untracked(leave);
+    cleanup(leave);
+  });
   const title = () => {
     const room = props.room();
     return room.title.trim() || room.userName.trim() || "未命名直播间";
@@ -918,33 +869,75 @@ function LiveRoomCard(props: {
         ref={(node) => { coverRef = node; }}
         testID={`live-room-cover-${props.siteId}-${props.room().roomId}`}
         sharedElement={reduceMotion() || props.failed() || !coverSource() ? undefined : coverKey()}
-        class="relative w-full overflow-hidden bg-muted rounded-t-(--radius-card)"
+        class="relative w-full overflow-hidden rounded-t-(--radius-card)"
         style={{ aspectRatio: "16 / 9", opacity: transition?.returningKey() === coverKey() ? 0 : 1 }}
         onMouseEnter={(event) => {
           if (event.pointerType === "mouse" && coverRef) {
-            props.onPreviewEnter(coverRef, props.room(), online());
+            props.onPreviewEnter(coverRef, props.room());
           }
         }}
         onMouseLeave={leave}
       >
-        <If
-          when={props.failed() ? null : coverSource()}
-          else={
-            <View class="size-full items-center justify-center gap-1">
-              <Icon name="live" size={20} />
-              <Text class={isMobile ? "text-xs text-muted-foreground" : "text-sm text-muted-foreground"}>暂无封面</Text>
-            </View>
-          }
+        <If when={previewSource()}>
+          {(current) => {
+            const { url, handle } = current();
+            return (
+              <PlaybackVideo
+                mode="preview"
+                src={url}
+                paused={false}
+                muted
+                volume={0}
+                controls={false}
+                focusable={false}
+                accessible={false}
+                accessibilityElementsHidden
+                testID="live-room-preview-video"
+                class="absolute inset-0 size-full overflow-hidden rounded-t-(--radius-card) object-cover"
+                style={{ pointerEvents: "none" }}
+                onFirstFrame={handle.onFirstFrame}
+                onProgress={(event) => handle.updateMediaTime(event.currentTime)}
+                onError={handle.stop}
+                onEnd={handle.stop}
+              />
+            );
+          }}
+        </If>
+        <View
+          testID={`live-room-poster-${props.siteId}-${props.room().roomId}`}
+          class={`size-full rounded-t-(--radius-card) ${preview() ? "bg-background" : "bg-muted"}`}
+          style={{ opacity: preview()?.handle.ready() ? 0 : 1 }}
         >
-          {(src) => (
-            <Image
-              src={src()}
-              accessible={false}
-              accessibilityElementsHidden
-              class={`size-full object-cover ${coverMotion} rounded-t-(--radius-card)`}
-              onError={props.onCoverError}
-            />
-          )}
+          <If
+            when={props.failed() ? null : coverSource()}
+            else={
+              <If when={!loadingPreview()}>
+                <View class="size-full items-center justify-center gap-1">
+                  <Icon name="live" size={20} />
+                  <Text class={isMobile ? "text-xs text-muted-foreground" : "text-sm text-muted-foreground"}>暂无封面</Text>
+                </View>
+              </If>
+            }
+          >
+            {(src) => (
+              <Image
+                src={src()}
+                accessible={false}
+                accessibilityElementsHidden
+                class={`size-full object-cover ${coverMotion} rounded-t-(--radius-card)`}
+                onError={props.onCoverError}
+              />
+            )}
+          </If>
+        </View>
+        <If when={loadingPreview()}>
+          <LoadingIndicator
+            label="正在加载直播预览"
+            testID="live-room-preview-loading"
+            class="absolute inset-0 m-auto size-9 rounded-full bg-media-stage/60"
+            size={20}
+            tone="media"
+          />
         </If>
         <If when={coverLabel()}>
           {(label) => (

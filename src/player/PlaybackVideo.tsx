@@ -7,6 +7,7 @@ export type PlaybackProgress = Parameters<NonNullable<VideoProps["onProgress"]>>
 
 type PlaybackVideoProps = Omit<VideoProps, "repeat" | "audioSession"> & {
   mode: "live" | "iptv" | "vod" | "short" | "preview" | "multi";
+  onFirstFrame?: () => void;
 };
 
 type PlaybackEvents = {
@@ -31,7 +32,7 @@ const MpvVideo = nativeComponent<NativePlaybackProps, PlaybackEvents>("rlive/Mpv
 
 export function PlaybackVideo(props: PlaybackVideoProps) {
   if (platform.os !== "windows" && platform.os !== "android") {
-    const [, videoProps] = split(props, ["mode"]);
+    const [, videoProps] = split(props, ["mode", "onFirstFrame"]);
     return <Video {...videoProps} />;
   }
 
@@ -105,7 +106,7 @@ function DirectPlayback(props: PlaybackVideoProps & { handle: string }) {
 }
 
 function NativePlayback(props: PlaybackVideoProps) {
-  const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart"]);
+  const [own, nativeProps] = split(props, ["ref", "poster", "controls", "onLoadStart", "onFirstFrame"]);
   const Player = platform.os === "windows" ? MpvVideo : Media3Video;
   const playerId = NativeVideo?.createPlayer?.();
   if (playerId !== undefined) cleanup(() => NativeVideo.stopPlayer?.(playerId));
@@ -134,7 +135,10 @@ function NativePlayback(props: PlaybackVideoProps) {
           firstFrame.set(false);
           own.onLoadStart?.();
         }}
-        onFirstFrame={() => firstFrame.set(true)}
+        onFirstFrame={() => {
+          firstFrame.set(true);
+          own.onFirstFrame?.();
+        }}
       />
       <If when={firstFrame() ? undefined : own.poster}>
         {(poster) => (

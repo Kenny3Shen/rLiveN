@@ -56,6 +56,8 @@ impl Layers {
             let viewport = device.CreateVisual()?;
             let content = device.CreateVisual()?;
             let crop = device.CreateRectangleClip()?;
+            crop.SetLeft2(0.0)?;
+            crop.SetTop2(0.0)?;
             content.SetClip(&crop)?;
             viewport.AddVisual(&content, false, None)?;
             Ok(Self {
