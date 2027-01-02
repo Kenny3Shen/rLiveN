@@ -33,7 +33,7 @@ import { createBilibiliTvExpiryNotice } from "./src/settings/bilibiliTvExpiryNot
 import { SettingsWithDirectPlayback } from "./src/settings/SettingsWithDirectPlayback";
 import { readStartupPreferences } from "./src/settings/startupPreferences";
 import { createWebAccountSession } from "./src/settings/webAccountSession";
-import { initializeWindowBackdrop, windowBackdrop } from "./src/settings/windowBackdrop";
+import { initializeWindowAppearance, windowBackdrop } from "./src/settings/windowBackdrop";
 import { AppShell } from "./src/shell/AppShell";
 import { isMobile } from "./src/shell/device";
 import { isSiteId } from "./src/shared/siteId";
@@ -52,7 +52,7 @@ function App(props: { recording: RecordingController }) {
   const startup = platform.os === "android" || platform.os === "windows" ? readStartupPreferences() : undefined;
   const liveBrowse = createLiveBrowseSession(liveApi, startup);
   initializeThemePreference(startup);
-  void initializeWindowBackdrop();
+  initializeWindowAppearance();
   void initializeTabTransitionPreference();
   const prefetch = createLiveRoomPrefetch(liveApi.roomPreparation, liveRoomPrefetchEnabled);
   const toasts = createLiveStartToasts();

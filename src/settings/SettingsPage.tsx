@@ -127,7 +127,7 @@ export function SettingsPage(props: {
             </If>
 
             <If when={section() === "appearance"}>
-              <AppearanceSettingsSection />
+              <AppearanceSettingsSection onDialogOpenChange={dialogOpen.set} />
             </If>
 
             <If when={section() === "playback"}>

@@ -1,6 +1,7 @@
-import { platform, setTheme, signal, Storage } from "nsh";
+import { effect, platform, setTheme, signal, Storage } from "nsh";
 import type { Backdrop } from "nsh/desktop";
 import theme from "../../theme.json";
+import { accentPalette, initializeAccentPreference, resolvedAccentColor } from "./accentColor";
 
 export const windowBackgrounds = [
   { value: "solid", label: "纯色", backdrop: "none" },
@@ -39,26 +40,36 @@ function materialPalette(palette: typeof theme.cssVars.light) {
   };
 }
 
-function applyWindowBackground(option: WindowBackground) {
-  const material = option.backdrop !== "none";
-  if (material !== hasWindowBackdrop()) {
-    const { light, dark } = theme.cssVars;
-    setTheme(material ? {
-      cssVars: { ...theme.cssVars, light: materialPalette(light), dark: materialPalette(dark) },
-    } : null);
-  }
-  selected.set(option);
+export function initializeWindowAppearance() {
+  if (platform.os !== "windows") return;
+  let applied = false;
+  effect(() => {
+    const material = hasWindowBackdrop();
+    const accent = resolvedAccentColor();
+    if (!applied && !material && !accent) return;
+    applied = material || accent !== null;
+    function palette(mode: "light" | "dark") {
+      const base = theme.cssVars[mode];
+      const colors = accent ? { ...base, ...accentPalette(accent, mode === "dark") } : base;
+      return material ? materialPalette(colors) : colors;
+    }
+    const appearance = applied ? {
+      cssVars: { theme: theme.cssVars.theme, light: palette("light"), dark: palette("dark") },
+    } : null;
+    queueMicrotask(() => setTheme(appearance));
+  });
+  void initializeAccentPreference();
+  void initializeWindowBackdrop();
 }
 
-export async function initializeWindowBackdrop() {
-  if (platform.os !== "windows") return;
+async function initializeWindowBackdrop() {
   const saved = await Storage.getItem(storageKey).catch(() => null);
-  if (revision === 0) applyWindowBackground(windowBackgrounds.find(option => option.value === saved) ?? windowBackgrounds[0]);
+  if (revision === 0) selected.set(windowBackgrounds.find(option => option.value === saved) ?? windowBackgrounds[0]);
 }
 
 export async function setWindowBackground(option: WindowBackground) {
   const current = ++revision;
-  applyWindowBackground(option);
+  selected.set(option);
   writeFailed.set(false);
   try {
     await Storage.setItem(storageKey, option.value);

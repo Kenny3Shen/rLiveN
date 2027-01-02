@@ -4,6 +4,7 @@ import { SettingsPage, type LiveStartNotificationControls } from "./SettingsPage
 import type { ProxySettingsInput } from "./proxySettings";
 import { initializeUpdateCheck } from "../updates/updateSession";
 import { createWebAccountSession } from "./webAccountSession";
+import { initializeWindowAppearance } from "./windowBackdrop";
 
 let proxy: ProxySettingsInput = {
   mode: "auto",
@@ -32,6 +33,7 @@ const liveStartNotifications: LiveStartNotificationControls = {
 };
 
 function TestEntry() {
+  initializeWindowAppearance();
   const params = host.params as { recordingEnabled?: boolean; autoUpdateCheck?: boolean };
   if (params.autoUpdateCheck) initializeUpdateCheck();
   const webAccounts = createWebAccountSession();

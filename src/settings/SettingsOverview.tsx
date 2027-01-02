@@ -45,7 +45,7 @@ const settingsEntries: Record<SettingsSectionId, SettingsOverviewEntry> = {
     tileClass: "bg-settings-appearance/12",
     searchText:
       "外观 配置 主题 深色 暗色 浅色 亮色 亮暗 明暗 模式 跟随系统 动态背景 窗口背景 材质 纯色 Mica Mica Alt 亚克力 Acrylic 控制栏" +
-      (platform.os === "windows" ? " 页签切换动画 Tab 滑动 淡入" : ""),
+      (platform.os === "windows" ? " 强调色 主题色 Windows 颜色 预设 自定义颜色 页签切换动画 Tab 滑动 淡入" : ""),
   },
   playback: {
     key: "playback",

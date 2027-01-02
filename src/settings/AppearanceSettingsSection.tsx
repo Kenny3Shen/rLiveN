@@ -2,6 +2,7 @@ import { effect, platform, View } from "nsh";
 import { useFeedback } from "../ui";
 import { setTabTransitionPreference, tabTransitionPreference, tabTransitionWriteFailed } from "../ui/tabTransitionPreference";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
+import { AccentColorSetting } from "./AccentColorSetting";
 import { backdropWriteFailed, setWindowBackground, windowBackdrop, windowBackgrounds } from "./windowBackdrop";
 import {
   setThemePreference,
@@ -25,7 +26,7 @@ const tabTransitionOptions = [
   { value: "fade", label: "淡入" },
 ] as const;
 
-export function AppearanceSettingsSection() {
+export function AppearanceSettingsSection(props: { onDialogOpenChange: (open: boolean) => void }) {
   const notify = useFeedback("theme-write");
   const notifyBackdrop = useFeedback("backdrop-write");
   const notifyTransition = useFeedback("tab-transition-write");
@@ -63,6 +64,7 @@ export function AppearanceSettingsSection() {
         }
       />
       <If when={platform.os === "windows"}>
+        <AccentColorSetting onDialogOpenChange={props.onDialogOpenChange} />
         <SettingsRow
           title="窗口背景"
           hint="Mica、Mica Alt 和亚克力需要 Windows 11 22H2 或更高版本，并开启系统透明效果。"

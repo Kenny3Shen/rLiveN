@@ -4,6 +4,8 @@
  * 只有当颜色在当前面板背景上仍可读时才保留。
  */
 
+import { relativeLuminance } from "./color";
+
 const SAFE_HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
 const OPAQUE_HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i;
 const RGB_HSL_COLOR = /^(?:rgb|hsl)a?\(\s*[\d.%\s,()+-]+\)$/i;
@@ -39,19 +41,6 @@ function opaqueHex(color: string): string | null {
   const full =
     hex.length === 3 || hex.length === 4 ? [...hex].map((part) => `${part}${part}`).join("") : hex;
   return `#${full.slice(0, 6).toLowerCase()}`;
-}
-
-function channelLuminance(value: number): number {
-  const srgb = value / 255;
-  return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(color: string): number {
-  const full = color.slice(1);
-  const r = channelLuminance(Number.parseInt(full.slice(0, 2), 16));
-  const g = channelLuminance(Number.parseInt(full.slice(2, 4), 16));
-  const b = channelLuminance(Number.parseInt(full.slice(4, 6), 16));
-  return r * 0.2126 + g * 0.7152 + b * 0.0722;
 }
 
 function contrastRatio(foreground: string, background: string): number {

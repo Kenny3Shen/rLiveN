@@ -579,6 +579,81 @@ test("直播平台子页进入时刷新权限，返回按钮和 Escape 回到设
   expect(app.shows("id:platform-settings")).toBe(false);
 }, 15_000);
 
+test("Windows 强调色切换保留窗口背景，支持自定义、取消和恢复默认", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 892, height: 564, reducedMotion: true, modules: nativeModules(),
+  });
+  await app.type("id:settings-search", "强调色");
+  await app.press("id:settings-open-appearance");
+  await app.waitFor("id:accent-windows");
+  const system = app.layout("id:accent-windows")!;
+  const custom = app.layout("id:accent-custom")!;
+  expect(Math.abs(system.y - custom.y)).toBeLessThanOrEqual(1);
+  await app.press("id:theme-dark");
+  const selectedColor = () => app.viewStyle("id:theme-dark")?.backgroundColor;
+  const original = selectedColor();
+  await app.press("id:accent-windows");
+  expect(app.accessibility("id:accent-windows")?.selected).toBe(true);
+  expect(app.storage()["appearance.accentColor"]).toBe("windows");
+  await app.press("id:accent-preset-0078D4");
+  expect(app.accessibility("id:accent-preset-0078D4")?.checked).toBe("true");
+  expect(app.accessibility("id:accent-windows")?.selected).toBe(false);
+  expect(selectedColor()).not.toBe(original);
+  await app.keyboard.press("right");
+  expect(app.accessibility("id:accent-preset-8764B8")?.checked).toBe("true");
+  const purple = selectedColor();
+  await app.press("id:window-background-mica");
+  expect(selectedColor()).not.toBe(purple);
+  await app.press("id:window-background-solid");
+  expect(selectedColor()).toBe(purple);
+  await app.press("id:accent-custom");
+  await app.waitFor("id:accent-hex");
+  expect(app.value("id:accent-hex")).toBe("#8764B8");
+  await app.clear("id:accent-hex");
+  await app.type("id:accent-hex", "#FFXY");
+  await app.press("id:accent-apply");
+  await app.waitFor("请输入 6 位十六进制色值，格式为 #RRGGBB。");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:accent-hex")).toBe(false);
+  expect(selectedColor()).toBe(purple);
+  await app.press("id:accent-custom");
+  await app.clear("id:accent-hex");
+  await app.type("id:accent-hex", "12ab34");
+  await app.press("id:accent-apply");
+  await app.waitFor("#12AB34");
+  expect(selectedColor()).not.toBe(purple);
+  expect(app.storage()["appearance.accentColor"]).toBe("#12AB34");
+  await app.press("id:theme-light");
+  await app.press("id:accent-custom");
+  expect(app.value("id:accent-hex")).toBe("#12AB34");
+  await app.press("id:accent-reset");
+  expect(app.storage()["appearance.accentColor"]).toBe("default");
+  await app.press("id:theme-dark");
+  expect(selectedColor()).toBe(original);
+}, 15_000);
+
+test("Windows 启动恢复强调色，调色板只在应用后保存", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "windows", width: 892, height: 564, fontScale: 1.25, modules: nativeModules(),
+    storage: { "appearance.accentColor": "#ffffff", "appearance.windowBackground": "mica" },
+  });
+  await app.press("id:settings-open-appearance");
+  await app.waitFor("#FFFFFF");
+  expect(app.accessibility("id:window-background-mica")?.selected).toBe(true);
+  await app.press("id:accent-custom");
+  await app.waitFor("id:accent-hex");
+  expect(app.value("id:accent-hex")).toBe("#FFFFFF");
+  await app.press("label:饱和度与亮度");
+  expect(app.value("id:accent-hex")).not.toBe("#FFFFFF");
+  await app.press("id:accent-cancel");
+  expect(app.storage()["appearance.accentColor"]).toBe("#ffffff");
+  await app.waitFor("#FFFFFF");
+  await app.setViewport(390, 844);
+  const info = app.layout("label:查看强调色说明")!;
+  const blue = app.layout("id:accent-preset-0078D4")!;
+  expect(blue.x).toBeGreaterThanOrEqual(info.x + info.width);
+});
+
 test("960x600 下设置页可滚动，主题和代理仍可操作", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",
