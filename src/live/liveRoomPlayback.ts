@@ -31,7 +31,7 @@ type PlaybackApi = Pick<LiveApi,
 type LiveStream = {
   id: number;
   session: LiveRoomSession;
-  pendingStop?: { message: string; canReconnect: boolean; everConfirmed: boolean; retryDirect: boolean; networkRetry: boolean };
+  pendingStop?: { message: string; canReconnect: boolean; retryDirect: boolean; networkRetry: boolean };
   fallback?: PlaybackFallback;
   pendingSourceId?: string;
   startupTimeoutMs: number;
@@ -180,8 +180,8 @@ export function createLiveRoomPlayback(options: {
     const direct = next.directProtocol;
     const bilibili = target.siteId === "bilibili";
     const directTs = bilibili && direct === "hls" && !next.preferFmp4;
-    const canRetryDirect = bilibili && direct === "hls" && next.preferFmp4 === true &&
-      !(request.kind === "reconnect" && request.directRetry);
+    const refreshedDirect = request.kind === "reconnect" && request.directRetry === true;
+    const canRetryDirect = bilibili && direct === "hls" && next.preferFmp4 === true && !refreshedDirect;
     const relay = bilibili ? "relayHls" : "relay";
     const relayUrl = direct ? null : next.playbackUrl;
     const fallback = request.kind === "reconnect" && request.fallback;
@@ -200,8 +200,6 @@ export function createLiveRoomPlayback(options: {
     let followRemux = false;
     let stopped = false;
     let everConfirmed = false;
-    const previousNetworkRetry = request.kind === "reconnect" && request.automatic &&
-      stream()?.pendingStop?.networkRetry === true;
     let hlsStableBeforeReload = false;
     let clockStallReported = false;
     const current = () => !disposed && !stopped && stream() === media;
@@ -224,9 +222,8 @@ export function createLiveRoomPlayback(options: {
         media.pendingStop = {
           message,
           canReconnect: !!direct || clock.canReconnect(),
-          everConfirmed,
           retryDirect: canRetryDirect && everConfirmed,
-          networkRetry: everConfirmed || previousNetworkRetry,
+          networkRetry: everConfirmed || refreshedDirect,
         };
         settleStoppedStream();
         return;
@@ -403,22 +400,24 @@ export function createLiveRoomPlayback(options: {
           if (retry?.playbackUrl) void closeLater(retry.playbackUrl);
           return null;
         }
-        const selected = retry?.sources.find((line) => line.id === retry?.selectedSourceId);
-        const sameLine = retry?.selectedSourceId === request.sourceId ||
-          (pinned && selected?.hlsFormat === "fmp4");
-        if (!captionsEnabled() && retry?.playbackUrl && retry.directProtocol === "hls" && retry.preferFmp4 === true &&
-            retry.selectedQuality === quality && sameLine) {
-          if (!pinned) return { ...retry, directHlsSourcePinned: false };
-          if (retry.selectedSourceId) request.sourceId = retry.selectedSourceId;
-          return retry;
+        if (retry?.room.liveStatus === false) return retry;
+        const candidate = retry?.playbackUrl && retry.selectedQuality === quality ? retry : null;
+        if (candidate && pinned && candidate.selectedSourceId &&
+            candidate.sources.some((line) => line.id === candidate.selectedSourceId && line.hlsFormat === "fmp4")) {
+          request.sourceId = candidate.selectedSourceId;
         }
-        if (retry?.playbackUrl) void closeLater(retry.playbackUrl);
-        if (pinned && retry?.selectedSourceId && selected?.hlsFormat === "fmp4") {
-          request.sourceId = retry.selectedSourceId;
+        if (candidate?.directProtocol === "hls" && !captionsEnabled() &&
+            candidate.preferFmp4 === true && candidate.selectedSourceId === request.sourceId) {
+          return pinned ? candidate : { ...candidate, directHlsSourcePinned: false };
         }
         request.directRetry = false;
         request.sourceId = pinned ? request.sourceId : null;
         request.fallback = "relayHls";
+        if (candidate && !candidate.directProtocol && (!pinned || candidate.selectedSourceId === request.sourceId)) {
+          stream()?.onDirectFallback?.(request.fallback);
+          return candidate;
+        }
+        if (retry?.playbackUrl) void closeLater(retry.playbackUrl);
       }
       if (request.kind === "reconnect" && request.fallback) {
         stream()?.onDirectFallback?.(request.fallback);
@@ -540,7 +539,7 @@ export function createLiveRoomPlayback(options: {
     for (let attempt = 0; ; attempt++) {
       try {
         next = await fetchSession(target, request, current);
-        if (next && request.kind === "reconnect" && request.directRetry && captionsEnabled()) {
+        if (next?.directProtocol && request.kind === "reconnect" && request.directRetry && current() && captionsEnabled()) {
           if (next.playbackUrl !== playbackUrl()) void closeLater(next.playbackUrl);
           const pinned = stream()?.session.directHlsSourcePinned === true;
           request.directRetry = false;

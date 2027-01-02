@@ -850,14 +850,14 @@ function Test-BilibiliFallback([pscustomobject] $Baseline) {
         if (!$relay) {
             Invoke-PlaybackControl 'live-playback-settings' $Baseline
             $fallback = if ($phase -eq 'FLV 直连') { 'B 站 FLV 直连切换至同画质 HLS' } else { 'B 站 HLS 直连切换至同画质中继' }
-            $failures = [regex]::Matches($log, '直播起播请求失败').Count
             $testConnection.Disconnect()
             $deadline = [DateTime]::UtcNow.AddSeconds(60)
             do {
                 Assert-IsolationNow $Baseline "等待 $phase 自动重新取流失败"
                 Start-Sleep -Milliseconds 100
                 $log = Get-Content -LiteralPath $path -Raw
-                if ($log.Contains($fallback) -and [regex]::Matches($log, '直播起播请求失败').Count -ge $failures + 2) { break }
+                $fallbackStart = $log.IndexOf($fallback, [StringComparison]::Ordinal)
+                if ($fallbackStart -ge 0 -and [regex]::Matches($log.Substring($fallbackStart), '直播起播请求失败').Count -ge 2) { break }
                 if ([DateTime]::UtcNow -ge $deadline) { throw "未观察到 $phase 断网后重新取流和首次自动补试均失败。" }
             } while ($true)
             $testConnection.Reconnect()

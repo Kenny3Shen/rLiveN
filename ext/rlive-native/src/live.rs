@@ -1040,7 +1040,7 @@ async fn build_room_session_from_resolution(
             pinned: true,
             ..Default::default()
         }
-    } else if provider.is_direct_bilibili() {
+    } else if matches!(mode, RoomPlaybackMode::Room) && provider.is_direct_bilibili() {
         bilibili_room_selection(&sources, preferred_source)
     } else {
         prepared_source_selection(&sources, preferred_source)
@@ -2244,7 +2244,7 @@ fn default_source<'a>(sources: &'a [PlayableSource]) -> Option<&'a PlayableSourc
     sources
         .iter()
         .filter(|source| !source.is_extra_flv())
-        .min_by_key(|source| (bilibili_fmp4_cdn_rank(source), source.source.priority))
+        .min_by_key(|source| source.source.priority)
 }
 
 fn bilibili_fmp4_cdn_rank(source: &PlayableSource) -> u8 {
@@ -2286,14 +2286,24 @@ fn bilibili_room_selection<'a>(
             pinned: false,
         };
     }
-    prepared_source_selection(sources, preference)
+    let default = sources
+        .iter()
+        .min_by_key(|source| (bilibili_fmp4_cdn_rank(source), source.source.priority));
+    select_with_default(sources, preference, default)
 }
 
 fn prepared_source_selection<'a>(
     sources: &'a [PlayableSource],
     preference: Option<PreparedSourcePreference<'_>>,
 ) -> SourceSelection<'a> {
-    let default = default_source(sources);
+    select_with_default(sources, preference, default_source(sources))
+}
+
+fn select_with_default<'a>(
+    sources: &'a [PlayableSource],
+    preference: Option<PreparedSourcePreference<'_>>,
+    default: Option<&'a PlayableSource>,
+) -> SourceSelection<'a> {
     let preferred = preference.and_then(|preference| {
         preference
             .id
@@ -3515,6 +3525,39 @@ mod tests {
                 .source_id,
             "bilibili:fmp4:https://edge.example.test"
         );
+    }
+
+    #[test]
+    fn bilibili_fmp4_only_ranks_cdn_for_room_selection() {
+        let sources = playable_sources(
+            vec![
+                candidate(
+                    "bilibili:fmp4:https://d1--cn-gotcha204.example.test",
+                    0,
+                    "https://d1--cn-gotcha204.example.test/a.m3u8",
+                ),
+                candidate(
+                    "bilibili:fmp4:https://edge.example.test",
+                    1,
+                    "https://edge.example.test/a.m3u8",
+                ),
+            ],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        let automatic = Some(PreparedSourcePreference {
+            id: None,
+            index: None,
+        });
+        for preference in [None, automatic] {
+            let room = bilibili_room_selection(&sources, preference);
+            assert_eq!(room.selected.unwrap().id, sources[1].id);
+            assert!(room.fallback.is_none());
+            let shared = prepared_source_selection(&sources, preference);
+            assert_eq!(shared.selected.unwrap().id, sources[0].id);
+        }
+        let recording = select_source(&sources, None).unwrap().unwrap();
+        assert_eq!(recording.id, sources[0].id);
     }
 
     #[test]
