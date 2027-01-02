@@ -25,7 +25,7 @@ import { Badge, Button, EmptyState, Icon, IconButton, mediaIconSize, PageTab, Pa
 import { MediaPanel } from "../ui/MediaPopup";
 import { mediaSidebarStackClass, SidebarInfoCard, SidebarMetric } from "../ui/MediaSidebar";
 import { colorMotion, createTabTransition, fadeMotion, spinMotion } from "../ui/motion";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePage, SwipePages } from "../ui/SwipePages";
 import { SiteLogo } from "../ui/SiteLogo";
 import { DEFAULT_DANMAKU_APPEARANCE } from "../settings/danmakuAppearance";
 import { isMobile } from "../shell/device";
@@ -293,12 +293,6 @@ export function RecordingPlayback(props: {
   const canExport = () => props.item.includeDanmaku && props.item.danmakuCount > 0;
   const danmakuCount = () => track.state() === "ready" ? String(track()?.length ?? 0) : undefined;
   const sidebarTabIndex = () => (showTrack() ? 1 : 0);
-  const sidebarSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && sidebarOpen(),
-    count: () => 2,
-    index: sidebarTabIndex,
-    onIndexChange: (index) => showTrack.set(index === 1),
-  });
   const sidebarTabTransition = createTabTransition(showTrack, sidebarTabIndex);
 
   return (
@@ -524,8 +518,8 @@ export function RecordingPlayback(props: {
                 </View>
               </If>
             </View>
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition()} class="min-h-0 min-w-0 flex-1">
-              <If when={!showTrack()}>
+            <SwipePages index={sidebarTabIndex()} count={2} transition={sidebarTabTransition} onIndexChange={(index) => showTrack.set(index === 1)}>
+              <SwipePage index={0}>
                 <Scroll testID="recording-info-panel" class="min-h-0 flex-1" contentClass={mediaSidebarStackClass}>
                   <SidebarInfoCard testID="recording-info-card">
                     <View class="mb-1.5 min-h-10 min-w-0 flex-row items-center gap-2.5">
@@ -573,8 +567,8 @@ export function RecordingPlayback(props: {
                     </If>
                   </SidebarInfoCard>
                 </Scroll>
-              </If>
-              <If when={showTrack()}>
+              </SwipePage>
+              <SwipePage index={1}>
                 <If when={!props.item.includeDanmaku}>
                   <EmptyState title="这段录制未包含弹幕" description={props.item.siteId ? "开始录制时勾选「包含弹幕」，即可回放和导出。" : "IPTV 录制不支持弹幕。"} icon="message-square-text" collection />
                 </If>
@@ -604,8 +598,8 @@ export function RecordingPlayback(props: {
                     </If>
                   </View>
                 </If>
-              </If>
-            </View>
+              </SwipePage>
+            </SwipePages>
             <If when={isMobile && canExport()}>
               <View class="shrink-0 border-t border-border-subtle p-3">
                 <Button size="sm" class="w-full" testID="recording-playback-export-ass" disabled={props.busy} onPress={props.onExportAss}>

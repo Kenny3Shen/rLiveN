@@ -29,7 +29,7 @@ import { CoverLabels } from "../ui/CoverLabels";
 import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { listCardTitleClass } from "../ui/styles";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePage, SwipePages } from "../ui/SwipePages";
 import {
   buildHistoryTimeline,
   DANMAKU_CARD_ESTIMATE,
@@ -494,15 +494,6 @@ export function HistoryPage(props: HistoryPageProps) {
   const activeViewLabel = () => VIEW_LABELS[activeView()];
   const historyViews = ["watch", "video", "danmaku"] as const;
   const tabIndex = () => historyViews.indexOf(activeView());
-  const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && !compactSearch(),
-    count: () => historyViews.length,
-    index: tabIndex,
-    onIndexChange: (index) => {
-      const target = historyViews[index];
-      if (target && target !== activeView()) selectView(target);
-    },
-  });
   const tabTransition = createTabTransition(activeView, tabIndex);
 
   const backButton = () => props.onBack ? (
@@ -591,13 +582,9 @@ export function HistoryPage(props: HistoryPageProps) {
         <If when={notice()}>{(current) => <HistoryNotice notice={current} />}</If>
       </View>
 
-      <View {...tabSwipe} style={tabTransition()} class={`min-h-0 w-full flex-1 ${isMobile ? "" : "pb-5"}`}>
-        <View
-          role="tabpanel"
-          accessibilityLabel="观看历史"
-          accessibilityElementsHidden={activeView() !== "watch"}
-          style={{ display: activeView() === "watch" ? "flex" : "none", flex: 1, minHeight: 0 }}
-        >
+      <SwipePages class={isMobile ? "w-full" : "w-full pb-5"} index={tabIndex()} count={historyViews.length} enabled={!compactSearch()}
+        transition={tabTransition} onIndexChange={(index) => selectView(historyViews[index])}>
+        <SwipePage index={0} label="观看历史" keepMounted>
           <If when={liveLoading()}>
             <LoadingState label="正在读取直播观看记录" />
           </If>
@@ -681,14 +668,9 @@ export function HistoryPage(props: HistoryPageProps) {
               )}
             </RefreshList>
           </If>
-        </View>
+        </SwipePage>
 
-        <View
-          role="tabpanel"
-          accessibilityLabel="视频历史"
-          accessibilityElementsHidden={activeView() !== "video"}
-          style={{ display: activeView() === "video" ? "flex" : "none", flex: 1, minHeight: 0 }}
-        >
+        <SwipePage index={1} label="视频历史" keepMounted>
           <If when={videoLoading()}>
             <LoadingState label="正在读取视频观看记录" />
           </If>
@@ -776,14 +758,9 @@ export function HistoryPage(props: HistoryPageProps) {
               )}
             </RefreshList>
           </If>
-        </View>
+        </SwipePage>
 
-        <View
-          role="tabpanel"
-          accessibilityLabel="弹幕历史"
-          accessibilityElementsHidden={activeView() !== "danmaku"}
-          style={{ display: activeView() === "danmaku" ? "flex" : "none", flex: 1, minHeight: 0 }}
-        >
+        <SwipePage index={2} label="弹幕历史" keepMounted>
           <If when={danmakuLoading()}>
             <LoadingState label="正在读取弹幕发送记录" />
           </If>
@@ -858,8 +835,8 @@ export function HistoryPage(props: HistoryPageProps) {
               )}
             </RefreshList>
           </If>
-        </View>
-      </View>
+        </SwipePage>
+      </SwipePages>
     </View>
   );
 }

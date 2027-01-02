@@ -45,6 +45,7 @@ import {
   togglePlayerAudioMute,
 } from "../player/playerAudioPreference";
 import { SiteLogo } from "../ui/SiteLogo";
+import { SwipePage } from "../ui/SwipePages";
 import type { LiveApi, LiveRoomTarget } from "./types";
 import {
   LIVE_SITE_LABELS,
@@ -1060,21 +1061,23 @@ export function LiveRoomView(props: {
             />
           }
         >
-          <If when={chat.available()}>
-            <LiveChatPanel
-              connection={chat.session}
-              visible={sidebarVisible() && sideTab() === "chat"}
-              onFavorite={chat.addFavorite}
-              onRepeat={chat.sender.supported() ? chat.sender.send : undefined}
-              repeatReady={chat.sender.ready() && !chat.sender.busy()}
-              roomKey={roomKey()}
-              onBlock={chat.blockUser}
-            />
-          </If>
-          <If when={sideTab() === "chat" && !chat.available() && !roomRequestPending()}>
-            <EmptyState title={offline() ? "主播尚未开播" : currentRoom() ? "当前房间没有公开弹幕" : "无法读取房间资料"} />
-          </If>
-          <If when={sideTab() === "follow"}>
+          <SwipePage index={0} keepMounted>
+            <If when={chat.available()}>
+              <LiveChatPanel
+                connection={chat.session}
+                visible={sidebarVisible() && sideTab() === "chat"}
+                onFavorite={chat.addFavorite}
+                onRepeat={chat.sender.supported() ? chat.sender.send : undefined}
+                repeatReady={chat.sender.ready() && !chat.sender.busy()}
+                roomKey={roomKey()}
+                onBlock={chat.blockUser}
+              />
+            </If>
+            <If when={!chat.available() && !roomRequestPending()}>
+              <EmptyState title={offline() ? "主播尚未开播" : currentRoom() ? "当前房间没有公开弹幕" : "无法读取房间资料"} />
+            </If>
+          </SwipePage>
+          <SwipePage index={1}>
             <If when={props.follows} else={<EmptyState title="无法读取关注列表" />}>
               {(api) => (
                 <LiveRoomFollowPanel
@@ -1092,8 +1095,8 @@ export function LiveRoomView(props: {
                 />
               )}
             </If>
-          </If>
-          <If when={sideTab() === "settings"}>
+          </SwipePage>
+          <SwipePage index={2}>
             <LiveRoomSettingsPanel
               onCaptionSaved={(preferences) => liveCaptions.applyPreferences(preferences)}
               showSuperChat={chat.superChatSupported()}
@@ -1102,7 +1105,7 @@ export function LiveRoomView(props: {
               onDialogOpenChange={sidebarDialogOpen.set}
               onOverlayChange={sidebarOverlay.set}
             />
-          </If>
+          </SwipePage>
         </LiveRoomSidebar>
     </View>
   );

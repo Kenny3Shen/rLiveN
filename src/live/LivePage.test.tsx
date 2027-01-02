@@ -357,12 +357,22 @@ test("手机结果区横滑切换启用平台，首尾不循环", async () => {
   await app.waitFor("id:live-room-card-bilibili-bilibili-1");
   await app.waitFor("id:live-swipe-area");
 
+  await app.dragAndHold("id:live-swipe-area", { x: -36, y: 0 });
+  expect(app.layout("id:live-swipe-preview-douyu")).not.toBeNull();
+  expect(app.enabled("id:live-swipe-preview-douyu")).toBe(false);
+  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
+  await app.wait(150);
+  await app.drop();
+  await app.waitUntil(() => app.layout("id:live-swipe-preview-douyu") === null);
+  expect(app.texts().join("\n")).not.toContain("browse:douyu::1");
+  expect(app.dialogs().length).toBe(0);
+
   await app.drag("id:live-swipe-area", { x: -160, y: 0 });
   await app.waitFor("id:live-room-card-douyu-douyu-1");
   expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
 
   await app.drag("id:live-swipe-area", { x: -160, y: 0 });
-  await app.wait(100);
+  await app.waitUntil(() => app.layout("id:live-room-card-bilibili-bilibili-1") === null);
   expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
   expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(false);
 
@@ -370,9 +380,13 @@ test("手机结果区横滑切换启用平台，首尾不循环", async () => {
   await app.wait(100);
   expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
 
-  await app.drag("id:live-swipe-area", { x: 160, y: 0 });
-  await app.waitFor("id:live-room-card-bilibili-bilibili-1");
-  expect(app.accessibility("id:live-site-bilibili")?.selected).toBe(true);
+  await app.dragAndHold("id:live-swipe-area", { x: 280, y: 0 });
+  expect(app.layout("id:live-room-card-bilibili-bilibili-1")).not.toBeNull();
+  expect(app.enabled("id:live-room-card-bilibili-bilibili-1")).toBe(false);
+  expect(app.accessibility("id:live-site-douyu")?.selected).toBe(true);
+  await app.drop();
+  await app.waitUntil(() => app.accessibility("id:live-site-bilibili")?.selected === true);
+  expect(app.enabled("id:live-room-card-bilibili-bilibili-1")).toBe(true);
 }, 20_000);
 
 test("进房加载期间顶部不显示标题和直播间信息，加载完成后显示平台资料", async () => {

@@ -288,7 +288,7 @@ export function LiveChatPanel(props: {
     <View
       testID="live-chat-panel"
       accessibilityLabel="直播弹幕"
-      class={`absolute inset-0 min-h-0 flex-col overflow-hidden ${props.visible ? "" : "invisible"}`}
+      class="absolute inset-0 min-h-0 flex-col overflow-hidden"
       accessibilityElementsHidden={!props.visible}
     >
       <If when={feedback()}>

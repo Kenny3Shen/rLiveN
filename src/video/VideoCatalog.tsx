@@ -37,7 +37,7 @@ import { VideoSearchBar } from "./VideoSearchBar";
 import { VideoSearchFiltersBar, videoSearchOrders } from "./VideoSearchFiltersBar";
 import { VideoCardMenu, createVideoCardActions } from "./VideoCardMenu";
 import { videoCardKey as cardKey } from "./videoFavorites";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePages } from "../ui/SwipePages";
 import { isMobile } from "../shell/device";
 
 export { videoErrorText } from "./videoFeed";
@@ -87,17 +87,18 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
   const filters = signal(defaultSearchFilters);
   const scrollPositions: Partial<Record<CatalogView, { generation: number; offset: number }>> = {};
 
-  const discovery = createVideoFeed(
-    (page, cursor) => NativeVideo.browse(site(), section(), null, page, cursor),
+  const createDiscovery = (target: Site) => createVideoFeed(
+    (page, cursor) => NativeVideo.browse(target, section(), null, page, cursor),
     "请检查网络后重试。",
     cardKey,
   );
+  const discoveries = { bilibili: createDiscovery("bilibili"), acfun: createDiscovery("acfun") };
   let lastApi = videoRecommendApi();
   effect(() => {
     const api = videoRecommendApi();
     const changed = lastApi !== null && api !== lastApi;
     lastApi = api;
-    if (changed && site() === "bilibili" && section() === "recommend") untracked(discovery.invalidate);
+    if (changed && (site() !== "bilibili" || section() === "recommend")) untracked(discoveries.bilibili.invalidate);
   });
   const search = createVideoFeed(
     (page) => {
@@ -112,9 +113,11 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
   function selectSite(next: Site) {
     if (next === site()) return;
     batch(() => {
+      const current = discoveries[site()];
+      if (!isMobile || section() !== "recommend" || current.state().status !== "ready") current.invalidate();
       site.set(next);
       section.set("recommend");
-      discovery.invalidate();
+      delete scrollPositions.browse;
       search.invalidate();
     });
   }
@@ -123,7 +126,7 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
     if (next === section()) return;
     batch(() => {
       section.set(next);
-      discovery.invalidate();
+      discoveries[site()].invalidate();
       search.invalidate();
     });
   }
@@ -170,7 +173,7 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
   }
 
   function currentFeed() {
-    return view() === "search" ? search : discovery;
+    return view() === "search" ? search : discoveries[site()];
   }
 
   function refresh() {
@@ -192,8 +195,9 @@ export function createVideoCatalog(initialSearch?: VideoSearchRoute) {
 
   return {
     invalidateBilibili() {
-      if (site() === "bilibili" && section() === "recommend") discovery.invalidate();
+      if (site() !== "bilibili" || section() === "recommend") discoveries.bilibili.invalidate();
     },
+    recommendation: (target: Site) => discoveries[target].state(),
     view,
     site,
     section,
@@ -309,15 +313,16 @@ export function VideoCatalog(props: {
     });
   });
 
-  const siteSwipe = createHorizontalSwipe({
-    enabled: () => isMobile,
-    count: () => SITES.length,
-    index: siteIndex,
-    onIndexChange: (index) => {
-      const target = SITES[index];
-      if (target && target !== catalog.site()) catalog.selectSite(target);
-    },
-  });
+  function previewSite(index: number) {
+    const target = SITES[index];
+    if (searchHint()) return <EmptyState title="搜索视频" description={`输入关键词搜索${siteLabel(target)}视频，或粘贴作品链接。`} icon="search" />;
+    const cached = () => catalog.recommendation(target);
+    return (
+      <If when={view() === "browse" && cached().items.length > 0} else={<VideoCardSkeletonGrid />}>
+        <VideoCardGrid state={cached} showPortraitTag onOpen={props.onOpen} reveal={{ claim: () => undefined }} />
+      </If>
+    );
+  }
 
   return (
     <View testID="video-catalog" style={navigation?.style} class="relative min-h-0 flex-1">
@@ -444,7 +449,9 @@ export function VideoCatalog(props: {
           <VideoSearchFiltersBar filters={catalog.filters()} onChange={catalog.changeFilters} />
         </If>
 
-        <View {...siteSwipe} style={results()} class={`min-h-0 flex-1 flex-col gap-3 overflow-hidden ${isMobile ? "-mr-4" : "-mr-[30px]"}`}>
+        <SwipePages index={siteIndex()} count={SITES.length} transition={results} preview={previewSite}
+          onIndexChange={(index) => catalog.selectSite(SITES[index])} class={isMobile ? "-mx-4" : "-mr-[30px] overflow-hidden"}
+          contentClass={isMobile ? "gap-3 pl-4" : "gap-3"}>
           <If when={searchHint()}>
             <EmptyState
               testID="video-search-hint"
@@ -552,7 +559,7 @@ export function VideoCatalog(props: {
               )}
             </Each>
           </If>
-        </View>
+        </SwipePages>
 
       </View>
     </View>

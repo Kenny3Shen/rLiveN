@@ -19,7 +19,7 @@ import {
   type CollectionFilterHeaderEntry,
   type CollectionFilterHeaderSlot,
 } from "../ui";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePage, SwipePages } from "../ui/SwipePages";
 import { createTabTransition } from "../ui/motion";
 import { browseWidthClass } from "../ui/styles";
 import { AnchorFollowPage } from "./AnchorFollowPage";
@@ -63,17 +63,19 @@ export function FollowPage(props: {
     props.onMobilePlayerChange?.(active);
   }
   const downloads = Downloads();
-  const headerFilter = signal<CollectionFilterHeaderEntry | null>(null);
-  const filterHeaderSlot: CollectionFilterHeaderSlot = {
-    register(entry) {
-      headerFilter.set(entry);
-      return () => {
-        if (headerFilter() === entry) headerFilter.set(null);
-      };
-    },
-  };
   const tabs = computed(() => sections.filter((section) => section.id !== "video" || props.video));
   const current = computed(() => sections.find((section) => section.categories.some((view) => view === props.view))!);
+  const filters = sections.map(() => signal<CollectionFilterHeaderEntry | null>(null));
+  const headerFilter = () => filters[sections.indexOf(current())]();
+  function filterSlot(section: typeof sections[number]): CollectionFilterHeaderSlot {
+    const filter = filters[sections.indexOf(section)];
+    return {
+      register(entry) {
+        filter.set(entry);
+        return () => { if (filter() === entry) filter.set(null); };
+      },
+    };
+  }
   const categories = computed(() => current().categories.filter((view) => {
     if (view === "recording" || view === "iptv-recording") return Boolean(props.recording);
     if (view === "downloads") return Boolean(props.downloads);
@@ -84,12 +86,6 @@ export function FollowPage(props: {
     if (section !== current()) props.onViewChange(section.id);
   }
   const tabIndex = () => tabs().indexOf(current());
-  const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && !playing(),
-    count: () => tabs().length,
-    index: tabIndex,
-    onIndexChange: (index) => selectTab(tabs()[index]),
-  });
   const tabTransition = createTabTransition(() => props.view, () => [tabIndex(), categories().indexOf(props.view)]);
 
   return (
@@ -156,28 +152,40 @@ export function FollowPage(props: {
         </If>
       </If>
 
-      <CollectionFilterHeader.Provider value={isMobile ? filterHeaderSlot : undefined}>
-        <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition()} class="min-h-0 flex-1 flex-col">
-          <If when={props.view === "anchors"}>
-            <AnchorFollowPage
-              api={props.follows}
-              recording={props.recording}
-              prefetch={props.prefetch}
-              onOpenRoom={props.onOpenRoom}
-              initialState={props.initialState}
-              onBrowse={props.onBrowseLive}
-              onOpenHistory={props.onOpenHistory}
-            />
-          </If>
-          <If when={props.view === "video"}>{() => props.video?.()}</If>
-          <If when={props.view === "favorites"}>{() => props.favorites?.()}</If>
-          <If when={props.view === "downloads"}>{() => props.downloads?.(onPlayingChange)}</If>
-          <If when={props.view === "iptv"}>{() => props.iptv(onPlayingChange)}</If>
-          <If when={props.view === "recording" || props.view === "iptv-recording" ? props.recording : undefined}>
-            {(recording) => <RecordingsPage controller={recording()} source={props.view === "iptv-recording" ? "iptv" : "live"} onPlayingChange={onPlayingChange} />}
-          </If>
-        </View>
-      </CollectionFilterHeader.Provider>
+      <SwipePages index={tabIndex()} count={tabs().length} enabled={!playing()} transition={tabTransition}
+        onIndexChange={(index) => selectTab(tabs()[index])}>
+        <Each of={tabs()} key={(section) => section.id}>
+          {(section, index) => {
+            const selected = () => section() === current();
+            const view = () => selected() ? props.view : section().id;
+            const slot = isMobile ? filterSlot(section()) : undefined;
+            return (
+              <SwipePage index={index()}>
+                <CollectionFilterHeader.Provider value={slot}>
+                  <If when={view() === "anchors"}>
+                    <AnchorFollowPage
+                      api={props.follows}
+                      recording={props.recording}
+                      prefetch={selected() ? props.prefetch : undefined}
+                      onOpenRoom={props.onOpenRoom}
+                      initialState={selected() ? props.initialState : undefined}
+                      onBrowse={props.onBrowseLive}
+                      onOpenHistory={props.onOpenHistory}
+                    />
+                  </If>
+                  <If when={view() === "video"}>{() => props.video?.()}</If>
+                  <If when={view() === "favorites"}>{() => props.favorites?.()}</If>
+                  <If when={view() === "downloads"}>{() => props.downloads?.(onPlayingChange)}</If>
+                  <If when={view() === "iptv"}>{() => props.iptv((active) => { if (selected()) onPlayingChange(active); })}</If>
+                  <If when={view() === "recording" || view() === "iptv-recording" ? props.recording : undefined}>
+                    {(recording) => <RecordingsPage controller={recording()} source={view() === "iptv-recording" ? "iptv" : "live"} onPlayingChange={onPlayingChange} />}
+                  </If>
+                </CollectionFilterHeader.Provider>
+              </SwipePage>
+            );
+          }}
+        </Each>
+      </SwipePages>
     </View>
   );
 }

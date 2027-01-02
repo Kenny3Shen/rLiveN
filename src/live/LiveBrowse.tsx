@@ -29,7 +29,7 @@ import { CoverLabels } from "../ui/CoverLabels";
 import { browseWidthClass, popupClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePages } from "../ui/SwipePages";
 import { LiveCategoryBar, LiveCategoryCatalog } from "./LiveCategories";
 import { LiveSearchBar } from "./LiveSearchBar";
 import { createLiveCoverSource } from "./liveCoverSource";
@@ -121,8 +121,8 @@ function LiveRoomResults(props: {
   rooms: LiveRoomItem[];
   reveal: CollectionMotion;
   failedCovers: () => ReadonlySet<string>;
-  onCoverError: (room: LiveRoomItem) => void;
-  onOpenRoom: (room: LiveRoomItem, image?: RoomImage) => void;
+  onCoverError?: (room: LiveRoomItem) => void;
+  onOpenRoom?: (room: LiveRoomItem, image?: RoomImage) => void;
   lookupRoom?: LiveApi["lookupRoom"];
   follows?: AnchorFollowApi;
   preview?: LiveRoomPreviewApi;
@@ -131,7 +131,7 @@ function LiveRoomResults(props: {
   onScroll?: (offset: number) => void;
   onLoadMore?: () => void;
   refreshing: boolean;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   refreshDisabled: boolean;
   footer?: JSX.Element;
 }) {
@@ -286,8 +286,8 @@ function LiveRoomResults(props: {
               failed={() => props.failedCovers().has(coverKey(props.siteId, room()))}
               onPreviewEnter={startPreview}
               onPreviewLeave={stopPreview}
-              onCoverError={() => props.onCoverError(room())}
-              onOpen={(image) => props.onOpenRoom(room(), image)}
+              onCoverError={() => props.onCoverError?.(room())}
+              onOpen={(image) => props.onOpenRoom?.(room(), image)}
               actions={cardActions}
             />
           </CollectionRevealItem>
@@ -379,8 +379,8 @@ export function LiveBrowse(props: {
   view: () => LiveBrowseView;
   search: () => LiveSearchForm;
   onOpenSearch: () => void;
-  state: () => BrowseSnapshot;
-  kind: () => LiveResultKind;
+  state: (site?: LiveSiteId) => BrowseSnapshot;
+  kind: (site?: LiveSiteId) => LiveResultKind;
   directory: () => CategoryDirectory;
   selectedCategory: () => LiveSubCategory | null;
   scrollTop: (site: LiveSiteId, kind: LiveResultKind) => number;
@@ -412,7 +412,8 @@ export function LiveBrowse(props: {
   onScroll: (site: LiveSiteId, kind: LiveResultKind, revision: number, offset: number) => void;
 }) {
   const siteLabel = () => LIVE_SITE_LABELS[props.siteId()];
-  const siteIndex = () => orderedLiveSites(props.sites()).findIndex((site) => site.id === props.siteId());
+  const sites = computed(() => orderedLiveSites(props.sites()));
+  const siteIndex = () => sites().findIndex((site) => site.id === props.siteId());
   const strip = computed(() => liveCategoryChips(props.directory().items, props.selectedCategory()));
   const categoryKey = () => {
     const selected = props.selectedCategory();
@@ -486,15 +487,25 @@ export function LiveBrowse(props: {
     });
   }
 
-  const siteSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && props.active() && hasBrowsableSites() && props.view() !== "catalog",
-    count: () => orderedLiveSites(props.sites()).length,
-    index: siteIndex,
-    onIndexChange: (index) => {
-      const target = orderedLiveSites(props.sites())[index];
-      if (target && target.id !== props.siteId()) props.onSiteChange(target.id);
-    },
-  });
+  function previewSite(index: number) {
+    const site = sites()[index];
+    if (!site) return null;
+    const kind = props.kind(site.id);
+    const current = props.state(site.id);
+    const query = props.search();
+    if (kind === "search" && (!query.keyword || !liveSiteCapabilities(site.id).keywordSearch)) {
+      return <EmptyState icon="search" title={searchInputPlaceholder(site.id)} />;
+    }
+    if (!current.rooms.length || (kind === "search" && (current.keyword !== query.keyword ||
+      current.scope !== query.scope || current.statusFilter !== query.statusFilter))) {
+      return <LiveRoomSkeleton testID={`live-swipe-preview-${site.id}`} accessibilityLabel={site.label} />;
+    }
+    return (
+      <LiveRoomResults active={() => false} siteId={site.id} label={site.label} rooms={current.rooms}
+        reveal={{ claim: () => undefined }} failedCovers={props.failedCovers} scrollTop={props.scrollTop(site.id, kind)}
+        refreshing={false} refreshDisabled />
+    );
+  }
 
   return (
     <View testID="live-browse" class="relative min-h-0 flex-1 overflow-hidden">
@@ -659,12 +670,12 @@ export function LiveBrowse(props: {
 
       </View>
 
-      <View
-        {...siteSwipe}
-        style={tabTransition()}
+      <SwipePages
+        index={siteIndex()} count={sites().length} enabled={props.active() && hasBrowsableSites() && !catalogOpen()}
+        transition={tabTransition} onIndexChange={(index) => props.onSiteChange(sites()[index].id)} preview={previewSite}
         testID="live-swipe-area"
-        class={`${browseWidthClass} min-h-0 flex-1 flex-col gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
-        classList={{ hidden: compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites()) }}
+        class={browseWidthClass} contentClass={`gap-3 ${isMobile ? "px-4 pb-4" : "pt-3 pb-5 pl-5 pr-[30px]"}`}
+        hidden={compactSearch() || (!isMobile && catalogOpen() && hasBrowsableSites())}
       >
         <If when={!isMobile && hasBrowsableSites() && searchOpen() && !hasQuery()}>
           <View class="mt-5 min-h-56 items-center justify-center gap-2" accessibilityLiveRegion="polite">
@@ -819,7 +830,7 @@ export function LiveBrowse(props: {
             }
           />
         </If>
-      </View>
+      </SwipePages>
     </View>
   );
 }

@@ -12,7 +12,7 @@ import { DanmakuFilterSettingsSection } from "../settings/DanmakuFilterSettingsS
 import { VideoDubbingSettingsSection } from "../settings/VideoDubbingSettingsSection";
 import { Button, FeedbackToasts, Icon, IconButton, MediaActionTile, mediaIconSize, SwapIcon } from "../ui";
 import { createDrawerMotion, createEntrance, createTabTransition, spinMotion } from "../ui/motion";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePage, SwipePages } from "../ui/SwipePages";
 import { ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator, MediaPanel, MediaPopoverOption } from "../ui/MediaPopup";
 import { MediaSelect } from "../ui/MediaSelect";
@@ -594,16 +594,6 @@ function VideoPartPlayback(props: {
 
   const canDownload = () => kind !== "acfun" && lease.state() === "ready";
   const sidebarTabIndex = () => SIDEBAR_TABS.findIndex((tab) => tab.id === props.panel);
-  const sidebarSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && props.sidebar && !commentDialogOpen() && !filterOpen(),
-    count: () => SIDEBAR_TABS.length,
-    index: sidebarTabIndex,
-    direction: () => (isMobile && !mobilePortrait() && props.panel === "related" ? "left" : undefined),
-    onIndexChange: (index) => {
-      const target = SIDEBAR_TABS[index];
-      if (target && target.id !== props.panel) props.onPanel(target.id);
-    },
-  });
   const sidebarTabTransition = createTabTransition(() => props.panel, sidebarTabIndex);
 
   cleanup(() => {
@@ -780,14 +770,17 @@ function VideoPartPlayback(props: {
         <If when={(isMobile && !mobilePortrait()) || props.sidebar}>
           <VideoSidebarFrame visible={props.sidebar} onClose={props.onSidebar} settings={props.panel === "settings"} canCloseSwipe={props.panel === "related"}>
             <VideoSidebarTabs panel={props.panel} onPanel={props.onPanel} onClose={props.onSidebar} commentCount={work.commentCount} danmakuCount={danmaku.items().length || undefined} />
-            <View {...sidebarSwipe} panActivation={sidebarSwipe.panActivation} style={sidebarTabTransition()} class="min-h-0 flex-1 flex-col">
-              <View class="min-h-0 flex-1" style={{ display: props.panel === "comments" ? "flex" : "none" }} accessibilityElementsHidden={props.panel !== "comments"}>
+            <SwipePages index={sidebarTabIndex()} count={SIDEBAR_TABS.length} transition={sidebarTabTransition}
+              enabled={props.active && props.sidebar && !commentDialogOpen() && !filterOpen()}
+              direction={isMobile && !mobilePortrait() && props.panel === "related" ? "left" : undefined}
+              onIndexChange={(index) => props.onPanel(SIDEBAR_TABS[index].id)}>
+              <SwipePage index={1} keepMounted>
                 <VideoComments kind={kind} id={kind === "acfun" ? work.id : part.aid || work.id} onSeek={(seconds) => seek?.(seconds)} onDialogOpenChange={commentDialogOpen.set} />
-              </View>
-              <If when={props.panel === "danmaku"}>
+              </SwipePage>
+              <SwipePage index={2}>
                 <VideoDanmakuList danmaku={danmaku} clock={clock} onSeek={(seconds) => seek?.(seconds)} />
-              </If>
-              <If when={props.panel === "settings"}>
+              </SwipePage>
+              <SwipePage index={3}>
                 <FeedbackToasts>
                   <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-3">
                     <If when={platform.os === "windows"}>
@@ -797,16 +790,16 @@ function VideoPartPlayback(props: {
                     <DanmakuFilterSettingsSection compact video onSaved={danmaku.setFilter} onDialogOpenChange={filterOpen.set} />
                   </Scroll>
                 </FeedbackToasts>
-              </If>
-              <If when={props.panel === "related"}>
+              </SwipePage>
+              <SwipePage index={0}>
                 <VideoRelatedPanel work={work} part={part} kind={kind} stats={sidebarStats()} followed={followed()}
                   followDisabled={follows.loading() || follows.state() === "errored"} following={savingFollow()}
                   onFollow={() => void changeFollow()} onOpen={props.onOpen} onSelectPart={props.onSelectPart} onSelectCollectionPart={props.onSelectCollectionPart}
                   onSeek={(seconds) => seek?.(seconds)} onOpenUrl={openDescriptionLink}
                   partsOpen={props.partsOpen} collectionOpen={props.collectionOpen}
                   onPartsOpenChange={props.onPartsOpenChange} onCollectionOpenChange={props.onCollectionOpenChange} />
-              </If>
-            </View>
+              </SwipePage>
+            </SwipePages>
           </VideoSidebarFrame>
         </If>
       </View>

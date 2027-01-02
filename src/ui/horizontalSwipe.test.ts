@@ -1,5 +1,26 @@
 import { expect, test } from "nsh/test";
-import { adjacentSwipeIndex, horizontalSwipeAllowedStart, horizontalSwipeStep } from "./horizontalSwipe";
+import { adjacentSwipeIndex, horizontalSwipeAllowedStart, horizontalSwipeStep, singleSwipePointer, swipeTranslation } from "./horizontalSwipe";
+
+test("只有单指或单支笔能提交翻页，第二指加入后取消", () => {
+  expect(singleSwipePointer("touch", 1)).toBe(true);
+  expect(singleSwipePointer("pen", 1)).toBe(true);
+  expect(singleSwipePointer("touch", 2)).toBe(false);
+  expect(singleSwipePointer("mouse", 1)).toBe(false);
+});
+
+test("相邻页按面板实际宽度跟手，首尾只允许带阻尼的短距离拖动", () => {
+  const width = 360;
+  const middle = swipeTranslation(width, 1, 3);
+  expect(middle.outputRange).toEqual(middle.inputRange);
+  const first = swipeTranslation(width, 0, 3);
+  const last = swipeTranslation(width, 2, 3);
+  expect(first.outputRange[0]).toBe(-width);
+  expect(last.outputRange[4]).toBe(width);
+  expect(first.outputRange[4]).toBeGreaterThan(0);
+  expect(first.outputRange[4]).toBeLessThan(width / 4);
+  expect(last.outputRange[0]).toBe(-first.outputRange[4]);
+  expect(first.outputRange[3]).toBeGreaterThan(first.outputRange[4] / 3);
+});
 
 test("横滑按方向返回相邻页，短拖和斜向移动不切换", () => {
   const base = { dx: -60, dy: 0, velocityX: 0, surfaceWidth: 411 };

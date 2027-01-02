@@ -1,12 +1,4 @@
-import {
-  PanResponder,
-  platform,
-  safeArea,
-  windowSize,
-  type PanActivation,
-  type PanDirection,
-  type TouchProps,
-} from "nsh";
+import type { PointerType } from "nsh";
 
 export type HorizontalSwipeStep = -1 | 1;
 
@@ -16,12 +8,24 @@ const SWIPE_COMMIT_PROGRESS = 0.1;
 const SWIPE_FLING_VELOCITY = 480;
 const SWIPE_AXIS_RATIO = 1.25;
 const SWIPE_EDGE_GUTTER = 24;
-const SWIPE_ACTIVE_OFFSET = 18;
-const SWIPE_FAIL_OFFSET_Y = 12;
 
-export type HorizontalSwipeHandlers = TouchProps & {
-  panActivation?: PanActivation;
-};
+export const swipeActivation = { activeOffsetX: 14, failOffsetY: 12 } as const;
+
+export function singleSwipePointer(type: PointerType, count: number) {
+  return count === 1 && (type === "touch" || type === "pen");
+}
+
+export function swipeTranslation(width: number, index: number, count: number) {
+  const resistance = Math.min(width * 0.16, 64);
+  return {
+    inputRange: [-width, -width / 3, 0, width / 3, width],
+    outputRange: [
+      ...(index < count - 1 ? [-width, -width / 3] : [-resistance, -resistance * 0.7]),
+      0,
+      ...(index > 0 ? [width / 3, width] : [resistance * 0.7, resistance]),
+    ],
+  };
+}
 
 export function horizontalSwipeStep(options: {
   dx: number;
@@ -53,8 +57,8 @@ export function horizontalSwipeAllowedStart(options: {
 }): boolean {
   const { originX, surfaceWidth } = options;
   if (!Number.isFinite(originX) || !Number.isFinite(surfaceWidth) || surfaceWidth <= 0) return false;
-  const left = Math.max(0, options.leftGutter ?? SWIPE_EDGE_GUTTER);
-  const right = Math.max(0, options.rightGutter ?? SWIPE_EDGE_GUTTER);
+  const left = Math.max(SWIPE_EDGE_GUTTER, options.leftGutter ?? 0);
+  const right = Math.max(SWIPE_EDGE_GUTTER, options.rightGutter ?? 0);
   return originX > left && originX < surfaceWidth - right;
 }
 
@@ -62,90 +66,4 @@ export function adjacentSwipeIndex(index: number, count: number, step: Horizonta
   if (!Number.isInteger(index) || !Number.isInteger(count) || index < 0 || index >= count) return null;
   const next = index + step;
   return next >= 0 && next < count ? next : null;
-}
-
-export function createHorizontalSwipe(options: {
-  enabled: () => boolean;
-  count: () => number;
-  index: () => number;
-  onIndexChange: (index: number) => void;
-  direction?: () => PanDirection | undefined;
-}): Partial<HorizontalSwipeHandlers> {
-  if (platform.desktop) return {};
-
-  let originX: number | null = null;
-  let originY: number | null = null;
-  let granted = false;
-
-  const responder = PanResponder.create({
-    onPanResponderGrant: (_event, gesture) => {
-      granted = false;
-      if (
-        originX === null ||
-        originY === null ||
-        gesture.numberActiveTouches !== 1 ||
-        !options.enabled()
-      ) return;
-      const surfaceWidth = windowSize().width;
-      const insets = safeArea();
-      granted = horizontalSwipeAllowedStart({
-        originX,
-        surfaceWidth,
-        leftGutter: Math.max(SWIPE_EDGE_GUTTER, insets.left + 8),
-        rightGutter: Math.max(SWIPE_EDGE_GUTTER, insets.right + 8),
-      });
-    },
-    onPanResponderRelease: (event, gesture) => {
-      const allowed = granted;
-      granted = false;
-      if (
-        !allowed ||
-        originX === null ||
-        originY === null ||
-        !options.enabled()
-      ) return;
-      const step = horizontalSwipeStep({
-        dx: event.pageX - originX,
-        dy: event.pageY - originY,
-        velocityX: gesture.vx,
-        surfaceWidth: windowSize().width,
-      });
-      if (step === null) return;
-      const allowedDirection = options.direction?.();
-      if (allowedDirection === "left" && step !== 1) return;
-      if (allowedDirection === "right" && step !== -1) return;
-      const next = adjacentSwipeIndex(options.index(), options.count(), step);
-      if (next !== null) options.onIndexChange(next);
-    },
-    onPanResponderTerminate: () => {
-      granted = false;
-      originX = null;
-      originY = null;
-    },
-    onShouldBlockNativeResponder: () => granted,
-  });
-
-  const baseActivation: PanActivation = {
-    activeOffsetX: SWIPE_ACTIVE_OFFSET,
-    failOffsetY: SWIPE_FAIL_OFFSET_Y,
-  };
-
-  return {
-    ...responder.panHandlers,
-    get panActivation(): PanActivation | undefined {
-      if (!options.enabled()) return undefined;
-      const dir = options.direction?.();
-      return dir ? { ...baseActivation, direction: dir } : baseActivation;
-    },
-    onTouchStartCapture: (event) => {
-      granted = false;
-      if (event.touches.length !== 1 || (event.pointerType !== "touch" && event.pointerType !== "pen")) {
-        originX = null;
-        originY = null;
-        return;
-      }
-      originX = event.pageX;
-      originY = event.pageY;
-    },
-  };
 }

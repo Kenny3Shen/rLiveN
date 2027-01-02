@@ -2,7 +2,7 @@ import { Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { FollowButton, Icon, IconButton } from "../ui";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePages } from "../ui/SwipePages";
 import { colorMotion, createDrawerMotion, createSidebarReveal, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { formatOnline, LIVE_SITE_LABELS } from "./liveModel";
@@ -41,16 +41,6 @@ export function LiveRoomSidebar(props: {
     onClose: () => props.onClose?.(),
   }) : undefined;
   const tabIndex = () => roomTabs.findIndex((tab) => tab.id === props.tab);
-  const tabSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && props.visible && !overlayOpen(),
-    count: () => roomTabs.length,
-    index: tabIndex,
-    direction: () => (mode() === "drawer" && props.tab === "chat" ? "left" : undefined),
-    onIndexChange: (index) => {
-      const target = roomTabs[index];
-      if (target && target.id !== props.tab) props.onSelect(target.id);
-    },
-  });
   const transition = RoomTransition();
   const tabTransition = createTabTransition(() => props.tab, tabIndex);
   const clip = () => transition?.moving() && transition.current()?.avatar ? "" : "overflow-hidden";
@@ -125,7 +115,11 @@ export function LiveRoomSidebar(props: {
               />
             </If>
           </View>
-          <View {...tabSwipe} panActivation={tabSwipe.panActivation} style={tabTransition()} class="relative min-h-0 min-w-0 flex-1 overflow-hidden">{props.children}</View>
+          <SwipePages class="overflow-hidden" index={tabIndex()} count={roomTabs.length} transition={tabTransition}
+            enabled={props.visible && !overlayOpen()} direction={mode() === "drawer" && props.tab === "chat" ? "left" : undefined}
+            onIndexChange={(index) => props.onSelect(roomTabs[index].id)}>
+            {props.children}
+          </SwipePages>
         </View>
         <If when={overlayOpen()}>
           {() => {

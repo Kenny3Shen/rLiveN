@@ -18,6 +18,7 @@ import { browseWidthClass, filterTriggerClass, searchFrameClass } from "../ui/st
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
+  type IptvAvailabilityState,
 } from "../features/iptv/availability";
 import {
   DEFAULT_PLAYLIST_SOURCE,
@@ -32,7 +33,7 @@ import { IptvPlayer } from "./IptvPlayer";
 import { createIptvFavoritesSession } from "./iptvFavoritesSession";
 import type { IptvPageProps } from "./types";
 import { isMobile } from "../shell/device";
-import { createHorizontalSwipe } from "../ui/horizontalSwipe";
+import { SwipePages } from "../ui/SwipePages";
 import {
   createIptvBrowseSession,
   type IptvBrowseMode,
@@ -169,8 +170,13 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     }
   }
 
+  const previews = new Map<string, readonly IptvChannel[]>();
+
   function selectSource(next: PlaylistSource) {
     batch(() => {
+      if (isMobile && source().id !== "custom" && playlistChannels().length) {
+        previews.set(source().id, playlistChannels().slice(0, CHANNEL_SKELETONS.length));
+      }
       if (!session.selectSource(next)) return;
       favorites.selectSource();
       closeChannel();
@@ -179,15 +185,20 @@ export function IptvPage(props: IptvPageIntegrationProps) {
     });
   }
 
-  const channelSourceSwipe = createHorizontalSwipe({
-    enabled: () => isMobile && activeChannel() === null && sources().length > 1,
-    count: () => sources().length,
-    index: sourceIndex,
-    onIndexChange: (index) => {
-      const next = sources()[index];
-      if (next !== undefined) selectSource(next);
-    },
-  });
+  function previewSource(index: number) {
+    const target = sources()[index];
+    if (!target) return null;
+    const items = previews.get(target.id);
+    if (!items) return <IptvLoading testID={`iptv-swipe-preview-${target.id}`} />;
+    const unchecked = new Map<string, IptvAvailabilityState>();
+    return (
+      <View class="grid gap-2.5 pl-px pt-px" style={{ gridTemplateColumns: `repeat(${collectionColumns()}, minmax(0, 1fr))` }}>
+        <Each of={items}>
+          {(channel) => <IptvChannelCard channel={channel} availability={() => unchecked} onOpen={openChannel} />}
+        </Each>
+      </View>
+    );
+  }
 
   function selectBrowseMode(next: IptvBrowseMode) {
     if (favoritesApi === undefined || next === effectiveBrowseMode()) return;
@@ -325,7 +336,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
             />
           </If>
 
-          <View style={sourceTransition()} class={`${browseWidthClass} min-h-0 flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
+          <View class={`${browseWidthClass} min-h-0 flex-1 gap-3 ${isMobile ? "flex-col px-3 pb-4 pt-2" : "flex-row gap-4 px-5 pb-5 pt-5"}`}>
             <CollectionFilters
               label="IPTV 筛选与分组"
               triggerTestID="iptv-filters-toggle"
@@ -456,7 +467,9 @@ export function IptvPage(props: IptvPageIntegrationProps) {
               </If>
             </CollectionFilters>
 
-            <View {...channelSourceSwipe} testID="iptv-channel-results" class="min-w-0 flex-1 flex-col gap-2">
+            <SwipePages testID="iptv-channel-results" index={sourceIndex()} count={sources().length} enabled={!activeChannel()}
+              onIndexChange={(index) => selectSource(sources()[index])} transition={sourceTransition} preview={previewSource}
+              class={isMobile ? "-mx-3" : undefined} contentClass={isMobile ? "gap-2 px-3" : "gap-2"}>
               <If when={isMobile && !!filterSummary()}>
                 <Text class="truncate text-sm font-medium text-primary">{filterSummary()}</Text>
               </If>
@@ -582,7 +595,7 @@ export function IptvPage(props: IptvPageIntegrationProps) {
                   )}
                 </RefreshList>
               </If>
-            </View>
+            </SwipePages>
           </View>
           <View class="absolute bottom-5 right-5 z-10 gap-1">
             <FloatingAction

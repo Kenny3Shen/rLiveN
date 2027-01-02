@@ -57,8 +57,9 @@ export function createPageTransition() {
   };
 }
 
-export function createTabTransition(active: () => unknown, position: () => number | readonly number[]): () => ViewStyle {
+export function createTabTransition(active: () => unknown, position: () => number | readonly number[]) {
   const progress = createAnimatedValue(1);
+  let swipedTo: number | undefined;
   const fromRight = progress.interpolate({ inputRange: [0, 1], outputRange: [motionDistance.tab, 0] });
   const fromLeft = fromRight.mul(-1);
   const slideOpacity = progress.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] });
@@ -69,6 +70,7 @@ export function createTabTransition(active: () => unknown, position: () => numbe
     const path = typeof index === "number" ? [index] : index;
     if (reduceMotion() || !last) return { key, path, direction: 0, animate: false };
     if (key === last.key) return { ...last, path, animate: false };
+    if (path[0] === swipedTo) return { key, path, direction: 0, animate: false };
     const level = path.findIndex((value, depth) => value !== last.path[depth]);
     const slide = level >= 0 && path[level] >= 0 && last.path[level] >= 0 && untracked(tabTransitionPreference) === "slide";
     const direction = slide ? Math.sign(path[level] - last.path[level]) : 0;
@@ -84,11 +86,18 @@ export function createTabTransition(active: () => unknown, position: () => numbe
       easing: Easing.out(Easing.cubic),
     });
   });
-  return () => {
+  function style(): ViewStyle {
     const { direction } = change();
     if (!direction) return { opacity: progress };
     return { opacity: slideOpacity, translate: [direction > 0 ? fromRight : fromLeft, 0] };
-  };
+  }
+  return Object.assign(style, {
+    finishSwipe(index: number) {
+      progress.set(1);
+      swipedTo = index;
+      queueMicrotask(() => { swipedTo = undefined; });
+    },
+  });
 }
 
 export function createSidebarReveal(visible: () => boolean): ViewStyle {

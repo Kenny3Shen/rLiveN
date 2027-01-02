@@ -55,8 +55,8 @@ export function createLiveBrowseSession(api: LiveApi, startup?: StartupRead) {
   const directories = signal<Partial<Record<LiveSiteId, CategoryDirectory>>>({});
   const selections = signal<Partial<Record<LiveSiteId, LiveSubCategory | null>>>({});
   const selectedCategory = () => selections()[siteId()] ?? null;
-  const resultKind = (): LiveResultKind => view() === "search" ? "search" : selectedCategory() ? "category" : "browse";
-  const currentResults = () => results[resultKind()]()[siteId()];
+  const resultKind = (site = siteId()): LiveResultKind => view() === "search" ? "search" : selections()[site] ? "category" : "browse";
+  const currentResults = (site = siteId()) => results[resultKind(site)]()[site];
   const failedCovers = signal<ReadonlySet<string>>(new Set());
   const defaultSaveFailed = signal(false);
   let canSaveDefault = false;
