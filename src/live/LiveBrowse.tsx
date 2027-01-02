@@ -26,7 +26,7 @@ import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } f
 import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
 import { CoverLabels } from "../ui/CoverLabels";
-import { browseWidthClass, popupClass } from "../ui/styles";
+import { browseWidthClass, popupClass, skeletonGridClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
 import { SwipePages } from "../ui/SwipePages";
@@ -99,12 +99,15 @@ function LiveRoomSkeleton(props: { testID: string; accessibilityLabel: string })
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityLiveRegion="polite"
-      class={`grid px-px ${isMobile ? "gap-x-2 gap-y-3" : "gap-x-3 gap-y-4"}`}
+      class={`${skeletonGridClass} ${isMobile ? "gap-x-2 gap-y-3" : "gap-x-3 gap-y-4"}`}
       style={{ gridTemplateColumns: `repeat(${roomGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
-        {() => (
-          <View class={`${skeletonMotion} flex-col overflow-hidden bg-card ring-1 ring-border-subtle rounded-(--radius-card)`}>
+        {(index) => (
+          <View
+            testID={`${props.testID}-card-${index()}`}
+            class={`${skeletonMotion} flex-col overflow-hidden bg-card ring-1 ring-border-subtle rounded-(--radius-card)`}
+          >
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
             <CoverCardCaptionSkeleton live />
           </View>

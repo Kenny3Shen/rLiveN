@@ -28,7 +28,7 @@ import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
 import { CoverLabels } from "../ui/CoverLabels";
-import { browseWidthClass } from "../ui/styles";
+import { browseWidthClass, skeletonGridClass } from "../ui/styles";
 import { formatOnline } from "../live/liveModel";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
@@ -709,12 +709,15 @@ export function VideoCardSkeletonGrid(props: { columns?: number }) {
       testID="video-cards-loading"
       accessibilityLabel="正在加载视频"
       accessibilityLiveRegion="polite"
-      class={`grid pl-px ${isMobile ? "gap-x-2 gap-y-3 pr-4" : "gap-x-3 gap-y-4 pr-[30px]"}`}
+      class={`${skeletonGridClass} ${isMobile ? "gap-x-2 gap-y-3 pr-4" : "gap-x-3 gap-y-4 pr-[30px]"}`}
       style={{ gridTemplateColumns: `repeat(${props.columns ?? videoGridColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={SKELETON_ITEMS}>
-        {() => (
-          <View class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}>
+        {(index) => (
+          <View
+            testID={`video-cards-loading-card-${index()}`}
+            class={`${skeletonMotion} flex-col overflow-hidden rounded-[16.8px] bg-card ring-1 ring-border-subtle`}
+          >
             <View class="w-full bg-muted" style={{ aspectRatio: "16 / 9" }} />
             {isMobile ? <CoverCardCaptionSkeleton /> : (
               <View class="gap-2 px-2 pb-2.5 pt-2">

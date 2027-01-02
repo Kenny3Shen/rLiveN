@@ -56,6 +56,22 @@ async function openMobilePage(
   });
 }
 
+test("手机直播骨架在横竖屏保持实际卡片尺寸", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])), { browseDelay: 2_000 });
+  const skeleton = "id:live-browse-loading-card-0";
+  const card = "id:live-room-card-bilibili-bilibili-1";
+  await app.waitFor(skeleton);
+  await app.setViewport(360, 780);
+  const portrait = app.layout(skeleton);
+  await app.setViewport(780, 360);
+  const landscape = app.layout(skeleton);
+  await app.clock!.fastForward(2_000);
+  await app.waitFor(card);
+  expect(app.layout(card)).toEqual(landscape);
+  await app.setViewport(360, 780);
+  expect(app.layout(card)).toEqual(portrait);
+});
+
 test("启动缓存先展示并与推荐请求并行，分类在列表出现后加载", async () => {
   const app = await openPage(
     settingsModule(async () => preferences("bilibili", [])),

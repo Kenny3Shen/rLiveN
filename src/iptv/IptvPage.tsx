@@ -14,7 +14,7 @@ import {
 import { Input, type ScrollbarTheme } from "nsh/base";
 import { Button, collectionColumns, CollectionFilters, CollectionOption, EmptyState, FloatingAction, Icon, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList, Select } from "../ui";
 import { createTabTransition, skeletonMotion } from "../ui/motion";
-import { browseWidthClass, filterTriggerClass, searchFrameClass } from "../ui/styles";
+import { browseWidthClass, filterTriggerClass, searchFrameClass, skeletonGridClass } from "../ui/styles";
 import {
   iptvCheckIdentity,
   type IptvAvailabilityFilter,
@@ -641,7 +641,7 @@ function IptvLoading(props: { testID?: string }) {
       testID={props.testID ?? "iptv-loading"}
       accessibilityLabel="正在载入 IPTV 频道"
       accessibilityLiveRegion="polite"
-      class="grid gap-2.5"
+      class={`${skeletonGridClass} gap-2.5`}
       style={{ gridTemplateColumns: `repeat(${collectionColumns()}, minmax(0, 1fr))` }}
     >
       <Each of={CHANNEL_SKELETONS}>

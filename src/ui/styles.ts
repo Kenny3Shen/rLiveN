@@ -3,6 +3,7 @@ import { isMobile } from "../shell/device";
 import { colorMotion } from "./motion";
 
 export const browseWidthClass = isMobile ? "mx-auto w-full max-w-[1600px]" : "w-full";
+export const skeletonGridClass = "grid w-full min-h-0 flex-1 auto-rows-max overflow-hidden pl-px pt-px";
 export const coverTitleClass = "text-(length:--text-cover-title) font-medium leading-snug";
 export const coverTitleHeight = () => isMobile ? 2 * Math.ceil(18 * fontScale()) : undefined;
 export const listCardTitleClass = isMobile ? coverTitleClass : "text-sm font-medium";

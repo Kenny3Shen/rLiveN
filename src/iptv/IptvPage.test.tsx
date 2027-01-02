@@ -167,7 +167,11 @@ test("手机频道结果区横滑切换频道源，首尾不循环", async () =>
   await app.waitFor("text:新闻直播");
   await app.waitFor("id:iptv-channel-results");
 
-  await app.drag("id:iptv-channel-results", { x: -160, y: 0 });
+  await app.dragAndHold("id:iptv-channel-results", { x: -160, y: 0 });
+  const preview = app.layout("id:iptv-swipe-preview-mainland")!;
+  const card = app.layout("id:iptv-channel-card-news")!;
+  expect(preview.x + preview.width).toBe(card.x + card.width);
+  await app.drop();
   await app.waitUntil(() => calls().includes("load:https://iptv-org.github.io/iptv/countries/cn.m3u"));
   expect(app.accessibility("id:iptv-source-mainland")?.selected).toBe(true);
 

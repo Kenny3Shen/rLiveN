@@ -223,6 +223,8 @@ test("相关视频右键屏蔽 UP 主只更新推荐，不切换当前播放", a
 });
 
 test("手机大字号视频卡片的长短标题共用两行高度，署名对齐", async () => {
+  let release!: () => void;
+  const loading = new Promise<void>((resolve) => { release = resolve; });
   const card = { kind: "ugc", id: "BV1", siteId: "bilibili", title: "示例", author: "作者甲", duration: 60, cover: "" };
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, fontScale: 1.5, reducedMotion: true,
@@ -230,12 +232,16 @@ test("手机大字号视频卡片的长短标题共用两行高度，署名对�
     modules: { "rlive-native": {
       ...modules["rlive-native"],
       "Settings.getVideoRecommendApi": async () => "app",
-      "Video.browse": async () => ({
+      "Video.browse": () => loading.then(() => ({
         items: [{ ...card, duration: 3661, playCount: 12345 }, { ...card, id: "BV2", title: "长标题".repeat(12), author: "作者乙" }], hasMore: false,
-      }),
+      })),
     } },
   });
+  await app.waitFor("id:video-cards-loading-card-0");
+  const skeleton = app.layout("id:video-cards-loading-card-0");
+  release();
   await app.waitFor("text:作者乙");
+  expect(app.layout("label:打开 示例")).toEqual(skeleton);
   expect(app.spanStyle("text:示例")).toMatchObject({ fontSize: 19.5, fontWeight: 500 });
   expect(app.layout("text:示例")!.height).toBe(54);
   expect(app.spanStyle("text:作者甲").fontSize).toBe(18);
