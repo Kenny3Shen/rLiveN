@@ -251,10 +251,7 @@ export function VideoShorts(props: {
     else commitStep(direction);
   }
 
-  const currentFollowed = () => {
-    const mid = card()?.authorId;
-    return Boolean(mid && followedIds().has(mid));
-  };
+  const followed = (item: VideoCard) => Boolean(item.authorId && followedIds().has(item.authorId));
 
   return (
     <View
@@ -283,6 +280,7 @@ export function VideoShorts(props: {
         dialogOpen={popupOpen()}
         onDialogOpenChange={popup.set}
         onBack={back}
+        onOpenDetail={openDetail}
         onRetry={retry}
         onStep={commitStep}
         onStepReady={(fn) => { triggerStageStep = fn; }}
@@ -309,91 +307,83 @@ export function VideoShorts(props: {
             </View>
           </If>
         }
-        mediaInfo={
-          <If when={card()}>
-            <Each of={entries()} key={(item) => item.id}>
-              {(item) => <ShortsInfo item={item()} onOpenAuthor={() => openAuthor(item())} />}
-            </Each>
-          </If>
-        }
-        actionRail={
-          <If when={card()}>
-            {(item) => (
-              <ShortsActionRail>
-                <If when={!isMobile}>
-                  <ShortsRailButton
-                    icon="chevron-up"
-                    label="上一条短视频"
-                    tooltip="上一条短视频 (↑)"
-                    disabled={!feed.hasPrevious()}
-                    onPress={() => requestStep(-1)}
+        renderMediaInfo={(item) => <ShortsInfo item={item()} onOpenAuthor={() => openAuthor(item())} />}
+        renderActionRail={(item, current) => (
+          <ShortsActionRail>
+            <If when={!isMobile}>
+              <ShortsRailButton
+                icon="chevron-up"
+                label="上一条短视频"
+                tooltip="上一条短视频 (↑)"
+                disabled={!feed.hasPrevious()}
+                onPress={() => requestStep(-1)}
+              />
+              <ShortsRailButton
+                icon="chevron-down"
+                label="下一条短视频"
+                tooltip="下一条短视频 (↓)"
+                disabled={feed.waiting()}
+                onPress={() => requestStep(1)}
+              />
+            </If>
+            <View class={isMobile ? "relative items-center pb-8" : "relative mt-2 items-center pb-4"}>
+              <Button
+                variant="mediaPlain"
+                size="touchIcon"
+                testID="shorts-author-avatar"
+                accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
+                disabled={!item().authorId}
+                onPress={() => openAuthor(item())}
+                class="rounded-full"
+              >
+                <AnchorAvatar mediaOverlay class="size-8" testID="shorts-author-portrait" name={() => item().author} face={() => item().authorAvatar} />
+              </Button>
+              <If when={item().authorId}>
+                <Button
+                  variant="follow"
+                  size="iconXs"
+                  testID="shorts-follow-button"
+                  hitSlop={isMobile ? { left: 12, right: 12, bottom: 24 } : undefined}
+                  accessibilityLabel={followed(item()) ? `取消关注 ${item().author}` : `关注 ${item().author}`}
+                  selected={followed(item())}
+                  loading={current() && followBusy()}
+                  onPress={() => void toggleFollow(item())}
+                  class="absolute top-8 rounded-full"
+                >
+                  <SwapIcon
+                    name={current() && followBusy() ? "loader-circle" : followed(item()) ? "check" : "plus"}
+                    size={18}
+                    tone="follow-foreground"
+                    class={current() && followBusy() ? spinMotion : undefined}
                   />
-                  <ShortsRailButton
-                    icon="chevron-down"
-                    label="下一条短视频"
-                    tooltip="下一条短视频 (↓)"
-                    disabled={feed.waiting()}
-                    onPress={() => requestStep(1)}
-                  />
-                </If>
-                <View class={isMobile ? "relative items-center pb-8" : "relative mt-2 items-center pb-4"}>
-                  <Button
-                    variant="mediaPlain"
-                    size="touchIcon"
-                    testID="shorts-author-avatar"
-                    accessibilityLabel={item().authorId ? `查看 ${item().author} 的投稿` : item().author}
-                    disabled={!item().authorId}
-                    onPress={() => openAuthor(item())}
-                    class="rounded-full"
-                  >
-                    <AnchorAvatar mediaOverlay class="size-8" testID="shorts-author-portrait" name={() => item().author} face={() => item().authorAvatar} />
-                  </Button>
-                  <If when={item().authorId}>
-                    <Button
-                      variant="follow"
-                      size="iconXs"
-                      testID="shorts-follow-button"
-                      hitSlop={isMobile ? { left: 12, right: 12, bottom: 24 } : undefined}
-                      accessibilityLabel={currentFollowed() ? `取消关注 ${item().author}` : `关注 ${item().author}`}
-                      selected={currentFollowed()}
-                      loading={followBusy()}
-                      onPress={() => void toggleFollow(item())}
-                      class="absolute top-8 rounded-full"
-                    >
-                      <SwapIcon
-                        name={followBusy() ? "loader-circle" : currentFollowed() ? "check" : "plus"}
-                        size={18}
-                        tone="follow-foreground"
-                        class={followBusy() ? spinMotion : undefined}
-                      />
-                    </Button>
-                  </If>
-                </View>
-                <ShortsRailButton
-                  testID="shorts-comment-button"
-                  icon={comments() ? "x" : "message-circle"}
-                  count={item().commentCount}
-                  label={comments() ? "收起评论" : "查看评论"}
-                  selected={comments()}
-                  viewRef={(node) => { commentTrigger = node; }}
-                  onPress={() => comments() ? closeComments() : comments.set(true)}
-                />
-                <ShortsRailButton
-                  testID="shorts-share-button"
-                  icon="link-2"
-                  label="复制视频链接"
-                  onPress={() => void copyLink(item())}
-                />
-                <ShortsRailButton
-                  testID="shorts-detail-button"
-                  icon="external-link"
-                  label="打开视频详情"
-                  onPress={openDetail}
-                />
-              </ShortsActionRail>
-            )}
-          </If>
-        }
+                </Button>
+              </If>
+            </View>
+            <ShortsRailButton
+              testID="shorts-comment-button"
+              icon={comments() ? "x" : "message-circle"}
+              count={item().commentCount}
+              label={comments() ? "收起评论" : "查看评论"}
+              selected={comments()}
+              viewRef={(node) => { if (!isMobile) commentTrigger = node; }}
+              onPress={() => comments() ? closeComments() : comments.set(true)}
+            />
+            <ShortsRailButton
+              testID="shorts-share-button"
+              icon="link-2"
+              label="复制视频链接"
+              onPress={() => void copyLink(item())}
+            />
+            <If when={!isMobile}>
+              <ShortsRailButton
+                testID="shorts-detail-button"
+                icon="external-link"
+                label="打开视频详情"
+                onPress={openDetail}
+              />
+            </If>
+          </ShortsActionRail>
+        )}
         renderOverlay={(mediaClock) => (
           <If when={showDanmaku() && started() && props.active}>
             <Each of={entries()} key={(item) => item.id}>
@@ -492,7 +482,7 @@ function ShortsRailButton(props: {
 }
 
 function ShortsInfo(props: { item: VideoCard; onOpenAuthor: () => void }) {
-  const reveal = createEntrance("up");
+  const reveal = isMobile ? undefined : createEntrance("up");
   return (
     <View testID="shorts-info" class="max-w-xl gap-1.5" style={reveal}>
       <View class="flex-row flex-wrap items-center gap-2">
