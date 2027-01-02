@@ -1,4 +1,4 @@
-import { accentColor, signal, Storage, token } from "nsh";
+import { accentColor, platform, signal, Storage, token } from "nsh";
 import theme from "../../theme.json";
 import { relativeLuminance } from "../shared/color";
 
@@ -20,7 +20,8 @@ const selected = signal("default");
 const writeFailed = signal(false);
 let revision = 0;
 
-export const accentPreference = () => selected();
+export const systemAccentAvailable = () => platform.os === "windows" || (platform.os === "android" && accentColor() !== null);
+export const accentPreference = () => selected() === "system" && !systemAccentAvailable() ? "default" : selected();
 export const accentWriteFailed = () => writeFailed();
 
 export function normalizeAccentHex(value: string): string | null {
@@ -29,12 +30,14 @@ export function normalizeAccentHex(value: string): string | null {
 }
 
 function normalizePreference(value: string) {
-  return value === "windows" ? value : normalizeAccentHex(value) ?? "default";
+  if (value === "windows" && platform.os === "windows") return value;
+  if (value === "system" && platform.os === "android") return value;
+  return normalizeAccentHex(value) ?? "default";
 }
 
 export function resolvedAccentColor() {
   const value = selected();
-  if (value === "windows") return normalizeAccentHex(accentColor() ?? "");
+  if (value === "windows" || value === "system") return normalizeAccentHex(accentColor() ?? "");
   return value === "default" ? null : value;
 }
 

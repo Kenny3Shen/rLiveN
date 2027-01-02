@@ -1,6 +1,7 @@
 import { effect, platform, setTheme, signal, Storage } from "nsh";
 import type { Backdrop } from "nsh/desktop";
 import theme from "../../theme.json";
+import { isMobile } from "../shell/device";
 import { accentPalette, initializeAccentPreference, resolvedAccentColor } from "./accentColor";
 
 export const windowBackgrounds = [
@@ -41,7 +42,7 @@ function materialPalette(palette: typeof theme.cssVars.light) {
 }
 
 export function initializeWindowAppearance() {
-  if (platform.os !== "windows") return;
+  if (platform.os !== "windows" && !isMobile) return;
   let applied = false;
   effect(() => {
     const material = hasWindowBackdrop();
@@ -59,7 +60,7 @@ export function initializeWindowAppearance() {
     queueMicrotask(() => setTheme(appearance));
   });
   void initializeAccentPreference();
-  void initializeWindowBackdrop();
+  if (platform.os === "windows") void initializeWindowBackdrop();
 }
 
 async function initializeWindowBackdrop() {

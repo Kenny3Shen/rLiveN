@@ -1,4 +1,5 @@
 import { effect, platform, View } from "nsh";
+import { isMobile } from "../shell/device";
 import { useFeedback } from "../ui";
 import { setTabTransitionPreference, tabTransitionPreference, tabTransitionWriteFailed } from "../ui/tabTransitionPreference";
 import { SettingsChoiceButton } from "./SettingsChoiceButton";
@@ -47,10 +48,11 @@ export function AppearanceSettingsSection(props: { onDialogOpenChange: (open: bo
   return (
     <SettingsSectionFrame title="外观" testID="theme-settings">
       <SettingsRow
-        last={platform.os !== "windows"}
+        last={!isMobile && platform.os !== "windows"}
+        wrap={isMobile}
         title={<SettingsLabel title="亮暗模式" hint="可固定使用浅色或深色，也可跟随系统切换。" />}
         control={
-          <View class="flex-row items-center gap-1">
+          <View class="max-w-full flex-row flex-wrap items-center justify-end gap-1">
             {themeOptions.map(({ value, label, accessibilityLabel }) => (
               <SettingsChoiceButton
                 label={label}
@@ -63,8 +65,10 @@ export function AppearanceSettingsSection(props: { onDialogOpenChange: (open: bo
           </View>
         }
       />
-      <If when={platform.os === "windows"}>
+      <If when={isMobile || platform.os === "windows"}>
         <AccentColorSetting onDialogOpenChange={props.onDialogOpenChange} />
+      </If>
+      <If when={platform.os === "windows"}>
         <SettingsRow
           title="窗口背景"
           hint="Mica、Mica Alt 和亚克力需要 Windows 11 22H2 或更高版本，并开启系统透明效果。"

@@ -654,6 +654,74 @@ test("Windows 启动恢复强调色，调色板只在应用后保存", async () 
   expect(blue.x).toBeGreaterThanOrEqual(info.x + info.width);
 });
 
+test("手机强调色支持预设、自定义和重启恢复，不加载 Windows 窗口材质", async () => {
+  const key = "appearance.accentColor";
+  const start = async (storage: Record<string, string>) => {
+    const app = await open("./SettingsPage.test-entry.tsx", {
+      platform: "android", width: 360, height: 800, reducedMotion: true, modules: nativeModules(), storage,
+    });
+    await app.type("id:settings-search", "主题色");
+    await app.press("id:settings-open-appearance");
+    await app.waitFor("id:accent-custom");
+    return app;
+  };
+  const app = await start({ "appearance.windowBackground": "mica" });
+  expect(app.shows("id:window-background-mica")).toBe(false);
+  expect(app.shows("id:tab-transition-slide")).toBe(false);
+  expect(app.shows("id:accent-windows")).toBe(false);
+  const selection = () => app.viewStyle("id:theme-system")?.backgroundColor;
+  const original = selection();
+  expect(app.layout("id:accent-preset-F7630C")?.y).toBe(app.layout("id:accent-preset-0078D4")?.y);
+  expect(app.layout("id:accent-preset-69797E")?.y).toBe(app.layout("id:accent-preset-FFB900")?.y);
+  for (const color of ["0078D4", "69797E"]) {
+    const preset = "id:accent-preset-" + color;
+    const bounds = app.layout(preset)!;
+    expect(bounds.width).toBeGreaterThanOrEqual(48);
+    expect(bounds.height).toBeGreaterThanOrEqual(48);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
+    await app.press(preset);
+    expect(app.accessibility(preset)?.checked).toBe("true");
+    expect(app.storage()[key]).toBe("#" + color);
+  }
+  expect(selection()).not.toBe(original);
+  await app.press("id:accent-custom");
+  await app.clear("id:accent-hex");
+  await app.type("id:accent-hex", "#cc4411");
+  await app.press("id:accent-apply");
+  await app.waitUntil(() => app.storage()[key] === "#CC4411");
+  const restored = await start(app.storage());
+  expect(restored.accessibility("id:accent-custom")?.selected).toBe(true);
+  expect(restored.viewStyle("id:theme-system")?.backgroundColor).toBe(selection());
+  await restored.press("id:accent-custom");
+  expect(restored.value("id:accent-hex")).toBe("#CC4411");
+  await restored.press("id:accent-reset");
+  expect(restored.viewStyle("id:theme-system")?.backgroundColor).toBe(original);
+}, 15_000);
+
+test("手机强调色横屏输入时保留操作，系统返回只取消调色", async () => {
+  const app = await open("./SettingsPage.test-entry.tsx", {
+    platform: "ios", width: 360, height: 800, fontScale: 1.3, modules: nativeModules(),
+  });
+  await app.press("id:settings-open-appearance");
+  await app.waitFor("id:accent-custom");
+  expect(app.shows("id:accent-system")).toBe(false);
+  await app.press("id:accent-preset-E81123");
+  await app.press("id:accent-custom");
+  await app.waitFor("id:accent-hex");
+  await app.setViewport(800, 360);
+  await app.setKeyboardHeight(230);
+  for (const id of ["accent-hex", "accent-cancel", "accent-apply"]) {
+    const bounds = app.layout("id:" + id)!;
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(130);
+  }
+  await app.setKeyboardHeight(0);
+  await app.back();
+  await app.waitFor("id:accent-hex", { state: "gone" });
+  expect(app.shows("id:settings-appearance-back")).toBe(true);
+  expect(app.storage()["appearance.accentColor"]).toBe("#E81123");
+});
+
 test("960x600 下设置页可滚动，主题和代理仍可操作", async () => {
   const app = await open("./SettingsPage.test-entry.tsx", {
     platform: "windows",
