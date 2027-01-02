@@ -62,7 +62,7 @@ test("手机直播侧栏可在关注和设置之间往返横滑，末页不循�
 }, 15_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`直播间侧栏关注按钮、徽章和取消关注弹窗与关注页一致（${colorScheme}）`, async () => {
+  test(`直播间侧栏关注卡片、按钮、徽章和取消关注弹窗与关注页一致（${colorScheme}）`, async () => {
     const options = { platform: "windows", width: 1200, height: 800, reducedMotion: true } as const;
     const page = await open("../follow/FollowPage.test-entry.tsx", {
       ...options,
@@ -78,6 +78,17 @@ for (const colorScheme of ["light", "dark"] as const) {
       host: { params: { appearance: colorScheme, hoverPreparation: true } },
     });
     await openFollowTab(room);
+    const current = "id:live-room-follow-open:twitch:100";
+    const card = "id:live-room-follow-open:twitch:200";
+    const rest = room.viewStyle(card)!;
+    expect(rest.backgroundColor).toBe(page.viewStyle("id:anchor-follow-card:twitch:alpha")?.backgroundColor);
+    expect(rest.cornerRadii).toEqual([12, 12, 12, 12]);
+    expect(rest.borderWidths).toEqual([1, 1, 1, 1]);
+    expect(room.accessibility(current)?.current).toBe("page");
+    expect(room.viewStyle(current)?.backgroundColor).not.toBe(rest.backgroundColor);
+    expect(room.viewStyle(current)?.borderColors).not.toEqual(rest.borderColors);
+    await room.hover(card);
+    expect(room.viewStyle(card)?.backgroundColor).not.toBe(rest.backgroundColor);
     const badge = "id:live-room-follow-status:twitch:200";
     const offline = "id:live-room-follow-status:twitch:300";
     expect(room.accessibility(badge)?.name).toBe("直播中");
@@ -104,7 +115,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const roomDialog = "id:live-room-follow-remove-dialog";
     const roomCancel = `${roomDialog}-cancel`;
     const roomConfirm = `${roomDialog}-confirm`;
-    await room.rightClick("id:live-room-follow-open:twitch:200");
+    await room.rightClick(card);
     await room.press("id:anchor-action-unfollow");
     await room.waitFor(roomDialog);
 

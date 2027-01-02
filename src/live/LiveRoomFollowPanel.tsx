@@ -36,7 +36,6 @@ import {
 } from "../follow/anchorFollowModel";
 import type { AnchorFollowApi, AnchorFollowItem } from "../follow/types";
 import { Button, EmptyState, Icon, RefreshEmpty, RefreshList } from "../ui";
-import { colorMotion } from "../ui/motion";
 import { iconToneColor } from "../ui/tokens";
 import followIcon from "../ui/icons/follow.svg";
 import { targetKey } from "./liveModel";
@@ -452,7 +451,7 @@ export function LiveRoomFollowPanel(props: {
           keyExtractor={anchorFollowKey}
           estimatedItemSize={56}
           class="min-h-0 flex-1"
-          contentClass="gap-1 p-2"
+          contentClass="gap-2 px-2.5 py-2"
           onScroll={() => props.prefetch?.cancel()}
           refreshing={refreshing() || checking()}
           refreshDisabled={refreshing() || checking() || busy()}
@@ -583,29 +582,27 @@ function LiveRoomFollowRow(props: {
       : `${site()} 直播间 ${name()} 暂不可进入`;
 
   const row = (
-    <View
+    <Button
       testID={`live-room-follow-open:${item().siteId}:${item().roomId}`}
-      role="button"
-      focusable
+      variant="card"
+      hitSlop={0}
+      disabled={props.busy()}
       accessibilityLabel={openLabel()}
       accessibilityHint={
         isMobile ? "长按可移动分组或取消关注" : supported()
           ? "右键可移动分组或取消关注"
           : "该平台尚未迁移到原生直播，仍可右键取消关注或移动分组"
       }
-      accessibilityState={{
-        disabled: props.busy(),
-        current: current() ? "page" : undefined,
-      }}
+      accessibilityState={{ current: current() ? "page" : undefined }}
       onPress={() => props.onOpen(item())}
       onMouseEnter={startWarmup}
       onMouseLeave={cancelWarmup}
-      onFocus={startWarmup}
-      onBlur={cancelWarmup}
-      class={`flex-row items-center gap-2 rounded-lg border p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring ${colorMotion} ${
+      onFocusIn={startWarmup}
+      onFocusOut={cancelWarmup}
+      class={`min-w-0 gap-2.5 rounded-xl border px-2.5 py-2 active:bg-interactive-pressed ${
         current()
-          ? "border-border bg-sidebar-active hover:border-foreground/20 active:bg-foreground/10"
-          : "border-transparent hover:bg-muted/70 active:bg-muted"
+          ? "border-foreground/30 bg-sidebar-active hover:border-foreground/40"
+          : "border-border-subtle bg-card hover:border-foreground/20 hover:bg-card-elevated"
       }`}
     >
       <AnchorAvatar
@@ -637,7 +634,7 @@ function LiveRoomFollowRow(props: {
         testID={`live-room-follow-status:${item().siteId}:${item().roomId}`}
         status={liveStatus()}
       />
-    </View>
+    </Button>
   );
   return (
     <AnchorActions
