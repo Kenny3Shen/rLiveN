@@ -518,14 +518,18 @@ test("TS 直连仅在媒体时钟推进且缓存充足时追赶，不查中继",
   playback.stop();
 });
 
-test("fMP4 直连只缩短起播等待，不追赶，不缩短起播后的停钟保护和中继等待", async () => {
+test("fMP4 直连起播前直接回退，起播后先刷新同线一次再切中继", async () => {
   for (const started of [false, true]) {
     const requests: Parameters<LiveApi["openRoom"]>[] = [];
+    const stages: string[] = [];
     const { playback } = setup({
+      liveStage: (phase) => stages.push(phase),
       openRoom: async (...args) => {
         if (!args[4]) return directHlsSession(args[0]);
         requests.push(args);
-        return sessionFor(args[0], "ts");
+        return args[4] === "directHls"
+          ? { ...directHlsSession(args[0], args[2], args[1] ?? "高清"), preferFmp4: true }
+          : sessionFor(args[0], "ts");
       },
     });
     await playback.open(bilibili);
@@ -540,11 +544,294 @@ test("fMP4 直连只缩短起播等待，不追赶，不缩短起播后的停钟
     if (started) {
       expect(requests).toHaveLength(0);
       stream.onStallTimeout!();
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+      const retry = playback.stream()!;
+      expect(requests).toEqual([[bilibili, "高清", "fmp4", true, "directHls"]]);
+      expect(retry.session.directProtocol).toBe("hls");
+      expect(retry.session.directHlsSourcePinned).toBe(false);
+      retry.onLoad(loaded);
+      retry.onProgress(position(0));
+      retry.onProgress(position(1));
+      retry.onStallTimeout!();
     }
-    for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
-    expect(requests).toEqual([[bilibili, "高清", null, false, "relayHls"]]);
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    expect(requests).toEqual(started
+      ? [
+          [bilibili, "高清", "fmp4", true, "directHls"],
+          [bilibili, "高清", null, false, "relayHls"],
+        ]
+      : [[bilibili, "高清", null, false, "relayHls"]]);
     expect(playback.stream()!.startupTimeoutMs).toBe(20_000);
     expect(playback.playbackConfirmed()).toBe(false);
+    expect(stages.filter((phase) => phase === "hls-reconnect")).toHaveLength(started ? 1 : 0);
+    expect(stages.filter((phase) => phase === "direct-hls-fallback")).toHaveLength(1);
+    playback.stop();
+  }
+});
+
+test("fMP4 同线刷新失败立即回退中继，网络补试不再重复刷新直连", async () => {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const resumes: (() => void)[] = [];
+  let relayAttempt = 0;
+  const closed: string[] = [];
+  const playback = createLiveRoomPlayback({
+    api: {
+      roomPreparation: {
+        prepare: async (room) => ({ room: sessionFor(room).room, playbackToken: "prepared" }),
+        play: async (_token, room) => directHlsSession(room),
+        discard: () => {},
+      },
+      openRoom: async (...args) => {
+        requests.push(args);
+        if (args[4] === "directHls") throw new Error("同线刷新失败");
+        if (relayAttempt++ === 0) {
+          throw normalizeLiveRoomError(new Error("RLIVE_BILIBILI_NETWORK: 打开直播间失败。请检查网络或代理后重试。"));
+        }
+        return sessionFor(args[0], "ts");
+      },
+      closeRoom: (url) => closed.push(url),
+    },
+    scheduleRetry(run) {
+      resumes.push(run);
+      return () => {};
+    },
+  });
+  await playback.open(bilibili);
+  const first = playback.stream()!;
+  first.onLoad(loaded);
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  first.onStallTimeout!();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "fmp4", true, "directHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+  ]);
+  expect(resumes).toHaveLength(1);
+  resumes[0]();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "fmp4", true, "directHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+  ]);
+  expect(playback.stream()!.session.directProtocol).toBe(undefined);
+  expect(playback.playerError()).toBe(null);
+  expect(closed).toEqual([first.session.playbackUrl]);
+  playback.stop();
+});
+
+test("直连刷新后尚未起播即失败，仍延续原播放的网络退避预算", async () => {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const resumes: (() => void)[] = [];
+  let relayAttempt = 0;
+  const playback = createLiveRoomPlayback({
+    api: {
+      openRoom: async (...args) => {
+        if (!args[4]) return directHlsSession(args[0]);
+        requests.push(args);
+        if (args[4] === "directHls") {
+          return { ...directHlsSession(args[0], args[2], args[1] ?? "高清"), preferFmp4: true };
+        }
+        if (relayAttempt++ === 0) throw networkError();
+        return sessionFor(args[0], "ts");
+      },
+      closeRoom: () => {},
+    },
+    scheduleRetry(run) {
+      resumes.push(run);
+      return () => {};
+    },
+  });
+  await playback.open(bilibili);
+  const first = playback.stream()!;
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  first.onStallTimeout!();
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  expect(requests).toEqual([[bilibili, "高清", "fmp4", true, "directHls"]]);
+  expect(playback.playerError()).toBe(null);
+  playback.stream()!.onEnd();
+  for (let turn = 0; turn < 10 && !resumes.length; turn++) await Promise.resolve();
+  expect(resumes).toHaveLength(1);
+  resumes[0]();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "fmp4", true, "directHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+  ]);
+  expect(playback.session()?.directProtocol).toBe(undefined);
+  expect(playback.playerError()).toBe(null);
+  playback.stop();
+});
+
+test("手动 fMP4 直连刷新携带原线路菜单，轮换后跟随新 ID 并保持锁线", async () => {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const sources: LiveRoomSession["sources"] = [
+    { id: "first", label: "线路1", hlsFormat: "fmp4" },
+    { id: "second", label: "线路2", hlsFormat: "fmp4" },
+  ];
+  const updated = [
+    { id: "replacement", label: "线路1", hlsFormat: "fmp4" as const },
+    sources[1],
+  ];
+  const { playback } = setup({
+    openRoom: async (...args) => {
+      if (!args[4]) {
+        return {
+          ...directHlsSession(args[0], "first"),
+          sources,
+          preferFmp4: true,
+          directHlsSourcePinned: true,
+        };
+      }
+      requests.push(args);
+      return {
+        ...directHlsSession(args[0], "replacement", args[1] ?? "高清"),
+        sources: updated,
+        preferFmp4: true,
+        directHlsSourcePinned: true,
+      };
+    },
+  });
+  await playback.open(bilibili);
+  const first = playback.stream()!;
+  first.onLoad(loaded);
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  first.onStallTimeout!();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "first", true, "directHls", sources],
+  ]);
+  expect(playback.session()?.selectedSourceId).toBe("replacement");
+  expect(playback.stream()!.session.directHlsSourcePinned).toBe(true);
+  playback.stop();
+});
+
+test("自动 fMP4 刷新轮换 CDN 后不锁线，直接回退中继", async () => {
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const { playback, closed } = setup({
+    openRoom: async (...args) => {
+      if (!args[4]) return directHlsSession(args[0]);
+      requests.push(args);
+      return args[4] === "directHls"
+        ? directHlsSession(args[0], "replacement", args[1] ?? "高清")
+        : sessionFor(args[0], "ts");
+    },
+  });
+  await playback.open(bilibili);
+  const first = playback.stream()!;
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  first.onStallTimeout!();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "fmp4", true, "directHls"],
+    [bilibili, "高清", null, false, "relayHls"],
+  ]);
+  expect(playback.session()?.directProtocol).toBe(undefined);
+  expect(closed).toEqual([first.session.playbackUrl, directHlsSession(bilibili, "replacement").playbackUrl]);
+  playback.stop();
+});
+
+test("手动 fMP4 刷新返回轮换线路后开启字幕，中继使用新 ID 并关闭迟到句柄", async () => {
+  const enabled = signal(false);
+  const requests: Parameters<LiveApi["openRoom"]>[] = [];
+  const sources: LiveRoomSession["sources"] = [
+    { id: "first", label: "线路1", hlsFormat: "fmp4" },
+    { id: "second", label: "线路2", hlsFormat: "fmp4" },
+  ];
+  const updated = [
+    { id: "replacement", label: "线路1", hlsFormat: "fmp4" as const },
+    sources[1],
+  ];
+  const { playback, closed } = setup({
+    openRoom: async (...args) => {
+      if (!args[4]) {
+        return {
+          ...directHlsSession(args[0], "first"),
+          sources,
+          preferFmp4: true,
+          directHlsSourcePinned: true,
+        };
+      }
+      requests.push(args);
+      if (args[4] === "directHls") {
+        enabled.set(true);
+        return {
+          ...directHlsSession(args[0], "replacement"),
+          sources: updated,
+          preferFmp4: true,
+          directHlsSourcePinned: true,
+        };
+      }
+      return sessionFor(args[0], args[2] ?? "ts");
+    },
+  });
+  playback.bindCaptions(enabled);
+  await playback.open(bilibili);
+  const first = playback.stream()!;
+  first.onProgress(position(0));
+  first.onProgress(position(1));
+  first.onStallTimeout!();
+  for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+  expect(requests).toEqual([
+    [bilibili, "高清", "first", true, "directHls", sources],
+    [bilibili, "高清", "replacement", false, "relayHls"],
+  ]);
+  expect(playback.session()?.directProtocol).toBe(undefined);
+  expect(playback.captionUrl()).toBe(sessionFor(bilibili, "replacement").playbackUrl);
+  expect(closed).toEqual([
+    first.session.playbackUrl,
+    directHlsSession(bilibili, "replacement").playbackUrl,
+  ]);
+  playback.stop();
+});
+
+test("直连刷新完成前开启字幕时不挂载直连，改为中继并关闭迟到句柄", async () => {
+  for (const mode of ["paused", "returned"]) {
+    const enabled = signal(false);
+    const requests: Parameters<LiveApi["openRoom"]>[] = [];
+    let playback: ReturnType<typeof setup>["playback"];
+    const result = setup({
+      liveStage: (phase) => {
+        if (mode === "paused" && phase === "hls-stall-timeout") {
+          playback.togglePause();
+          enabled.set(true);
+        }
+      },
+      openRoom: async (...args) => {
+        if (!args[4]) return directHlsSession(args[0]);
+        requests.push(args);
+        if (args[4] === "directHls") {
+          if (mode === "returned") enabled.set(true);
+          return directHlsSession(args[0], args[2], args[1] ?? "高清");
+        }
+        return sessionFor(args[0], "ts");
+      },
+    });
+    playback = result.playback;
+    playback.bindCaptions(enabled);
+    await playback.open(bilibili);
+    const first = playback.stream()!;
+    first.onProgress(position(0));
+    first.onProgress(position(1));
+    first.onStallTimeout!();
+    if (mode === "paused") playback.togglePause();
+    for (let turn = 0; turn < 10 && playback.pendingKind(); turn++) await Promise.resolve();
+    expect(requests).toEqual(mode === "paused"
+      ? [[bilibili, "高清", null, false, "relayHls"]]
+      : [
+          [bilibili, "高清", "fmp4", true, "directHls"],
+          [bilibili, "高清", null, false, "relayHls"],
+        ]);
+    expect(playback.session()?.directProtocol).toBe(undefined);
+    expect(playback.captionUrl()).toBe(sessionFor(bilibili, "ts").playbackUrl);
+    expect(result.closed).toEqual(mode === "paused"
+      ? [first.session.playbackUrl]
+      : [first.session.playbackUrl, directHlsSession(bilibili, "fmp4").playbackUrl]);
     playback.stop();
   }
 });
@@ -558,7 +845,11 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     const { playback, first, closed, remembered } = await setupDirectFlv({
       openRoom: async (...args) => {
         requests.push(args);
-        return args[4] === "directHls" ? directHlsSession(args[0]) : sessionFor(args[0], "ts");
+        if (args[4] === "directHls") {
+          if (args[2] !== null) throw new Error("刷新失败");
+          return directHlsSession(args[0]);
+        }
+        return sessionFor(args[0], "ts");
       },
       liveRemuxTimeMs: read,
       liveSegmentStartMs: read,
@@ -568,7 +859,7 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     });
     first.onError({ message: "FLV 不可用" });
     first.onEnd();
-    for (let turn = 0; turn < 6 && playback.pendingKind(); turn++) await Promise.resolve();
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     const direct = playback.stream()!;
     expect(direct.session.directProtocol).toBe("hls");
     expect(playback.captionUrl()).toBe(null);
@@ -595,6 +886,7 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     const relay = playback.stream()!;
     expect(requests).toEqual([
       [bilibili, "高清", null, true, "directHls"],
+      ...(reason === "stall" ? [[bilibili, "高清", "fmp4", true, "directHls"]] : []),
       [bilibili, "高清", null, false, "relayHls"],
     ]);
     expect(stages.filter((phase) => phase.endsWith("-fallback"))).toEqual(["direct-flv-fallback", "direct-hls-fallback"]);
@@ -605,7 +897,7 @@ test("FLV、HLS 直连和同档中继依次切换，直连不查询中继且旧�
     expect(playback.playbackConfirmed()).toBe(false);
     relay.onStartupTimeout!();
     relay.onEnd();
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(reason === "stall" ? 3 : 2);
     expect(playback.playerError()).toBe("等待直播起播超时。");
     playback.stop();
     await Promise.resolve();

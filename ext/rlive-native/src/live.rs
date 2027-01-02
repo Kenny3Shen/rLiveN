@@ -2244,7 +2244,26 @@ fn default_source<'a>(sources: &'a [PlayableSource]) -> Option<&'a PlayableSourc
     sources
         .iter()
         .filter(|source| !source.is_extra_flv())
-        .min_by_key(|source| source.source.priority)
+        .min_by_key(|source| (bilibili_fmp4_cdn_rank(source), source.source.priority))
+}
+
+fn bilibili_fmp4_cdn_rank(source: &PlayableSource) -> u8 {
+    if !source.is_bilibili_fmp4() {
+        return 0;
+    }
+    let Some(host) = Url::parse(&source.source.url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    else {
+        return 0;
+    };
+    if host.contains("mcdn") {
+        2
+    } else if host.starts_with("d1--") && host.contains("gotcha") {
+        1
+    } else {
+        0
+    }
 }
 
 fn bilibili_room_selection<'a>(
@@ -2252,7 +2271,10 @@ fn bilibili_room_selection<'a>(
     preference: Option<PreparedSourcePreference<'_>>,
 ) -> SourceSelection<'a> {
     if preference.is_some_and(PreparedSourcePreference::automatic)
-        && let Some(fmp4) = sources.iter().find(|item| item.is_bilibili_fmp4())
+        && let Some(fmp4) = sources
+            .iter()
+            .filter(|item| item.is_bilibili_fmp4())
+            .min_by_key(|item| (bilibili_fmp4_cdn_rank(item), item.source.priority))
     {
         let fallback = sources
             .iter()
@@ -3390,6 +3412,109 @@ mod tests {
             assert_eq!(saved.selected.unwrap().is_bilibili_fmp4(), expected == 1);
             assert!(!saved.startup_fallback);
         }
+    }
+
+    #[test]
+    fn bilibili_automatic_fmp4_prefers_direct_edge_and_keeps_saved_lines() {
+        let sources = playable_sources(
+            vec![
+                candidate(
+                    "bilibili:ts:https://ts.example.test",
+                    0,
+                    "https://ts.example.test/ts.m3u8",
+                ),
+                candidate(
+                    "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com",
+                    1,
+                    "https://d1--cn-gotcha204.bilivideo.com/a.m3u8",
+                ),
+                candidate(
+                    "bilibili:fmp4:https://cn-jssz-cm-02-09.bilivideo.com",
+                    2,
+                    "https://cn-jssz-cm-02-09.bilivideo.com/a.m3u8",
+                ),
+            ],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        let automatic = Some(PreparedSourcePreference {
+            id: None,
+            index: None,
+        });
+        let selected = bilibili_room_selection(&sources, automatic)
+            .selected
+            .unwrap();
+        assert_eq!(
+            selected.source.source_id,
+            "bilibili:fmp4:https://cn-jssz-cm-02-09.bilivideo.com"
+        );
+        assert_eq!(
+            sources
+                .iter()
+                .map(|source| source.source.source_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "bilibili:ts:https://ts.example.test",
+                "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com",
+                "bilibili:fmp4:https://cn-jssz-cm-02-09.bilivideo.com",
+            ]
+        );
+
+        let saved = bilibili_room_selection(
+            &sources,
+            Some(PreparedSourcePreference {
+                id: None,
+                index: Some(1),
+            }),
+        );
+        assert_eq!(
+            saved.selected.unwrap().source.source_id,
+            "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com"
+        );
+        assert!(saved.pinned);
+
+        let dispatch_only = playable_sources(
+            vec![candidate(
+                "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com",
+                0,
+                "https://d1--cn-gotcha204.bilivideo.com/a.m3u8",
+            )],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        assert_eq!(
+            bilibili_room_selection(&dispatch_only, automatic)
+                .selected
+                .unwrap()
+                .source
+                .source_id,
+            "bilibili:fmp4:https://d1--cn-gotcha204.bilivideo.com"
+        );
+
+        let direct_and_mcdn = playable_sources(
+            vec![
+                candidate(
+                    "bilibili:fmp4:https://mcdn.example.test",
+                    0,
+                    "https://mcdn.example.test/a.m3u8",
+                ),
+                candidate(
+                    "bilibili:fmp4:https://edge.example.test",
+                    1,
+                    "https://edge.example.test/a.m3u8",
+                ),
+            ],
+            None,
+            SourceIdentity::BilibiliEndpoint,
+        );
+        assert_eq!(
+            bilibili_room_selection(&direct_and_mcdn, automatic)
+                .selected
+                .unwrap()
+                .source
+                .source_id,
+            "bilibili:fmp4:https://edge.example.test"
+        );
     }
 
     #[test]
