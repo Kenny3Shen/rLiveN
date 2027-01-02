@@ -899,7 +899,7 @@ export function LiveRoomView(props: {
         <PlayerChromeBand edge="bottom" visible={chrome.visible() && !locked()} onHoverChange={chrome.setHovered} testID="live-player-controls">
           <View class={`min-w-0 flex-1 flex-row items-center gap-2 ${mobile ? "justify-between" : ""}`} style={{ pointerEvents: "box-none" }}>
             <View
-              class={mobile ? "shrink-0 flex-row items-center gap-1" : "flex-1 flex-row items-center gap-[3.6px]"}
+              class={mobile ? "shrink-0 flex-row items-center" : "flex-1 flex-row items-center gap-[3.6px]"}
               style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
             >
               <IconButton
@@ -955,7 +955,7 @@ export function LiveRoomView(props: {
               </If>
             </View></If>
             <View
-              class={mobile ? "shrink-0 flex-row items-center justify-end gap-1" : "flex-1 flex-row items-center justify-end gap-[3.6px]"}
+              class={mobile ? "shrink-0 flex-row items-center justify-end" : "flex-1 flex-row items-center justify-end gap-[3.6px]"}
               style={mobile ? { pointerEvents: "box-none" } : LIVE_CONTROL_SIDE_STYLE}
             >
               <LivePlaybackSettings

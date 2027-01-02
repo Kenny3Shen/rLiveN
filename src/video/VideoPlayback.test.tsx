@@ -66,7 +66,7 @@ const COMMENTS = {
   nextPage: null,
 };
 
-test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取消和锁定不串手势", async () => {
+test("手机竖滑调亮度与音量不唤醒控制栏，横滑、取消和锁定不串手势", async () => {
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 780, clock: {}, reducedMotion: true,
     modules: { "rlive-native": {
@@ -77,20 +77,37 @@ test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取�
     } },
   });
   const target = "id:video-touch-surface";
-  await app.waitFor("id:seekable-video");
+  const video = "id:seekable-video";
+  const expectControls = (opacity: number) => {
+    expect(app.viewStyle("id:seekable-player-hud")?.effectiveOpacity).toBe(opacity);
+    expect(app.viewStyle("id:seekable-player-controls")?.effectiveOpacity).toBe(opacity);
+  };
+  await app.waitFor(video);
+  await app.nativeEvent(video, "load", { duration: 120, size: { width: 1280, height: 720 } });
+  await app.nativeEvent(video, "progress", { currentTime: 0, duration: 120 });
+  await app.nativeEvent(video, "progress", { currentTime: 1, duration: 120 });
+  const audioOnly = app.layout("id:video-audio-only")!;
+  const settings = app.layout("id:seekable-player-playback-settings")!;
+  expect(app.layout("label:看短视频")!.x - audioOnly.x - audioOnly.width).toBe(2);
+  expect(app.layout("id:video-captions-toggle")!.x - settings.x - settings.width).toBe(0);
+  await app.clock!.fastForward(2_100);
+  expectControls(0);
   await app.touch([{ id: 1, actions: [
     { type: "down", target, position: { x: 90, y: 120 } },
     { type: "move", position: { x: 89, y: 90 } },
     { type: "move", position: { x: 230, y: 80 } },
-    { type: "up" },
   ] }]);
   await app.waitFor("亮度 62%");
+  expectControls(0);
+  await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
+  expectControls(0);
   await app.touch([{ id: 2, actions: [
     { type: "down", target, position: { x: 270, y: 60 } },
     { type: "move", position: { x: 268, y: 110 } },
     { type: "up" },
   ] }]);
   await app.waitFor("媒体音量 33%");
+  expectControls(0);
   await app.touch([{ id: 3, actions: [
     { type: "down", target, position: { x: 70, y: 120 } },
     { type: "move", position: { x: 115, y: 120 } },
@@ -98,6 +115,7 @@ test("手机竖滑按起点分区调系统亮度与媒体音量，横滑、取�
     { type: "cancel" },
   ] }]);
   expect(app.shows("亮度 62%")).toBe(false);
+  expectControls(1);
   await app.press("id:video-sidebar-toggle");
   await app.press("id:seekable-player-lock");
   await app.drag(target, { x: 0, y: 80 });

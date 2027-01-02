@@ -5,7 +5,7 @@ import { EntryImage, ImageTransition } from "../ui/imageTransition";
 import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, MediaMenuSeparator } from "../ui/MediaPopup";
 import { formatMediaTime, MediaTimeline } from "../ui/MediaTimeline";
 import { bindPlayerBackHandler } from "./backHandler";
-import { createPlayerChrome, PlayerChromeBand } from "./chrome";
+import { createPlayerChrome, PlayerChromeBand, playerControlGroupClass } from "./chrome";
 import { holdDisplayAwake } from "./displayAwake";
 import { bindPlayerMediaSession } from "./mediaSession";
 import { createPlayerFullscreen, isPortraitMediaSize } from "./fullscreen";
@@ -433,7 +433,7 @@ export function SeekablePlayer(props: {
             timelinePreview={props.timelinePreview}
           />
           <View class="min-w-0 flex-row items-center justify-between gap-2" testID="seekable-player-controls">
-            <View class="flex-row items-center gap-1">
+            <View class={playerControlGroupClass}>
               <IconButton icon={paused() ? "play" : "pause"} label={paused() ? "播放" : "暂停"} size="media" tone="media" disabled={!available()} onPress={togglePause} />
               <If when={!mobile && props.controls === "video"}><IconButton icon="chevron-right" label="下一集" size="media" disabled={!props.onNext} onPress={props.onNext} /></If>
               <If when={!mobile}><IconButton icon="refresh-cw" label="刷新播放" size="media" tone="media" disabled={!props.src && !failure()} onPress={() => props.onRetry(position())} /></If>
@@ -444,7 +444,7 @@ export function SeekablePlayer(props: {
                 <View class="w-full max-w-80 min-w-0">{props.centerAction}</View>
               </View>
             </If>
-            <View class="flex-row items-center gap-1">
+            <View class={playerControlGroupClass}>
               <If when={!shorts}>
               <If when={props.controls === "video"} else={
                 <MediaHoverPopover

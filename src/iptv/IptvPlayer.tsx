@@ -564,7 +564,7 @@ export function IptvPlayer(props: {
             testID={playerTestID("controls")}
           >
             <View
-              class="min-w-0 flex-1 flex-row items-center gap-[3.6px]"
+              class={`min-w-0 flex-1 flex-row items-center ${mobile ? "" : "gap-[3.6px]"}`}
               style={{ pointerEvents: "box-none" }}
             >
               <IconButton
@@ -588,7 +588,7 @@ export function IptvPlayer(props: {
               <PlayerAudioControls scope="iptv" onOpenChange={audioPopoverOpen.set} />
             </View>
             <View
-              class="shrink-0 flex-row items-center gap-[3.6px]"
+              class={`shrink-0 flex-row items-center ${mobile ? "" : "gap-[3.6px]"}`}
               style={{ pointerEvents: "box-none" }}
             >
               <If when={captionsAvailable()}>

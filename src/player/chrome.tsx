@@ -1,10 +1,12 @@
-import { cleanup, computed, effect, linkedSignal, safeArea, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, platform, safeArea, View, type JSX } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { chromeMotion } from "../ui/motion";
 import { mobileFullscreenActive } from "./fullscreen";
 
 type ChromeEdge = "top" | "bottom";
 const CHROME_IDLE_MS = 2_000;
+
+export const playerControlGroupClass = platform.desktop ? "flex-row items-center gap-1" : "flex-row items-center";
 
 export function createPlayerChrome(options: {
   canAutoHide: () => boolean;
@@ -116,7 +118,7 @@ export function PlayerChromeBand(props: {
         testID={props.testID}
         class={
           top()
-            ? "flex-row items-center gap-2 pb-3 pl-3 pr-1.5 pt-[3px]"
+            ? `flex-row items-center ${platform.desktop ? "gap-2" : "gap-0.5"} pb-3 pl-3 pr-1.5 pt-[3px]`
             : "flex-row items-center justify-between gap-2 px-3 py-1"
         }
         style={mobileFullscreenActive()

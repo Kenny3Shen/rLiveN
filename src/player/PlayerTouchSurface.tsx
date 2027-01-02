@@ -152,7 +152,6 @@ export function PlayerTouchSurface(props: {
           held = false;
           if (vertical > horizontal * 1.25 && levels.supported && stageWidth > 0) {
             adjustmentSide = originX < stageWidth / 2 ? "brightness" : "volume";
-            props.onActivity?.();
             return adjust(touch.pageY, true);
           }
           if (horizontal <= vertical * 1.25 || edgeStart || !props.seek?.enabled()) {
@@ -183,7 +182,7 @@ export function PlayerTouchSurface(props: {
           translationY,
           velocityX,
         })) target = targetFor(translationX, translationY);
-        const wasActive = active;
+        const playbackGesture = active || held;
         active = false;
         adjustmentSide = null;
         systemVolumePrepared = false;
@@ -191,7 +190,7 @@ export function PlayerTouchSurface(props: {
         if (target !== null) props.seek?.onSeek(target);
         if (held) props.onHold?.(false);
         held = false;
-        if (wasActive || suppressPress) props.onActivity?.();
+        if (playbackGesture) props.onActivity?.();
         touchId = undefined;
       }}
       onTouchCancel={() => { if (mobile) cancel(); }}

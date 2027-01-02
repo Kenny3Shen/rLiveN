@@ -7,7 +7,7 @@ import { filterRecordedDanmakuEntries, parseRecordedDanmakuSidecar } from "../fe
 import { AnchorAvatar } from "../follow/AnchorAvatar";
 import { IptvChannelLogo } from "../iptv/IptvChannelLogo";
 import { bindPlayerBackHandler } from "../player/backHandler";
-import { createPlayerChrome, PlayerChromeBand } from "../player/chrome";
+import { createPlayerChrome, PlayerChromeBand, playerControlGroupClass } from "../player/chrome";
 import { createPlayerFullscreen, isPortraitMediaSize } from "../player/fullscreen";
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
@@ -474,14 +474,14 @@ export function RecordingPlayback(props: {
                 </Button>
               </View>
               <View class="flex-row items-center justify-between gap-2">
-                <View class="flex-row items-center gap-1">
+                <View class={playerControlGroupClass}>
                   <IconButton size="media" icon={paused() ? "play" : "pause"} label={paused() ? "继续回放" : "暂停回放"} testID="recording-playback-pause" disabled={!canControl()} onPress={togglePause} />
                   <If when={!isMobile}>
                     <IconButton size="media" icon="refresh-cw" label="刷新播放" testID="recording-playback-refresh" disabled={!canRetry()} onPress={retryPlayback} />
                   </If>
                   <PlayerAudioControls scope="recording" onOpenChange={audioOpen.set} />
                 </View>
-                <View class="flex-row items-center gap-1">
+                <View class={playerControlGroupClass}>
                   <ReplayRateSettings rate={rate()} open={rateOpen()} disabled={!canControl()} onOpenChange={rateOpen.set} onSelect={rate.set} />
                   <IconButton size="media" icon={fullScreen() ? (isMobile ? "minimize-2" : "shrink") : (isMobile ? "maximize-2" : "expand")} label={fullScreen() ? "退出全屏" : "全屏"} testID="recording-playback-fullscreen" disabled={!fullScreen() && !canControl()} onPress={toggleFullScreen} />
                   <If when={!isMobile && !fullScreen()}>

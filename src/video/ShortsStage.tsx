@@ -24,6 +24,7 @@ import { MediaHoverMenu, MediaHoverPopover, MediaMenuHeading, MediaMenuOption, M
 import { formatMediaTime } from "../ui/MediaTimeline";
 import { fadeMotion, motionDuration } from "../ui/motion";
 import { isMobile } from "../shell/device";
+import { playerControlGroupClass } from "../player/chrome";
 import { holdDisplayAwake } from "../player/displayAwake";
 import { bindPlayerMediaSession } from "../player/mediaSession";
 import { createPlayerFullscreen, mobileFullscreenActive } from "../player/fullscreen";
@@ -641,7 +642,7 @@ export function ShortsStage(props: {
             </View>
           </If>
 
-          <View class="shrink-0 flex-row items-center gap-1">
+          <View class={`shrink-0 ${playerControlGroupClass}`}>
             <IconButton
               icon={props.showDanmaku ? "message-square-text" : "message-square-off"}
               label={props.showDanmaku ? "关闭飘屏" : "开启飘屏"}
