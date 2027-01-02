@@ -19,12 +19,15 @@ scripts/run-android.sh --port 18879
 
 ### Windows ADB 真机弹幕验收
 
-USB 设备接在 Windows 时先用 Windows 的 `adb.exe` 确认设备，不以 WSL 自己的空设备列表判断离线。以下示例要求只有一台已授权设备，且 WSL 的 `adb` 已连接同一 Windows ADB 服务。两次状态都应为 `device`；若不一致，先检查服务连接，不要重启共享服务。
+本机默认端口 `5037` 连接 WSL 的 ADB 服务，Windows 的 ADB 服务使用 `5038`。手机通过 USB 接在 Windows 时，直接运行 `adb devices` 可能显示空列表，不代表手机离线。其他环境请以 Windows ADB 的实际监听端口为准。
+
+以下命令在 WSL 中执行，假设只有一台已授权真机。用 `-P` 指定 Windows ADB 端口，并导出 `ANDROID_ADB_SERVER_PORT`，让同一终端中的脚本和 NSH 调用 `adb` 时也连接这个服务。两次状态都应为 `device`；若不一致，先检查端口和 WSL 到 Windows 的连接，不要重启共享服务。`--port 18846` 指定的是 NSH 开发服务端口，不是 ADB 端口。
 
 ```bash
 win_adb=/mnt/d/dev/android-sdk/platform-tools/adb.exe
-"$win_adb" get-state
-export ANDROID_SERIAL=$("$win_adb" get-serialno | tr -d '\r')
+export ANDROID_ADB_SERVER_PORT=5038
+"$win_adb" -P "$ANDROID_ADB_SERVER_PORT" get-state
+export ANDROID_SERIAL=$("$win_adb" -P "$ANDROID_ADB_SERVER_PORT" get-serialno | tr -d '\r')
 adb -s "$ANDROID_SERIAL" get-state
 bash scripts/run-android.sh src/live/LiveRoomAccessibility.test-entry.tsx --port 18846 --fps -v
 ```
@@ -33,7 +36,7 @@ bash scripts/run-android.sh src/live/LiveRoomAccessibility.test-entry.tsx --port
 
 ```bash
 win_adb=/mnt/d/dev/android-sdk/platform-tools/adb.exe
-"$win_adb" shell am start -S -W -n com.longbridge.nsh.host/com.longbridge.nsh.DevActivity \
+"$win_adb" -P 5038 shell am start -S -W -n com.longbridge.nsh.host/com.longbridge.nsh.DevActivity \
   --es url ws://127.0.0.1:18846/ws --es nsh.env.NSH_FPS 1 \
   --es nsh.env.RLIVE_DANMAKU_PREVIEW android --es nsh.env.RLIVE_DANMAKU_RATE 10
 ```
