@@ -297,6 +297,7 @@ function RelatedVideoCard(props: { item: VideoCard; onOpen: (route: VideoRoute) 
   return (
     <SidebarCoverCard
       title={props.item.title || "未命名视频"}
+      views={views()}
       duration={props.item.duration > 0 ? formatMediaTime(props.item.duration) : undefined}
       accessibilityDescription={readout()}
       onPress={route() ? () => { const next = route(); if (next) props.onOpen(next); } : undefined}
@@ -315,17 +316,9 @@ function RelatedVideoCard(props: { item: VideoCard; onOpen: (route: VideoRoute) 
         </If>
         <Text class={`min-w-0 shrink truncate ${cardMetaClass} leading-4 text-muted-foreground`}>{props.item.author}</Text>
       </View>
-      <View class="min-h-4 min-w-0 flex-row items-center gap-1.5">
-        <If when={views()}>
-          {(value) => <SidebarMetric label="播放" icon="play" value={value()} />}
-        </If>
-        <If when={views() && danmaku() !== undefined}>
-          <View class="h-2.5 w-px shrink-0 bg-border-subtle" />
-        </If>
-        <If when={displayCount(danmaku())}>
-          {(value) => <SidebarMetric label="弹幕" icon="message-square-text" value={value()} />}
-        </If>
-      </View>
+      <If when={displayCount(danmaku())}>
+        {(value) => <SidebarMetric label="弹幕" icon="message-square-text" value={value()} />}
+      </If>
     </SidebarCoverCard>
   );
 }

@@ -78,7 +78,7 @@ function DownloadDetails(props: { item: DownloadItem }) {
           <Text class="shrink-0 text-xs text-muted-foreground">{downloadQualityLabel(props.item)}</Text>
         </View>
         <View class="flex-row flex-wrap items-center gap-2">
-          <Badge label={downloadStatusLabel(props.item.status)} tone={downloadStatusTone(props.item.status)} pill />
+          <Badge label={downloadStatusLabel(props.item.status)} tone={downloadStatusTone(props.item.status)} transparent pill />
           <Text class="text-xs tabular-nums text-muted-foreground">{sizeLabel(props.item)}</Text>
           <If when={showProgress()}>
             <Text class="ml-auto text-xs font-medium tabular-nums text-foreground">{percent()}%</Text>

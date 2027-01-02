@@ -1,5 +1,6 @@
-import { computed, Image, linkedSignal, Text, View } from "nsh";
+import { computed, Image, linkedSignal, View } from "nsh";
 import { Icon } from "../ui";
+import { CoverLabels } from "../ui/CoverLabels";
 import { formatMediaTime } from "../ui/MediaTimeline";
 
 export function DownloadCover(props: {
@@ -24,13 +25,7 @@ export function DownloadCover(props: {
           <Image src={src()} accessibilityElementsHidden class="size-full object-cover" onError={() => source.set(undefined)} />
         )}
       </If>
-      <If when={(props.duration ?? 0) > 0}>
-        <View class="absolute bottom-1 right-1 rounded-sm bg-media-stage/80 px-1.5 py-0.5">
-          <Text class="text-xs font-medium tabular-nums text-media-controls-foreground">
-            {formatMediaTime(props.duration ?? 0)}
-          </Text>
-        </View>
-      </If>
+      <CoverLabels duration={props.duration && props.duration > 0 ? formatMediaTime(props.duration) : undefined} compact />
     </View>
   );
 }

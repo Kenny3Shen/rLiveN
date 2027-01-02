@@ -25,6 +25,7 @@ import { createVideoSource, ImageTransition, type VideoImage, type VideoSource }
 import { Button, collectionScrollbar, ConfirmDialog, EmptyState, IconButton, PageHeader, PageTab, PageTabs, RefreshEmpty, RefreshList } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
 import { Icon } from "../ui/Icon";
+import { CoverLabels } from "../ui/CoverLabels";
 import { createEntrance, createTabTransition, skeletonMotion } from "../ui/motion";
 import { SiteLogo } from "../ui/SiteLogo";
 import { listCardTitleClass } from "../ui/styles";
@@ -1043,25 +1044,14 @@ function Cover(props: {
           class="absolute inset-0 h-full w-full object-cover"
         />
       </If>
-      <If when={props.siteBadge !== false}>
-        <View class="absolute bottom-1 left-1 size-5 items-center justify-center rounded-md bg-black/60 backdrop-blur-sm">
-          <SiteLogo siteId={props.site()} className="size-3.5" />
+      <If when={props.siteBadge !== false || props.playIndicator !== false}>
+        <View class="pointer-events-none absolute inset-x-0 bottom-0 flex-row items-center bg-linear-to-t from-media-stage/75 to-transparent px-2 pb-1.5 pt-3">
+          <If when={props.siteBadge !== false}><SiteLogo siteId={props.site()} className="size-3.5" tone="media" /></If>
+          <View class="flex-1" />
+          <If when={props.playIndicator !== false}><Icon name="circle-play" size={16} tone="media" /></If>
         </View>
       </If>
-      <If when={props.playIndicator !== false}>
-        <View class="absolute bottom-1 right-1 size-5 items-center justify-center rounded-full bg-background/85 backdrop-blur-sm">
-          <Icon name="circle-play" size={16} tone="foreground" />
-        </View>
-      </If>
-      <If when={props.duration !== undefined}>
-        {() => (
-          <View class="absolute bottom-1 right-1 rounded-sm bg-background/85 px-1.5 py-0.5 backdrop-blur-sm">
-            <Text class={`${isMobile ? "text-xs" : "text-[10px]"} font-medium text-foreground`}>
-              {formatDuration(props.duration?.() ?? 0)}
-            </Text>
-          </View>
-        )}
-      </If>
+      <CoverLabels duration={props.duration ? formatDuration(props.duration()) : undefined} compact />
       <If when={props.progress !== undefined}>
         {() => (
           <View class="absolute inset-x-0 bottom-0 h-1 bg-background/55">

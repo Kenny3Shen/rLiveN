@@ -1,5 +1,5 @@
 import { computed, Text, View } from "nsh";
-import { Button, FollowButton } from "../ui";
+import { Badge, Button, FollowButton } from "../ui";
 import { colorMotion } from "../ui/motion";
 import {
   iptvCheckIdentity,
@@ -90,9 +90,7 @@ export function IptvChannelCard(props: {
             </If>
           </View>
         </View>
-        <Text class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-          {protocolLabel(props.channel().protocol)}
-        </Text>
+        <Badge label={protocolLabel(props.channel().protocol)} tone="muted" class="shrink-0" transparent pill />
       </View>
 
       <If when={favorite()}>

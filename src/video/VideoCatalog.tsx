@@ -27,7 +27,9 @@ import { coverMotion, createPageTransition, createTabTransition, skeletonMotion 
 import { SiteLogo } from "../ui/SiteLogo";
 import { VideoRecommendApi, videoRecommendApi } from "../settings/VideoRecommendApi";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
-import { browseWidthClass, cardMetaClass } from "../ui/styles";
+import { CoverLabels } from "../ui/CoverLabels";
+import { browseWidthClass } from "../ui/styles";
+import { formatOnline } from "../live/liveModel";
 import { createVideoSource, ImageTransition, type VideoImage } from "../ui/imageTransition";
 import { createVideoFeed, videoErrorText, type VideoFeedState } from "./videoFeed";
 import { parseVideoRoute, videoWorkKind, workRoute, type VideoRoute, type VideoSearchRoute } from "./routes";
@@ -739,6 +741,8 @@ function CatalogCard(props: {
     props.clip,
   );
   const portrait = () => props.showPortraitTag && props.item().orientation === "portrait";
+  const views = () => videoWorkKind(props.item().kind) && props.item().playCount > 0 ? formatOnline(props.item().playCount) : undefined;
+  const duration = () => props.item().duration > 0 ? formatMediaTime(props.item().duration) : undefined;
   const title = () => props.item().title.trim() || "未命名视频";
   const owner = () => props.item().author || props.item().badge || props.item().channelName || " ";
   return (
@@ -748,6 +752,7 @@ function CatalogCard(props: {
       class="group w-full min-w-0 flex-col items-stretch justify-start gap-0 overflow-hidden rounded-[16.8px] bg-card p-0 text-left ring-1 ring-border-subtle hover:bg-card-elevated active:bg-muted"
       accessibilityHint={isMobile ? "长按查看卡片操作" : "右键或按 Shift+F10 查看卡片操作"}
       accessibilityLabel={`打开 ${title()}${portrait() ? "，竖屏" : ""}`}
+      accessibilityDescription={[views() ? `${props.item().playCount} 次播放` : "", duration() ? `时长 ${duration()}` : ""].filter(Boolean).join("，")}
       onPress={() => {
         const route = itemRoute();
         if (route) props.onOpen(route, source.image());
@@ -779,14 +784,7 @@ function CatalogCard(props: {
             />
           )}
         </If>
-        <If when={portrait()}>
-          <Text class="absolute left-2 top-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 text-xs font-medium leading-4 text-media-controls-foreground">竖屏</Text>
-        </If>
-        <If when={props.item().duration > 0}>
-          <Text class={`absolute bottom-2 right-2 rounded-md bg-media-stage/65 px-1.5 py-0.5 font-mono ${cardMetaClass} font-medium leading-4 text-media-controls-foreground`}>
-            {formatMediaTime(props.item().duration)}
-          </Text>
-        </If>
+        <CoverLabels portrait={portrait()} views={views()} duration={duration()} />
       </View>
       <CoverCardCaption title={title()} owner={owner()} />
     </Button>

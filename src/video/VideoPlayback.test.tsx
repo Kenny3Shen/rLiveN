@@ -177,7 +177,7 @@ test("相关视频右键屏蔽 UP 主只更新推荐，不切换当前播放", a
       "Video.browse": async () => ({ items: [card], hasMore: false }),
       "Video.detail": async () => ({
         ...card, description: "", parts: [{ id: "1", cid: 1, title: "正片", duration: 60 }],
-        related: [{ ...card, id: "BV2", title: "同作者推荐" }, { ...card, id: "BV3", title: "其他推荐", authorId: "23" }],
+        related: [{ ...card, id: "BV2", title: "同作者推荐", playCount: 876 }, { ...card, id: "BV3", title: "其他推荐", authorId: "23" }],
       }),
       "Video.open": async (_kind: string, id: string) => {
         opened.push(id);
@@ -188,6 +188,8 @@ test("相关视频右键屏蔽 UP 主只更新推荐，不切换当前播放", a
   await app.waitFor("label:打开 当前播放");
   await app.press("label:打开 当前播放");
   await app.waitFor("label:打开 同作者推荐");
+  expect(app.shows("label:打开 同作者推荐 >> text:876")).toBe(true);
+  expect(app.accessibility("label:打开 同作者推荐")?.description).toContain("876 次播放");
   await app.rightClick("label:打开 同作者推荐");
   await app.press("text:屏蔽此 UP 主");
   await app.waitFor("label:打开 同作者推荐", { state: "gone" });
@@ -205,7 +207,7 @@ test("手机大字号视频卡片的长短标题共用两行高度，署名对�
       ...modules["rlive-native"],
       "Settings.getVideoRecommendApi": async () => "app",
       "Video.browse": async () => ({
-        items: [card, { ...card, id: "BV2", title: "长标题".repeat(12), author: "作者乙" }], hasMore: false,
+        items: [{ ...card, duration: 3661, playCount: 12345 }, { ...card, id: "BV2", title: "长标题".repeat(12), author: "作者乙" }], hasMore: false,
       }),
     } },
   });
@@ -214,10 +216,15 @@ test("手机大字号视频卡片的长短标题共用两行高度，署名对�
   expect(app.layout("text:示例")!.height).toBe(54);
   expect(app.spanStyle("text:作者甲").fontSize).toBe(18);
   expect(app.layout("text:作者甲")!.y).toBe(app.layout("text:作者乙")!.y);
+  const views = app.layout("text:1.2万")!;
+  const duration = app.layout("text:1:01:01")!;
+  expect(views.y).toBe(duration.y);
+  expect(views.x + views.width).toBeLessThan(duration.x);
+  expect(app.accessibility("label:打开 示例")?.description).toBe("12345 次播放，时长 1:01:01");
 });
 
 test("视频卡片长按只开菜单，文章链接与编号保留平台前缀", async () => {
-  const cardData = { kind: "ugc", id: "BV1GJ411x7h7", siteId: "bilibili", title: "示例视频", author: "示例作者", duration: 60, cover: "" };
+  const cardData = { kind: "ugc", id: "BV1GJ411x7h7", siteId: "bilibili", title: "示例视频", author: "示例作者", duration: 60, playCount: 270, cover: "" };
   const app = await open("./VideoPlayback.test-entry.tsx", {
     platform: "android", width: 360, height: 720, clock: {}, reducedMotion: true,
     host: { params: { catalog: true } },
@@ -233,7 +240,8 @@ test("视频卡片长按只开菜单，文章链接与编号保留平台前缀",
   });
   const card = "label:打开 示例视频";
   await app.waitFor(card);
-  expect(app.spanStyle(card + " >> text:1:00").fontSize).toBe(12);
+  expect(app.spanStyle(card + " >> text:1:00").fontSize).toBe(11);
+  expect(app.spanStyle(card + " >> text:270").fontSize).toBe(11);
   await app.longPress(card);
   await app.waitFor("text:复制视频链接");
   await app.press("text:复制视频链接");
@@ -247,6 +255,7 @@ test("视频卡片长按只开菜单，文章链接与编号保留平台前缀",
   await app.press("id:video-section-acfun-article");
   const article = "label:打开 示例文章";
   await app.waitFor(article);
+  expect(app.shows(article + " >> text:270")).toBe(false);
   await app.longPress(article);
   await app.waitFor("text:复制文章编号");
   expect(app.shows("text:收藏视频")).toBe(false);

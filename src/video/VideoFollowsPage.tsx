@@ -623,7 +623,7 @@ function VideoFollowCard(props: {
       </View>
 
       <View class={followCardFooter} style={{ pointerEvents: "box-none" }}>
-        <Badge label="UP 主" tone="primary" pill />
+        <Badge label="UP 主" tone="primary" transparent pill />
         <Select
           items={moveItems()}
           value={groupId()}

@@ -25,6 +25,7 @@ import { Button, ContextMenu, EmptyState, Icon, IconButton, LoadingIndicator, Pa
 import { CollectionRevealItem, createCollectionMotion, type CollectionMotion } from "../ui/CollectionMotion";
 import { coverMotion, createTabTransition, skeletonMotion } from "../ui/motion";
 import { CoverCardCaption, CoverCardCaptionSkeleton } from "../ui/CoverCardCaption";
+import { CoverLabels } from "../ui/CoverLabels";
 import { browseWidthClass, popupClass } from "../ui/styles";
 import { LiveSiteSwitcher, orderedLiveSites } from "./LiveSiteSwitcher";
 import { isMobile } from "../shell/device";
@@ -53,20 +54,6 @@ const liveBrowseScrollbar: ScrollbarTheme = {
     accessibilityLabel: "直播列表滚动条",
   },
 };
-
-function LiveCoverBadge(props: { label: string; offline?: boolean; testID?: string }) {
-  return (
-    <View
-      testID={props.testID}
-      class="absolute bottom-2 right-2 flex-row items-center gap-1 rounded-md bg-media-badge px-2 py-0.5"
-    >
-      <If when={!props.offline}><Icon name="flame" tone="media-heat" size={12} /></If>
-      <Text class="text-xs font-medium leading-4 text-media-controls-foreground tabular-nums">
-        {props.label}
-      </Text>
-    </View>
-  );
-}
 
 function roomGridColumns(): number {
   const { width } = windowSize();
@@ -343,7 +330,7 @@ function LiveRoomResults(props: {
               onEnd={() => stopPreviewForUrl(layer().url)}
             />
             <If when={mediaLoaded() ? layer().audience : null}>
-              {(label) => <LiveCoverBadge label={label()} />}
+              {(label) => <CoverLabels audience={label()} />}
             </If>
           </View>
         )}
@@ -951,8 +938,8 @@ function LiveRoomCard(props: {
         </If>
         <If when={coverLabel()}>
           {(label) => (
-            <LiveCoverBadge
-              label={label()}
+            <CoverLabels
+              audience={label()}
               offline={offline()}
               testID={`live-room-audience-${props.siteId}-${props.room().roomId}`}
             />

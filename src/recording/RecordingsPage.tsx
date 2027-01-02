@@ -8,6 +8,7 @@ import { createLiveCoverSource } from "../live/liveCoverSource";
 import { PlayerActionButton } from "../player/PlayerActionBar";
 import { Badge, Button, CollectionLayout, CollectionOption, collectionListClass, collectionScrollbar, ConfirmDialog, EmptyState, Icon, IconButton, RefreshList, Select, Separator } from "../ui";
 import { CollectionRevealItem, createCollectionMotion } from "../ui/CollectionMotion";
+import { CoverLabels } from "../ui/CoverLabels";
 import { colorMotion } from "../ui/motion";
 import { filterTriggerClass, listCardTitleClass } from "../ui/styles";
 import { AssExportDialog } from "./AssExportDialog";
@@ -50,9 +51,7 @@ function RecordingCover(props: { item: () => NativeRecordingItem }) {
       }>
         {(id) => <LiveRecordingCover site={id} cover={cover} />}
       </If>
-      <View class="absolute bottom-1 right-1 rounded-sm bg-media-stage/80 px-1.5 py-0.5">
-        <Text class="text-xs font-medium tabular-nums text-media-controls-foreground">{formatRecordingTime(props.item().durationMs)}</Text>
-      </View>
+      <CoverLabels duration={formatRecordingTime(props.item().durationMs)} compact />
     </View>
   );
 }
@@ -252,7 +251,7 @@ export function RecordingsPage(props: {
                   </View>
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text class="text-xs tabular-nums text-muted-foreground">{formatByteSize(read().sizeBytes)}</Text>
-                    <Badge label={recordingStatusLabel(read().status)} tone={read().status === "recording" ? "primary" : "secondary"} pill />
+                    <Badge label={recordingStatusLabel(read().status)} tone={read().status === "recording" ? "primary" : "secondary"} transparent pill />
                     <If when={read().includeDanmaku}>
                       <Text class="text-xs tabular-nums text-muted-foreground">{read().danmakuCount} 条弹幕</Text>
                     </If>

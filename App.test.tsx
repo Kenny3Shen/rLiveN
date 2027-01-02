@@ -2746,10 +2746,10 @@ test("屏蔽 UP 主过滤整页后仍能续载，搜索和 AcFun 同号作者按
   expect(app.shows("text:查看作者投稿")).toBe(false);
 });
 
-test("视频首页仅标记竖屏卡片并保留时长", async () => {
+test("视频首页仅标记竖屏卡片，保留时长并显示有效播放数", async () => {
   const items = ["portrait", "landscape", "square", "unknown"].map((orientation, index) => ({
     id: `video-${index}`, kind: "ugc", siteId: "bilibili", title: `视频 ${index}`,
-    cover: "", author: "作者", duration: 61, orientation,
+    cover: "", author: "作者", duration: 61, orientation, playCount: [12500, 0, -1, 897][index],
   }));
   const app = await open("./App.tsx", {
     ...minimumWindow,
@@ -2761,7 +2761,12 @@ test("视频首页仅标记竖屏卡片并保留时长", async () => {
   await app.press("id:nav-video");
   await app.waitFor("label:打开 视频 0，竖屏");
   expect(app.texts().filter((text) => text === "竖屏")).toHaveLength(1);
+  expect(app.viewStyle("text:竖屏")?.backgroundColor).not.toBe(undefined);
   expect(app.texts().filter((text) => text === "1:01")).toHaveLength(4);
+  expect(app.shows("label:打开 视频 0，竖屏 >> text:1.3万")).toBe(true);
+  expect(app.shows("label:打开 视频 1 >> text:0")).toBe(false);
+  expect(app.shows("label:打开 视频 2 >> text:0")).toBe(false);
+  expect(app.shows("label:打开 视频 3 >> text:897")).toBe(true);
 });
 
 test("视频发现按 F5 刷新失败保留位置，成功回到首屏", async () => {

@@ -83,7 +83,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(room.accessibility(badge)?.name).toBe("直播中");
     expect(room.accessibility(offline)?.name).toBe("未开播");
     expect(room.viewStyle(badge)?.backgroundColor).toBe(page.viewStyle(cardBadge)?.backgroundColor);
-    expect(room.viewStyle(badge)?.backgroundColor).not.toBe(room.viewStyle(offline)?.backgroundColor);
+    expect(room.viewStyle(badge)?.backgroundColor).toBe(undefined);
+    expect(room.viewStyle(offline)?.backgroundColor).toBe(undefined);
+    expect(room.spanStyle(badge + " >> text:直播中")?.color).not.toBe(room.spanStyle(offline + " >> text:未开播")?.color);
     expect(room.spanStyle(badge + " >> text:直播中")?.color).toBe(page.spanStyle(cardBadge + " >> text:直播中")?.color);
     expect(room.layout(badge)?.height).toBe(page.layout(cardBadge)?.height);
     expect(room.layout(badge)?.width).toBe(page.layout(cardBadge)?.width);

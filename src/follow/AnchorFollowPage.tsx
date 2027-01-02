@@ -1004,7 +1004,7 @@ function AnchorFollowRow(props: {
             </View>
           }
         />
-        <If when={!supported()}><Badge label="暂不能进房" tone="muted" class="pointer-events-none shrink-0" pill /></If>
+        <If when={!supported()}><Badge label="暂不能进房" tone="muted" class="pointer-events-none shrink-0" transparent pill /></If>
         <If when={props.recording && item().autoRecord}><Badge label="自动录制" tone="outline" class="pointer-events-none shrink-0" pill /></If>
       </FollowCard>
     </View>

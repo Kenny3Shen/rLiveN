@@ -16,12 +16,12 @@ const badgeTones = {
 
 export type BadgeTone = keyof typeof badgeTones;
 
-export function Badge(props: { label: string; tone?: BadgeTone; pill?: boolean; class?: string; testID?: string }) {
+export function Badge(props: { label: string; tone?: BadgeTone; pill?: boolean; transparent?: boolean; class?: string; testID?: string }) {
   const tone = () => badgeTones[props.tone ?? "default"];
   return (
     <View
       testID={props.testID}
-      class={`border ${props.pill ? pillClass : "self-start rounded-md px-1.5 py-0.5"} ${tone().surface} ${props.class ?? ""}`}
+      class={`border ${props.pill ? pillClass : "self-start rounded-md px-1.5 py-0.5"} ${props.transparent ? "border-border" : tone().surface} ${props.class ?? ""}`}
     >
       <Text class={`text-xs font-medium ${tone().text}`}>{props.label}</Text>
     </View>

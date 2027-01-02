@@ -1,4 +1,5 @@
-import { effect, fontScale, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
+import { effect, fontScale, List, signal, Text, View, type JSX, type ListRef } from "nsh";
+import { CoverLabels } from "./CoverLabels";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { colorMotion, controlMotion, revealSpring, skeletonMotion, thumbMotion } from "./motion";
@@ -163,6 +164,7 @@ export function SidebarMetric(props: { icon: IconName; label: string; value: str
 export function SidebarCoverCard(props: {
   cover?: JSX.Element;
   title?: string;
+  views?: string;
   duration?: string;
   accessibilityDescription?: string;
   onPress?: () => void;
@@ -173,13 +175,7 @@ export function SidebarCoverCard(props: {
   const content = () => <>
     <View class="relative aspect-video w-2/5 shrink-0 items-center justify-center overflow-hidden rounded-[9.6px] bg-muted ring-1 ring-border-subtle">
       {props.cover}
-      <If when={props.duration}>
-        <View accessibilityElementsHidden class="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-media-stage/55 to-transparent" />
-        <Text
-          class={`absolute bottom-2 right-2 ${cardMetaClass} font-medium leading-4 tabular-nums text-media-controls-foreground`}
-          style={{ textShadow: [{ x: 0, y: 1, blur: 3, color: token("media-title-shadow") }] }}
-        >{props.duration}</Text>
-      </If>
+      <CoverLabels views={props.views} duration={props.duration} compact />
     </View>
     <View class="min-w-0 flex-1 gap-0.5 py-0.5 pr-0.5">
       <View style={{ minHeight: coverTitleHeight() ?? 36 }}>
