@@ -1,4 +1,4 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { createLiveBrowseSession, LivePage } from "./LivePage";
 import type {
   LiveApi,
@@ -50,6 +50,7 @@ function sessionFor(target: LiveRoomTarget): LiveRoomSession {
 
 function TestEntry() {
   const params = host.params as {
+    followSystemTheme?: boolean;
     externalRoom?: boolean;
     infinite?: boolean;
     hot?: boolean;
@@ -64,6 +65,7 @@ function TestEntry() {
     failBrowseOnce?: boolean;
     prefetch?: boolean;
   };
+  if (params.followSystemTheme) setColorScheme("system");
   const target = signal<LiveRoomTarget | null>(
     params.externalRoom ? { siteId: "bilibili", roomId: "external" } : null,
   );
@@ -181,7 +183,7 @@ function TestEntry() {
     : undefined;
 
   return (
-    <View class="min-h-0 flex-1 flex-col">
+    <View testID="live-test-shell" class="min-h-0 flex-1 flex-col bg-background">
       <Text testID="live-test-calls" class="px-5 py-2 text-sm text-muted-foreground">
         {calls().join(" || ")}
       </Text>

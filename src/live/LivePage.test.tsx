@@ -247,6 +247,19 @@ test("手机长按房间打开操作菜单，不进入播放器", async () => {
   expect(app.shows("id:live-room")).toBe(false);
 }, 15_000);
 
+test("Android 直播主页明暗切换时与外壳使用相同底色", async () => {
+  const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])), { followSystemTheme: true });
+  await app.waitFor("id:live-browse-page");
+  const background = (id: string) => app.viewStyle(`id:${id}`)?.backgroundColor;
+  await app.setColorScheme("light");
+  const light = background("live-test-shell");
+  expect(background("live-browse-page")).toBe(light);
+  await app.setColorScheme("dark");
+  const dark = background("live-test-shell");
+  expect(dark).not.toBe(light);
+  expect(background("live-browse-page")).toBe(dark);
+});
+
 test("手机窄屏保留两列、两行标题和独立的触屏入口", async () => {
   const app = await openMobilePage(settingsModule(async () => preferences("bilibili", [])));
   await app.setViewport(360, 780);

@@ -48,7 +48,7 @@ export function LivePage(props: LivePageProps) {
 
   function browsePage() {
     return (
-      <NavPage headerVisible={false} contentBackground={false} testID="live-browse-page" class="flex-1">
+      <NavPage headerVisible={false} contentBackground={false} testID="live-browse-page" class="flex-1 android:bg-background">
         <If when={session.defaultSaveFailed()}>
           <Text accessibilityLiveRegion="polite" class="px-5 py-2 text-sm text-muted-foreground">
             默认平台未保存，本次切换仍然有效。
